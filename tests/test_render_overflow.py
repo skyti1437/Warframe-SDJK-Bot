@@ -40,32 +40,9 @@ def check(name: str, cond: bool, detail: str = ""):
 # ------------------------------------------------------------------ 子集字符历史
 
 
-def _check_font_subset_history(builder):
-    from unittest.mock import patch
-
-    with tempfile.TemporaryDirectory(prefix="wf-font-charset-") as folder:
-        charset = Path(folder) / "charset.txt"
-        corpus = Path(folder) / "corpus.py"
-        corpus.write_text("源", encoding="utf-8")
-        with (
-            patch.object(builder, "CHARSET", charset),
-            patch.object(builder, "_iter_sources", return_value=[corpus]),
-        ):
-            initial = builder.collect_chars(extra_cjk=False)
-            check("无历史字符表仍可收集当前语料", "源" in initial and not charset.exists())
-            independent = chr(0x20000)
-            builder.write_charset(initial | {independent})
-            corpus.write_text("新", encoding="utf-8")
-            shrunk = builder.collect_chars(extra_cjk=False)
-            check(
-                "语料缩小仍保留已分发字符表及独立字符",
-                initial | {independent, "新"} <= shrunk,
-            )
-
-
 from scripts import build_font_subset as _font_subset  # noqa: E402
 
-_check_font_subset_history(_font_subset)
+check("一级字表 3,500 字均唯一", len(set(_font_subset.tier1_chars())) == 3500)
 
 
 # ------------------------------------------------------------------ 页码正则
@@ -311,188 +288,34 @@ def _user_font_checks():
 _user_font_checks()
 
 # ---------------------------------------------------------------------------
-# 子集字体（随包分发）覆盖率 + 与完整字库逐像素对拍（2026-09-25）
-# ---------------------------------------------------------------------------
-# 背景：市场版过去完全依赖系统中文字体（issue #1：用户字体被整包更新带走 → 不出图）。
-# v1.0.7 起随包带 NotoSansCJKsc-Subset-{Regular,Bold}.otf（GB2312 全表 + 语料符号）。
-# 本段保证：① 仓库语料里出现过的每个非 ASCII 字符都在子集 cmap 内（漏一个就是豆腐块）；
-# ② 子集渲染与完整字库**逐像素一致**（同一套轮廓；缺字形/换面会立刻露馅）。
-_FONT_DIR = Path(__file__).resolve().parent.parent / "core" / "data" / "fonts"
-_SUB = {
-    "Regular": _FONT_DIR / "NotoSansCJKsc-Subset-Regular.otf",
-    "Bold": _FONT_DIR / "NotoSansCJKsc-Subset-Bold.otf",
-}
-_FULL = {
-    "Regular": _FONT_DIR / "NotoSansCJK-Regular.ttc",
-    "Bold": _FONT_DIR / "NotoSansCJK-Bold.ttc",
-}
+# 固定字符表、实际绘制及两槽 Regular 度量。
+from fontTools.ttLib import TTFont  # noqa: E402
 
-
-def _corpus_chars() -> set[str]:
-    root = Path(__file__).resolve().parent.parent
-    files = list(root.glob("*.py")) + list((root / "core").rglob("*.py"))
-    files += list((root / "core" / "data").rglob("*.json"))
-    files += list((root / "kb").rglob("*.md"))
-    chars: set[str] = set()
-    for f in files:
-        try:
-            chars.update(f.read_text(encoding="utf-8", errors="ignore"))
-        except OSError:
-            continue
-    return {c for c in chars if ord(c) > 0x7F}
-
-
-def _subset_cards():
-    """对拍语料：符号压力卡 + 真实卡片（能取到就加，取不到不阻断）。"""
-    cards = [
-        (
-            "符号压力卡",
-            [
-                "★⚠※▣◆→⏳①②③④⑤·—…",
-                "（）、。，；：？！“”「」《》【】",
-                "中英混排 ABC 123 % + - / : 4.25x",
-            ],
-        ),
-    ]
-    try:
-        from core import formatters as F
-
-        cards.append(
-            F.fmt_timers([("仲裁", None), ("每日突击", {"expiry": "2030-01-01T00:00:00+00:00"})])
-        )
-    except Exception:
-        pass
-    try:
-        from core import wiki_intro as W
-
-        for q in ("前纪 V11 遗物", "Ash Prime 机体蓝图"):
-            c = W.card_for(q)
-            if c:
-                cards.append(c)
-    except Exception:
-        pass
-    try:
-        import json as _json
-
-        eff = (
-            _json.loads(
-                (
-                    Path(__file__).resolve().parent.parent / "core" / "data" / "wiki_effect_zh.json"
-                ).read_text(encoding="utf-8")
-            ).get("effects")
-            or {}
-        )
-        k = next(iter(eff))
-        cards.append(("效果汉化样例", [f"效果：{eff[k]}"[:60], str(k)[:50]]))
-    except Exception:
-        pass
-    return cards
-
-
-def _render_with(regular: Path, bold: Path, cards, cache: Path):
-    import core.render as R
-
-    old_p, old_s = R._Fonts.PACKED, R._Fonts.SYSTEM
-    R._Fonts.PACKED, R._Fonts.SYSTEM = [regular, bold], []
-    try:
-        r = R.ImageRenderer(cache)
-        return [r.render(t, lines, "测试页脚") for t, lines in cards]
-    finally:
-        R._Fonts.PACKED, R._Fonts.SYSTEM = old_p, old_s
-
-
-def _font_checks():
-    if not _SUB["Regular"].exists():
-        print("[SKIP] 子集字体不存在（未构建），跳过字体用例")
-        return
-    try:
-        from fontTools.ttLib import TTCollection, TTFont
-    except ImportError:
-        print("[SKIP] 未安装 fonttools，跳过字体覆盖用例")
-        return
-    cmap = TTFont(_SUB["Regular"], lazy=True).getBestCmap()
-    # ★ 判据对齐「完整字库能渲染的集合」：语料里少数符号（⏳ ✅ ⚔ 等 42 个）
-    #   连完整字库的 SC 面都没有（原有豆腐，非子集引入）——只要求子集不丢
-    #   完整字库有的字形；同时报出「两边都缺」的数量供排查，不判失败。
-    corpus = _corpus_chars()
-    if _FULL["Regular"].exists():
-        full_cmap = TTCollection(str(_FULL["Regular"]), lazy=True).fonts[2].getBestCmap()
-        need = {c for c in corpus if ord(c) in full_cmap}
-        both_missing = sorted(c for c in corpus if ord(c) not in full_cmap)
-        print(
-            f"[INFO] 语料非 ASCII {len(corpus)} 个；完整字库也缺 {len(both_missing)} 个"
-            f"（原有，非子集引入）：{''.join(both_missing[:12])}"
-        )
-    else:
-        # 开源树不带完整 TTC ⇒ 无法知道「完整字库能渲染什么」。改用独立依据：子集构建承诺
-        # GB2312 汉字区全表（scripts/build_font_subset.py::_gb2312），GB2312 符号区是中文排版
-        # 标点/全角字符 ⇒ 语料里落在 GB2312 内的字必须全在子集；其余（emoji 等）无从判定，只报数。
-        def _in_gb2312(c: str) -> bool:
-            try:
-                c.encode("gb2312")
-                return True
-            except UnicodeEncodeError:
-                return False
-
-        need = {c for c in corpus if _in_gb2312(c)}
-        print(
-            f"[SKIP] 完整字库不存在（开源树）：覆盖判据降为「语料 ∩ GB2312」{len(need)} 字；"
-            f"其余 {len(corpus) - len(need)} 个非 GB2312 字符无独立依据，不判定"
-        )
-    missing = sorted(c for c in need if ord(c) not in cmap)
+with TTFont(_font_subset.OUT) as _font:
+    _cmap = _font.getBestCmap()
+    check("全部一级字在随包字体真实 cmap", all(ord(c) in _cmap for c in _font_subset.tier1_chars()))
+    check("冻结字符表与 cmap 一致", set(map(chr, _cmap)) == set(_font_subset.CHARSET.read_text()))
+    check("随包字重 400", _font["OS/2"].usWeightClass == 400)
+if _font_subset.FULL.exists():
+    _built, _characters = _font_subset.build(_font_subset.FULL, _font_subset.collect_chars())
     check(
-        "子集覆盖「完整字库能渲染的全部语料字符」"
-        if _FULL["Regular"].exists()
-        else "子集覆盖语料中的全部 GB2312 字符",
-        not missing,
-        f"缺 {len(missing)} 个：{missing[:12]}",
+        "私有树可按新语料逐字节重建单档字体",
+        _built == _font_subset.OUT.read_bytes()
+        and _characters == _font_subset.CHARSET.read_bytes(),
     )
-    syms = "★⚠※▣◆→①②③④⑤·—…“”「」（）、。，；：？！%"
-    check(
-        "UI 符号与 ASCII 标点字形齐备",
-        all(ord(s) in cmap for s in syms),
-        str([s for s in syms if ord(s) not in cmap]),
-    )
-    check("ASCII 可打印区齐备", all(ord(chr(c)) in cmap for c in range(0x20, 0x7F)))
+with tempfile.TemporaryDirectory() as _tmp:
+    from unittest.mock import patch
 
-    if not _FULL["Regular"].exists():
-        print("[SKIP] 完整字库不存在（开源树），跳过逐像素对拍")
-        return
-    from PIL import Image, ImageChops
-
-    cards = _subset_cards()
-    tmp = Path(tempfile.mkdtemp(prefix="wf_subset_"))
-    try:
-        # ★ 逐卡「渲完整库 → 渲子集 → 立刻比对」：渲染器有磁盘缓存裁剪
-        #   （_cleanup 只保留最新若干张），批量渲染后再比会把早期产物裁掉。
-        for i, (title, lines) in enumerate(cards):
-            r_full = _render_one(_FULL["Regular"], _FULL["Bold"], title, lines, tmp / f"full_{i}")
-            r_sub = _render_one(_SUB["Regular"], _SUB["Bold"], title, lines, tmp / f"sub_{i}")
-            if not r_full or not r_sub or not Path(r_full).exists() or not Path(r_sub).exists():
-                check(f"对拍渲染成功：{title}", False, f"{r_full} / {r_sub}")
-                continue
-            ia, ib = Image.open(r_full).convert("RGB"), Image.open(r_sub).convert("RGB")
-            if ia.size != ib.size:
-                check(f"逐像素一致：{title}", False, f"尺寸 {ia.size} vs {ib.size}")
-                continue
-            bbox = ImageChops.difference(ia, ib).getbbox()
-            check(f"逐像素一致（完整库 vs 子集）：{title}", bbox is None, f"差异区域 {bbox}")
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-def _render_one(regular: Path, bold: Path, title: str, lines, cache: Path):
-    import core.render as R
-
-    old_p, old_s = R._Fonts.PACKED, R._Fonts.SYSTEM
-    R._Fonts.PACKED, R._Fonts.SYSTEM = [regular, bold], []
-    try:
-        return R.ImageRenderer(cache).render(title, lines, "测试页脚")
-    finally:
-        R._Fonts.PACKED, R._Fonts.SYSTEM = old_p, old_s
-
-
-_font_checks()
+    with patch.object(R._Fonts, "SYSTEM", []):
+        _r = R.ImageRenderer(Path(_tmp))
+        check(
+            "正文和粗体用同一 Regular 定宽缓存",
+            _r.fonts.get("regular", 20) is _r.fonts.get("bold", 20),
+        )
+        check(
+            "随包字体渲染 ASCII、极性和常用字",
+            bool(_r.render("托里德", ["◆ 极性：⟦pol:madurai⟧ Madurai", "伤害 +165%"], "测试页脚")),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -548,7 +371,7 @@ def _migration_checks():
         )
         # ④ 迁移目录里的**真字体**能被渲染器采纳（PACKED/SYSTEM 清空，只剩用户目录）
         #   注：上面用的是假字节文件，_probe() 正确地拒绝它；这一步换成真字体。
-        real_src = _SUB["Regular"] if _SUB["Regular"].exists() else None
+        real_src = _font_subset.OUT if _font_subset.OUT.exists() else None
         if real_src:
             shutil.copy2(real_src, user / "MovedReal.otf")
             old_p, old_s = _R._Fonts.PACKED, _R._Fonts.SYSTEM
@@ -575,7 +398,9 @@ _migration_checks()
 # B12（2026-10-11）：A「Orokin 精修」绘制层 —— 版式用例
 # ===========================================================================
 # 不手抄版式规则，直接打桩 ImageDraw 量「实际画了什么」：规则改了不会假绿。
-def _spy_render(title: str, lines: list, footer: str = "国际服", draw_tokens: bool = False):
+def _spy_render(
+    title: str, lines: list, footer: str = "国际服", draw_tokens: bool = False, *, semantic=None
+):
     """渲染一张卡，返回 dict：png 路径 + 各类绘制调用记录（坐标均为超采样像素）。"""
     from PIL import ImageDraw as _ID
 
@@ -613,7 +438,7 @@ def _spy_render(title: str, lines: list, footer: str = "国际服", draw_tokens:
     R.ImageRenderer._draw_tokens = s_tok
     try:
         r = R.ImageRenderer(Path(tempfile.mkdtemp(prefix="sdjk_b12_")))
-        rec["png"] = r.render(title, lines, footer)
+        rec["png"] = r.render(title, lines, footer, semantic=semantic)
         rec["r"] = r
     finally:
         _ID.ImageDraw.rounded_rectangle, _ID.ImageDraw.rectangle = o_rr, o_rect
@@ -870,7 +695,13 @@ async def _render_cancel_checks():
 
     source = Path(__file__).resolve().parent.parent / "main.py"
     tree = ast.parse(source.read_text())
-    names = {"_build_content_results", "_render_card", "_schedule_card_cleanup", "terminate"}
+    names = {
+        "_build_content_results",
+        "_reply_image_options",
+        "_render_card",
+        "_schedule_card_cleanup",
+        "terminate",
+    }
     methods = [
         f
         for c in tree.body
@@ -922,7 +753,7 @@ async def _render_cancel_checks():
             class Renderer:
                 available = True
 
-                def render(self, title, lines, footer):
+                def render(self, title, lines, footer, **_kw):
                     if title == "first":
                         first_started.set()
                         if not release.wait(3):
@@ -1026,7 +857,7 @@ async def _render_cancel_checks():
         started, release = threading.Event(), threading.Event()
         calls = []
 
-        def render(title, lines, footer):
+        def render(title, lines, footer, **_kw):
             calls.append(title)
             if title == "A":
                 started.set()
@@ -1073,6 +904,45 @@ async def _render_cancel_checks():
             release.set()
             await first
 
+    Host._render_lock = None
+    Host.MAX_RENDER_WAITERS = 8
+    obj = Host()
+    refreshing, release = threading.Event(), threading.Event()
+    refreshes = []
+
+    def refresh():
+        refreshes.append(threading.get_ident())
+        refreshing.set()
+        assert release.wait(5)
+        return False
+
+    class AssetRenderer(R.ImageRenderer):
+        def __init__(self):
+            pass
+
+        def refresh_asset_fonts(self):
+            return refresh()
+
+        def render(self, title, lines, footer=""):
+            return title
+
+    obj.asset_packs = SimpleNamespace()
+    obj.renderer = AssetRenderer()
+    tasks = [asyncio.create_task(obj._render_card(str(i), [], "")) for i in range(24)]
+    try:
+        assert await asyncio.to_thread(refreshing.wait, 2)
+        await asyncio.sleep(0)
+        observed = (len(refreshes), len(Host._render_waiters), sum(t.done() for t in tasks))
+        check("P1-3 24 张卡只准入 1 个字体刷新、8 个等待者", observed == (1, 8, 15), str(observed))
+    finally:
+        release.set()
+        results = await asyncio.gather(*tasks)
+    check(
+        "P1-3 队满丢弃 15 次渲染且正常清理等待计数",
+        results.count(None) == 15 and len(refreshes) == 9 and not Host._render_waiters,
+        str(results),
+    )
+
 
 import asyncio as _asyncio  # noqa: E402
 
@@ -1081,17 +951,19 @@ _asyncio.run(_render_cancel_checks())
 
 async def _multipage_delivery_checks():
     import ast
+    from functools import partial
     from types import SimpleNamespace
 
     from core.commands.base import Reply
 
     source = Path(__file__).resolve().parent.parent / "main.py"
     tree = ast.parse(source.read_text())
-    method = next(
+    methods = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_build_content_results"
-    )
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name in {"_build_content_results", "_reply_image_options"}
+    ]
     scope = {
         "text_card": R.text_card,
         "Image": SimpleNamespace(fromFileSystem=lambda path: {"image": path}),
@@ -1102,24 +974,30 @@ async def _multipage_delivery_checks():
     module = ast.Module(
         body=[
             ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0),
-            method,
+            *methods,
         ],
         type_ignores=[],
     )
     exec(compile(ast.fix_missing_locations(module), str(source), "exec"), scope)
     build = scope["_build_content_results"]
+
+    def fixture(**attrs):
+        host = SimpleNamespace(**attrs)
+        host._reply_image_options = partial(scope["_reply_image_options"], host)
+        return host
+
     pages = [(f"PAGE_{i}", [f"BODY_{i}"]) for i in range(1, 4)]
     reply = Reply(pages=pages, footer="FOOTER", whisper=["WHISPER"], extra_text="EXTRA")
     event = SimpleNamespace(chain_result=lambda x: x, plain_result=lambda x: [{"text": x}])
     for failed in ((), (1,), (2,), (3,), (1, 2, 3)):
         calls, cleanups = [], []
 
-        async def render(title, lines, footer):
+        async def render(title, lines, footer, **_kw):
             calls.append(title)
             index = next((i for i in range(1, 4) if f"PAGE_{i}" in title), 0)
             return None if index in failed else "|".join([title, *lines, footer])
 
-        host = SimpleNamespace(
+        host = fixture(
             render_mode="image",
             renderer=SimpleNamespace(available=True),
             _render_card=render,
@@ -1142,7 +1020,7 @@ async def _multipage_delivery_checks():
         started, release = _asyncio.Event(), _asyncio.Event()
         cleanup_requests = []
 
-        async def delayed_render(title, lines, footer):
+        async def delayed_render(title, lines, footer, **_kw):
             if title.startswith("SECOND"):
                 started.set()
                 await release.wait()
@@ -1151,7 +1029,7 @@ async def _multipage_delivery_checks():
                 return "second.png"
             return "first.png"
 
-        host_ = SimpleNamespace(
+        host_ = fixture(
             render_mode="image",
             renderer=SimpleNamespace(available=True),
             _render_card=delayed_render,
@@ -2371,6 +2249,40 @@ if R.Image is not None:
     _gradient_equivalence()
     _canvas_budget_checks()
     _background_windows()
+
+
+def _structured_row_layout():
+    from unittest.mock import patch
+
+    lines = ["Prelude"]
+    card = R.CardPage("voidtrader", "summary", "VOID FISSURES", page_position=(2, 3))
+    card.kv(lines, "Status", "42", " · ")
+    card.summary(lines, "◆ Inventory 42")
+    card.heading(lines, "◆ Inventory：by group")
+    table = card.table(lines, ("name", "value"), ("Name", "Qty"))
+    table.append(lines, ("Bundle", "42"))
+    changed = [line.replace(" · ", " / ").replace("：", "! ") for line in lines]
+    with patch.object(R, "_classify_rows", wraps=R._classify_rows) as classify:
+        result = _spy_render("Guide 77/98", changed, semantic=card)
+    assert result["png"]
+    assert [
+        (row["li"], row["kind"]) for row in classify.call_args.args[0] if row.get("li") in (1, 2, 3)
+    ] == [
+        (1, "kv"),
+        (2, "kv"),
+        (3, "section"),
+    ]
+    drawn = [text for _, text, _, _ in result["text"]]
+    assert "".join(drawn[: len(card.theme)]) == card.theme
+    assert set(drawn) >= {"2/3", "Name", "Qty"}, drawn
+    text = R.text_card("Guide", changed, semantic=card)
+    assert "第2/3页" in text
+    assert "Prelude\n◆ Status / 42\n◆ Inventory 42\n\n◆ Inventory! by group" in text
+    check("结构化页码、主题、摘要与表头在改写标题和标点后仍生效", True)
+
+
+if R.Image is not None and probe.available:
+    _structured_row_layout()
 
 if FAILED:
     print(f"FAILED {len(FAILED)}: " + ", ".join(FAILED))

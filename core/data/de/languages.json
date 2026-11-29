@@ -2128,7 +2128,7 @@
     "value": "Win a match"
   },
   "/lotus/pvpchallengetypes/pvptimedchallengeflagcapturemedium": {
-    "value": "Win a match"
+    "value": "Capture Cephalons"
   },
   "/lotus/pvpchallengetypes/pvptimedchallengeflagreturneasy": {
     "value": "Return the Cephalon"
@@ -2203,7 +2203,7 @@
     "value": "Kill enemies fast"
   },
   "/lotus/pvpchallengetypes/pvptimedchallengekillspowerhard": {
-    "value": "Kill enemies fast"
+    "value": "Get Ability kills in a match"
   },
   "/lotus/pvpchallengetypes/pvptimedchallengekillspowermedium": {
     "value": "Kill enemies fast"

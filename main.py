@@ -59,6 +59,8 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     )
     from .core.push import PushDaemon, at_targets
     from .core.render import (
+        CardPage,
+        CardSemantics,
         ImageRenderer,
         WATERMARK_VERSION,
         display_footer,
@@ -76,7 +78,7 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core.commands import WikiMiscCommands
     from .core.commands import ScanCommands, VisionCommands
     from .core.commands import DunCommands
-    from .core.commands.dun import _ev_name, _rule_en
+    from .core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from .core.commands.base import Action, _num
     from .core.messaging import MessagingBridge, literal_progress
     from .core.store import CommandStats, GroupStore, SubscriptionStore
@@ -85,6 +87,10 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core.local_ocr_install import LocalOCRInstaller
     from .core.damage_engine import EngineService
     from .core.riven_sale import RivenSaleSource
+    from .core.asset_packs import AssetPackManager
+    from .core.game_terms import locale_name_pairs
+    from .core.ui_messages import localized_help_topics
+    from .core.render import font_notice
     from .core.webpanel import COMMAND_DESCRIPTIONS, WebPanel, _global_disabled_commands
 except ImportError as _imp_err:  # pragma: no cover
     # ★ 2026-09-25 事故修正：**只在确实不是包上下文时**才回退到绝对导入
@@ -118,6 +124,8 @@ except ImportError as _imp_err:  # pragma: no cover
     )
     from core.push import PushDaemon, at_targets
     from core.render import (
+        CardPage,
+        CardSemantics,
         ImageRenderer,
         WATERMARK_VERSION,
         display_footer,
@@ -135,7 +143,7 @@ except ImportError as _imp_err:  # pragma: no cover
     from core.commands import WikiMiscCommands
     from core.commands import ScanCommands, VisionCommands
     from core.commands import DunCommands
-    from core.commands.dun import _ev_name, _rule_en
+    from core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from core.commands.base import Action, _num
     from core.messaging import MessagingBridge, literal_progress
     from core.store import CommandStats, GroupStore, SubscriptionStore
@@ -144,6 +152,10 @@ except ImportError as _imp_err:  # pragma: no cover
     from core.local_ocr_install import LocalOCRInstaller
     from core.damage_engine import EngineService
     from core.riven_sale import RivenSaleSource
+    from core.asset_packs import AssetPackManager
+    from core.game_terms import locale_name_pairs
+    from core.ui_messages import localized_help_topics
+    from core.render import font_notice
     from core.webpanel import COMMAND_DESCRIPTIONS, WebPanel, _global_disabled_commands
 
 
@@ -172,21 +184,7 @@ except ImportError as _imp_err:  # pragma: no cover
 #   * "/仲裁"、"/赏金" → 没被占用，照常由本插件响应（不破坏用户习惯）
 #   * 裸词 "仲裁" / "新闻" → 本来就没有别的处理器在抢（指令过滤需要前缀），维持原样
 # AstrBot 内置指令（astrbot/builtin_stars/builtin_commands/main.py）
-_BUILTIN_COMMANDS = frozenset(
-    {
-        "help",
-        "sid",
-        "name",
-        "reset",
-        "stop",
-        "new",
-        "stats",
-        "provider",
-        "dashboard_update",
-        "set",
-        "unset",
-    }
-)
+_BUILTIN_COMMANDS = wf_parser.HOST_COMMANDS
 _OCCUPIED_FALLBACK = _BUILTIN_COMMANDS | frozenset(
     {
         # 已知的第三方占用（本机实测）。运行期探测失败时靠它兜底 ——
@@ -330,13 +328,7 @@ def _on_message_filter():
 
 
 _GROUP_PROTECTED_COMMANDS = {"help", "status"}
-_GROUP_COMMAND_ADMIN = {
-    "禁用": "disablecmd",
-    "启用": "enablecmd",
-    "禁用列表": "disabled",
-    "别名": "alias",
-    "早报": "digest",
-}
+_GROUP_ADMIN_COMMANDS = {"disablecmd", "enablecmd", "disabled", "alias", "digest"}
 
 
 PLUGIN_DIR = Path(__file__).resolve().parent
@@ -355,14 +347,22 @@ def _resolve_data_dir() -> Path:
     写任何用户数据。优先走 AstrBot 官方 API（``StarTools.get_data_dir``）；脱离
     AstrBot 运行（离线单测 / 独立脚本）时退回系统临时目录，同样不碰插件包目录。
     """
+    official = _official_data_dir()
+    if official is not None:
+        return official
+    d = Path(tempfile.gettempdir()) / PLUGIN_NAME
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _official_data_dir() -> Path | None:
     try:
         from astrbot.core.star.star_tools import StarTools
 
-        return Path(StarTools.get_data_dir(PLUGIN_NAME))
-    except Exception:  # noqa: BLE001 - 无 astrbot 环境（离线脚本 / 单测）
-        d = Path(tempfile.gettempdir()) / PLUGIN_NAME
-        d.mkdir(parents=True, exist_ok=True)
-        return d
+        root = StarTools.get_data_dir(PLUGIN_NAME)
+        return Path(root) if root else None
+    except Exception:  # noqa: BLE001 - 宿主 API 不可用时，资产管理器保持只读
+        return None
 
 
 def _migrate_legacy_user_data(data_dir: Path) -> None:
@@ -437,6 +437,7 @@ HELP_TOPIC: dict[str, list[tuple[str, str]]] = {
     ],
     "市场与紫卡": [
         ("趋势 物品名", "48h / 90d 价格走势"),
+        ("排行 [类别] / 市场排行", "WM 成交价排行：战甲 / MOD / 赋能 / 遗物等"),
         ("wr / 紫卡 / rm 武器名", "紫卡拍卖｜源紫卡报价"),
         ("wr 未开 [类别]", "未开紫卡挂单，如「wr 手枪未开」；不加类别看 8 类行情"),
         (
@@ -454,7 +455,7 @@ HELP_TOPIC: dict[str, list[tuple[str, str]]] = {
         ("识卡 + 截图", "识别配装并校验面板（实验功能，默认关闭）"),
         ("识卡伤害 [标准靶]", "用已识别配装算伤害（实验功能，默认关闭）"),
         ("配卡推荐 武器名 [模式] [靶标参数]", "独立引擎推荐配装｜可附紫卡图"),
-        ("武器融合 / 玄骸 / xh", "效价融合｜玄骸拍卖"),
+        ("武器融合 / 玄骸 / xh", "效价融合｜赤毒、信条武器拍卖与终幕类目状态"),
     ],
     "资料与推送": [
         ("新闻 / 结合目标", "官方公告｜Simaris 目标"),
@@ -481,9 +482,9 @@ HELP_NOTES: dict[str, list[str]] = {
     ],
     "资料与推送": [
         "帮助 / help = 本页；状态 = 运行状态、版本与订阅数（需群管理员）",
-        "群管理：.默认平台 / .开启 / .关闭 推送 / .状态（点号开头，需群管理员）",
-        "本群指令管理：.禁用 指令 / .启用 指令 / .禁用列表 / .别名 添加 新词 指令",
-        "群早报：.早报 开启 [08:00] / .早报 关闭 / .早报（需开启推送）",
+        "群管理：.默认平台 / .开启 推送 / .关闭 推送 / .状态（点号开头，需群管理员）",
+        "本群指令管理：.禁用 裂隙 / .启用 裂隙 / .禁用列表 / .别名 添加 裂隙查询 裂隙",
+        "群早报：.早报 开启 08:00 / .早报 关闭 / .早报（需开启推送）",
         "平台后缀 -pc / -ps / -xb / -sw：四平台数据已互通，统一显示「国际服」",
         "「蹲 取消」不带词 = 自己发起的全部（群管 = 全群）",
     ],
@@ -544,13 +545,14 @@ HELP_TOPIC_EN: dict[str, list[tuple[str, str]]] = {
     ],
     "Market and Rivens": [
         ("trend <item>", "48h / 90d price trend"),
+        ("rank [category]", "WM price rankings: warframe / mod / arcane / relic"),
         ("wr / rm <weapon>", "Riven auctions | source riven prices"),
         (
             "wr <category> unrolled",
             'Unrolled riven listings, e.g. "wr pistol unrolled"; without a category, shows 8 categories',
         ),
         (
-            "dispo / rank",
+            "dispo / rank riven",
             "Dispositions (all unified to 1.2: original and scaled) | weekly DE trend ranking (admins: add refresh to pull live WM prices)",
         ),
     ],
@@ -561,7 +563,7 @@ HELP_TOPIC_EN: dict[str, list[tuple[str, str]]] = {
             "farm <item>",
             "Set farming plan: which relics to crack, where to farm them, open fissures",
         ),
-        ("ducats", "Gold / Silver / Bronze parts by ducat value"),
+        ("ducats / primejunk [gold/silver/bronze]", "Prime parts by ducat value"),
     ],
     "Damage and Builds": [
         (
@@ -576,7 +578,7 @@ HELP_TOPIC_EN: dict[str, list[tuple[str, str]]] = {
             "loadoutrecommend <weapon> [mode] [target options]",
             "Builds from the standalone engine | Optional Riven screenshot",
         ),
-        ("valence / xh", "Valence Fusion | Kuva / Tenet weapon auctions"),
+        ("valence / xh", "Valence Fusion | Kuva and Tenet auctions, Coda category status"),
     ],
     "Info and Push": [
         ("news / simaris", "Official news | Synthesis Targets"),
@@ -602,9 +604,9 @@ HELP_NOTES_EN: dict[str, list[str]] = {
     ],
     "Info and Push": [
         "wfhelp opens this page. wfstatus shows the version and subscriptions (group admins only)",
-        "Group admin: .platform / .enable / .disable push / .status / .language (start with a dot, group admins only)",
-        "Group commands: .disablecmd <command> / .enablecmd <command> / .disabled / .alias add <alias> <command>",
-        "Morning digest: .digest on [08:00] / .digest off / .digest (requires group push)",
+        "Group admin: .platform / .enable push / .disable push / .status / .language (start with a dot, group admins only)",
+        "Group commands: .disablecmd fissures / .enablecmd fissures / .disabled / .alias add fisshelp fissures",
+        "Morning digest: .digest on 08:00 / .digest off / .digest (requires group push)",
         "Subscription hours and weekdays follow the display time zone. See subscribe help for examples",
         "Platform suffixes -pc / -ps / -xb / -sw: all four platforms share data and show as International",
         '"subscribe cancel" with no word = all of your own (group admins = whole group)',
@@ -653,8 +655,11 @@ class WarframeSDJK(
         self.cfg["text_chunk_limit"] = _num(self.cfg, "text_chunk_limit", 0, cast=int)
         self._config = config  # 运维面板「设置」页写回用（save_config）；cfg 是快照
         # 运行期数据目录：data/plugin_data/<插件名>（规范要求），不再写插件包目录。
-        data_dir = _resolve_data_dir()
+        official_data_dir = _official_data_dir()
+        data_dir = official_data_dir if official_data_dir is not None else _resolve_data_dir()
         self.data_dir = data_dir
+        self.asset_packs = AssetPackManager(official_data_dir, settings=lambda: self.cfg)
+        self.locales = i18n.LocaleProvider(self.asset_packs)
         self.vision_prompts = VisionPromptStore(data_dir / "vision_prompts.json")
         # 构造仅建立管理器；默认关闭，不装包、不下载、不加载权重。
         self.local_ocr = LocalRivenOCR(data_dir, Path(__file__).resolve().parent)
@@ -698,7 +703,7 @@ class WarframeSDJK(
                 )
         except Exception:  # noqa: BLE001 - 迁移失败不阻断启动
             logger.warning("[sdjk] 用户字体迁移失败（不影响启动）", exc_info=True)
-        self.renderer = ImageRenderer(data_dir / "cards")
+        self.renderer = ImageRenderer(data_dir / "cards", asset_packs=self.asset_packs)
         self._last_scan: dict[tuple[str, str], tuple[float, dict, dict]] = {}  # (会话, 发送者)
         self._scan_records: dict[str, tuple] = {}  # 短标识→有界、按会话/发送者隔离的配卡快照
         # 识卡限流状态：**实例级**（类级默认值是兜底，实例级才隔离）。
@@ -716,6 +721,7 @@ class WarframeSDJK(
             interval=int(_num(self.cfg, "push_interval", 45)),
             groups=self.groups,  # 派发前查群推送开关（.关闭 推送 = 订阅暂停）
             tick_hook=self._maintenance_tick,
+            locales=self.locales,
             state_path=data_dir / "push_baseline.json",  # 基线落盘：30 分钟内重启补推
             display_timezone=self.cfg.get("display_timezone", display_time.DEFAULT),
         )
@@ -724,6 +730,23 @@ class WarframeSDJK(
         # 插件页面「运维面板」（pages/sdjk/）的接口；AstrBot 不支持时只记日志
         self._panel = WebPanel(self, PLUGIN_NAME)
         self._panel.register(context)
+
+    async def _h_translate(self, parsed, event, platform):
+        if not (view := i18n.locale_view()) or not view.term_values:
+            return await super()._h_translate(parsed, event, platform)
+        query = parsed.content_str.strip()
+        if not query:
+            return Reply(raw_text=i18n.format_ui("translate.usage"))
+        pairs = await asyncio.to_thread(locale_name_pairs, query)
+        if not pairs:
+            return Reply(raw_text=i18n.format_ui("translate.unavailable", query=query))
+        text = [
+            f"[{target}] => {en}"
+            if target.casefold() == query.casefold()
+            else f"[{en}] => {target}"
+            for target, en in pairs
+        ]
+        return Reply(raw_text="\n".join(text))
 
     def _build_routes(self) -> dict:
         """指令名 -> handler 映射（独立成方法便于离线自检）。"""
@@ -867,6 +890,11 @@ class WarframeSDJK(
 
     async def initialize(self):
         self._background_status = {}
+        if getattr(self, "asset_packs", None) is not None:
+            self._asset_boot_task = asyncio.create_task(self._prepare_optional_assets())
+            self._asset_boot_task.add_done_callback(
+                self._log_task_death("_prepare_optional_assets")
+            )
         self.push.start()
         # 守护协程意外退出必须留痕（stop/重载的主动取消不报）
         if self.push.task is not None:
@@ -906,42 +934,35 @@ class WarframeSDJK(
                 "③ 或把任意中文字体（ttc/ttf/otf）放到插件数据目录的 fonts/ 下"
                 "（随插件更新保留）；改完重载插件，本行应变为「渲染器可用」"
             )
+
+    async def _prepare_optional_assets(self) -> None:
+        manager = self.asset_packs
+        if await asyncio.to_thread(self.renderer.refresh_asset_fonts):
+            manager.schedule_auto_downloads((ImageRenderer.asset_font_pack(),))
         if self._wiki_intro_on():
-            try:
-                # 用模块级 `wiki_intro`（顶部 try 双分支已导入）—— 原先这里函数内裸
-                # `from core import wiki_intro`，同样会在包成员加载下失败（2026-09-26 修）
-                _wi = wiki_intro
-                if not _wi.available():
-                    # 开关开着但数据缺失（市场/开源包按设计不带 wiki_intro.json）
-                    # ——明确说清现象与预期，别让用户以为是故障（2026-09-25 立）
-                    logger.warning(
-                        "[sdjk] wiki 简介卡数据缺失（core/data/wiki_intro.json 被删？"
-                        "v1.0.7 起随包分发）：该类条目将退「最小卡」+ 可点链接；"
-                        "MOD 效果行回落英文。重装插件或从发行包补齐该文件即可恢复"
-                    )
-            except Exception:  # noqa: BLE001 - 探测失败不影响启动
-                pass
+            view = await asyncio.to_thread(wiki_intro.load_view, manager)
+            if view is None:
+                state = manager.snapshot_state(wiki_intro.PACK_ID)
+                logger.info("[sdjk] 完整 Wiki 资料包 %s，使用简卡", state)
+                manager.schedule_auto_downloads((wiki_intro.PACK_ID,))
 
     def _warmup(self) -> None:
         """逐段记录本地预热的墙钟/线程CPU耗时，区分计算与等待。"""
         self._note_background("warmup", "running")
         try:
-            from .core import damage_calc as dc, de_worldstate as ws, search, wiki_intro as wi
+            from .core import damage_calc as dc, de_worldstate as ws, search
         except ImportError:
-            from core import damage_calc as dc, de_worldstate as ws, search, wiki_intro as wi
+            from core import damage_calc as dc, de_worldstate as ws, search
         segments, bad = [], []
         for name, fn in (
             ("伤害数据", dc.warmup),
-            ("wiki简介", wi._table),
             ("检索索引", search._index),
             ("简中词表", lambda: ws._load("languages_zh.json")),
         ):
             wall, cpu = time.perf_counter(), time.thread_time()
             try:
                 loaded = fn()
-                if (name == "wiki简介" and not loaded[0]) or (
-                    name in ("检索索引", "简中词表") and not loaded
-                ):
+                if name in ("检索索引", "简中词表") and not loaded:
                     raise ValueError("没有可用数据")
                 outcome = "ok"
             except Exception as exc:  # noqa: BLE001 - 一项失败不影响其它预热
@@ -1363,6 +1384,8 @@ class WarframeSDJK(
                     return False
                 return not task.cancelled() and task.exception() is None
 
+            if asset_packs is not None:
+                await bounded(asset_packs.close, "资产包任务关闭")
             bridge = getattr(self, "_messaging", None)
             local_ocr = getattr(self, "local_ocr", None)
             if local_ocr is not None:
@@ -1391,6 +1414,7 @@ class WarframeSDJK(
                 "_community_task",
                 "_boot_task",
                 "_warm_task",
+                "_asset_boot_task",
             ):
                 task = getattr(self, name, None)
                 if task and not task.done():
@@ -1421,9 +1445,12 @@ class WarframeSDJK(
             else:
                 logger.info("[sdjk] 插件已卸载")
 
+        asset_packs = getattr(self, "asset_packs", None)
         task = getattr(self, "_terminate_task", None)
         if task is None:
             self._terminating = True
+            if asset_packs is not None:
+                close_gate(asset_packs.begin_close, "关闭资产包入口")
             retire = getattr(self.push, "retire", None)
             if retire is not None:
                 close_gate(retire, "关闭推送派发入口")
@@ -1467,6 +1494,19 @@ class WarframeSDJK(
     # ------------------------------------------------------------------
     @_on_message_filter()
     async def on_message(self, event: AstrMessageEvent):
+        from contextlib import aclosing
+
+        provider = getattr(self, "locales", None)
+        view = await provider.request() if provider else i18n.registry()
+        async with aclosing(
+            i18n.localized_stream(self._on_localized_message(event), view)
+        ) as results:
+            async for result in results:
+                yield result
+
+    async def _on_localized_message(self, event: AstrMessageEvent):
+        from contextlib import aclosing
+
         if getattr(self, "_terminating", False):
             return
         text = (getattr(event, "message_str", "") or "").strip()
@@ -1493,21 +1533,31 @@ class WarframeSDJK(
         # 管理指令命名空间：“.”
         if text.startswith("."):
             admin_parsed = parse(text)
-            lang_token = i18n.set_lang(self._resolve_lang(admin_parsed, event.unified_msg_origin))
-            try:
-                with display_time.use_zone(
-                    (getattr(self, "cfg", None) or {}).get("display_timezone")
-                ):
-                    reply = await self._handle_admin(event, text)
-                if reply:
-                    async for result in self._build_results(event, reply, admin_parsed):
+            lang = self._resolve_lang(admin_parsed, event.unified_msg_origin)
+            admin_words = text[1:].split(maxsplit=1)
+            if admin_words and not admin_parsed.lang:
+                word = wf_parser.command_word(admin_words[0])
+                lang = next(
+                    (
+                        view.spec.id
+                        for view in i18n.registry().views.values()
+                        if word in i18n.admin_aliases(view)
+                    ),
+                    lang,
+                )
+            with (
+                i18n.use_lang(lang),
+                display_time.use_zone((getattr(self, "cfg", None) or {}).get("display_timezone")),
+            ):
+                reply = await self._handle_admin(event, text)
+            if reply:
+                stream = self._build_results(event, reply, admin_parsed)
+                async with aclosing(
+                    i18n.localized_stream(stream, i18n.registry(), lang)
+                ) as results:
+                    async for result in results:
                         yield result
-                    event.stop_event()
-            finally:
-                try:
-                    i18n.reset_lang(lang_token)
-                except ValueError:
-                    pass
+                event.stop_event()
             return
 
         umo = event.unified_msg_origin
@@ -1536,34 +1586,44 @@ class WarframeSDJK(
         handler = self._routes.get(parsed.command)
         if handler is None:
             return
-        lang_token = i18n.set_lang(self._resolve_lang(parsed, umo))
-        try:
-            if blocked:
-                reply = Reply(
-                    raw_text=i18n.L("本群已关闭该指令", "This command is disabled in this group")
-                )
-                async for result in self._build_results(event, reply, parsed):
-                    yield result
-                event.stop_event()
-            else:
-                platform = parsed.platform or self.groups.platform(umo)
-                async for result in self._dispatch(handler, parsed, event, platform):
-                    yield result
-        finally:
-            try:
-                i18n.reset_lang(lang_token)
-            except ValueError:  # 生成器在别的上下文里被收尾时 token 不可用，保持当前值即可
-                pass
+        lang = self._resolve_lang(parsed, umo)
+        if parsed.unavailable_locale and not blocked:
+            stream = self._build_results(
+                event, Reply(raw_text=i18n.install_guide(parsed.unavailable_locale)), parsed
+            )
+            event.stop_event()
+        elif blocked:
+            with i18n.use_lang(lang):
+                reply = Reply(raw_text=i18n.format_ui("command.disabled_in_group"))
+            stream = self._build_results(event, reply, parsed)
+        else:
+            platform = parsed.platform or self.groups.platform(umo)
+            if i18n.locale_view(lang):
+                parsed.replay_platform = platform
+            stream = self._dispatch(handler, parsed, event, platform)
+        async with aclosing(i18n.localized_stream(stream, i18n.registry(), lang)) as results:
+            async for result in results:
+                yield result
+        if blocked:
+            event.stop_event()
 
-    def _resolve_lang(self, parsed: Parsed, umo: str) -> str:
-        """显示语言：消息后缀 -en/-zh > 会话 .语言 设置 > 全局 default_language。"""
+    def _resolve_language_status(self, parsed: Parsed, umo: str) -> dict:
         groups = getattr(self, "groups", None)
         cfg = getattr(self, "cfg", None) or {}
-        return (
-            getattr(parsed, "lang", None)
-            or (groups.lang(umo) if groups is not None and hasattr(groups, "lang") else None)
-            or i18n.coerce_lang(cfg.get("default_language", i18n.DEFAULT_LANG))
-        )
+        if isinstance(groups, GroupStore):
+            stored = groups.get(umo).get("lang")
+            own = stored if i18n.saved_lang(stored) else None
+        else:
+            own = groups.lang(umo) if groups is not None and hasattr(groups, "lang") else None
+        saved = own or cfg.get("default_language", "cn")
+        status = i18n.language_status(saved)
+        status["follows_default"] = not own
+        if override := getattr(parsed, "lang", None):
+            status.update(effective_language=override, reason=None, recovery_action=None)
+        return status
+
+    def _resolve_lang(self, parsed: Parsed, umo: str) -> str:
+        return self._resolve_language_status(parsed, umo)["effective_language"]
 
     async def _send_progress_notice(self, event, text: str) -> None:
         if event is None:
@@ -1616,12 +1676,7 @@ class WarframeSDJK(
                 type(exc).__name__,
                 frames,
             )
-            reply = Reply(
-                raw_text=i18n.L(
-                    "⚠️ 内部错误，请稍后重试或联系管理员查看日志",
-                    "⚠️ Internal error. Please try again later or ask an admin to check the logs",
-                )
-            )
+            reply = Reply(raw_text=i18n.format_ui("error.internal"))
 
         stats = getattr(self, "command_stats", None)
         if stats is not None:
@@ -1649,28 +1704,13 @@ class WarframeSDJK(
             if key in seen:
                 continue
             seen.add(key)
-            if action.mode == "copy":
-                lines.append(
-                    i18n.L(
-                        f"{action.label}（复制到游戏内）：\n{action.send}",
-                        f"{action.label} (copy into the game):\n{action.send}",
-                    )
-                )
-            elif action.mode == "fill":
-                # 填入类指令末尾留给玩家补参数（如「识卡伤害 #记录 对 」）：引号里不带悬空空格，用「…」示意
-                lines.append(
-                    i18n.L(
-                        f"{action.label}：复制「{action.send.rstrip()} …」补全后发送",
-                        f'{action.label}: copy "{action.send.rstrip()} ..." and complete it before sending',
-                    )
-                )
-            else:
-                lines.append(
-                    i18n.L(
-                        f"{action.label}：发送「{action.send}」",
-                        f'{action.label}: send "{action.send}"',
-                    )
-                )
+            message_id = {
+                "copy": "buttons.copy_text",
+                "fill": "buttons.fill_text",
+                "run": "buttons.run_text",
+            }.get(action.mode, "buttons.run_text")
+            payload = action.send.rstrip() if action.mode == "fill" else action.send
+            lines.append(i18n.format_ui(message_id, label=action.label, payload=payload))
         return "\n".join(lines)
 
     @staticmethod
@@ -1695,7 +1735,7 @@ class WarframeSDJK(
             # 指令没自带复制按钮时才把密语补成按钮；自带了（wm/wr 的「N号」）就不再出第二套编号，
             # 没对上按钮的密语留在正文里。编号沿用卡面序号。
             copies = [
-                Action(i18n.L(f"{i}号密语", f"Whisper #{i}"), w, "copy")
+                Action(i18n.format_ui("button.whisper", number=i), w, "copy")
                 for i, w in enumerate(reply.whisper, 1)
             ]
         actions = [
@@ -1710,9 +1750,40 @@ class WarframeSDJK(
             actions += [replace(a, row=first + k // per_row) for k, a in enumerate(items)]
             first += (len(items) + per_row - 1) // per_row
         shortcuts = []
-        if parsed.command == "help":
-            shortcuts = i18n.L(
-                ["突击", "执刑官", "电波", "奸商", "裂隙", "仲裁", "时效", "舰队进度"],
+        reviewed = i18n.localized_commands()
+        if reviewed:
+            routes = {
+                "help": (
+                    "sortie",
+                    "archon",
+                    "nightwave",
+                    "voidtrader",
+                    "fissures",
+                    "arbitration",
+                    "timers",
+                    "construction",
+                ),
+                "timers": ("sortie", "archon", "nightwave", "voidtrader", "fissures"),
+                "fissures": ("arbitration",),
+                "arbitration": ("arbtable",),
+            }.get(parsed.command, ())
+            for index, route in enumerate(routes):
+                command = reviewed[route]
+                actions.append(
+                    Action(command.label, command.aliases[0], row=first + index // per_row)
+                )
+            if parsed.command == "fissures":
+                actions.insert(
+                    len(actions) - len(routes),
+                    Action(
+                        i18n.format_ui("button.watch_fissures"),
+                        f"{reviewed['dun'].aliases[0]} {reviewed['fissures'].aliases[0]} ",
+                        "fill",
+                        row=first,
+                    ),
+                )
+        elif parsed.command == "help":
+            shortcuts = (
                 [
                     "sortie",
                     "archon",
@@ -1722,43 +1793,43 @@ class WarframeSDJK(
                     "arbitration",
                     "timers",
                     "construction",
-                ],
+                ]
+                if i18n.is_en()
+                else ["突击", "执刑官", "电波", "奸商", "裂隙", "仲裁", "时效", "舰队进度"]
             )
         elif parsed.command == "timers":
-            shortcuts = i18n.L(
-                ["突击", "执刑官", "电波", "奸商", "裂隙"],
-                ["sortie", "archon", "nightwave", "baro", "fissures"],
+            shortcuts = (
+                ["sortie", "archon", "nightwave", "baro", "fissures"]
+                if i18n.is_en()
+                else ["突击", "执刑官", "电波", "奸商", "裂隙"]
             )
         elif parsed.command == "fissures":
-            shortcuts = i18n.L(["仲裁"], ["arbitration"])
+            shortcuts = ["arbitration"] if i18n.is_en() else ["仲裁"]
             actions.append(
                 Action(
-                    i18n.L("蹲裂隙", "Watch Fissures"),
-                    i18n.L("蹲 裂隙 ", "subscribe fissures "),
+                    ("Watch Fissures" if i18n.is_en() else "蹲裂隙"),
+                    ("subscribe fissures " if i18n.is_en() else "蹲 裂隙 "),
                     "fill",
                     row=first,
                 )
             )
         elif parsed.command == "arbitration":
-            shortcuts = i18n.L(["仲裁表"], ["arbtable"])
+            shortcuts = ["arbtable"] if i18n.is_en() else ["仲裁表"]
         taken = sum(1 for a in actions if a.row == first)
         actions.extend(
             Action(word, word, row=first + (taken + i) // per_row)
             for i, word in enumerate(shortcuts)
         )
-        _page_text = "\n".join([reply.title, *reply.lines])
-        paging = re.search(r"第\s*(\d+)\s*/\s*(\d+)\s*页", _page_text) or re.search(
-            r"\(Page\s+(\d+)\s*/\s*(\d+)", _page_text
-        )
+        position = reply.page_position
         # 超出布局容量的动作保留，负行号交给桥接降级文字；分页独占第五行。
-        row_limit = 4 if paging and parsed.command and parsed.raw else 5
+        row_limit = 4 if position and parsed.command and parsed.raw else 5
         actions = [replace(a, row=-1) if a.row >= row_limit else a for a in actions]
-        if paging and parsed.command and parsed.raw:
-            current, total = map(int, paging.groups())
+        if position and parsed.command and parsed.raw:
+            current, total = position
             if current > 1:
                 actions.append(
                     Action(
-                        i18n.L("上一页", "Prev"),
+                        i18n.format_ui("button.previous"),
                         WarframeSDJK._page_command(parsed.raw, current - 1),
                         row=4,
                     )
@@ -1766,21 +1837,23 @@ class WarframeSDJK(
             if current < total:
                 actions.append(
                     Action(
-                        i18n.L("下一页", "Next"),
+                        i18n.format_ui("button.next"),
                         WarframeSDJK._page_command(parsed.raw, current + 1),
                         row=4,
                     )
                 )
-        if parsed.platform:
+        replay_platform = parsed.platform or getattr(parsed, "replay_platform", None)
+        if replay_platform:
             actions = [
-                replace(action, send=f"-{parsed.platform} {action.send}")
+                replace(action, send=f"-{replay_platform} {action.send}")
                 if action.mode != "copy" and not parse(action.send).platform
                 else action
                 for action in actions
             ]
-        if getattr(parsed, "lang", None):
+        replay_lang = getattr(parsed, "lang", None) or (i18n.current_lang() if reviewed else None)
+        if replay_lang:
             actions = [
-                replace(action, send=f"-{i18n.lang_suffix(parsed.lang)} {action.send}")
+                replace(action, send=f"-{i18n.lang_suffix(replay_lang)} {action.send}")
                 if action.mode != "copy" and not parse(action.send).lang
                 else action
                 for action in actions
@@ -1794,6 +1867,35 @@ class WarframeSDJK(
         if callable(markdown):
             markdown(False)
         return result
+
+    async def _reply_image_options(self, event, reply, parsed, page_budget=None):
+        use_image = (
+            reply.raw_text is None
+            and not reply.text_only
+            and not parsed.force_text
+            and (
+                parsed.force_image
+                or (render_mode := self._render_mode_for(event)) == "image"
+                or (render_mode != "text" and len(reply.lines) > 14 and self.renderer.available)
+            )
+        )
+        pack_id = i18n.required_font_pack()
+        if not use_image or not pack_id:
+            return use_image, None, None
+        fonts = await asyncio.to_thread(self.renderer.locale_fonts)
+        if fonts is None:
+            manager = getattr(self, "asset_packs", None)
+            state = manager.snapshot_state(pack_id) if manager else "not_installed"
+            if manager:
+                manager.schedule_auto_downloads((pack_id,))
+            return False, None, font_notice(state)
+        if page_budget is not None and len(reply.pages) >= page_budget:
+            # 已知原文無法出圖時，直接交付完整文字。
+            if any(
+                not fonts.covers_card(title, lines, reply.footer) for title, lines in reply.pages
+            ):
+                return False, None, font_notice("coverage")
+        return True, fonts, None
 
     async def _build_results(self, event: AstrMessageEvent, reply: Reply, parsed: Parsed):
         bridge = getattr(self, "_messaging", None)
@@ -1816,18 +1918,15 @@ class WarframeSDJK(
                 )
         except AttributeError:
             pass
-        image_mode = (
-            reply.raw_text is None
-            and not reply.text_only
-            and not parsed.force_text
-            and (
-                parsed.force_image
-                or (render_mode := self._render_mode_for(event)) == "image"
-                or (render_mode != "text" and len(reply.lines) > 14 and self.renderer.available)
-            )
-        )
+        image_options = await self._reply_image_options(event, reply, parsed, budget)
+        image_mode, _, notice = image_options
         markdown_body = None
-        if bridge is not None and not image_mode and event.get_platform_name() == "qq_official":
+        if (
+            bridge is not None
+            and not image_mode
+            and notice is None
+            and event.get_platform_name() == "qq_official"
+        ):
             markdown_body = body.markdown
             # 普通文字卡自动转 Markdown 正文；含特殊字符时 card_markdown 返回 None，照旧发纯文字。
             if (
@@ -1836,7 +1935,12 @@ class WarframeSDJK(
                 and not body.pages
                 and self.cfg.get("qq_markdown_cards", True)
             ):
-                markdown_body = card_markdown(body.title, body.lines, body.footer)
+                markdown_body = card_markdown(
+                    body.title,
+                    body.lines,
+                    body.footer,
+                    semantic=body.card_page(),
+                )
         merge_images = bool(
             image_mode
             and available
@@ -1852,14 +1956,7 @@ class WarframeSDJK(
             expected += 1  # 密语与补充文字独立走字面文本，不能进入 Markdown。
         if budget is not None and expected > budget:
             # 超出图页额度时提示切换到完整文字结果，避免只发部分页面。
-            yield self._literal_result(
-                event.plain_result(
-                    i18n.L(
-                        "本次结果超过 QQ 回复页数额度，请在原指令后加 -w 查看完整文字。",
-                        "This result exceeds the QQ reply page limit. Add -w to the command to see the full text.",
-                    )
-                )
-            )
+            yield self._literal_result(event.plain_result(i18n.format_ui("qq.page_limit")))
             return
         if merge_images and budget is not None and expected >= budget:
             _accepted, unsupported = bridge._select_actions(event, actions)
@@ -1889,7 +1986,11 @@ class WarframeSDJK(
         image_paths = {}
         used = 1 if markdown_body and body is None else 0
         async for result in self._build_content_results(
-            event, body, parsed, image_paths=image_paths
+            event,
+            body,
+            parsed,
+            image_options=image_options,
+            image_paths=image_paths,
         ):
             result = self._literal_result(result)
             chain = getattr(result, "chain", None)
@@ -1944,7 +2045,13 @@ class WarframeSDJK(
                     yield self._literal_result(event.plain_result(hint))
 
     async def _build_content_results(
-        self, event: AstrMessageEvent, reply: Reply, parsed: Parsed, *, image_paths=None
+        self,
+        event: AstrMessageEvent,
+        reply: Reply,
+        parsed: Parsed,
+        *,
+        image_options=None,
+        image_paths=None,
     ):
         """输出构建（异步生成器）。
 
@@ -1958,49 +2065,67 @@ class WarframeSDJK(
             yield event.plain_result(reply.raw_text)
             return
 
+        def semantic_options(index=0):
+            page = reply.card_page(index)
+            return {"semantic": page} if page else {}
+
         whisper_txt = ""
         if reply.whisper:
-            whisper_txt = i18n.L(
-                "\n\n🔑 快捷回复（复制后游戏内粘贴）：\n",
-                "\n\n🔑 Quick replies (copy and paste in game):\n",
-            ) + "\n".join(reply.whisper)
+            heading = (
+                i18n.format_ui("market.whisper")
+                if i18n.locale_view()
+                else (
+                    "🔑 Quick replies (copy and paste in game):"
+                    if i18n.is_en()
+                    else "🔑 快捷回复（复制后游戏内粘贴）："
+                )
+            )
+            whisper_txt = "\n\n" + heading + "\n" + "\n".join(reply.whisper)
         # 卡片之外的补充文本（wiki 链接这类必须可点击的内容）：
         # 与卡片同链发出，链尾的 Plain 段在 QQ 里是可点的文本。
         tail_txt = whisper_txt + (("\n" + reply.extra_text) if reply.extra_text else "")
 
-        use_image = False
-        if not reply.text_only:
-            if parsed.force_image:
-                use_image = True
-            elif parsed.force_text:
-                use_image = False
-            elif self._render_mode_for(event) == "image":
-                use_image = True
-            elif self._render_mode_for(event) == "text":
-                use_image = False
-            else:
-                use_image = len(reply.lines) > 14 and self.renderer.available
+        if image_options is None:
+            image_options = await self._reply_image_options(event, reply, parsed)
+        image_mode, fonts, notice = image_options
+        use_image = image_mode
+        font_options = {"fonts": fonts} if fonts is not None else {}
+        if notice:
+            tail_txt = "\n\n" + notice + tail_txt
 
         if use_image and reply.pages:
             # 多页卡片：每页一张图，一链发出（识卡+伤害详情这类组合用）
             comps = []
             has_image = False
             pending_paths = []
-            n = len(reply.pages)
             try:
-                for i, (ptitle, plines) in enumerate(reply.pages, 1):
+                for i, (ptitle, plines) in enumerate(reply.pages):
                     # 渲染串行：PIL 单线程吃 CPU，容器算力弱，多任务同时渲染
                     # 会互相拖慢（实测叠加时单张 0.7s → 39s）
-                    page_title = f"{ptitle}（第{i}/{n}页）"
-                    path = await self._render_card(page_title, plines, reply.footer)
+                    page_options = semantic_options(i)
+                    path = await self._render_card(
+                        ptitle, plines, reply.footer, **page_options, **font_options
+                    )
                     if path:
                         pending_paths.append(path)
                         comps.append(Image.fromFileSystem(path))
                         has_image = True
+                    elif fonts is not None:
+                        has_image = False
+                        break
                     else:
                         # 任一页失败也保留正文与顺序，不能只发送成功的页。
-                        comps.append(Plain(text_card(page_title, plines, reply.footer)))
-                        logger.warning("[sdjk] 多页卡片单页渲染为空，已降级文字：%s", page_title)
+                        comps.append(
+                            Plain(
+                                text_card(
+                                    ptitle,
+                                    plines,
+                                    reply.footer,
+                                    **page_options,
+                                )
+                            )
+                        )
+                        logger.warning("[sdjk] 多页卡片单页渲染为空，已降级文字：%s", ptitle)
                 if has_image:
                     if tail_txt:
                         comps.append(Plain(tail_txt))
@@ -2025,7 +2150,9 @@ class WarframeSDJK(
             use_image = False
 
         if use_image:
-            path = await self._render_card(reply.title, reply.lines, reply.footer)
+            path = await self._render_card(
+                reply.title, reply.lines, reply.footer, **semantic_options(), **font_options
+            )
             if path:
                 components = [Image.fromFileSystem(path)]
                 if tail_txt:
@@ -2039,17 +2166,31 @@ class WarframeSDJK(
             # 字体缺失等渲染失败 → 降级文字（失败原因见 render.py 的异常日志）
             logger.warning("[sdjk] 图片渲染为空，已降级文字输出：%s", reply.title)
 
+        if image_mode and fonts is not None:
+            tail_txt = "\n\n" + font_notice("coverage") + tail_txt
+
         if reply.pages:
             # 文本降级：多页按分节拼接
-            card = "\n\n".join(text_card(pt, pl, reply.footer) for pt, pl in reply.pages)
+            card = "\n\n".join(
+                text_card(
+                    pt,
+                    pl,
+                    reply.footer,
+                    semantic=reply.semantic.at(index) if reply.semantic else None,
+                )
+                for index, (pt, pl) in enumerate(reply.pages)
+            )
         else:
-            card = text_card(reply.title, reply.lines, reply.footer)
+            card = text_card(reply.title, reply.lines, reply.footer, **semantic_options())
         yield event.plain_result(card + tail_txt)
 
-    async def _render_card(self, title: str, lines: list[str], footer: str) -> Optional[str]:
+    async def _render_card(
+        self, title: str, lines: list[str], footer: str, *, semantic=None, fonts=None
+    ) -> Optional[str]:
         """排队时可取消；线程启动后持锁到结束，并清理取消回复的临时图。"""
         if getattr(self, "_terminating", False):
             return None
+        manager = getattr(self, "asset_packs", None)
         if WarframeSDJK._render_lock is None:
             WarframeSDJK._render_lock = asyncio.Lock()
         lock = WarframeSDJK._render_lock
@@ -2063,9 +2204,26 @@ class WarframeSDJK(
         finally:
             waiters.pop(caller, None)
 
+        if getattr(self, "_terminating", False):
+            lock.release()
+            return None
+
+        kwargs = {"semantic": semantic} if semantic else {}
+
         async def run():
             try:
-                return await asyncio.to_thread(self.renderer.render, title, lines, footer)
+                if fonts is not None or manager is None:
+                    if fonts is not None:
+                        kwargs["fonts"] = fonts
+                    return await asyncio.to_thread(
+                        self.renderer.render, title, lines, footer, **kwargs
+                    )
+                path, needs_fonts = await asyncio.to_thread(
+                    self.renderer.render_with_asset_fonts, title, lines, footer, **kwargs
+                )
+                if needs_fonts:
+                    manager.schedule_auto_downloads((ImageRenderer.asset_font_pack(),))
+                return path
             finally:
                 lock.release()
 
@@ -2182,38 +2340,24 @@ class WarframeSDJK(
     @staticmethod
     def _menu_text() -> str:
         """平台指令菜单清单：QQ 官方面板照此手动录入；Telegram/Discord 由 AstrBot 自动同步。"""
-        L = i18n.L
-        lines = [
-            L(
-                "📋 QQ 官方「指令面板」录入清单（开放平台管理端 → 高级设置，指令类型选「指令」）",
-                "📋 QQ official bot command panel (open platform console → Advanced settings, type: command)",
-            )
-        ]
+        lines = [i18n.format_ui("menu.qq_title")]
+        reviewed = i18n.localized_commands()
+        locale = i18n.locale_spec().id
         for i, entry in enumerate(MENU_COMMANDS, 1):
-            lines.append(f"{i}. {entry.zh} — {entry.desc_zh}")
-        lines.append(
-            L(
-                "点选后指令会填进输入框，带参数的补上名称再发送；群聊需要 @机器人。",
-                "Tapping an entry fills it into the input box; add the name where needed, then send. "
-                "In groups, mention the bot.",
+            command = reviewed.get(parse(entry.en).command) if reviewed else None
+            label, summary = (
+                (command.aliases[0], command.summary)
+                if command
+                else {"zh": (entry.zh, entry.desc_zh)}.get(locale, (entry.en, entry.desc_en))
             )
-        )
+            lines.append(f"{i}. {label} — {summary}")
+        lines.append(i18n.format_ui("menu.qq_hint"))
         lines.append("")
         if MENU_SHELLS:
-            lines.append(
-                L(
-                    "Telegram / Discord：已注册以下指令，AstrBot 会自动同步到平台菜单：",
-                    "Telegram / Discord: these commands are registered and AstrBot syncs them to the platform menu:",
-                )
-            )
+            lines.append(i18n.format_ui("menu.registered"))
             lines.append(" ".join(f"/{name}" for name in MENU_SHELLS))
         else:
-            lines.append(
-                L(
-                    "Telegram / Discord：当前 AstrBot 不支持指令注册，平台菜单不会同步。",
-                    "Telegram / Discord: this AstrBot version cannot register commands, so no menu is synced.",
-                )
-            )
+            lines.append(i18n.format_ui("menu.not_supported"))
         return "\n".join(lines)
 
     def _group_command_key(self, word: str) -> Optional[str]:
@@ -2221,25 +2365,24 @@ class WarframeSDJK(
         command = (
             wf_parser.ALIAS_TO_COMMAND.get(key) or wf_parser.EN_ALIAS_TO_COMMAND.get(key) or key
         )
+        if command not in self._routes:
+            view = i18n.locale_view()
+            aliases = view.command_aliases if view else i18n.registry().command_aliases
+            if reviewed := aliases.get(wf_parser.command_word(word)):
+                command = reviewed[0]
         return command if command in self._routes else None
 
     async def _digest_command(self, umo: str, args: list[str]) -> Reply:
-        L = i18n.L
         state = self.groups.get(umo)
         if not args:
             digest = state.get("digest")
             clock = digest.get("time") if isinstance(digest, dict) else None
             if not clock:
-                return Reply(
-                    raw_text=L(
-                        "本群早报未开启。用 .早报 开启 [08:00]",
-                        "Digest is off. Use .digest on [08:00]",
-                    )
-                )
+                return Reply(raw_text=i18n.format_ui("digest.off"))
             zone = self._digest_zone().key
-            text = L(f"本群早报每天 {clock}（{zone}）", f"Daily digest at {clock} ({zone})")
+            text = i18n.format_ui("digest.schedule", clock=clock, zone=zone)
             if not state.get("push"):
-                text += L("，推送暂停", "; push is paused")
+                text += i18n.format_ui("digest.push_paused")
             return Reply(raw_text=text)
         op = args[0].casefold()
         if op in ("关闭", "off") and len(args) == 1:
@@ -2247,50 +2390,41 @@ class WarframeSDJK(
         elif op in ("开启", "on") and len(args) <= 2:
             clock = args[1] if len(args) == 2 else "08:00"
             if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
-                return Reply(raw_text=L("时间请用 24 小时制 HH:MM", "Use a 24-hour time in HH:MM"))
+                return Reply(raw_text=i18n.format_ui("digest.bad_time"))
             if not state.get("push"):
-                return Reply(
-                    raw_text=L("请先发 .开启 推送", "Enable group push with .enable push first")
-                )
+                return Reply(raw_text=i18n.format_ui("digest.enable_push_first"))
         else:
-            return Reply(
-                raw_text=L(
-                    "用法：.早报 开启 [08:00] / .早报 关闭 / .早报",
-                    "Usage: .digest on [08:00] / .digest off / .digest",
-                )
-            )
+            return Reply(raw_text=i18n.format_ui("digest.usage"))
         await self.groups.edit_option(
             umo, "digest", lambda old: {**(old if isinstance(old, dict) else {}), "time": clock}
         )
         return Reply(
             raw_text=(
-                L(
-                    f"早报已开启，每天 {clock}（{self._digest_zone().key}）",
-                    f"Digest enabled at {clock} ({self._digest_zone().key})",
-                )
+                i18n.format_ui("digest.enabled", clock=clock, zone=self._digest_zone().key)
                 if clock
-                else L("早报已关闭", "Digest disabled")
+                else i18n.format_ui("digest.disabled")
             )
         )
 
     async def _group_policy_command(self, umo: str, cmd: str, args: list[str]) -> Reply:
-        L = i18n.L
         groups = self.groups
+        reviewed = i18n.localized_commands()
+
+        def label(target):
+            return reviewed[target].aliases[0] if target in reviewed else target
+
         if cmd == "disabled":
             disabled = sorted(groups.disabled_commands(umo) - _GROUP_PROTECTED_COMMANDS)
             return Reply(
-                raw_text=L("本群已禁用：", "Disabled in this group: ")
-                + (" / ".join(disabled) or L("无", "None"))
+                raw_text=i18n.format_ui(
+                    "admin.disabled_list",
+                    commands=" / ".join(map(label, disabled)) or i18n.format_ui("common.none"),
+                )
             )
         if cmd in ("enablecmd", "disablecmd"):
             commands = {self._group_command_key(word) for word in args}
             if not commands or None in commands or commands & _GROUP_PROTECTED_COMMANDS:
-                return Reply(
-                    raw_text=L(
-                        "用法：.禁用 指令 [指令…] / .启用 指令；帮助和状态始终可用",
-                        "Usage: .disablecmd <command...> / .enablecmd <command>; help and status stay available",
-                    )
-                )
+                return Reply(raw_text=i18n.format_ui("admin.cmd_usage"))
             disabled = cmd == "disablecmd"
 
             def change(old):
@@ -2303,18 +2437,20 @@ class WarframeSDJK(
 
             await groups.edit_option(umo, "disabled", change)
             return Reply(
-                raw_text=(L("已禁用：", "Disabled: ") if disabled else L("已启用：", "Enabled: "))
-                + " / ".join(sorted(commands))
+                raw_text=i18n.format_ui(
+                    "admin.cmd_disabled" if disabled else "admin.cmd_enabled",
+                    commands=" / ".join(map(label, sorted(commands))),
+                )
             )
 
-        op = args[0].casefold() if args else "list"
-        if op in ("列表", "list") and len(args) <= 1:
+        op = i18n.ADMIN_ALIAS_OPERATION_WORDS.get(args[0].casefold()) if args else "list"
+        if op == "list" and len(args) <= 1:
             pairs = sorted(groups.command_aliases(umo).items())
             return Reply(
-                raw_text="\n".join(f"{word} → {target}" for word, target in pairs)
-                or L("本群没有自定义别名", "No aliases in this group")
+                raw_text="\n".join(f"{word} → {label(target)}" for word, target in pairs)
+                or i18n.format_ui("admin.alias_empty")
             )
-        if op in ("删除", "remove") and len(args) == 2:
+        if op == "remove" and len(args) == 2:
             word = args[1].lower()
             await groups.edit_option(
                 umo,
@@ -2325,8 +2461,8 @@ class WarframeSDJK(
                     else {}
                 ),
             )
-            return Reply(raw_text=L(f"已移除别名：{word}", f"Alias removed: {word}"))
-        if op in ("添加", "add") and len(args) == 3:
+            return Reply(raw_text=i18n.format_ui("admin.alias_removed", word=word))
+        if op == "add" and len(args) == 3:
             word = args[1].lower()
             target = self._group_command_key(args[2])
             if (
@@ -2338,11 +2474,7 @@ class WarframeSDJK(
                 or word in _occupied_command_words()
                 or parse(word).command
             ):
-                return Reply(
-                    raw_text=L(
-                        "别名无效或与已有指令冲突", "Invalid alias or conflicting command name"
-                    )
-                )
+                return Reply(raw_text=i18n.format_ui("admin.alias_invalid"))
 
             def add(old):
                 aliases = dict(old) if isinstance(old, dict) else {}
@@ -2354,252 +2486,225 @@ class WarframeSDJK(
             try:
                 await groups.edit_option(umo, "aliases", add)
             except ValueError:
-                return Reply(raw_text=L("每群最多 20 个别名", "Up to 20 aliases per group"))
+                return Reply(raw_text=i18n.format_ui("admin.alias_limit"))
             return Reply(
-                raw_text=L(f"已添加别名：{word} → {target}", f"Alias added: {word} → {target}")
+                raw_text=i18n.format_ui("admin.alias_added", word=word, target=label(target))
             )
-        return Reply(
-            raw_text=L(
-                "用法：.别名 添加 <新词> <现有指令> / .别名 删除 <新词> / .别名 列表",
-                "Usage: .alias add <alias> <command> / .alias remove <alias> / .alias list",
-            )
-        )
+        return Reply(raw_text=i18n.format_ui("admin.alias_usage"))
+
+    @staticmethod
+    def _admin_platform(platform: str) -> str:
+        if platform in PLATFORM_DISPLAY:
+            return i18n.format_ui(f"admin.platform.{platform}")
+        return platform
 
     async def _handle_admin(self, event: AstrMessageEvent, text: str) -> Optional[Reply]:
         tokens = text[1:].strip().split()
         if not tokens:
             return None
-        cmd, args = tokens[0], tokens[1:]
+        word, args = wf_parser.command_word(tokens[0]), tokens[1:]
+        view = i18n.locale_view()
+        aliases = i18n.admin_aliases(view) if view else i18n.registry().admin_aliases
+        cmd = aliases.get(word) or i18n.ADMIN_COMMAND_WORDS.get(word)
+        if cmd in ("digest", "alias") and args:
+            op = aliases.get(wf_parser.command_word(args[0]), args[0])
+            if cmd == "digest":
+                op = {"enable": "on", "enablecmd": "on", "disable": "off"}.get(op, op)
+            args = [op, *args[1:]]
         umo = event.unified_msg_origin
 
-        group_cmd = _GROUP_COMMAND_ADMIN.get(cmd, cmd.casefold())
-        if group_cmd in _GROUP_COMMAND_ADMIN.values():
+        if cmd in _GROUP_ADMIN_COMMANDS:
             group_id = getattr(event, "get_group_id", None)
             if not callable(group_id) or not group_id():
-                return Reply(
-                    raw_text=i18n.L(
-                        "请在群聊内管理这些设置", "Manage these settings in a group chat"
-                    )
-                )
+                return Reply(raw_text=i18n.format_ui("admin.group_only"))
             if not self._is_admin(event):
-                return Reply(
-                    raw_text=i18n.L(
-                        "⛔ 该指令需要群管理员权限", "⛔ Group admin permission required"
-                    )
-                )
+                return Reply(raw_text=i18n.format_ui("admin.permission_required"))
             try:
-                if group_cmd == "digest":
+                if cmd == "digest":
                     return await self._digest_command(umo, args)
-                return await self._group_policy_command(umo, group_cmd, args)
+                return await self._group_policy_command(umo, cmd, args)
             except OSError:
-                return Reply(
-                    raw_text=i18n.L(
-                        "群设置保存失败，请稍后再试",
-                        "Group settings could not be saved; try again later",
-                    )
-                )
+                return Reply(raw_text=i18n.format_ui("admin.save_failed"))
 
-        if cmd.lower() in ("语言", "language", "lang"):
-            L = i18n.L
+        if cmd == "language":
             if not self._is_admin(event):
-                return Reply(
-                    raw_text=L("⛔ 该指令需要群管理员权限", "⛔ Group admin permission required")
-                )
-            usage = L(
-                "用法：.语言 cn / .语言 en / .语言 默认（跟随全局设置）",
-                "Usage: .language en / .language cn / .language default (follow the global setting)",
+                return Reply(raw_text=i18n.format_ui("language.admin_only"))
+            choices = tuple(i18n.registry().configs)
+            zh_commands = " / ".join(f".语言 {value}" for value in choices)
+            en_commands = " / ".join(
+                f".language {value}" for value in ("en", *(v for v in choices if v != "en"))
             )
+            usage_commands = en_commands if i18n.is_en() else zh_commands
+            if view:
+                language_word = i18n.format_ui("admin.word.language")
+                usage_commands = " / ".join(f".{language_word} {value}" for value in choices)
+            usage = i18n.format_ui("language.usage", commands=usage_commands)
             if args:
                 word = args[0].strip().lower()
-                if word in ("默认", "跟随", "default", "reset", "auto"):
+                if aliases.get(wf_parser.command_word(word), word) in i18n.ADMIN_RESET_WORDS:
                     await self.groups.set_lang(umo, None)
-                    with i18n.use_lang(self._resolve_lang(parse(""), umo)):
-                        cur = i18n.lang_label(i18n.current_lang())
-                        return Reply(
-                            raw_text=i18n.L(
-                                f"✅ 本会话语言已恢复跟随全局设置（当前：{cur}）",
-                                f"✅ This chat now follows the global language setting (currently: {cur})",
-                            )
-                        )
+                    effective = self._resolve_lang(parse(""), umo)
+                    with i18n.use_lang(view.spec.id if view else effective):
+                        cur = i18n.lang_label(effective)
+                        return Reply(raw_text=i18n.format_ui("language.reset", language=cur))
                 new_lang = i18n.normalize_lang(word)
                 if not new_lang:
-                    return Reply(raw_text=usage)
+                    pending = i18n.registry().pending_locale(word)
+                    if pending == "tc":
+                        return Reply(raw_text=i18n.format_ui("language.tc_install_guide"))
+                    return Reply(raw_text=i18n.install_guide(pending) if pending else usage)
                 await self.groups.set_lang(umo, new_lang)
                 with i18n.use_lang(new_lang):
+                    alternatives = " / ".join(
+                        f"-{spec.suffixes[0]}"
+                        for code, spec in i18n.registry().specs.items()
+                        if code != new_lang
+                    )
                     return Reply(
-                        raw_text=i18n.L(
-                            "✅ 本会话显示语言已设为中文，可用 -en 临时切换",
-                            "✅ Display language for this chat set to English. Use -cn for a one-off switch",
+                        raw_text=i18n.format_ui(
+                            "language.updated",
+                            language=i18n.lang_label(new_lang),
+                            suffixes=alternatives,
                         )
                     )
-            own = self.groups.lang(umo)
             cur = i18n.lang_label(i18n.current_lang())
-            return Reply(
-                raw_text=(
-                    L(f"当前显示语言：{cur}", f"Current display language: {cur}")
-                    + ("" if own else L("（跟随全局设置）", " (following the global setting)"))
-                    + "\n"
-                    + usage
-                )
-            )
+            status = self._resolve_language_status(parse(""), umo)
+            lines = [i18n.format_ui("language.current", language=cur), usage]
+            if status["follows_default"]:
+                lines[0] += i18n.format_ui("language.follows_default")
+            if status["reason"]:
+                lines.append(i18n.install_guide(status["saved_language"]))
+            return Reply(raw_text="\n".join(lines))
 
-        if cmd.lower() in ("菜单", "menu"):
+        if cmd == "menu":
             return Reply(raw_text=self._menu_text())
 
-        # 管理指令的英文写法：归一成中文规范词再走原逻辑
-        _lc = cmd.lower()
-        if _lc in ("platform", "defaultplatform"):
-            cmd = "默认平台"
-        elif _lc in ("enable", "on"):
-            cmd = "开启"
-        elif _lc in ("disable", "off"):
-            cmd = "关闭"
-        elif _lc == "status":
-            cmd = "状态"
-        if cmd in ("开启", "关闭") and args:
+        if cmd in ("enable", "disable") and args:
             _a0 = {"push": "推送", "chat": "聊天"}.get(args[0].lower())
             if _a0:
                 args = [_a0, *args[1:]]
-        L = i18n.L
 
-        if cmd in ("默认平台", "平台"):
+        if cmd == "platform":
             if not self._is_admin(event):
-                return Reply(
-                    raw_text=L("⛔ 该指令需要群管理员权限", "⛔ Group admin permission required")
-                )
+                return Reply(raw_text=i18n.format_ui("admin.permission_required"))
             if args:
                 plat = normalize_platform(args[0])
                 if not plat:
-                    return Reply(
-                        raw_text=L("用法：.默认平台 pc/ps/xb/sw", "Usage: .platform pc/ps/xb/sw")
-                    )
+                    return Reply(raw_text=i18n.format_ui("admin.platform_usage"))
                 await self.groups.set_platform(umo, plat)
                 return Reply(
-                    raw_text=L(
-                        f"✅ 本群默认平台已设为 {PLATFORM_DISPLAY[plat]}"
-                        f"（{plat}），可用 -pc/-ps 等临时覆盖",
-                        f"✅ Default platform for this chat set to {PLATFORM_DISPLAY[plat]} "
-                        f"({plat}). Use -pc/-ps etc. for a one-off override",
+                    raw_text=i18n.format_ui(
+                        "admin.platform_set",
+                        display=self._admin_platform(plat),
+                        plat=plat,
                     )
                 )
-            cur = self.groups.get(umo)
-            _pd = PLATFORM_DISPLAY.get(cur["platform"], cur["platform"])
-            return Reply(raw_text=L(f"当前默认平台：{_pd}", f"Current default platform: {_pd}"))
+            plat = self.groups.platform(umo)
+            return Reply(
+                raw_text=i18n.format_ui(
+                    "admin.platform_current", display=self._admin_platform(plat)
+                )
+            )
 
-        if cmd in ("开启", "关闭"):
+        if cmd in ("enable", "disable"):
             if not self._is_admin(event):
-                return Reply(
-                    raw_text=L("⛔ 该指令需要群管理员权限", "⛔ Group admin permission required")
-                )
+                return Reply(raw_text=i18n.format_ui("admin.permission_required"))
             if not args or args[0] not in ("推送", "聊天"):
-                return Reply(
-                    raw_text=L(
-                        "用法：.开启 推送 / .关闭 推送", "Usage: .enable push / .disable push"
-                    )
-                )
-            value = cmd == "开启"
+                return Reply(raw_text=i18n.format_ui("admin.switch_usage"))
+            value = cmd == "enable"
             await self.groups.set_switch(umo, args[0], value)
-            state = "已开启" if value else "已关闭"
             tail = ""
             if args[0] == "推送":
                 n_subs = len(self.subs.for_umo(umo))
                 if value:
                     tail = (
-                        L(f"，已有 {n_subs} 条订阅恢复推送", f"; {n_subs} subscription(s) resumed")
+                        i18n.format_ui("admin.push_resumed", count=n_subs)
                         if n_subs
-                        else L(
-                            "，可以用「蹲 类型」订阅推送了",
-                            '; you can now subscribe with "subscribe <type>"',
-                        )
+                        else i18n.format_ui("admin.push_ready")
                     )
                 else:
-                    tail = (
-                        L(
-                            f"，已有 {n_subs} 条订阅暂停（订阅保留，重新 .开启 推送 后恢复）",
-                            f"; {n_subs} subscription(s) paused (kept; they resume after .enable push)",
-                        )
-                        if n_subs
-                        else ""
-                    )
-            _feat = {"推送": "push", "聊天": "chat"}[args[0]]
-            _st_en = "enabled" if value else "disabled"
-            return Reply(
-                raw_text=L(
-                    f"✅ {args[0]}功能{state}{tail}",
-                    f"✅ {_feat.capitalize()} {_st_en}{tail}",
-                )
-            )
+                    tail = i18n.format_ui("admin.push_paused", count=n_subs) if n_subs else ""
+            key = {
+                ("推送", True): "admin.switch_push_on",
+                ("推送", False): "admin.switch_push_off",
+                ("聊天", True): "admin.switch_chat_on",
+                ("聊天", False): "admin.switch_chat_off",
+            }[(args[0], value)]
+            return Reply(raw_text=i18n.format_ui(key, tail=tail))
 
-        if cmd == "状态":
+        if cmd == "status":
             # ★ 安全审查（2026-09-18）：这条会列出**本群全部订阅明细**
             #   （谁订了什么、还剩多久）与缓存统计，却完全没有权限校验 ——
             #   群里任何人都能看。改为与其它管理指令一致。
             if not self._is_admin(event):
-                return Reply(
-                    raw_text=L(
-                        "⛔ 该指令需要群管理员权限（会列出本群订阅明细）",
-                        "⛔ Group admin permission required (lists this chat's subscription details)",
-                    )
-                )
+                return Reply(raw_text=i18n.format_ui("status.admin_only"))
             g = self.groups.get(umo)
             subs = self.subs.for_umo(umo)
             cache = self.client.cache.stats()
-            lines = [L("◆ 本群", "◆ This Chat")]
-            _pd = PLATFORM_DISPLAY.get(g["platform"], g["platform"])
-            lines.append(L(f"· 默认平台　{_pd}", "· Default platform　International"))
+            lines = [i18n.format_ui("status.chat")]
+            lines.append(
+                i18n.format_ui("status.platform", platform=self._admin_platform(g["platform"]))
+            )
             own_lang = self.groups.lang(umo)
             _ll = i18n.lang_label(i18n.current_lang())
             lines.append(
-                L(f"· 显示语言　{_ll}", f"· Display language　{_ll}")
-                + ("" if own_lang else L("（跟随全局）", " (global setting)"))
+                i18n.format_ui("status.language", language=_ll)
+                + ("" if own_lang else i18n.format_ui("status.global"))
             )
-            lines.append(
-                L(
-                    f"· 推送　{'开' if g['push'] else '关'}",
-                    f"· Push　{'On' if g['push'] else 'Off'}",
-                )
-            )
-            lines.append(L(f"· 蹲订阅　{len(subs)} 条", f"· Subscriptions　{len(subs)}"))
+            lines.append(i18n.format_ui("status.push.on" if g["push"] else "status.push.off"))
+            lines.append(i18n.format_ui("status.subscriptions", count=len(subs)))
             if subs:
                 zone = display_time.current_zone_label()
-                lines.append(L(f"◆ 订阅明细（{zone}）", f"◆ Subscription Details ({zone})"))
+                lines.append(i18n.format_ui("status.subscription_details", zone=zone))
                 for i, s in enumerate(subs, 1):
                     if s.until < 0:
                         life = (
-                            L("不限时", "no time limit")
+                            i18n.format_ui("status.no_limit")
                             if s.hits_left is not None
-                            else L("永久", "permanent")
+                            else i18n.format_ui("status.permanent")
                         )
                     else:
                         left = s.until - time.time()
-                        life = (
-                            L(
-                                f"剩{left // 86400:.0f}天{left % 86400 // 3600:.0f}小时",
-                                f"{left // 86400:.0f}d {left % 86400 // 3600:.0f}h left",
+                        if left >= 3600:
+                            life = (
+                                i18n.format_ui(
+                                    "time.remaining",
+                                    duration=fmt.format_countdown(left // 3600 * 3600),
+                                )
+                                if i18n.locale_spec().formatting.countdown == "localized"
+                                else i18n.format_ui(
+                                    "status.days_hours",
+                                    days=f"{left // 86400:.0f}",
+                                    hours=f"{left % 86400 // 3600:.0f}",
+                                )
                             )
-                            if left >= 3600
-                            else L(
-                                f"剩{max(left, 0) // 60:.0f}分钟", f"{max(left, 0) // 60:.0f}m left"
+                        else:
+                            life = i18n.format_ui(
+                                "status.minutes", minutes=f"{max(left, 0) // 60:.0f}"
                             )
-                        )
                         life += f" ({display_time.format_time(s.until)})"
                     mode = (
-                        L(f"剩{s.hits_left}次", f"{s.hits_left} hit(s) left")
+                        i18n.format_ui("status.hits", hits=s.hits_left)
                         if s.hits_left is not None
-                        else (L("一次", "once") if s.once else L("持续", "ongoing"))
+                        else i18n.format_ui("status.once" if s.once else "status.ongoing")
                     )
-                    rule = L(s.rule, _rule_en(s.rule, s.event))
+                    rule = (
+                        subscription_rule_display(s)
+                        if i18n.uses_tc_pack()
+                        else (_rule_en(s.rule, s.event) if i18n.is_en() else s.rule)
+                    )
                     window = s.time_window().describe(i18n.current_lang())
                     lines.append(
                         f"· {i}. {_ev_name(s.event)}"
-                        + (L(f"：{rule}", f": {rule}") if rule else "")
+                        + (i18n.format_ui("status.rule", rule=rule) if rule else "")
                         + f"　{mode} · {life} · {window}"
                     )
-            lines.append(L("◆ 系统", "◆ System"))
+            lines.append(i18n.format_ui("status.system"))
             lines.append(
-                L(
-                    f"· 缓存　{cache['size']} 项 · 命中率 {cache['hit_rate'] * 100:.0f}%",
-                    f"· Cache　{cache['size']} items · hit rate {cache['hit_rate'] * 100:.0f}%",
+                i18n.format_ui(
+                    "status.cache",
+                    size=cache["size"],
+                    rate=f"{cache['hit_rate'] * 100:.0f}",
                 )
             )
             return Reply(
@@ -2608,7 +2713,7 @@ class WarframeSDJK(
                 footer=fmt.fmt_platform_footer(self.groups.platform(umo)),
             )
 
-        if cmd == "锚点":
+        if cmd == "anchor":
             # ★★ 安全审查（2026-09-18）发现：本指令写入的锚点**没有任何读取方**。
             #   仲裁表已改走 arbi.wf.wiki 的确定性排期，当初承接校准的
             #   `de_worldstate.arb_from_anchor` 已删除（2026-09-25 清死代码）
@@ -2617,19 +2722,8 @@ class WarframeSDJK(
             #   属于跨租户写入。
             #   按项目铁律「失效功能必须给出真实可用的替代指令」，这里保留指令名
             #   但**明确告知已废弃**，且不再写任何全局状态。
-            return Reply(
-                raw_text=i18n.L(
-                    "「.锚点」已废弃：仲裁表现在按 arbi.wf.wiki 的"
-                    "确定性排期自动推算，不需要手动校准。\n"
-                    "· 看当前与下一小时场次：发「仲裁」\n"
-                    "· 看未来 14 天排期：发「仲裁表」（可筛类型，如「仲裁表 生存」）",
-                    '".锚点" is deprecated: the Arbitration table is now computed from the '
-                    "arbi.wf.wiki fixed schedule and needs no manual calibration.\n"
-                    '- Current and next-hour missions: send "arbitration"\n'
-                    '- The next 14 days: send "arbtable" (filter by type, e.g. "arbtable survival")',
-                )
-            )
-        if cmd in ("帮助", "help"):
+            return Reply(raw_text=i18n.format_ui("admin.anchor_deprecated"))
+        if cmd == "help":
             return await self._h_help(None, event, self.groups.platform(umo))
         return None
 
@@ -2650,9 +2744,16 @@ class WarframeSDJK(
         剥掉，见文件头「指令空间避让」），而 "/help" 属于 AstrBot 内置指令，
         已被本插件主动让路 —— 说明一句，免得用户以为帮助坏了。
         """
-        english = i18n.is_en()
-        topics, notes = (HELP_TOPIC_EN, HELP_NOTES_EN) if english else (HELP_TOPIC, HELP_NOTES)
+        commands = i18n.localized_commands()
+        english = i18n.is_en() and not commands
         disabled = _global_disabled_commands(getattr(self, "cfg", None))
+        if commands:
+            topics, notes = localized_help_topics()
+            if event is not None and isinstance(getattr(self, "groups", None), GroupStore):
+                disabled |= self.groups.disabled_commands(event.unified_msg_origin)
+        else:
+            topics, notes = (HELP_TOPIC_EN, HELP_NOTES_EN) if english else (HELP_TOPIC, HELP_NOTES)
+        page = CardPage("help", "help", "COMMAND CODEX")
         lines = [f"※ {n}" for n in notes.get("", [])]
         for t, items in topics.items():
             rows = []
@@ -2666,20 +2767,23 @@ class WarframeSDJK(
                         label = " / ".join(part for part, _ in visible)
                         keys = dict.fromkeys(key for _, key in visible)
                         # 混合行的原说明可能包含已关闭指令，改用各保留指令的简介。
-                        description = (" | " if english else "｜").join(
-                            COMMAND_DESCRIPTIONS.get(key, (description, description))[english]
-                            for key in keys
-                        )
-                rows.append(f"· {label}　{description}")
+                        if commands:
+                            description = "｜".join(commands[key].summary for key in keys)
+                        else:
+                            description = (" | " if english else "｜").join(
+                                COMMAND_DESCRIPTIONS.get(key, (description, description))[english]
+                                for key in keys
+                            )
+                rows.append((label, description))
             if not rows and not notes.get(t):
                 continue
-            lines.append(f"◆ {t}")
-            # 全角空格分隔：渲染层按此切成两列并做首字符垂直线对齐
-            lines += rows
+            page.section(lines, t)
+            for label, description in rows:
+                page.help_row(lines, label.split(" / "), description)
             lines += [f"※ {n}" for n in notes.get(t, [])]
-        if english:
-            return Reply(f"{BRAND} Command List", lines, footer=fmt.fmt_platform_footer(platform))
-        return Reply(f"{BRAND} 指令一览", lines, footer=fmt.fmt_platform_footer(platform))
+        footer = fmt.fmt_platform_footer(platform)
+        title = i18n.format_ui("help.title", brand=BRAND)
+        return Reply(title, lines, footer=footer, semantic=CardSemantics((page,)))
 
     # ------------------------------------------------------------------
     # 蹲（后台推送订阅）

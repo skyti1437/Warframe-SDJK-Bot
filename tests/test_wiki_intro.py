@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from asset_pack_cases import fixture_payloads  # noqa: E402
 from core import matching as M  # noqa: E402
 from core import i18n  # noqa: E402
 from core import search as S  # noqa: E402
@@ -31,9 +32,11 @@ _ROOT = _P(__file__).resolve().parents[1]
 _bs = _ilu.spec_from_file_location("_bw2", str(_ROOT / "scripts" / "build_wiki_intro.py"))
 _BIZ = _ilu.module_from_spec(_bs)
 _bs.loader.exec_module(_BIZ)
-_ENTRIES = __import__("json").loads(
-    (_ROOT / "core" / "data" / "wiki_intro.json").read_text(encoding="utf-8")
-)["entries"]
+_zh, _en = fixture_payloads()
+_W = json.loads(_zh)
+_ENTRIES = _W["entries"]
+_view_context = WI.use_view(WI.decode_view(_zh, _en))
+_view_context.__enter__()
 
 FAILED: list[str] = []
 
@@ -263,8 +266,8 @@ if WI.available():
     card = WI.intro("Rhino Prime")
     text = "\n".join(card[1]) if card else ""
     check(
-        "★ 占位符读顺：〈DAMAGE〉删除（能造成伤害的冲击波）",
-        "能造成伤害的冲击波" in text and "〈" not in text,
+        "★ Rhino Prime 中文卡省略数值未解的被动",
+        bool(card) and not any(line.startswith("◆ 被动") for line in card[1]),
         text[:150],
     )
     check(
@@ -276,11 +279,10 @@ if WI.available():
         "非极性行不加标记（Excalibur Umbra 不误伤）",
         "⟦pol:" not in WI._localize("Excalibur Umbra 是暗影版战甲"),
     )
-    # 后随单位的占位符换 X（直接删会让单位悬空）
     _ash = WI.intro("Ash")
-    _atext = "\n".join(_ash[1]) if _ash else ""
     check(
-        "★ 后随单位的占位符 → X（伤害增加 X%）", "X%" in _atext and "〈" not in _atext, _atext[:150]
+        "★ Ash 中文卡省略数值未解的被动",
+        bool(_ash) and not any(line.startswith("◆ 被动") for line in _ash[1]),
     )
     # MOD 效果行的真实数值不能被误伤
     _ser = WI.intro("膛线")
@@ -738,7 +740,7 @@ for _ok in (
     "Excalibur Prime",
 ):
     check(f"★ 标题兜底不误伤：{_ok}", WI.display_title(_ok) == _ok, WI.display_title(_ok))
-_wi_raw = json.loads(WI._FILE.read_text(encoding="utf-8"))
+_wi_raw = _W
 _all = [e[0] for e in (_wi_raw["entries"] if isinstance(_wi_raw, dict) else _wi_raw)]
 _chg = [t for t in _all if WI.display_title(t) != t]
 check("★ 全量标题：只动代码名（≤ 20 条，现 16）", len(_chg) <= 20, str(len(_chg)))
@@ -840,7 +842,6 @@ _m5, _e6, _, _ = _BIZ.merge_code_name_twins(
 )
 check("反向：代码名但没有中文孪生 ⇒ 不动", _m5 == [] and len(_e6) == 1, str(_m5))
 # 真数据：19 条 setmod 代码名已从标题消失、但仍可当检索别名（不显示）
-_W = json.loads((ROOT / "core" / "data" / "wiki_intro.json").read_text(encoding="utf-8"))
 _titles = {e[0] for e in _W["entries"]}
 _left = sorted(t for t in _titles if t.lower().endswith("setmod"))
 check("真数据：`*setmod` 代码名标题已归零", not _left, str(_left))
@@ -1257,6 +1258,8 @@ with _tempfile.TemporaryDirectory() as _td:
         str(_dict_dir),
         "--identity-out",
         str(_cli_root / "identity.json"),
+        "--out",
+        str(_cli_root / "core/data/wiki_intro.json"),
     ]
     _cli_one = _source_subprocess.run(_argv, capture_output=True, text=True)
     check("完整来源CLI真实main成功", _cli_one.returncode == 0, _cli_one.stderr)
@@ -1395,6 +1398,9 @@ def _shared_official_names():
 
 _shared_official_names()
 
+with WI.use_view(None):
+    check("无包时仍能展示膛线结构化数值", any("+165%" in line for line in WI.card_for("膛线")[1]))
+
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")
     sys.exit(1)
@@ -1407,4 +1413,207 @@ check(
     str(_l_ser[:3]),
 )
 
+
+async def _review_wiki_queries(queries):
+    from unittest.mock import AsyncMock
+
+    probe = _WikiProbe()
+    probe.client.resolve_wm_item = AsyncMock(return_value=None)
+    try:
+        return {q: await probe._h_wiki(_P.parse("wiki " + q), None, "pc") for q in queries}
+    finally:
+        await probe.client.close()
+
+
+def _review_wiki_cards():
+    warframes = ("Nova", "Nova Prime", "Orion & Sirius", "Sirius & Orion")
+    exalted_weapons = ("Exalted Blade", "Iron Staff")
+    with WI.use_view(None), i18n.use_lang("zh"):
+        zh = _aio.run(
+            _review_wiki_queries(
+                (
+                    "Vital Sense",
+                    "Galvanized Chamber",
+                    "Primary Deadhead",
+                    *warframes,
+                    *exalted_weapons,
+                    "虚空裂隙",
+                    "虚空裂缝",
+                    "Excalibur",
+                )
+            )
+        )
+        for name, expected in (
+            ("Vital Sense", ("暴击伤害 +120%",)),
+            ("Galvanized Chamber", ("多重射击 +80%", "叠加")),
+            ("Primary Deadhead", ("精准爆头击杀时",)),
+        ):
+            body = " ".join(zh[name].lines)
+            check(
+                f"P1-4 wiki {name}",
+                all(x in body for x in expected) and "Precisi爆头" not in body,
+                body,
+            )
+        rows = json.loads((ROOT / "core/data/mods_stats.json").read_text())
+        effective = [row for row in rows["mods"].values() if row.get("effects")]
+        missing = [
+            row["name"]
+            for row in effective
+            if not any(line.startswith("◆ 效果") for line in WI._stats_card(row, "mod")[1])
+        ]
+        check(
+            "P1-4 436 条 MOD 数值记录均产生效果行",
+            len(effective) == 436 and not missing,
+            str((len(effective), len(missing), missing[:12])),
+        )
+        for name in exalted_weapons:
+            card = zh[name]
+            check(
+                f"P1-5 wiki {name} 不归类战甲",
+                "类别：战甲" not in " ".join(card.lines),
+                str(card.lines),
+            )
+        for name in warframes:
+            card = zh[name]
+            check(
+                f"P1-5 中文 wiki {name} 返回战甲本体及简介",
+                card.title == name
+                and "◆ 类别：战甲" in card.lines
+                and any(line.startswith("◆ 简介：") for line in card.lines),
+                str((card.title, card.lines)),
+            )
+        check("P1-5 保留 Excalibur 的战甲分类", "◆ 类别：战甲" in zh["Excalibur"].lines)
+        for name in ("虚空裂隙", "虚空裂缝"):
+            card = zh[name]
+            check(
+                f"P1-5 wiki {name} 给出玩法、查询和规范页面",
+                "◆ 类别：玩法" in card.lines
+                and "◆ 查询：裂缝" in card.lines
+                and "wiki.warframe.com/w/Void_Fissure" in card.extra_text,
+                str((card.lines, card.extra_text)),
+            )
+    with WI.use_view(None), i18n.use_lang("en"):
+        en = _aio.run(
+            _review_wiki_queries(
+                (
+                    "Requiem I Relic",
+                    "Requiem IV",
+                    "救赎者 Prime 刀刃",
+                    "1,500 credits cache",
+                    *warframes,
+                    *exalted_weapons,
+                )
+            )
+        )
+        for name, code in (("Requiem I Relic", "I"), ("Requiem IV", "IV")):
+            card = en[name]
+            check(
+                f"P1-6 wiki {name} 精确匹配安魂奖励",
+                card.title == f"Requiem {code} Relic" and any("Rewards" in x for x in card.lines),
+                str((card.title, card.lines)),
+            )
+        card = en["救赎者 Prime 刀刃"]
+        check("P1-6 英文部件反查使用奖励名称", card.title == "Redeemer Prime Blade", card.title)
+        body = " ".join(en["1,500 credits cache"].lines)
+        check("缺口-2 英文赏金等级与地名英文化", "Level 5 - 15 Orb Vallis Bounty" in body, body)
+        for name in warframes:
+            card = en[name]
+            check(
+                f"P1-5 英文 wiki {name} 返回战甲本体及简介",
+                card.title == name
+                and "◆ Category: Warframe" in card.lines
+                and any(line.startswith("◆ Description: ") for line in card.lines),
+                str((card.title, card.lines)),
+            )
+        for name in exalted_weapons:
+            check(f"P1-5 英文 wiki {name} 不归类战甲", "◆ Category: Warframe" not in en[name].lines)
+
+    for locale in ("zh", "en"):
+        with i18n.use_lang(locale):
+            card = WI.intro("Excalibur")
+            body = " ".join(card[1]) if card else ""
+            check(
+                f"缺口-1 Excalibur {locale} 无未解被动变量",
+                bool(body) and "X%" not in body and "〈DAMAGE〉" not in body,
+                body,
+            )
+    with i18n.use_lang("zh"):
+        card = WI.intro("主要·无情", "Primary Merciless")
+        body = " ".join(card[1]) if card else ""
+        check(
+            "缺口-1 主要·无情满级装填速度仅展示一次",
+            body.count("装填速度") == 1 and "+30%" in body,
+            body,
+        )
+
+
+_review_wiki_cards()
+
+
+async def s2_wiki_concepts():
+    import os
+    from tempfile import TemporaryDirectory
+
+    from asset_pack_cases import import_pack, offline
+    from core import asset_packs
+
+    for part, word in (("Zaw 部件", "Zaw"), ("Kitgun 部件", "Kitgun"), ("增幅器部件", "Amp")):
+        with i18n.use_lang("en"):
+            lines = WI._sanitize(
+                [f"定位：{part}", "数据：暴击几率 0%｜暴击倍率 0×｜触发几率 0%｜射速 0"]
+            )
+        check(
+            f"S2 Wiki 英文 {word} 部件说明",
+            len(lines) == 2
+            and lines[1].startswith("Note: ")
+            and word in lines[1]
+            and not re.search(r"[\u3400-\u9fff]", lines[1]),
+            lines,
+        )
+
+    asset_dir = os.environ.get("SDJK_AUDIT_PACKS")
+    if not asset_dir:
+        return
+    with TemporaryDirectory() as folder:
+        manager = asset_packs.AssetPackManager(
+            Path(folder), settings=lambda: {"asset_auto_download": False}
+        )
+        try:
+            with offline():
+                await import_pack(manager, Path(asset_dir), "locale-tc")
+            registry = await i18n.LocaleProvider(manager).request()
+            probe = _WikiProbe()
+            try:
+                for locale, command, concept in (
+                    ("zh", "wiki 仲裁", "玩法"),
+                    ("en", "wiki Arbitration", "Game mode"),
+                    ("tc", "百科 仲裁", "玩法"),
+                    ("tc", "百科 虛空裂縫", "玩法"),
+                ):
+                    with i18n.use_registry(registry), i18n.use_lang(locale):
+                        reply = await probe._h_wiki(_P.parse(command), None, "pc")
+                    link = (
+                        "Arbitration"
+                        if "仲裁" in command or "Arbitration" in command
+                        else "Void_Fissure"
+                    )
+                    check(
+                        f"S2 Wiki 概念卡 {locale} {command}",
+                        bool(
+                            reply.title
+                            and any(concept in line for line in reply.lines)
+                            and f"wiki.warframe.com/w/{link}" in (reply.extra_text or "")
+                        ),
+                        reply,
+                    )
+            finally:
+                await probe.client.close()
+        finally:
+            await manager.close()
+
+
+_aio.run(s2_wiki_concepts())
+_view_context.__exit__(None, None, None)
+if FAILED:
+    sys.exit(1)
 print("\n全部通过 ✔")

@@ -63,28 +63,55 @@ def _statuses(summary: dict, mode: str = "regression") -> dict[str, str]:
     return {r["name"]: r["status"] for r in summary[mode]["results"]}
 
 
-# ① 全部成功 + 跳过记录如实列出（不折算成用例数）
+# ① unittest 与脚本标记的统计
+for label, output, expected in (
+    ("正常", "  ✗ 业务日志\nRan 4 tests in 0.001s\n\nOK\n", ("PASS", 4, 0)),
+    ("部分跳过", "Ran 4 tests in 0.001s\n\nOK (skipped=1)\n", ("PASS", 3, 1)),
+    ("全跳过", "Ran 4 tests in 0.001s\n\nOK (skipped=4)\n", ("SKIP", 0, 4)),
+    ("零用例", "Ran 0 tests in 0.000s\n\nOK\n", ("SKIP", 0, 0)),
+    ("失败", "Ran 4 tests in 0.001s\n\nFAILED (failures=1, skipped=2)\n", ("FAIL", 2, 2)),
+    ("自定义全跳过", "[SKIP] 缺少运行条件\n", ("SKIP", 0, 1)),
+    ("自定义失败", "[PASS] A\n[FAIL] B\n[SKIP] C\n", ("FAIL", 2, 1)),
+    ("方括号结果混有业务日志", "  ✗ 业务日志\n[PASS] A\n", ("PASS", 1, 0)),
+    ("自定义符号部分跳过", "  ✓ A\n[SKIP] B\n✓ 全部通过\n", ("PASS", 1, 1)),
+    ("自定义符号退出零", "  ✓ A\n  ✗ B\n", ("PASS", 2, 0)),
+):
+    result = RC.Result(label, [], "PASS", rc=0)
+    RC.apply_test_output(result, output)
+    check(
+        f"测试输出分类 {label}",
+        (result.status, result.executed, result.skipped) == expected,
+        repr(result),
+    )
+
 _r = _tree(
     {
         "test_ok.py": "print('[PASS] a')\n",
         "test_skip.py": "print('[SKIP] 无某能力，跳过 X')\nprint('[PASS] b')\n",
+        "test_all_skipped.py": "print('Ran 3 tests in 0.001s\\n\\nOK (skipped=3)')\n",
     }
 )
 rc, out, sm = _run(_r, "--no-lint")
 check("成功：退出 0", rc == 0, out[-400:])
 check(
-    "成功：两个脚本 + 审计各一条 PASS",
+    "成功：两个脚本和审计通过，另一个脚本整组跳过",
     _statuses(sm)
     == {
         "tests/test_ok.py": "PASS",
         "tests/test_skip.py": "PASS",
+        "tests/test_all_skipped.py": "SKIP",
         "tests/audit_damage_calc.py": "PASS",
     },
     str(_statuses(sm)),
 )
 _skip = [r for r in sm["regression"]["results"] if r["name"] == "tests/test_skip.py"][0]["skips"]
 check("跳过记录：原文保留 1 条", _skip == ["[SKIP] 无某能力，跳过 X"], str(_skip))
-check("汇总行标出 [SKIP] 记录数", "[SKIP] 记录 1 条" in out, out[-300:])
+check("汇总列出执行、跳过总数", "共执行 2 项，跳过 4 项" in out, out[-300:])
+check(
+    "整组跳过单列且保持退出 0",
+    "整组跳过清单\n    tests/test_all_skipped.py" in out and "结论：有整组跳过" in out,
+    out[-300:],
+)
 shutil.rmtree(_r, ignore_errors=True)
 
 # ② 任一失败 ⇒ 非零，且其余照跑

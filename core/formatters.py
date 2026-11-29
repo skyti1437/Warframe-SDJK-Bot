@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import de_worldstate, i18n, matching
+from . import de_worldstate, drops, i18n, riven_analysis
 from . import tents as _tents
 from .de_worldstate import (
     DESCENT_GOAL_CAVEAT as _DESCENT_GOAL_CAVEAT,
@@ -30,9 +30,10 @@ from .de_worldstate import (
     mission_type_zh_by_name,
 )
 from .display_time import format_time, local_datetime
-from .i18n import L
+from .game_terms import game_label, language_term, tc_name_matches, term
 from .logging_compat import logger
-from .render import MAX_BODY_LINES
+from .render import MAX_BODY_LINES, CardPage
+from .ui_messages import ui
 from .parser import MISSION_CN, PLATFORM_DISPLAY, TIER_CN
 
 # ---------------------------------------------------------------------------
@@ -75,55 +76,80 @@ def bounty_expiry(value: object) -> Optional[datetime]:
     return None
 
 
-def _dur_en(mins: int) -> str:
-    """英文时长：``3h 12m`` / ``2d 5h`` / ``12m`` / ``<1m``（只用 d/h/m，数字紧贴单位）。"""
-    if mins < 60:
-        return f"{mins}m" if mins > 0 else "<1m"
-    hours = mins // 60
-    if hours < 24:
-        return f"{hours}h {mins % 60}m"
-    return f"{hours // 24}d {hours % 24}h"
+def page_window(requested: int, count: int, size: int) -> tuple[int, int]:
+    """按实际结果集裁切页码。"""
+    pages = max(1, (count + size - 1) // size)
+    return min(max(requested or 1, 1), pages), pages
 
 
 def _ended() -> str:
-    return L("已结束", "Ended")
+    return ui("time.ended")
 
 
 def _left_en(cd: str) -> str:
     """英文「剩余」：``3h 12m left``；已结束写 ``Ended``。"""
+    if i18n.uses_tc_pack():
+        return cd if cd == _ended() else ui("time.remaining", duration=cd)
     return cd if cd == "Ended" else f"{cd} left"
 
 
 def _left(cd: str, zh_prefix: str = "剩余 ") -> str:
     """倒计时串 → 行文：中文 ``<前缀><时长>``，英文 ``3h 12m left`` / ``Ended``。"""
-    return L(f"{zh_prefix}{cd}", _left_en(cd))
+    return _left_en(cd) if i18n.is_en() else f"{zh_prefix}{cd}"
 
 
 def _in_en(cd: str) -> str:
     """英文「N 后开始」：``in 5m``；已结束写 ``Ended``。"""
+    if i18n.uses_tc_pack():
+        return cd if cd == _ended() else ui("time.starts_in", duration=cd)
     return cd if cd == "Ended" else f"in {cd}"
 
 
-def countdown(expiry: object) -> str:
-    """剩余时间：X天X小时 / X小时X分 / X分钟（英文：3h 12m / 2d 5h / 12m / <1m）。"""
-    end = parse_iso(expiry)
-    if end is None:
-        return "?"
-    secs = (end - _now()).total_seconds()
-    if secs <= 0:
+def format_countdown(seconds: float, precision: str = "body") -> str:
+    """倒计时一律向下取整。周期括注保留秒，源数据沿用 timeLeft 口径。"""
+    if seconds <= 0:
         return _ended()
-    mins = int(secs // 60)
-    if i18n.is_en():
-        return _dur_en(mins)
-    if mins < 60:
-        return f"{mins}分钟" if mins > 0 else "不到1分钟"
-    hours = mins // 60
-    if hours < 24:
-        return f"{hours}小时{mins % 60}分"
-    return f"{hours // 24}天{hours % 24}小时"
+    spec = i18n.locale_spec()
+    localized = spec.formatting.countdown == "localized"
+    en = i18n.is_en()
+    hours, rest = divmod(int(seconds), 3600)
+    mins, secs = divmod(rest, 60)
+    if precision == "source" or (precision == "seconds" and not (localized or en)):
+        if hours:
+            return f"{hours}h {mins}m"
+        return f"{mins}m {secs}s" if mins else f"{secs}s"
+    if precision == "seconds":
+        values = (hours, mins, secs)
+        return " ".join(f"{n}{u}" for n, u in zip(values, ("h", "m", "s")) if n) or "0s"
+    if precision not in {"body", "compact"}:
+        raise ValueError(precision)
+    days, hour = divmod(hours, 24)
+    keep_zero = not (localized or en)
+    if days:
+        if hour or keep_zero:
+            return ui("time.days_and_hours", days=days, hours=hour)
+        return ui("time.days", days=days)
+    if hours:
+        if localized and precision == "compact":
+            if mins:
+                return ui("time.compact_hours_and_minutes", hours=hours, minutes=mins)
+            return ui("time.compact_hours", hours=hours)
+        if mins or keep_zero:
+            return ui("time.hours_and_minutes", hours=hours, minutes=mins)
+        return ui("time.hours", hours=hours)
+    if localized and precision == "compact" and mins:
+        return ui("time.compact_minutes", minutes=mins)
+    return ui("time.minutes", minutes=mins) if mins else ui("time.under_minute")
+
+
+def countdown(expiry: object, precision: str = "body") -> str:
+    end = parse_iso(expiry)
+    return format_countdown((end - _now()).total_seconds(), precision) if end else "?"
 
 
 def mission_cn(mission_type: str) -> str:
+    if i18n.uses_tc_pack() and mission_type:
+        return de_worldstate.mission_type_display(mission_type)
     if i18n.is_en():
         # 英文模式：世界状态里已是 DE 官方英文名，原样返回（全小写的才规整成 Title Case）
         mt = mission_type or ""
@@ -132,7 +158,41 @@ def mission_cn(mission_type: str) -> str:
     return MISSION_CN.get(key, MISSION_CN.get(key.replace(" ", ""), mission_type))
 
 
+def fissure_mission_name(row: dict) -> str:
+    reported = row.get("missionType") or ""
+    code = row.get("missionCode") or ""
+    if i18n.uses_tc_pack():
+        return de_worldstate.fissure_mission(
+            row.get("nodeKey") or "",
+            code,
+            row.get("missionKey"),
+            reported,
+        )[0]
+    if i18n.locale_view() and code.startswith("MT_"):
+        from .game_terms import term
+
+        localized = term(code, "name")
+        if localized.resolved_locale == i18n.current_lang():
+            return localized.text
+    if not row.get("isStorm") and not code:
+        return mission_cn(reported)
+    name, _ = de_worldstate.fissure_mission(
+        row.get("nodeKey") or "",
+        row.get("missionKey"),
+        code,
+        reported,
+    )
+    if row.get("isStorm"):
+        railjack = _RAILJACK_TYPE_EN if i18n.is_en() else _RAILJACK_TYPE_CN
+        return railjack.get(name.casefold()) or mission_cn(name)
+    return mission_cn(name)
+
+
 def tier_cn(tier: str) -> str:
+    if i18n.uses_tc_pack() and tier:
+        code = _RELIC_TIER_CN2EN.get(tier, tier)
+        code = "OMNI" if code.casefold() == "omnia" else code.upper()
+        return language_term(f"/Lotus/Language/Relics/Era_{code}").display()
     if i18n.is_en():
         return tier
     return TIER_CN.get(tier, tier)
@@ -201,6 +261,8 @@ def riven_type_cn(riven_type: str, group: str = "") -> str:
 
 
 def _state_cn(state: str) -> str:
+    if i18n.uses_tc_pack():
+        return cycle_state(state)
     """周期状态显示名。
 
     昼夜/温度这类通用词用中文；而 Fass / Vome / Sorrow / Fear / Joy /
@@ -232,35 +294,16 @@ def _state_cn(state: str) -> str:
 
 
 def _left_pair(expiry: str) -> tuple[str, str]:
-    """剩余时间 -> ``(中文倒计时, 紧凑倒计时)``，两者取自**同一个时刻**。
-
-    中文那份与 :func:`countdown` 完全同构（X天X小时 / X小时X分 / X分钟 / 不到1分钟），
-    紧凑那份与 DE 下发的 ``timeLeft`` 同构（1h 7m / 47m 42s / 58s）。
-
-    ⚠️ 必须由**同一个** ``_now()`` 算出。旧实现中文走 ``countdown(expiry)``（格式化时算）、
-       紧凑那份直接抄数据里的 ``timeLeft``（解析时算），两者相差几十秒就会拼出
-       「剩余 16分钟（17m 26s）」这种自相矛盾的一行 —— 卡片渲染比数据解析晚一点点就复现。
-    """
+    """正文和秒级括注共用同一个时刻。"""
     end = parse_iso(expiry)
     if end is None:
         return "?", ""
-    secs = int((end - _now()).total_seconds())
+    secs = (end - _now()).total_seconds()
+    if i18n.locale_spec().id == "zh":
+        secs = int(secs)  # 保留简中周期在最后一秒的显示边界
     if secs <= 0:
         return _ended(), ""
-    mins = secs // 60
-    if i18n.is_en():
-        # 英文只有一种写法（3h 12m），不再并列「紧凑」那份
-        return _dur_en(mins), ""
-    if mins < 60:
-        cn = f"{mins}分钟" if mins > 0 else "不到1分钟"
-    elif mins < 1440:
-        cn = f"{mins // 60}小时{mins % 60}分"
-    else:
-        cn = f"{mins // 1440}天{mins % 1440 // 60}小时"
-    h, rem = divmod(secs, 3600)
-    m, s = divmod(rem, 60)
-    compact = f"{h}h {m}m" if h else (f"{m}m {s}s" if m else f"{s}s")
-    return cn, compact
+    return format_countdown(secs), format_countdown(secs, "seconds")
 
 
 # 地球平原的「日夜材料」轮换：同一株植物分日光/月光两个变体，随地球昼夜更替。
@@ -284,16 +327,86 @@ _ZARIMAN_EN = {
 }
 
 
+_CYCLE_LOCATION_KEYS = {
+    "cetus": "Locations/EidolonPlains",
+    "vallis": "Locations/VenusLandscape",
+    "cambion": "InfestedMicroplanet/SolarMapDeimosLandscapeName",
+    "earth": "Locations/Earth",
+    "duviri": "Locations/Duviri",
+    "zariman": "Zariman/ZarimanRegionName",
+}
+_CYCLE_STATE_KEYS = {
+    "day": "Game/TimeOfDay_Day",
+    "night": "Game/TimeOfDay_Night",
+    "warm": "Game/TimeOfDay_Warm",
+    "cold": "Game/TimeOfDay_Cold",
+    "fass": "Mods/ImmortalSixModName",
+    "vome": "Mods/ImmortalFourModName",
+    "anger": "Duviri/AngryMoodTitleShort",
+    "joy": "Duviri/HappyMoodTitleShort",
+    "envy": "Duviri/JealousMoodTitleShort",
+    "sorrow": "Duviri/SadMoodTitleShort",
+    "fear": "Duviri/ScaredMoodTitleShort",
+}
+
+
+def cycle_location(name: str) -> str:
+    key = _CYCLE_LOCATION_KEYS.get(name)
+    return language_term(f"/Lotus/Language/{key}").text if key else ui("cycles.unknown_name")
+
+
+def cycle_state(state: str) -> str:
+    state = (state or "").casefold()
+    if state in ("grineer", "corpus"):
+        return faction_name(f"FC_{state.upper()}")
+    key = _CYCLE_STATE_KEYS.get(state)
+    return language_term(f"/Lotus/Language/{key}").text if key else ui("cycles.state_missing")
+
+
+_TC_DUVIRI_MOODS = {
+    "anger": "憤怒",
+    "joy": "喜樂",
+    "envy": "嫉妒",
+    "sorrow": "哀傷",
+    "fear": "懼怕",
+}
+
+
+def _cycle_display_state(key: str, cycle: dict) -> str:
+    phase = (cycle.get("state") or "").casefold()
+    if i18n.uses_tc_pack():
+        if key == "duviri":
+            return _TC_DUVIRI_MOODS.get(phase, ui("cycles.state_missing"))
+        state = cycle_state(phase)
+        if key == "cambion" and phase in {"fass", "vome"}:
+            daylight = cycle_state("day") if phase == "fass" else ui("cycles.cambion_night")
+            return ui("cycles.phase", phase=state, state=daylight)
+        return state
+    if key == "duviri":
+        state_en = cycle.get("state") or ""
+        state_cn = cycle.get("stateCn") or _state_cn(state_en)
+        if i18n.is_en():
+            return state_en or state_cn
+        return f"{state_cn}（{state_en}）" if state_cn and state_en else state_cn
+    if key == "zariman":
+        return (_ZARIMAN_EN if i18n.is_en() else ZARIMAN_CN).get(phase, phase)
+    return _state_cn(phase)
+
+
 def fmt_cetus(*cycles: Optional[dict]) -> tuple[str, list[str]]:
     """夜灵/平原时间：地球平原、金星山谷、魔胎之境、地球、双衍王境、扎里曼号全部周期。"""
-    names = {
-        "cetus": L("夜灵平野", "Plains of Eidolon"),
-        "vallis": L("奥布山谷", "Orb Vallis"),
-        "cambion": L("魔胎之境", "Cambion Drift"),
-        "earth": L("地球", "Earth"),
-        "duviri": L("双衍王境", "Duviri"),
-        "zariman": L("扎里曼号", "Zariman"),
-    }
+    names = (
+        {}
+        if i18n.uses_tc_pack()
+        else {
+            "cetus": "Plains of Eidolon" if i18n.is_en() else "夜灵平野",
+            "vallis": "Orb Vallis" if i18n.is_en() else "奥布山谷",
+            "cambion": "Cambion Drift" if i18n.is_en() else "魔胎之境",
+            "earth": "Earth" if i18n.is_en() else "地球",
+            "duviri": "Duviri" if i18n.is_en() else "双衍王境",
+            "zariman": "Zariman" if i18n.is_en() else "扎里曼号",
+        }
+    )
     S = "　"
     rows: list[str] = []
     soon: Optional[tuple[datetime, str]] = None  # 最先换轮的一项：(到期, 卡首摘要)
@@ -301,52 +414,55 @@ def fmt_cetus(*cycles: Optional[dict]) -> tuple[str, list[str]]:
         if not c:
             continue
         key = c.get("_name", "")
-        name = names.get(key, key or L("周期", "Cycle"))
-        if key == "duviri":
-            # 双衍王境：状态即「螺旋」（情绪），官方简中译名 + 英文原名。
-            # ⚠️ 不要再单列「当前螺旋 / 后续螺旋」——那两行和本行是同一个螺旋，
-            #    信息完全重复，还各带一个倒计时（旧版三行并列时尤其容易被当 bug）。
-            state_cn = c.get("stateCn") or _state_cn(c.get("state", ""))
-            state_en = c.get("state", "")
-            if i18n.is_en():
-                state = state_en or state_cn
-            else:
-                state = f"{state_cn}（{state_en}）" if state_cn and state_en else state_cn
-        elif key == "zariman":
-            state = (_ZARIMAN_EN if i18n.is_en() else ZARIMAN_CN).get(
-                c.get("state", ""), c.get("state", "")
-            )
-        else:
-            state = _state_cn(c.get("state", ""))
+        name = (
+            cycle_location(key)
+            if i18n.uses_tc_pack()
+            else names.get(key, key or ui("cycles.unknown_name"))
+        )
+        state = _cycle_display_state(key, c)
         # 倒计时统一走 _left_pair：中文 + 紧凑两份同源同刻，行格式各周期完全一致
         # （双衍曾因只写中文秒级、缺「（Xh Ym）」而与其它行格式不一）。
         left, extra = _left_pair(c.get("expiry", ""))
+        remaining = _left(left)
+        row_remaining = remaining
+        if extra:
+            row_remaining += f" ({extra})" if i18n.locale_spec().id == "en" else f"（{extra}）"
         end = parse_iso(c.get("expiry", ""))
         if end is not None and left != _ended() and (soon is None or end < soon[0]):
             soon = (
                 end,
-                L(f"{name}（{state}）{S}剩余 {left}", f"{name} ({state}){S}{_left_en(left)}"),
+                ui(
+                    "cycles.next_entry",
+                    name=f"{name}",
+                    state=f"{state}",
+                    value_4=row_remaining if i18n.uses_tc_pack() else remaining,
+                ),
             )
         rows.append(
-            L(
-                f"· {name}{S}{state}{S}剩余 {left}" + (f"（{extra}）" if extra else ""),
-                f"· {name}{S}{state}{S}{_left_en(left)}",
-            )
+            ui("cycles.row", place=name, state=state, remaining=row_remaining)
+            if i18n.is_en()
+            else f"· {name}{S}{state}{S}{row_remaining}"
         )
         if key == "earth":
             plants = (EARTH_PLANTS if not i18n.is_en() else _EARTH_PLANTS_EN).get(
                 "day" if c.get("isDay") else "night", ()
             )
             if plants:
+                if i18n.uses_tc_pack():
+                    phase = "Day" if c.get("isDay") else "Night"
+                    plants = tuple(
+                        language_term(f"/Lotus/Language/Game/{phase}{rarity}Plant").text
+                        for rarity in ("Common", "UnCommon", "Rare")
+                    )
                 # 从属行（缩进续行）：材料随地球昼夜更替
-                rows.append(L("　当前材料：", "　Current materials: ") + " · ".join(plants))
-    title = L("平原时间", "Open World Cycles")
+                rows.append(ui("cycles.materials") + " · ".join(plants))
+    title = ui("cycles.title")
     if not rows:
-        return (title, [L("暂无周期数据", "No cycle data")])
+        return (title, [ui("cycles.empty")])
     lines = []
     if soon is not None:
-        lines.append(L("◆ 最先换轮：", "◆ Next change: ") + soon[1])
-    lines.append(L("◆ 各周期", "◆ Cycles"))
+        lines.append(ui("cycles.next") + soon[1])
+    lines.append(ui("cycles.section"))
     lines += rows
     return (title, lines)
 
@@ -417,17 +533,71 @@ _TIMER_SECTIONS_EN = (
 )
 
 
+_TC_TIMER_SECTIONS = (
+    ("世界", "timers.section_open_world"),
+    ("每日", "timers.section_daily"),
+    ("周", "timers.section_weekly"),
+    ("其它", "timers.section_other"),
+)
+_TIMER_CYCLES = {
+    "夜灵平野": "cetus",
+    "奥布山谷": "vallis",
+    "魔胎之境": "cambion",
+    "双衍王境": "duviri",
+    "扎里曼派系": "zariman",
+}
+_TC_TIMER_ENTRIES = (
+    ("夜灵平野", "plains", "Locations/EidolonPlains"),
+    ("奥布山谷", "vallis", "Locations/VenusLandscape"),
+    ("魔胎之境", "cambion", "InfestedMicroplanet/SolarMapDeimosLandscapeName"),
+    ("双衍王境", "duviri", "Locations/Duviri"),
+    ("扎里曼派系", "zariman", "Zariman/ZarimanRegionName"),
+    ("每日突击", "sortie", "Menu/SortieMissionName"),
+    ("钢铁侵蚀", "steel", "Labels/HardModeShort"),
+    ("仲裁", "arbitration", "Menu/AlertHardMode"),
+    ("执刑官猎杀", "archon", "WorldStateWindow/LiteSortieMissionName"),
+    ("深层科研", "deep", "Entrati/ConquestSetup_Title"),
+    ("时光科研", "temporal", "1999/ConquestSetup_Title"),
+    ("沉沦之地", "descendia", "CircleOfHell/CoHTitleCard_Title"),
+    ("钢铁回廊灵化", "incarnon", "Inbox/IncarnonGenesisTitle"),
+    ("1999日历", "calendar", "1999/CalendarHeader"),
+    ("周常重置", "weekly", ""),
+    ("信条元素加成", "tenet", ""),
+    ("终幕换批", "coda", ""),
+    ("虚空奸商", "baro", ""),
+    ("午夜电波", "nightwave", "Locations/Nightwave"),
+)
+
+
+def _tc_timer_desc():
+    rows = {}
+    for name, key, source in _TC_TIMER_ENTRIES:
+        section, _, _, short = _TIMER_DESC[name]
+        if key == "calendar":
+            display = ui("calendar.title")
+        else:
+            display = (
+                language_term("/Lotus/Language/" + source).text
+                if source
+                else ui("timers.name_" + key)
+            )
+        rows[name] = (section, display, ui("timers.rotation_" + key), display if short else "")
+    return rows
+
+
 def _timer_desc() -> dict:
     return _TIMER_DESC_EN if i18n.is_en() else _TIMER_DESC
 
 
 def _timer_missing() -> str:
-    return L(_TIMER_MISSING, "No data")
+    return ui("timers.no_data")
 
 
 def _timer_when(name: str, cd: str) -> str:
     """「X 后抵达/开始」：中文沿用旧写法，英文 ``in 5m``。"""
-    return L(f"{cd} 后{_TIMER_START_WORD.get(name, '开始')}", _in_en(cd))
+    if i18n.uses_tc_pack() and name == "虚空奸商":
+        return cd if cd == _ended() else ui("time.arrives_in", duration=cd)
+    return _in_en(cd) if i18n.is_en() else f"{cd} 后{_TIMER_START_WORD.get(name, '开始')}"
 
 
 def _timer_text(name: str, data: Optional[dict]) -> tuple[str, str]:
@@ -462,10 +632,15 @@ def fmt_timers(timers: list[tuple[str, dict]]) -> tuple[str, list[str]]:
     S = "　"
     desc_tbl = _timer_desc()
     sections = _TIMER_SECTIONS_EN if i18n.is_en() else _TIMER_SECTIONS
+    if i18n.uses_tc_pack():
+        desc_tbl = _tc_timer_desc()
+        sections = tuple((section, ui(message)) for section, message in _TC_TIMER_SECTIONS)
     rows: dict[str, list[tuple[str, str, str, str, str]]] = {k: [] for k, _ in sections}
     for name, data in timers:
         sec, head, desc, short = desc_tbl.get(name, ("其它", name, "", ""))
         txt, cd = _timer_text(name, data)
+        if name in _TIMER_CYCLES and data and data.get("state") not in (None, "", "unknown"):
+            desc = _cycle_display_state(_TIMER_CYCLES[name], data)
         rows[sec].append((name, head, desc, txt, cd))
     missing = any(r[3] == _timer_missing() for items in rows.values() for r in items)
     lines: list[str] = []
@@ -487,9 +662,14 @@ def fmt_timers(timers: list[tuple[str, dict]]) -> tuple[str, list[str]]:
                 skip = {n for n, _h, _d, _t, cd in items if n != "周常重置" and cd == base}
                 deep, temporal = desc_tbl["深层科研"][3], desc_tbl["时光科研"][3]
                 if deep in members and temporal in members:
-                    members[members.index(deep)] = L("深层/时光科研", "Deep/Temporal Archimedea")
+                    members[members.index(deep)] = ui("timers.archimedea_combined")
                     members.remove(temporal)
-                lines.append(L(f"· 本周重置{S}剩余 {base}", f"· Weekly Reset{S}{_left_en(base)}"))
+                lines.append(
+                    ui(
+                        "timers.weekly_reset",
+                        remaining="剩余 " + f"{base}" if not i18n.is_en() else f"{_left_en(base)}",
+                    )
+                )
                 if members:
                     lines.append(f"{S}" + " · ".join(members))
                 skip.add("周常重置")
@@ -497,23 +677,13 @@ def fmt_timers(timers: list[tuple[str, dict]]) -> tuple[str, list[str]]:
             if n in skip:
                 continue
             lines.append(f"· {head}{S}{desc}{S}{txt}" if desc else f"· {head}{S}{txt}")
-    title = L("时效总览", "Timers Overview")
+    title = ui("timers.title")
     if not lines:
-        return (title, [L("暂无数据", "No data")])
+        return (title, [ui("timers.empty")])
     if missing:
-        lines.append(
-            L(
-                "※ 「暂无数据」= 数据源未下发该项计时；到点自动轮换/重置",
-                '※ "No data" = the data source did not provide this timer; cycles rotate/reset automatically',
-            )
-        )
+        lines.append(ui("timers.missing_note"))
     else:
-        lines.append(
-            L(
-                "※ 以上为各周期内容的当前剩余时间，到点自动轮换/重置",
-                "※ Time left on each cycle above; cycles rotate/reset automatically",
-            )
-        )
+        lines.append(ui("timers.note"))
     return (title, lines)
 
 
@@ -531,7 +701,7 @@ _TIER_ORDER = {"Lith": 0, "Meso": 1, "Neo": 2, "Axi": 3, "Requiem": 4, "Omnia": 
 # 国际服官方简中**不翻译派系名**（Grineer / Corpus / Infested / Sentient /
 # Corrupted 保留英文，与游戏内客户端一致）；有官方中文译名的是
 # 奥罗金 / 低语者 / 合一众 / 炽蛇军 / 科腐者（均为 DE 游戏内官方文本）。
-# Tenno / Crossfire / Duviri 这类不是敌对派系，不显示。
+# Tenno / Duviri 不显示；Crossfire 按游戏内「多方交战」展示。
 _FACTION_ZH = {
     "Orokin": "奥罗金",
     "The Murmur": "低语者",
@@ -540,7 +710,7 @@ _FACTION_ZH = {
     "Scaldra": "炽蛇军",
     "Techrot": "科腐者",
 }
-_FACTION_HIDE = {"", "?", "Tenno", "Crossfire", "Duviri", "Anarch"}
+_FACTION_HIDE = {"", "?", "Tenno", "Duviri", "Anarch"}
 
 
 def _fissure_faction(f: dict) -> str:
@@ -548,6 +718,10 @@ def _fissure_faction(f: dict) -> str:
     raw = (f.get("enemy") or "").strip()
     if raw in _FACTION_HIDE:
         return ""
+    if raw.casefold() == "crossfire":
+        return faction_name(raw)
+    if i18n.uses_tc_pack():
+        return faction_name(f.get("factionCode") or raw)
     if i18n.is_en():
         return "Infested" if raw == "Infestation" else raw
     return _FACTION_ZH.get(raw, raw)
@@ -561,6 +735,7 @@ def fmt_fissures(
     all_rows: bool = False,
     *,
     reserved_lines: int = 0,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """虚空裂隙列表：按「纪元 → 剩余时间」排序，标题行给出排序口径。
 
@@ -581,77 +756,60 @@ def fmt_fissures(
     ]
     act.sort(key=lambda f: (_TIER_ORDER.get(f.get("tier", ""), 99), f.get("expiry", "")))
     total = len(act)
+    card = semantic or CardPage("fissures", "fissure", "VOID FISSURES")
+    card.total = total
     S = "　"
     if all_rows:
-        head = L(f"虚空裂隙（共{total}条）", f"Void Fissures ({total} total)")
+        head = ui("fissure.title", count=total)
     else:
         pages = max(1, (total + page_size - 1) // page_size)
         page = max(1, min(page, pages))
-        head = L(
-            f"虚空裂隙（第{page}/{pages}页，共{total}条）",
-            f"Void Fissures (Page {page}/{pages}, {total} total)",
-        )
+        head = ui("fissure.paged", page=page, pages=pages, count=total)
     if not total:
-        # ★ 2026-10-11：0 结果时旧实现只剩一行「※ 按纪元…排序」（`lines or […]` 永远非空），
-        #   「没有匹配」的提示从不出现。
-        return (
-            head,
-            [
-                L(
-                    "◆ 结果：当前筛选条件下没有进行中的裂隙",
-                    "◆ Result: No active fissures match the current filters",
-                )
-            ],
-        )
+        return head, [ui("fissure.empty")]
     n_hard = sum(1 for f in act if f.get("isHard"))
     n_storm = sum(1 for f in act if f.get("isStorm"))
-    summ = L(f"{total} 条", f"{total}")
+    summ = ui("fissure.active_count", v1=total)
     if n_hard or n_storm:
         _parts = " · ".join(
             x
             for x in (
-                L(f"钢铁 {n_hard}", f"Steel Path {n_hard}") if n_hard else "",
-                L(f"九重天 {n_storm}", f"Void Storms {n_storm}") if n_storm else "",
+                ui("fissure.hard_count", v1=n_hard) if n_hard else "",
+                ui("fissure.storm_count", v1=n_storm) if n_storm else "",
             )
             if x
         )
-        summ += L("（" + _parts + "）", " (" + _parts + ")")
+        summ += ui("fissure.summary_parens", parts=_parts)
     nxt = act[0]
     for f in act:
         if f.get("expiry", "") < nxt.get("expiry", ""):
             nxt = f
-    nxt_mt = (
-        _RAILJACK_TYPE_CN.get((nxt.get("missionType") or "").lower(), "")
-        if nxt.get("isStorm") and not i18n.is_en()
-        else ""
-    ) or mission_cn(nxt.get("missionType", ""))
-    lines = [
-        L(f"◆ 进行中：{summ}", f"◆ Active: {summ}"),
-        L("◆ 最近到期：", "◆ Next to expire: ")
-        + f"{nxt.get('node') or '?'} {'' if nxt_mt == '?' else nxt_mt}　"
-        + _left(countdown(nxt["expiry"]), "剩"),
-        L("◆ 裂隙列表（按纪元排序）", "◆ Fissure List (by tier)"),
-        L(
-            f"{S}纪元{S}类型{S}节点{S}派系{S}标记",
-            f"{S}Tier{S}Type{S}Node{S}Faction{S}Tags",
-        ),
-    ]
-    notes = [
-        L(
-            "※ 按纪元（古纪→前纪→中纪→后纪→安魂→全能）排序，同纪元内剩余时间少的在前",
-            "※ Sorted by tier (Lith→Meso→Neo→Axi→Requiem→Omnia); within a tier, least time left first",
-        )
-    ]
+    nxt_mt = fissure_mission_name(nxt)
+    lines = []
+    sep = ui("common.label_separator")
+    # 简英裂隙卡原本用全角冒号的字宽对齐数值列，图片中省略冒号。
+    image_padding = "：" if i18n.current_lang() in i18n.LANGS else None
+    card.kv(lines, ui("fissure.active"), summ, sep, image_padding=image_padding)
+    card.kv(
+        lines,
+        ui("fissure.next"),
+        f"{nxt.get('node') or '?'} {'' if nxt_mt == '?' else nxt_mt}{S}"
+        + _left(countdown(nxt["expiry"])),
+        sep,
+        image_padding=image_padding,
+    )
+    card.section(lines, ui("fissure.list"))
+    table = card.table(
+        lines,
+        ("chip", "mission", "node", "faction", "chip", "timer"),
+        [ui(f"fissure.{key}") for key in ("tier", "mission", "node", "faction", "tags")],
+    )
+    notes = [ui("fissure.sort_note")]
     if all_rows:
         capacity = MAX_BODY_LINES - len(lines) - len(notes) - reserved_lines
         if total > capacity:
             capacity = max(0, capacity - 1)  # 截断说明也占一行
-            notes.append(
-                L(
-                    f"※ 共 {total} 条，本卡只列前 {capacity} 条（按上面口径排序）",
-                    f"※ {total} total; this card lists the first {capacity} (sorted as above)",
-                )
-            )
+            notes.append(ui("fissure.limit_note", v1=total, v2=capacity))
         chunk = act[:capacity]
     else:
         chunk = act[(page - 1) * page_size : page * page_size]
@@ -662,26 +820,37 @@ def fmt_fissures(
         #   某列没有值就留空格，保证各行的列位一致。
         tier = f.get("tier", "")
         chip = f"[{tier_cn(tier)}]" if tier and tier != "?" else ""
-        mt_raw = f.get("missionType", "")
-        # 九重天风暴的类型来自节点表英文名（Skirmish / Volatile …），与「九重天」卡同一张译表
-        mtype = (
-            _RAILJACK_TYPE_CN.get((mt_raw or "").lower(), "")
-            if f.get("isStorm") and not i18n.is_en()
-            else ""
-        ) or mission_cn(mt_raw)
+        mtype = fissure_mission_name(f)
         if mtype == "?":
             mtype = ""
         tags = " ".join(
             t
             for t in (
-                L("钢铁", "Steel Path") if f.get("isHard") else "",
-                L("九重天", "Void Storms") if f.get("isStorm") else "",
+                ui("fissure.hard_tag") if f.get("isHard") else "",
+                ui("fissure.storm_tag") if f.get("isStorm") else "",
             )
             if t
         )
-        lines.append(
-            f"· {chip}{S}{mtype}{S}{f.get('node') or ''}{S}{_fissure_faction(f)}{S}{tags}{S}"
-            + _left(countdown(f["expiry"]), "剩")
+        table.append(
+            lines,
+            (
+                chip,
+                mtype,
+                f.get("node") or "",
+                _fissure_faction(f),
+                tags,
+                _left(countdown(f["expiry"])),
+            ),
+        )
+        card.records.append(
+            {
+                "node": f.get("nodeKey") or f.get("node"),
+                "mission": f.get("missionKey") or f.get("missionCode"),
+                "tier": tier,
+                "expiry": f["expiry"],
+                "hard": bool(f.get("isHard")),
+                "storm": bool(f.get("isStorm")),
+            }
         )
     lines.extend(notes)
     return (head, lines)
@@ -870,6 +1039,18 @@ def _res_name_cn(s: str) -> str:
     return out
 
 
+_SORTIE_REWARD_TC_KEYS = {
+    "阿耶檀识 Anasa 塑像": "/Lotus/Language/Items/FusionTreasureFName",
+    "内融核心捆包": "/Lotus/Language/Game/Marker_FusionBundle",
+    "赤毒": "/Lotus/Language/Items/Kuva",
+    "近战裂罅 Mod": "/Lotus/Language/Omega/OmegaMeleeMod",
+    "步枪裂罅 Mod": "/Lotus/Language/Omega/OmegaRifleMod",
+    "手枪裂罅 Mod": "/Lotus/Language/Omega/OmegaPistolMod",
+    "3 天经验值加成": "/Lotus/Language/Items/AffinityBoosterThreeDayName",
+    "3 天资源掉落几率加成": "/Lotus/Language/Items/ResourceDropChanceBoosterThreeDayName",
+}
+
+
 def _sortie_reward_lines(limit: int = 8) -> tuple[list[str], list[str]]:
     """突击奖励池（完成 3 个阶段后抽 1 件）→ ``(表格行, 注脚行)``。"""
     data = sortie_rewards()
@@ -879,38 +1060,44 @@ def _sortie_reward_lines(limit: int = 8) -> tuple[list[str], list[str]]:
         return [], []
     S = "　"
     out = [
-        L("◆ 完成后奖励（从下列随机 1 件）", "◆ Completion Reward (1 random item from the list)"),
-        L(f"{S}奖励{S}稀有度{S}几率", f"{S}Reward{S}Rarity{S}Chance"),
+        ui("sortie.reward_section"),
+        ui("sortie.reward_columns"),
     ]
     for r in rows[:limit]:
         cnt = r.get("count") or 1
-        name = _res_name_cn(r["name"]) + (f" ×{cnt}" if cnt and cnt > 1 else "")
-        if i18n.is_en() and r["name"] == "内融核心捆包":
-            # 官方英文无此捆包名；wiki Sortie 奖励表写总量「4,000 Endo」（50 包 × 每包 80）
-            name = f"{cnt * 80:,} Endo"
         rarity = r.get("rarity", "")
-        if i18n.is_en():
-            rarity = _SORTIE_RARITY_EN.get(rarity, rarity)
+        if i18n.uses_tc_pack():
+            key = _SORTIE_REWARD_TC_KEYS.get(r["name"])
+            name = (
+                language_term(key).text
+                if key
+                else official_item_display(_SORTIE_REWARD_EN.get(r["name"], ""), r["name"])
+            )
+            if r["name"] == "内融核心捆包":
+                name = f"{cnt * 80:,} {name}"
+            elif cnt > 1:
+                name += f" ×{cnt}"
+        else:
+            name = _res_name_cn(r["name"]) + (f" ×{cnt}" if cnt and cnt > 1 else "")
+            if i18n.is_en() and r["name"] == "内融核心捆包":
+                # 官方英文无此捆包名；wiki Sortie 奖励表写总量「4,000 Endo」（50 包 × 每包 80）
+                name = f"{cnt * 80:,} Endo"
+        rarity = _rarity_display(rarity)
         out.append(f"· {name}{S}{rarity}{S}{r.get('chance', '')}%")
     notes = []
     if len(rows) > limit:
-        notes.append(
-            L(
-                f"※ 另有 {len(rows) - limit} 项未列出（其余为加成类与塑像）",
-                f"※ {len(rows) - limit} more not listed (the rest are boosters and statues)",
-            )
-        )
+        notes.append(ui("sortie.reward_more", v1=len(rows) - limit))
     return out, notes
 
 
 def fmt_sortie(sortie: Optional[dict]) -> tuple[str, list[str]]:
     """每日突击：首领 / 三阶段任务表 / 奖励池（2026-10-11 第二步改版：答案先行 + 对齐表）。"""
-    title = L("每日突击", "Sortie")
+    title = game_label("/Lotus/Language/Menu/SortieMissionName", "每日突击", "Sortie")
     if not sortie:
-        return (title, [L("数据暂不可用", "Data unavailable")])
+        return (title, [ui("common.data_unavailable")])
     S = "　"
     lines = [
-        L("◆ 首领：", "◆ Boss: ")
+        ui("sortie.boss")
         + f"{sortie.get('boss', '?')}{S}"
         + _left(countdown(sortie.get("expiry", "")))
     ]
@@ -926,12 +1113,12 @@ def fmt_sortie(sortie: Optional[dict]) -> tuple[str, list[str]]:
             lim = re.sub(r"^(?:武器限制|敌人(?:物理|元素)?强化)：", "", lim)
         rows.append(
             f"· {i}{S}{v.get('node', '?')}{S}{mission_cn(v.get('missionType', ''))}{S}"
-            f"{lim or L('无', 'None')}"
+            f"{lim or ui('common.none')}"
         )
     if rows:
         lines += [
-            L("◆ 三阶段任务", "◆ Three Stages"),
-            L(f"{S}阶段{S}节点{S}类型{S}限制", f"{S}Stage{S}Node{S}Type{S}Modifier"),
+            ui("sortie.stages"),
+            ui("sortie.columns"),
             *rows,
         ]
     rw, notes = _sortie_reward_lines()
@@ -945,24 +1132,26 @@ def fmt_archon(archon: Optional[dict]) -> tuple[str, list[str]]:
     见 de_worldstate.ARCHON_STAGE_LEVELS），不再套用节点自身的星图等级。
     第二步改版：本周首领与奖励先行，三阶段做成「阶段 / 节点 / 类型 / 等级」表。
     """
-    title = L("执刑官猎杀", "Archon Hunt")
+    title = game_label(
+        "/Lotus/Language/WorldStateWindow/LiteSortieMissionName", "执刑官猎杀", "Archon Hunt"
+    )
     if not archon:
-        return (title, [L("数据暂不可用", "Data unavailable")])
+        return (title, [ui("common.data_unavailable")])
     S = "　"
     boss = archon.get("boss", "?")
     code = archon.get("bossCode") or ""
-    if i18n.is_en():
-        color, shard = _ARCHON_SHARD_EN.get(code, ("?", "Archon Shard"))
+    if i18n.uses_tc_pack():
+        color_key = {"Amar": "red", "Nira": "yellow", "Boreal": "blue"}.get(code)
+        color = ui(f"archon.color_{color_key}") if color_key else "?"
+        shard_key = f"ArchonCrystal{code}NameNoIcon" if color_key else "ArchonCrystalName"
+        shard = language_term(f"/Lotus/Language/Narmer/{shard_key}").text
     else:
-        color, shard = _ARCHON_SHARD.get(code, ("?", "执刑官源力石"))
+        color, shard = (_ARCHON_SHARD_EN if i18n.is_en() else _ARCHON_SHARD).get(
+            code, ("?", ("Archon Shard" if i18n.is_en() else "执刑官源力石"))
+        )
     lines = [
-        L("◆ 本周执刑官：", "◆ This Week's Archon: ")
-        + f"{boss}{S}"
-        + _left(countdown(archon.get("expiry", ""))),
-        L(
-            f"◆ 第 3 阶段奖励：{shard}（{color}）",
-            f"◆ Stage 3 Reward: {shard} ({color})",
-        ),
+        ui("archon.weekly_boss") + f"{boss}{S}" + _left(countdown(archon.get("expiry", ""))),
+        ui("archon.stage_reward", shard=f"{shard}", color=f"{color}"),
     ]
     rows = []
     has_lv = any(v.get("level") for v in archon.get("variants") or [])
@@ -974,33 +1163,27 @@ def fmt_archon(archon: Optional[dict]) -> tuple[str, list[str]]:
         if has_lv:
             cells.append(v.get("level") or "—")
         if lim:
-            cells.append(L(f"限制：{lim}", f"Modifier: {lim}"))
+            cells.append(ui("archon.modifier", lim=f"{lim}"))
         rows.append("· " + S.join(cells))
     if rows:
-        head = L(
-            ["阶段", "节点", "类型"] + (["等级"] if has_lv else []),
-            ["Stage", "Node", "Type"] + (["Level"] if has_lv else []),
-        )
-        lines += [L("◆ 三阶段任务", "◆ Three Stages"), S + S.join(head), *rows]
-    lines.append(
-        L(
-            "※ 无突击式负面限制，3 个阶段按顺序推进；每周首次完成固定给 1 个对应颜色的源力石",
-            "※ No Sortie-style modifiers; the 3 stages run in order; the first clear each week always gives 1 shard of the matching color",
-        )
-    )
+        columns = ("stage", "node", "type", "level") if has_lv else ("stage", "node", "type")
+        head = [ui(f"archon.column_{column}") for column in columns]
+        lines += [ui("sortie.stages"), S + S.join(head), *rows]
+    lines.append(ui("archon.weekly_note"))
     if has_lv:
+        lines.append(ui("archon.level_note"))
+    if i18n.uses_tc_pack():
+        shard_name = language_term("/Lotus/Language/Narmer/ArchonCrystalName").text
+        upgraded = language_term("/Lotus/Language/Narmer/ArchonCrystalMythicName").text
+        lines.append(ui("archon.upgrade_note", shard=shard_name, upgrade=upgraded))
+    else:
         lines.append(
-            L(
-                "※ 敌人等级取自 wiki（普通难度）；钢铁之路档 wiki 未列，不作推算",
-                "※ Enemy levels are from the wiki (normal difficulty); the wiki lists no Steel Path tier, so none is estimated",
+            (
+                "※ Shards can be upgraded to Tau versions, used to buy Archon mods and Arcanes"
+                if i18n.is_en()
+                else "※ 源力石有几率升级为 Tau 强化版，用于兑换执刑官 MOD 与赋能"
             )
         )
-    lines.append(
-        L(
-            "※ 源力石有几率升级为 Tau 强化版，用于兑换执刑官 MOD 与赋能",
-            "※ Shards can be upgraded to Tau versions, used to buy Archon mods and Arcanes",
-        )
-    )
     return (title, lines)
 
 
@@ -1009,20 +1192,43 @@ def fmt_archon(archon: Optional[dict]) -> tuple[str, list[str]]:
 # ---------------------------------------------------------------------------
 
 
-def _baro_cash(credits) -> str:
-    """现金展示：≥1 万折叠成「N 万」，小数去尾零（250000 → 25万现金）。"""
+def format_currency(kind: str, amount, style: str = "full") -> str:
+    """正文用完整币名，窄列按语言和币种缩短单位。"""
+    if style not in {"compact", "full"}:
+        raise ValueError(style)
+    if kind == "ducats":
+        if style == "full":
+            if i18n.uses_tc_pack():
+                return f"{amount} {language_term('/Lotus/Language/Items/PrimeBucks').text}"
+            return ui("baro.predict_ducats", amount=amount)
+        return ui("currency.ducats_compact", amount=amount)
+    if kind != "credits":
+        raise ValueError(kind)
     try:
-        c = int(credits)
+        credits = int(amount)
     except (TypeError, ValueError):
-        return L("?现金", "? Credits")
-    if i18n.is_en():
-        if c >= 1000:
-            return f"{f'{c / 1000:.1f}'.rstrip('0').rstrip('.')}k Credits"
-        return f"{c} Credits"
-    if c >= 10000:
-        s = f"{c / 10000:.1f}".rstrip("0").rstrip(".")
-        return f"{s}万现金"
-    return f"{c}现金"
+        return ui("baro.credits_unknown")
+    if style == "full":
+        return ui("reward.credits", amount=f"{credits:,}")
+    spec = i18n.locale_spec()
+    if spec.formatting.currency == "compact-wan":
+        if credits >= 10000:
+            value = f"{credits / 10000:.1f}".rstrip("0").rstrip(".")
+            return ui("currency.credits_wan_compact", amount=value)
+        return ui("reward.credits", amount=credits)
+    if i18n.locale_view():
+        return ui("reward.credits", amount=f"{credits:,}")
+    if i18n.is_en() and credits >= 1000:
+        value = f"{credits / 1000:.1f}".rstrip("0").rstrip(".")
+        return ui("currency.credits_k", amount=value)
+    if credits >= 10000:
+        value = f"{credits / 10000:.1f}".rstrip("0").rstrip(".")
+        return ui("baro.credits_wan", value=value)
+    return ui("baro.credits_exact", value=credits)
+
+
+def _baro_cash(credits) -> str:
+    return format_currency("credits", credits, "compact")
 
 
 _BARO_GROUP_EN = {
@@ -1039,10 +1245,29 @@ _BARO_GROUP_EN = {
 
 def _baro_group(g: str) -> str:
     """商品类别显示名（baro.py 的类别键是中文；英文模式换成英文）。"""
+    if i18n.uses_tc_pack():
+        category = dict(
+            zip(
+                _BARO_GROUP_EN,
+                (
+                    "weapon",
+                    "mod",
+                    "cosmetic",
+                    "decoration",
+                    "relic",
+                    "consumable",
+                    "bundle",
+                    "other",
+                ),
+            )
+        )
+        return ui("baro.category_" + category.get(g, "other"))
     return _BARO_GROUP_EN.get(g, g) if i18n.is_en() else g
 
 
-def fmt_void_trader(trader: Optional[dict]) -> tuple[str, list[str]]:
+def fmt_void_trader(
+    trader: Optional[dict], *, semantic: CardPage | None = None
+) -> tuple[str, list[str]]:
     """虚空商人（当期在售）。
 
     排版（2026-09-18 维护者要求「借鉴别人家的设计」）：**两列**。
@@ -1055,27 +1280,20 @@ def fmt_void_trader(trader: Optional[dict]) -> tuple[str, list[str]]:
     ★ 2026-10-16 第三版：按商品类别分组（武器 / MOD / 外观 / 装饰 / 遗物 / 消耗品 / 礼包 / 其他），
     每行两件同组商品、行首彩色类别芯片；类别由 DE 商品路径判定（core/baro.py::group_of_store）。
     """
-    title = L("虚空商人", "Void Trader")
+    title = ui("baro.title")
+    card = semantic or CardPage("voidtrader", "baro", "VOID TRADER")
     if not trader:
-        return (title, [L("数据暂不可用", "Data unavailable")])
-    S = "　"
+        return (title, [ui("common.data_unavailable")])
     active = trader.get("active", False)
     loc = trader.get("location", "?")
     lines = []
     if active:
         trader_name = trader.get("character", "Baro Ki'Teer")
-        lines += [
-            L(
-                f"◆ 状态：{trader_name} 已抵达 {loc}",
-                f"◆ Status: {trader_name} has arrived at {loc}",
-            ),
-            L("◆ 离开：", "◆ Departs: ") + _left(countdown(trader.get("expiry", ""))),
-        ]
+        card.summary(lines, ui("baro.arrived", trader_name=trader_name, loc=loc))
+        card.summary(lines, ui("baro.departs") + _left(countdown(trader.get("expiry", ""))))
         inv = trader.get("inventory") or []
         if not inv:
-            lines.append(
-                L("◆ 货单：同步中，请稍后再查", "◆ Inventory: syncing, please check again later")
-            )
+            card.summary(lines, ui("baro.stock_syncing"))
             return (title, lines)
         # ★ 2026-10-16 维护者要求「同种类的商品放一块，用异色标记，像赏金那样」：
         #   按 DE 商品路径分组（baro.group_of_store），固定组序；每组先一行彩色类别芯片
@@ -1088,43 +1306,52 @@ def fmt_void_trader(trader: Optional[dict]) -> tuple[str, list[str]]:
         for it in inv:
             groups.setdefault(group_of_store(it.get("store") or ""), []).append(it)
         counts = " · ".join(f"{_baro_group(g)} {len(v)}" for g, v in groups.items() if v)
-        lines.append(
-            L(f"◆ 货单：共 {len(inv)} 件（{counts}）", f"◆ Inventory: {len(inv)} items ({counts})")
+        card.summary(lines, ui("baro.stock_count", count=len(inv), counts=counts))
+
+        def cells(it: dict) -> tuple[str, str, str]:
+            return (
+                it.get("item") or "?",
+                format_currency("ducats", it.get("ducats", "?"), "compact"),
+                _baro_cash(it.get("credits")),
+            )
+
+        card.section(lines, ui("baro.inventory"))
+        copies = 2 if len(inv) > 1 else 1
+        headers = [ui(key) for key in ("baro.product", "relic.ducats", "baro.credits")]
+        table = card.table(
+            lines,
+            ("product", "value", "value") * copies,
+            headers * copies,
+            split=3 if copies == 2 else 0,
         )
-
-        def cell(it: dict) -> str:
-            name = it.get("item") or "?"
-            if i18n.is_en():
-                return f"{name}{S}{it.get('ducats', '?')} Ducats{S}{_baro_cash(it.get('credits'))}"
-            return f"{name}{S}{it.get('ducats', '?')}杜{S}{_baro_cash(it.get('credits'))}"
-
-        lines.append(L("◆ 在售货单", "◆ Items for Sale"))
-        _h = L(f"{S}商品{S}杜卡德{S}现金", f"{S}Item{S}Ducats{S}Credits")
-        lines.append(_h + (_h if len(inv) > 1 else ""))
         for g, items in groups.items():
             if items:
                 lines.append(f"· [{_baro_group(g)}]")
             for i in range(0, len(items), 2):
-                row = cell(items[i])
-                if i + 1 < len(items):
-                    row += S + cell(items[i + 1])
-                lines.append("· " + row)
-        lines.append(
-            L(
-                "※ 金色＝杜卡德 · 青色＝现金 · 彩色标签＝商品类别",
-                "※ Gold = Ducats · Cyan = Credits · Colored tag = item category",
-            )
-        )
+                chunk = items[i : i + 2]
+                table.append(lines, tuple(value for it in chunk for value in cells(it)))
+                card.records.extend(
+                    {
+                        "item": it.get("store") or it.get("item"),
+                        "group": g,
+                        "ducats": it.get("ducats"),
+                        "credits": it.get("credits"),
+                    }
+                    for it in chunk
+                )
+        lines.append(ui("baro.color_legend"))
     else:
-        lines += [
-            L("◆ 状态：尚未抵达", "◆ Status: Not arrived yet"),
-            L(f"◆ 抵达地点：{loc}", f"◆ Arrival location: {loc}"),
-            L("◆ 距抵达：", "◆ Arrives: ")
-            + L(
-                f"剩余 {countdown(trader.get('activation', ''))}",
-                _in_en(countdown(trader.get("activation", ""))),
+        for summary in (
+            ui("baro.not_arrived"),
+            ui("baro.arrival_location", loc=f"{loc}"),
+            ui("baro.arrives")
+            + (
+                _in_en(countdown(trader.get("activation", "")))
+                if i18n.is_en()
+                else f"剩余 {countdown(trader.get('activation', ''))}"
             ),
-        ]
+        ):
+            card.summary(lines, summary)
     return (title, lines)
 
 
@@ -1151,71 +1378,54 @@ def fmt_baro_predict(
     """
     if not rows:
         return (
-            L("奸商下期预测", "Void Trader Next Visit Forecast"),
+            ui("baro.predict_title"),
             [
-                L(
-                    "预测数据不可用（缺 core/data/baro_history.json）",
-                    "Forecast data unavailable (core/data/baro_history.json is missing)",
-                ),
-                L(
-                    "刷新方式：scripts/build_baro_history.py（需经 FlareSolverr 抓 wiki）",
-                    "Refresh with scripts/build_baro_history.py (scrapes the wiki via FlareSolverr)",
-                ),
+                ui("baro.predict_unavailable"),
+                ui("baro.predict_refresh_hint"),
             ],
         )
     zh = names_zh or {}
     S = "　"
 
     def nm(r: dict) -> str:
+        if i18n.uses_tc_pack():
+            english = r["name"]
+            return official_item_display(
+                english, zh.get(english) or r.get("name_cn") or "", official_en=english
+            )
         if i18n.is_en():
             return r["name"]
         return zh.get(r["name"]) or r.get("name_cn") or r["name"]
 
     lines: list[str] = []
     if next_est:
-        lines.append(L(f"◆ 下次预计到访：{next_est}", f"◆ Next expected visit: {next_est}"))
+        lines.append(ui("baro.predict_next_visit", date=next_est))
     head = []
     if last:
-        head.append(L(f"上次 {last}", f"Last {last}"))
+        head.append(ui("baro.predict_last", date=last))
     if visits:
-        head.append(L(f"样本 {visits} 次到访", f"Sample: {visits} visits"))
+        head.append(ui("baro.predict_sample", visits=visits))
     if head:
-        lines.append(L("◆ 历史：", "◆ History: ") + " ｜ ".join(head))
-    lines.append(
-        L("◆ 候选库存（按回归度排序，推测）", "◆ Candidate Inventory (by return score, estimate)")
-    )
+        lines.append(ui("baro.predict_history", summary=" ｜ ".join(head)))
+    lines.append(ui("baro.predict_candidates"))
     for r in rows:
         grp = _baro_group(r.get("group") or "其他")
-        cost = L(f"{r['ducats']} 杜卡德", f"{r['ducats']} Ducats") if r.get("ducats") else "—"
-        lines.append(f"· [{grp}]{S}{nm(r)}{S}{cost}")
+        cost = format_currency("ducats", r["ducats"]) if r.get("ducats") else "—"
+        lines.append(f"· [{grp}]{S}⟦w⟧{nm(r)}⟦/w⟧{S}{cost}")
         lines.append(
-            L(
-                f"{S}上次 {r['last']} ｜ 已静默 {r['silent']} 次"
-                f"（均隔 {r['gap']}）｜ 回归度 {r['score']}",
-                f"{S}Last {r['last']} ｜ Silent for {r['silent']} visits"
-                f" (avg gap {r['gap']}) ｜ Return score {r['score']}",
+            ui(
+                "baro.predict_row_meta",
+                last=r["last"],
+                silent=r["silent"],
+                gap=r["gap"],
+                score=r["score"],
             )
         )
-    lines.append(
-        L(
-            "※ 统计推测，不是官方预测（DE 从不公布下期库存）；"
-            "口径：已静默次数 ÷ 该物品历史平均上架间隔，越接近 1 越可能回归",
-            "※ Statistical estimate, not an official forecast (DE never announces the next inventory); "
-            "score = visits silent ÷ the item's average gap between listings; the closer to 1, the more likely it returns",
-        )
-    )
+    lines.append(ui("baro.predict_disclaimer"))
     if snapshot:
-        tail = L(
-            f"；其后 {missed} 次到访未入库，已按「未上架」计入静默次数" if missed else "",
-            f"; {missed} later visits are not recorded and count as silent" if missed else "",
-        )
-        lines.append(
-            L(
-                f"※ 历史记录快照：{snapshot}（wiki Module:Baro/data）{tail}",
-                f"※ History snapshot: {snapshot} (wiki Module:Baro/data){tail}",
-            )
-        )
-    return (L("奸商下期预测（推测）", "Void Trader Next Visit Forecast (Estimate)"), lines)
+        tail = ui("baro.predict_missed_tail", missed=missed) if missed else ""
+        lines.append(ui("baro.predict_snapshot", snapshot=snapshot, tail=tail))
+    return (ui("baro.predict_title_est"), lines)
 
 
 def _deal_stock(d: dict) -> str:
@@ -1225,38 +1435,34 @@ def _deal_stock(d: dict) -> str:
     """
     total, sold = d.get("total"), d.get("sold")
     try:
-        return L(
-            f"余量{max(0, int(total) - int(sold or 0))}/{int(total)}",
-            f"Stock {max(0, int(total) - int(sold or 0))}/{int(total)}",
+        return ui(
+            "deals.stock", value_1=f"{max(0, int(total) - int(sold or 0))}", value_2=f"{int(total)}"
         )
     except (TypeError, ValueError):
-        return L(
-            f"库存{total if total is not None else '?'}",
-            f"Total {total if total is not None else '?'}",
-        )
+        return ui("deals.stock_total", value_1=f"{(total if total is not None else '?')}")
 
 
 def fmt_daily_deals(deals: Iterable[dict]) -> tuple[str, list[str]]:
     """每日特惠：答案先行（件数）+ 「商品 / 折后 / 原价 / 余量」表，倒计时右对齐。"""
-    S = "　"
     ds = list(deals or [])
-    title = L("每日特惠", "Darvo's Daily Deal")
+    title = ui("deals.title")
     if not ds:
-        return (title, [L("◆ 今日特惠：暂无", "◆ Today's deals: None")])
+        return (title, [ui("deals.empty")])
     lines = [
-        L(f"◆ 今日特惠：{len(ds)} 件", f"◆ Today's deals: {len(ds)}"),
-        L("◆ 特惠商品", "◆ Deal Items"),
-        L(f"{S}商品{S}折后{S}原价{S}余量", f"{S}Item{S}Sale{S}Original{S}Stock"),
+        ui("deals.count", count=f"{len(ds)}"),
+        ui("deals.section"),
+        ui("deals.columns"),
     ]
     for d in ds:
         lines.append(
-            L(
-                f"· {d.get('item', '?')}{S}{d.get('salePrice', '?')}白金{S}"
-                f"原价{d.get('originalPrice', '?')}{S}{_deal_stock(d)}{S}",
-                f"· {d.get('item', '?')}{S}{d.get('salePrice', '?')} Platinum{S}"
-                f"Was {d.get('originalPrice', '?')}{S}{_deal_stock(d)}{S}",
+            ui(
+                "deals.row",
+                item=f"{d.get('item', '?')}",
+                sale_price=f"{d.get('salePrice', '?')}",
+                original_price=f"{d.get('originalPrice', '?')}",
+                value_4=f"{_deal_stock(d)}",
             )
-            + _left(countdown(d.get("expiry", "")), "剩")
+            + _left(countdown(d.get("expiry", ""), "compact"))
         )
     return (title, lines)
 
@@ -1272,11 +1478,30 @@ def fmt_morning_digest(data: dict, day: str, now: datetime) -> tuple[str, list[s
         missing.append(title)
 
     for key, formatter, title, limit in (
-        ("sortie", fmt_sortie, L("每日突击", "Sortie"), 6),
-        ("archon", fmt_archon, L("执刑官猎杀", "Archon Hunt"), 2),
-        ("nightwave", fmt_nightwave, L("午夜电波", "Nightwave"), 1),
-        ("trader", fmt_void_trader, L("虚空商人", "Void Trader"), 2),
-        ("deals", fmt_daily_deals, L("每日特惠", "Darvo's Daily Deal"), 8),
+        (
+            "sortie",
+            fmt_sortie,
+            game_label("/Lotus/Language/Menu/SortieMissionName", "每日突击", "Sortie"),
+            6,
+        ),
+        (
+            "archon",
+            fmt_archon,
+            game_label(
+                "/Lotus/Language/WorldStateWindow/LiteSortieMissionName",
+                "执刑官猎杀",
+                "Archon Hunt",
+            ),
+            2,
+        ),
+        (
+            "nightwave",
+            fmt_nightwave,
+            game_label("/Lotus/Language/Locations/Nightwave", "午夜电波", "Nightwave"),
+            1,
+        ),
+        ("trader", fmt_void_trader, ui("digest.trader"), 2),
+        ("deals", fmt_daily_deals, ui("deals.title"), 8),
     ):
         value = data.get(key)
         if value is None or (not value and key != "deals"):
@@ -1300,7 +1525,7 @@ def fmt_morning_digest(data: dict, day: str, now: datetime) -> tuple[str, list[s
             continue
         lines.extend([f"◆ {title}", *summary])
 
-    steel_title = L("钢铁精华轮换", "Steel Essence Rotation")
+    steel_title = ui("digest.steel_title")
     try:
         shop = steel_shop()
         weekly = shop.get("weekly") or []
@@ -1308,8 +1533,8 @@ def fmt_morning_digest(data: dict, day: str, now: datetime) -> tuple[str, list[s
             idx, week_expiry = steel_rotation_index(shop)
             item = weekly[idx]
             lines += [
-                L("◆ 钢铁精华本周轮换", "◆ Steel Essence This Week"),
-                f"· {_shop_name(item['name'])}　{item['cost']} " + L("钢铁精华", "Essence"),
+                ui("digest.steel_heading"),
+                f"· {_shop_name(item['name'])}　{item['cost']} " + ui("digest.steel_currency"),
             ]
             deadlines.append((steel_title, week_expiry))
         else:
@@ -1317,7 +1542,7 @@ def fmt_morning_digest(data: dict, day: str, now: datetime) -> tuple[str, list[s
     except Exception as exc:  # noqa: BLE001
         section_failed(steel_title, exc)
 
-    events_title = L("活动到期", "Event deadlines")
+    events_title = ui("digest.event_deadlines")
     events = data.get("events")
     if events is None:
         missing.append(events_title)
@@ -1332,45 +1557,40 @@ def fmt_morning_digest(data: dict, day: str, now: datetime) -> tuple[str, list[s
         if isinstance(title, str) and title and end and now < end <= now + timedelta(days=1):
             due.append((end, title, expiry))
     if due:
-        lines.append(L("◆ 今天到期（未来 24 小时）", "◆ Ending in the Next 24 Hours"))
+        lines.append(ui("digest.due_soon"))
         lines.extend(
             f"· {title}　{_left(countdown(expiry))} ({format_time(expiry)})"
             for _, title, expiry in sorted(due)[:12]
         )
     if missing:
-        lines.append(L("※ 本次未取得：", "※ Unavailable this time: ") + " / ".join(missing))
-    return L(f"Warframe 群早报 · {day}", f"Warframe Morning Digest · {day}"), lines
+        lines.append(ui("digest.unavailable") + " / ".join(missing))
+    return ui("digest.title", day=f"{day}"), lines
 
 
 def fmt_steel_path(sp: Optional[dict]) -> tuple[str, list[str]]:
     if not sp:
         return (
-            L("钢铁之路", "Steel Path"),
+            ui("steel_path.title"),
             [
-                L(
-                    "钢铁之路轮换为外部数据源，当前数据模式下不可用。",
-                    "Steel Path rotation comes from an external data source and is unavailable in the current data mode.",
-                ),
-                L(
-                    "可用「裂隙 钢铁」查看钢铁之路裂隙。",
-                    'Use "fissure steel" to view Steel Path fissures.',
-                ),
+                ui("steel_path.unavailable"),
+                ui("steel_path.fissure_tip"),
             ],
         )
     lines = []
     if sp.get("currentReward"):
         lines.append(
-            L(
-                f"当前侵袭奖励：{sp['currentReward']}　剩余 {sp.get('remaining', '?')}",
-                f"Current incursion reward: {sp['currentReward']}　{sp.get('remaining', '?')} left",
+            ui(
+                "steel_path.reward_line",
+                reward=sp["currentReward"],
+                remaining=sp.get("remaining", "?"),
             )
         )
     inc = sp.get("incursions") or []
     for i, it in enumerate(inc[:8], 1):
         lines.append(f"{i}. {it.get('node', '?')} · {mission_cn(it.get('missionType', ''))}")
     return (
-        L("钢铁之路轮换", "Steel Path Rotation"),
-        lines or [L("暂无侵袭数据", "No incursion data")],
+        ui("steel_path.rotation_title"),
+        lines or [ui("steel_path.no_incursions")],
     )
 
 
@@ -1473,7 +1693,7 @@ def steel_rotation_index(data: dict) -> tuple[int, Optional[str]]:
 # 钢精 / 碎银兑换表（core/data/de/*.json）只有简中名；英文模式按中文原名查此表，
 # 查不到就原样显示（不猜）。英文名取自 DE languages_en 与 wiki。
 _SHOP_NAME_EN = {
-    "裂罅破解器（Veiled Riven Cipher，每周限购 1）": "Veiled Riven Cipher (1 per week)",
+    "裂罅破解器（每周限购 1）": "Veiled Riven Cipher (1 per week)",
     "主武器赋能适配器": "Primary Arcane Adapter",
     "副武器赋能适配器": "Secondary Arcane Adapter",
     "架式 Forma 蓝图": "Stance Forma Blueprint",
@@ -1485,7 +1705,7 @@ _SHOP_NAME_EN = {
     "比沙莫护胫套装（Bishamo Greaves）": "Bishamo Greaves Blueprint Set",
     "三轨幻纹": "Trio Orbit Ephemera",
     "颅骨幻纹（Crania Ephemera）": "Crania Ephemera",
-    "制衡（Counterbalance，霰弹枪减后坐）": "Counterbalance (Shotgun Recoil)",
+    "制衡": "Counterbalance",
     "Teshin 摇头娃娃": "Noggle Statue - Teshin",
     "奥罗金茶具": "Orokin Tea Set",
     "Gauss 战斗姿态浮印": "Gauss in Action Glyph",
@@ -1545,8 +1765,45 @@ _STEEL_GROUP_EN = {
 }
 
 
+_STEEL_GROUP_IDS = {
+    "Upgrades & Resources": "upgrades",
+    "Armor & Ephemera": "armor",
+    "Mods & Decor": "decor",
+    "Warframe Action Glyphs": "glyphs",
+    "The Teacher Photobooth Series": "capture",
+}
+
+
 def _shop_name(name: str) -> str:
-    return _SHOP_NAME_EN.get(name, name) if i18n.is_en() else name
+    english = _SHOP_NAME_EN.get(name, name)
+    if not i18n.uses_tc_pack():
+        return english if i18n.is_en() else name
+    match = re.search(r" \((\d+) per week\)$", english)
+    base = english[: match.start()] if match else english
+    amount = re.match(r"^([\d,]+) (Kuva|Endo|Credits)$", base)
+    if match_relic := re.fullmatch(r"Requiem ([IV]+) Relic", base):
+        label = relic_asset_name("Requiem", match_relic[1])
+    elif amount:
+        key = {
+            "Endo": "/Lotus/Language/Game/Marker_FusionBundle",
+            "Kuva": "/Lotus/Language/Items/Kuva",
+            "Credits": "/Lotus/Language/CompanionApp/Credits",
+        }[amount[2]]
+        label = f"{amount[1]} {language_term(key, official_en=amount[2]).display()}"
+    elif base == "Counterbalance":
+        label = language_term(
+            "/Lotus/Language/Mods/WeaponRecoilShotgunMod", official_en=base
+        ).display()
+    else:
+        official_en = base if name in _SHOP_NAME_EN else ""
+        label = term(
+            "asset:shop/item/" + base.casefold(), "name", official_en=official_en
+        ).display()
+    if base == "The Teacher":
+        label = ui("steel_shop.teacher_track", name=label)
+    if match:
+        label += ui("steel_shop.item_limit", count=match[1])
+    return label
 
 
 def _steel_rotation(data: dict) -> tuple[list[str], Optional[str], int]:
@@ -1568,26 +1825,43 @@ def _steel_rotation(data: dict) -> tuple[list[str], Optional[str], int]:
     idx, nxt_reset = steel_rotation_index(data)
     cur = weekly[idx]
     nxt = weekly[(idx + 1) % len(weekly)]
+    if i18n.uses_tc_pack():
+        lines = [
+            ui(
+                "steel_shop.current",
+                name=_shop_name(cur["name"]),
+                cost=cur["cost"],
+                week=idx + 1,
+                weeks=len(weekly),
+            ),
+            ui("steel_shop.next", name=_shop_name(nxt["name"]), cost=nxt["cost"]),
+        ]
+        if nxt_reset:
+            lines[1] += ui("steel_shop.rotation", remaining=_in_en(countdown(nxt_reset)))
+        return lines, nxt_reset, idx + 1
     lines = [
-        L(
-            f"◆ 本周轮换：{cur['name']}（{cur['cost']} 精华）｜第 {idx + 1}/{len(weekly)} 周 · 每周限购 1 次",
+        (
             f"◆ This week's rotation: {_shop_name(cur['name'])} ({cur['cost']} Essence)"
-            f" ｜ Week {idx + 1}/{len(weekly)} · limit 1 per week",
+            f" ｜ Week {idx + 1}/{len(weekly)} · limit 1 per week"
+            if i18n.is_en()
+            else f"◆ 本周轮换：{cur['name']}（{cur['cost']} 精华）｜第 {idx + 1}/{len(weekly)} 周 · 每周限购 1 次"
         ),
     ]
     if nxt_reset:
         lines.append(
-            L(
-                f"◆ 下周轮换：{nxt['name']}（{nxt['cost']} 精华）｜距轮换 剩余 {countdown(nxt_reset)}",
+            (
                 f"◆ Next week's rotation: {_shop_name(nxt['name'])} ({nxt['cost']} Essence)"
-                f" ｜ Rotation {_in_en(countdown(nxt_reset))}",
+                f" ｜ Rotation {_in_en(countdown(nxt_reset))}"
+                if i18n.is_en()
+                else f"◆ 下周轮换：{nxt['name']}（{nxt['cost']} 精华）｜距轮换 剩余 {countdown(nxt_reset)}"
             )
         )
     else:
         lines.append(
-            L(
-                f"◆ 下周轮换：{nxt['name']}（{nxt['cost']} 精华）",
-                f"◆ Next week's rotation: {_shop_name(nxt['name'])} ({nxt['cost']} Essence)",
+            (
+                f"◆ Next week's rotation: {_shop_name(nxt['name'])} ({nxt['cost']} Essence)"
+                if i18n.is_en()
+                else f"◆ 下周轮换：{nxt['name']}（{nxt['cost']} 精华）"
             )
         )
     return lines, nxt_reset, idx + 1
@@ -1605,13 +1879,8 @@ def fmt_steel_essence_shop() -> tuple[str, list[str]]:
     data = steel_shop()
     if not data:
         return (
-            L("钢铁精华兑换", "Steel Essence Shop"),
-            [
-                L(
-                    "兑换表缺失：core/data/de/steel_shop.json",
-                    "Shop table missing: core/data/de/steel_shop.json",
-                )
-            ],
+            ui("steel_shop.title"),
+            [ui("steel_shop.missing")],
         )
     weekly = data.get("weekly") or []
     evergreen = data.get("evergreen") or []
@@ -1620,47 +1889,42 @@ def fmt_steel_essence_shop() -> tuple[str, list[str]]:
     rot_lines, _, _ = _steel_rotation(data)
     lines.extend(rot_lines)
 
-    lines.append(
-        L(
-            f"◆ 常驻商品：共 {len(evergreen)} 件，可随时购买",
-            f"◆ Permanent stock: {len(evergreen)} items, always available",
-        )
-    )
+    lines.append(ui("steel_shop.stock", v1=len(evergreen)))
     last_group = None
     for it in evergreen:
         grp = it.get("group")
         # 分组标题只在切换分组时输出，避免同一分类反复出现
         if grp and grp != last_group:
-            lines.append(f"◆ {_STEEL_GROUP_EN.get(grp, grp) if i18n.is_en() else grp}")
+            english = _STEEL_GROUP_EN.get(grp, grp)
+            code = _STEEL_GROUP_IDS.get(english)
+            group_label = (
+                ui("steel_shop.group_" + code)
+                if i18n.uses_tc_pack() and code
+                else english
+                if i18n.is_en()
+                else grp
+            )
+            lines.append(f"◆ {group_label}")
             last_group = grp
         elif last_group is None and not any(ln.startswith("· ") for ln in lines[-1:]):
-            lines.append(L("◆ 商品", "◆ Items"))
+            lines.append(ui("steel_shop.items"))
             last_group = ""
         lines.append(
-            L(
-                f"· {it['name']}　{it['cost']} 精华",
-                f"· {_shop_name(it['name'])}　{it['cost']} Essence",
+            (
+                f"· {_shop_name(it['name'])}　{it['cost']} Essence"
+                if i18n.is_en()
+                else f"· {it['name']}　{it['cost']} 精华"
             )
+            if not i18n.uses_tc_pack()
+            else ui("steel_shop.item", name=_shop_name(it["name"]), cost=it["cost"])
         )
 
     total_all = sum(int(i.get("cost", 0)) for i in evergreen) + sum(
         int(w.get("cost", 0)) for w in weekly
     )
-    lines.append(
-        L(
-            "※ 精华获取：钢铁之路侵袭 5/个 · Acolyte 2/个 · 夜灵 1/个 · 钢铁裂隙开核桃 1/个 · 清完星球 25",
-            "※ Essence sources: Steel Path Incursions 5 each · Acolyte 2 each · "
-            "Eidolon 1 each · Steel Path fissure Crack Relics 1 each · clearing a planet 25",
-        )
-    )
-    lines.append(
-        L(
-            f"※ 轮换按官方锚点推算；各商品精华总价 {total_all}（常驻全买 + 轮换各一次）",
-            f"※ Rotation is estimated from the official anchor; total Essence cost {total_all}"
-            " (all permanent items + each rotation item once)",
-        )
-    )
-    return (L("钢铁精华兑换（Teshin 荣誉商店）", "Steel Essence Shop (Teshin's Honors)"), lines)
+    lines.append(ui("steel_shop.source_note"))
+    lines.append(ui("steel_shop.total", v1=total_all))
+    return (ui("steel_shop.title"), lines)
 
 
 def fmt_sliver_shop() -> tuple[str, list[str]]:
@@ -1673,13 +1937,8 @@ def fmt_sliver_shop() -> tuple[str, list[str]]:
     data = palladino_shop()
     if not data:
         return (
-            L("裂罅碎块兑换", "Riven Sliver Shop"),
-            [
-                L(
-                    "兑换表缺失：core/data/de/palladino_shop.json",
-                    "Shop table missing: core/data/de/palladino_shop.json",
-                )
-            ],
+            ui("sliver_shop.title"),
+            [ui("sliver_shop.missing")],
         )
     items = data.get("evergreen") or []
     _n, nxt = weekly_reset_info(data)
@@ -1687,41 +1946,56 @@ def fmt_sliver_shop() -> tuple[str, list[str]]:
     lines: list[str] = []
     if nxt:
         lines.append(
-            L(
-                f"◆ 限购重置：周一 00:00 UTC｜距重置 剩余 {countdown(nxt)}",
-                f"◆ Limits reset: Mon 00:00 UTC ｜ Reset {_in_en(countdown(nxt))}",
+            ui("sliver_shop.reset", remaining=_in_en(countdown(nxt)))
+            if i18n.uses_tc_pack()
+            else (
+                f"◆ Limits reset: Mon 00:00 UTC ｜ Reset {_in_en(countdown(nxt))}"
+                if i18n.is_en()
+                else f"◆ 限购重置：周一 00:00 UTC｜距重置 剩余 {countdown(nxt)}"
             )
         )
-    lines.append(
-        L(
-            f"◆ 常驻商品：共 {len(items)} 件（限购 = 每周可购次数）",
-            f"◆ Permanent stock: {len(items)} items (limit = purchases per week)",
-        )
-    )
+    lines.append(ui("sliver_shop.stock", v1=len(items)))
     lines += [
-        L("◆ 兑换列表", "◆ Exchange List"),
-        L(f"{S}商品{S}价格{S}每周限购", f"{S}Item{S}Price{S}Weekly limit"),
+        ui("sliver_shop.list"),
+        ui("sliver_shop.columns"),
     ]
     for it in items:
         lim = it.get("limit")
         lines.append(
-            L(
-                f"· {it['name']}{S}{it['cost']} 碎块{S}{lim if lim else '—'}",
-                f"· {_shop_name(it['name'])}{S}{it['cost']} Slivers{S}{lim if lim else '—'}",
+            ui("sliver_shop.item", name=_shop_name(it["name"]), cost=it["cost"], limit=lim or "—")
+            if i18n.uses_tc_pack()
+            else (
+                f"· {_shop_name(it['name'])}{S}{it['cost']} Slivers{S}{lim if lim else '—'}"
+                if i18n.is_en()
+                else f"· {it['name']}{S}{it['cost']} 碎块{S}{lim if lim else '—'}"
             )
         )
-    lines.append(
-        L(
-            "※ 碎块获取：开安魂遗物、航道星舰任务、钢铁之路卓越者；"
-            "每周限购按 wiki 原文（未明示者按一次性解锁）",
-            "※ Slivers come from cracking Requiem relics, Railjack missions and Steel Path Eximus; "
-            "weekly limits follow the wiki (items without a stated limit count as one-time unlocks)",
-        )
-    )
+    lines.append(ui("sliver_shop.source_note"))
     return (
-        L("裂罅碎块兑换（Palladino · 钢铁守望）", "Riven Sliver Shop (Palladino · Iron Wake)"),
+        ui("sliver_shop.title"),
         lines,
     )
+
+
+def alert_reward_labels(reward: dict) -> list[str]:
+    names = (
+        reward.get("item_names")
+        or (de_worldstate.tc_alert_rewards(reward) if i18n.uses_tc_pack() else [])
+        or ([reward["item"]] if reward.get("item") else [])
+    )
+    amount = reward.get("credits")
+    if not amount:
+        return names
+    cash = (
+        ui(
+            "currency.amount",
+            amount=amount,
+            currency=language_term("/Lotus/Language/CompanionApp/Credits").text,
+        )
+        if i18n.uses_tc_pack()
+        else ui("alerts.credit_reward", v1=amount)
+    )
+    return [*names, cash]
 
 
 def fmt_alerts(alerts: Iterable[dict]) -> tuple[str, list[str]]:
@@ -1738,22 +2012,9 @@ def fmt_alerts(alerts: Iterable[dict]) -> tuple[str, list[str]]:
             continue
         mission = a.get("mission", {}) or {}
         rewards = mission.get("reward", {}) or {}
-        names = rewards.get("item_names") or ([rewards["item"]] if rewards.get("item") else [])
-        items = L("、", ", ").join(
-            [
-                *names,
-                *(
-                    [L(f"{rewards['credits']}现金", f"{rewards['credits']} Credits")]
-                    if rewards.get("credits")
-                    else []
-                ),
-            ]
-        )
+        items = ui("common.list_separator").join(alert_reward_labels(rewards))
         lv = (
-            L(
-                f"{mission['min_level']}-{mission['max_level']}级",
-                f"Lv {mission['min_level']}-{mission['max_level']}",
-            )
+            ui("alerts.level_range", v1=mission["min_level"], v2=mission["max_level"])
             if mission.get("min_level") and mission.get("max_level")
             else ""
         )
@@ -1767,30 +2028,33 @@ def fmt_alerts(alerts: Iterable[dict]) -> tuple[str, list[str]]:
                 a.get("expiry", ""),
             )
         )
-    title = L("警报", "Alerts")
+    title = ui("alerts.title")
     if not recs:
         return (
             title,
-            [L("◆ 进行中：当前没有进行中的警报", "◆ Active: no alerts at the moment")],
+            [ui("alerts.empty")],
         )
     descs = {r[0] for r in recs}
     same_desc = len(descs) == 1 and next(iter(descs)) != ""
-    summ = L(f"{len(recs)} 条", f"{len(recs)}") + (
-        L(f"（{next(iter(descs))}）", f" ({next(iter(descs))})") if same_desc else ""
+    summ = ui("alerts.count", count=f"{len(recs)}") + (
+        ui("alerts.summary_detail", value_1=f"{next(iter(descs))}") if same_desc else ""
     )
     soon = min(recs, key=lambda r: r[5] or "9999")
     lines = [
-        L(f"◆ 进行中：{summ}", f"◆ Active: {summ}"),
-        L("◆ 最近到期：", "◆ Next to expire: ") + f"{soon[1]}{S}" + _left(countdown(soon[5]), "剩"),
-        L("◆ 警报列表", "◆ Alert List"),
+        ui("alerts.active", summ=f"{summ}"),
+        ui("alerts.next") + f"{soon[1]}{S}" + _left(countdown(soon[5])),
+        ui("alerts.list"),
     ]
-    head = L(["节点", "类型", "等级", "奖励"], ["Node", "Type", "Level", "Reward"])
+    head = [
+        ui(key)
+        for key in ("fissure.node", "fissure.mission", "alerts.level_column", "relic.reward")
+    ]
     if not same_desc:
-        head.insert(0, L("警报", "Alert"))
+        head.insert(0, ui("alerts.kind_column"))
     lines.append(S + S.join(head))
     for desc, node, mt, lv, items, exp in recs:
         cells = ([desc] if not same_desc else []) + [node, mt, lv, items]
-        lines.append("· " + S.join(cells) + S + _left(countdown(exp), "剩"))
+        lines.append("· " + S.join(cells) + S + _left(countdown(exp)))
     return (title, lines)
 
 
@@ -1802,12 +2066,18 @@ def _fac(side: dict) -> str:
     `faction_name()` 的返回值不动）。
     """
     code = side.get("faction_code") or ""
+    if i18n.uses_tc_pack():
+        return faction_name(code or side.get("faction", ""))
     name = faction_name(code) if code else side.get("faction", "?")
     return "Infested" if name == "Infestation" else name
 
 
 def fmt_invasions(
-    invasions: Iterable[dict], page: int = 1, page_size: int = 6
+    invasions: Iterable[dict],
+    page: int = 1,
+    page_size: int = 6,
+    *,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """入侵：节点 + 双方阵营/奖励 + 双方占比，支持翻页。
 
@@ -1823,24 +2093,25 @@ def fmt_invasions(
     """
     live = [i for i in (invasions or []) if not i.get("completed")]
     total = len(live)
-    title = L("入侵", "Invasions")
+    title = ui("invasions.title")
     if not total:
-        return (title, [L("当前没有进行中的入侵", "No invasions in progress")])
-    pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, pages))
+        return (title, [ui("invasions.empty")])
+    page, pages = page_window(page, total, page_size)
+    if semantic:
+        semantic.page_position = (page, pages)
+        if pages > 1:
+            semantic.page_line = 0
     chunk = live[(page - 1) * page_size : page * page_size]
-    S = "　"
     lines = [
-        L(f"◆ 进行中：{total} 场", f"◆ Active: {total}")
+        ui("invasions.count", total=f"{total}")
         + (
-            L(
-                f"（第 {page}/{pages} 页，本卡 {len(chunk)} 场；加 -2 / -3 翻页）",
-                f" (Page {page}/{pages}, {len(chunk)} on this card; add -2 / -3 to turn pages)",
-            )
+            ui("invasions.pagination", page=f"{page}", pages=f"{pages}", count=f"{len(chunk)}")
             if pages > 1
             else ""
         )
     ]
+    if semantic:
+        semantic.summary(lines, lines.pop())
     for inv in chunk:
         at = inv.get("attacker", {}) or {}
         vs = inv.get("defender", {}) or {}
@@ -1849,65 +2120,57 @@ def fmt_invasions(
         at_pct = inv.get("attacker_pct", inv.get("completion", 0)) or 0
         vs_pct = inv.get("defender_pct", 100 - at_pct) or 0
         lines.append(
-            L(
-                f"◆ {inv.get('node', '?')}{S}{at_fac}（攻） vs {vs_fac}（守）",
-                f"◆ {inv.get('node', '?')}{S}{at_fac} (Att) vs {vs_fac} (Def)",
+            ui(
+                "invasions.matchup",
+                node=f"{inv.get('node', '?')}",
+                at_fac=f"{at_fac}",
+                vs_fac=f"{vs_fac}",
             )
         )
         lead = at_fac if at_pct >= vs_pct else vs_fac
         lines.append(
-            L(
-                f"· 进度{S}{at_fac} {at_pct:.0f}% vs {vs_pct:.0f}% {vs_fac}{S}{lead} 领先",
-                f"· Progress{S}{at_fac} {at_pct:.0f}% vs {vs_pct:.0f}% {vs_fac}{S}{lead} leads",
+            ui(
+                "invasions.progress",
+                at_fac=f"{at_fac}",
+                at_pct=f"{at_pct:.0f}",
+                vs_pct=f"{vs_pct:.0f}",
+                vs_fac=f"{vs_fac}",
+                lead=f"{lead}",
             )
         )
         at_items = at.get("items") or []
         vs_items = vs.get("items") or []
-        _sep = L("、", ", ")
         if at_items:
             lines.append(
-                L(
-                    f"· 协助 {at_fac}{S}{'、'.join(at_items)}",
-                    f"· Assist {at_fac}{S}{_sep.join(at_items)}",
+                ui(
+                    "invasions.assist",
+                    faction=at_fac,
+                    rewards=ui("common.list_separator").join(at_items),
                 )
             )
         if vs_items:
             lines.append(
-                L(
-                    f"· 协助 {vs_fac}{S}{'、'.join(vs_items)}",
-                    f"· Assist {vs_fac}{S}{_sep.join(vs_items)}",
+                ui(
+                    "invasions.assist",
+                    faction=vs_fac,
+                    rewards=ui("common.list_separator").join(vs_items),
                 )
             )
         if not at_items and not vs_items:
-            lines.append(
-                L(f"· 奖励{S}双方均无奖励物品", f"· Rewards{S}No reward items on either side")
-            )
-    lines.append(
-        L(
-            "※ 占比为双方推进度（合计 100%），按争夺最激烈的排前面；"
-            "选边前请核对两侧奖励，选错在结算前仍可更换",
-            "※ Percentages are each side's progress (100% in total), the most contested first; "
-            "check both sides' rewards before choosing; you can switch sides before the invasion resolves",
-        )
-    )
+            lines.append(ui("invasions.no_rewards"))
+    lines.append(ui("invasions.progress_note"))
     if any(i.get("vsInfestation") for i in chunk):
         lines.append(
-            L(
-                "※ Infested 入侵只能协助防御方：Infested 从 100% 起被逐步压回 0%",
-                "※ Infested invasions can only be assisted on the defending side: Infested start at 100% and are pushed back toward 0%",
+            ui(
+                "invasions.infestation_note",
+                faction=faction_name("FC_INFESTATION") if i18n.uses_tc_pack() else "Infested",
             )
         )
     synth = sorted({n for inv in chunk for n in (inv.get("synthetic") or [])})
     if synth:
         # 「官方没有的写法 ≠ 不存在的东西」：DE 只给基名（没有「…Blueprint」词条）时
         # 按官方基名 + 「蓝图」合成，但必须自曝，不能冒充游戏内原文。
-        lines.append(
-            L(
-                "※ 合成译名（官方无对应文案，按官方基名合成）：" + "、".join(synth),
-                "※ Synthesized names (no official text; built from the official base name): "
-                + ", ".join(synth),
-            )
-        )
+        lines.append(ui("invasions.synth_note", names=ui("common.list_separator").join(synth)))
     return (title, lines)
 
 
@@ -1934,9 +2197,9 @@ def fmt_nightwave(nw: Optional[dict]) -> tuple[str, list[str]]:
     ★ 2026-10-11 第二步改版：不再每行重复「[每日]」标签（分区标题已写明）；
     精英挑战用「精英」芯片；声望、倒计时分列。
     """
-    title = L("午夜电波", "Nightwave")
+    title = game_label("/Lotus/Language/Locations/Nightwave", "午夜电波", "Nightwave")
     if not nw:
-        return (title, [L("数据暂不可用", "Data unavailable")])
+        return (title, [ui("common.data_unavailable")])
     S = "　"
     season = nw.get("season")
     lines: list[str] = []
@@ -1944,41 +2207,31 @@ def fmt_nightwave(nw: Optional[dict]) -> tuple[str, list[str]]:
     weekly = [c for c in (nw.get("activeChallenges") or []) if not c.get("isDaily")]
     if season:
         lines.append(
-            L(f"◆ 本季：第 {season} 季", f"◆ Season: {season}")
+            ui("nightwave.season", season=f"{season}")
             + (S + _left(countdown(nw.get("expiry", ""))) if nw.get("expiry") else "")
         )
     notes = []
-    for group, tag in ((daily, L("每日", "Daily")), (weekly, L("每周", "Weekly"))):
+    for group, tag in ((daily, ui("nightwave.daily")), (weekly, ui("nightwave.weekly"))):
         if not group:
             continue
-        lines.append(L(f"◆ {tag}挑战（{len(group)} 项）", f"◆ {tag} Challenges ({len(group)})"))
+        lines.append(ui("nightwave.challenge_count", tag=f"{tag}", count=f"{len(group)}"))
         for ch in group[:8]:
-            ch_title = ch.get("title", "") or L(f"{tag}挑战", f"{tag} Challenge")
+            ch_title = ch.get("title", "") or ui("nightwave.challenge", tag=f"{tag}")
             standing = ch.get("standing")
-            st = L(f"{standing} 声望", f"{standing} Standing") if standing else ""
-            elite = L("[精英]", "[Elite]") if ch.get("isElite") else ""
+            st = ui("nightwave.standing", standing=f"{standing}") if standing else ""
+            elite = ui("nightwave.elite") if ch.get("isElite") else ""
             lines.append(
-                f"· {ch_title}{S}{st}{S}{elite}{S}" + _left(countdown(ch.get("expiry", "")), "剩 ")
+                f"· {ch_title}{S}{st}{S}{elite}{S}" + _left(countdown(ch.get("expiry", "")))
             )
             desc = _nw_desc(ch.get("desc") or "", ch.get("required"))
             if desc:
                 lines.append(f"{S}{desc}")
         if len(group) > 8:
-            notes.append(
-                L(
-                    f"※ {tag}挑战另有 {len(group) - 8} 项未列出",
-                    f"※ {len(group) - 8} more {tag} challenges not listed",
-                )
-            )
+            notes.append(ui("nightwave.more", tag=f"{tag}", value_2=f"{len(group) - 8}"))
     if not daily and not weekly:
-        lines.append(L("◆ 挑战：当前没有激活的挑战", "◆ Challenges: none active at the moment"))
+        lines.append(ui("nightwave.empty"))
     lines += notes
-    lines.append(
-        L(
-            "※ 完成挑战得电波声望；奖励在电波等级轨道上解锁（满级约 30 级）",
-            "※ Completing challenges earns Nightwave Standing; rewards unlock along the rank track (about 30 ranks at max)",
-        )
-    )
+    lines.append(ui("nightwave.standing_note"))
     return (title, lines)
 
 
@@ -1987,7 +2240,14 @@ def _clean_url(url: str) -> str:
     return re.sub(r"[?&]utm_[a-z]+=[^&]*", "", url or "").rstrip("?&")
 
 
-def fmt_news(news: Iterable[dict], limit: int = 6) -> tuple[str, list[str]]:
+def _source_language_line(lang: str) -> str:
+    language = ui("language.name.en") if lang == "en" else ui("news.unknown_language")
+    return ui("news.source_language", language=language)
+
+
+def fmt_news(
+    news: Iterable[dict], limit: int = 6, *, semantic: CardPage | None = None
+) -> tuple[str, list[str]]:
     """最近新闻。优先官方公告（community=False），社区贴只占补充位。
 
     中文来源：DE 在 Events.Messages 里直接下发 ``zh`` 全句，所以这里已经是官方简中，
@@ -1998,20 +2258,35 @@ def fmt_news(news: Iterable[dict], limit: int = 6) -> tuple[str, list[str]]:
     official = [n for n in items if not n.get("community")]
     community = [n for n in items if n.get("community")]
     picked = (official + community)[:limit]
-    title = L("最近新闻", "Latest News")
+    title = ui("news.title")
     if not picked:
-        return (title, [L("暂无新闻", "No news")])
+        return (title, [ui("news.empty")])
     lines = [
-        L(f"◆ 最近新闻：{len(picked)} 条", f"◆ Latest news: {len(picked)}"),
-        L("◆ 新闻列表", "◆ News List"),
+        ui("news.count", count=len(picked)),
+        ui("news.list"),
     ]
     for n in picked:
         msg = (n.get("message") or "").strip()
         link = _clean_url(n.get("link", ""))
-        tag = "" if not n.get("community") else L("［社区］", "(Community) ")
-        lines.append(f"· {tag}{msg}")
+        tag = "" if not n.get("community") else ui("news.community")
+        lines.append(f"· ⟦w⟧{tag}{msg}⟦/w⟧")
+        if i18n.uses_tc_pack():
+            language = n.get("message_language") or "unknown"
+            if language != "tc":
+                lines.append(_source_language_line(language))
+            if semantic is not None:
+                semantic.records.append(
+                    {
+                        "field": "message",
+                        "text": msg,
+                        "source": n.get("message_source"),
+                        "language": language,
+                        "url": link,
+                        "date": n.get("date"),
+                    }
+                )
         if link:
-            lines.append(f"　{re.sub(r'^https?://', '', link)}")
+            lines.append(f"　⟦u⟧{re.sub(r'^https?://', '', link)}⟦/u⟧")
     return (title, lines)
 
 
@@ -2040,8 +2315,45 @@ _SYNDICATE_BOUNTY_EN = {
 }
 
 
+_BOUNTY_LOCATIONS = {
+    "Ostrons": ("/Lotus/Language/Locations/CetusHub", "/Lotus/Language/Locations/Earth"),
+    "Solaris United": (
+        "/Lotus/Language/Locations/SolarisUnitedHub",
+        "/Lotus/Language/Locations/Venus",
+    ),
+    "Entrati": (
+        "/Lotus/Language/InfestedMicroplanet/SolarMapDeimosHubName",
+        "/Lotus/Language/InfestedMicroplanet/SolarMapDeimosName",
+    ),
+    "The Hex": (
+        "/Lotus/Language/1999/MessengerHexName",
+        "/Lotus/Language/1999/HexSyndicateCategoryName",
+    ),
+    "EntratiLab": (
+        "/Lotus/Language/Entrati/SolarMapEntratiLabsShortcut",
+        "/Lotus/Language/InfestedMicroplanet/SolarMapDeimosName",
+    ),
+    "HexCity": (
+        "/Lotus/Language/1999/1999MapName",
+        "/Lotus/Language/1999/HexSyndicateCategoryName",
+    ),
+    "Holdfasts": (
+        "/Lotus/Language/Zariman/ZarimanHubName",
+        "/Lotus/Language/Zariman/ZarimanRegionName",
+    ),
+}
+
+
 def _synd_title(key: str) -> str:
     """赏金地区显示名（SYNDICATE_BOUNTY 的双语取值）。"""
+    if i18n.uses_tc_pack():
+        location, region = _BOUNTY_LOCATIONS.get(key, ("", ""))
+        if location and region:
+            return ui(
+                "bounty.location",
+                location=language_term(location).text,
+                region=language_term(region).text,
+            )
     return (_SYNDICATE_BOUNTY_EN if i18n.is_en() else SYNDICATE_BOUNTY).get(key, key)
 
 
@@ -2058,7 +2370,19 @@ _BOUNTY_LABEL_EN = {
 
 def _bl(text: str) -> str:
     """赏金标签双语：英文模式按 `` · `` 分段逐段换成英文，查不到的原样保留。"""
-    if not i18n.is_en() or not text:
+    if not text:
+        return text
+    if i18n.uses_tc_pack():
+        labels = {
+            "钢铁之路": lambda: language_term("/Lotus/Language/Labels/HardModeShort").text,
+            "合一众": lambda: faction_name("FC_NARMER"),
+            "社区观测": lambda: ui("bounty.community_observed"),
+        }
+        return " · ".join(
+            labels[label]() if label in labels else _vault_tier_name(label)
+            for label in text.split(" · ")
+        )
+    if not i18n.is_en():
         return text
     return " · ".join(_BOUNTY_LABEL_EN.get(t, t) for t in text.split(" · "))
 
@@ -2100,7 +2424,6 @@ _POOL_FIXED_EN = {
     "风鸣蓝图": "Aeolak Blueprint",
 }
 _POOL_RELIC_TIER_EN = {"古纪": "Lith", "前纪": "Meso", "中纪": "Neo", "后纪": "Axi"}
-_POOL_PART_EN = {"机体": "Chassis", "系统": "Systems", "头部神经光元": "Neuroptics"}
 
 
 def _pool_name_key(name: str) -> str:
@@ -2117,14 +2440,16 @@ def _pool_en_rev() -> dict:
     return _POOL_EN_REV
 
 
-def _build_pool_en_rev() -> dict:
+def _build_pool_en_rev(load_table=None) -> dict:
+    if load_table is None:
+        load_table = de_worldstate._load_file
     names = {}
     for zh_file, en_file in (
         ("name_zh.json", "name_en.json"),
         ("languages_zh.json", "languages_en.json"),
     ):
-        en_table = de_worldstate._load_file(en_file)
-        for key, zh_name in de_worldstate._load_file(zh_file).items():
+        en_table = load_table(en_file)
+        for key, zh_name in load_table(zh_file).items():
             en_name = en_table.get(key)
             if isinstance(zh_name, str) and isinstance(en_name, str) and en_name:
                 norm = _pool_name_key(zh_name)
@@ -2135,7 +2460,7 @@ def _build_pool_en_rev() -> dict:
     return names
 
 
-def _pool_name_en(name: str) -> str:
+def _pool_name_en(name: str, *, reverse=None) -> str:
     """赏金奖励池的单个中文名 → 英文；表里查不到的原样保留（不猜）。"""
     name = name.strip()
     if name in _POOL_FIXED_EN:
@@ -2145,30 +2470,119 @@ def _pool_name_en(name: str) -> str:
         return f"{_POOL_RELIC_TIER_EN[m.group(1)]} {m.group(2)} Relic" + (
             " (Radiant)" if m.group(3) else ""
         )
-    m = re.match(r"^([A-Za-z][A-Za-z0-9\- ]*?)(机体|系统|头部神经光元)?蓝图$", name)
-    if m:
-        part = _POOL_PART_EN.get(m.group(2) or "", "")
-        return " ".join(filter(None, (m.group(1).strip(), part, "Blueprint")))
-    return _pool_en_rev().get(_pool_name_key(name), name)
+    if reverse is None:
+        reverse = _pool_en_rev()
+    return reverse.get(_pool_name_key(name), name)
+
+
+_BOUNTY_TC_EN_HINT = {
+    "“混乱”残留物": "Fass Residue",
+    "提帕瘤": "Tepa Nodule",
+    "Nokko蓝图": "Nokko Blueprint",
+    "Nokko头部神经光元蓝图": "Nokko Neuroptics Blueprint",
+    "Nokko机体蓝图": "Nokko Chassis Blueprint",
+    "Nokko系统蓝图": "Nokko Systems Blueprint",
+}
+
+
+def _tc_exact_by_english(english: str) -> str:
+    """在当前 TC 语言包中按精确官方英文名查唯一官方繁中译名。"""
+    view = i18n.locale_view("tc")
+    if not view or not view.term_values or not english:
+        return ""
+    want = english.casefold().strip()
+    hits = {tc for _, tc, en in tc_name_matches(english) if en.casefold() == want and tc}
+    if len(hits) == 1:
+        return next(iter(hits))
+    # 资产表未绑定时再按官方语言值表精确反查唯一译名（如 Orokin 矩阵、环形装置、残留物）
+    val_hits = {
+        row[0]
+        for row in view.term_values.values()
+        if isinstance(row[0], str)
+        and row[0]
+        and isinstance(row[2], str)
+        and row[2].casefold() == want
+    }
+    return next(iter(val_hits)) if len(val_hits) == 1 else ""
+
+
+def _bounty_reward_tc(name: str) -> str:
+    if name == "内融核心":
+        return language_term("/Lotus/Language/Game/Marker_FusionBundle").text
+    if match := re.fullmatch(r"([\d,]+) 现金匣", name):
+        amount = match[1].replace(",", "")
+        for key in (
+            "/Lotus/Language/Items/" + amount + "CreditsName",
+            "/Lotus/Language/Currency/" + amount + "Credits",
+        ):
+            res = language_term(key)
+            if res.resolved_locale:
+                return res.text
+        return ui("term.missing")
+    if match := re.fullmatch(r"(古纪|前纪|中纪|后纪)\s+(\S+)\s+遗物(（光辉）)?", name):
+        display = tier_cn(_POOL_RELIC_TIER_EN[match[1]]) + " " + match[2]
+        return ui("bounty.radiant_relic", relic=display) if match[3] else display
+    identity = drops.legacy_bounty_id(name)
+    for key, field in (("language_key", "text"), ("asset", "name")):
+        if (entity := identity.get(key)) and (result := term(entity, field)).resolved_locale:
+            return result.text
+    english = identity.get("official_en") or _BOUNTY_TC_EN_HINT.get(name) or _pool_name_en(name)
+    if english and english != name:
+        res = term("asset:bounty/reward/" + english.casefold(), "name")
+        if res.resolved_locale:
+            return res.text
+        if tc_exact := _tc_exact_by_english(english):
+            return tc_exact
+        if english.endswith(" Blueprint"):
+            base_en = english[:-10].strip()
+            if tc_base := _tc_exact_by_english(base_en):
+                bp = language_term(
+                    "/Lotus/Language/Items/BlueprintAndItem",
+                    parameters={"ITEM": tc_base},
+                )
+                if bp.resolved_locale:
+                    return bp.text
+    return ui("term.missing")
+
+
+def _bounty_reward_name(name):
+    if not i18n.is_en():
+        return name
+    if i18n.uses_tc_pack():
+        return _bounty_reward_tc(name)
+    legacy = _pool_name_en(name)
+    identity = drops.legacy_bounty_id(name)
+    if i18n.locale_view():
+        for key, field in (("language_key", "text"), ("asset", "name")):
+            entity = identity.get(key)
+            if entity and (result := term(entity, field)).resolved_locale == i18n.current_lang():
+                return result.text
+    return identity.get("official_en") or legacy
 
 
 def _pool_token_en(tok: str) -> str:
     mark = tok[0] if tok[:1] in ("★", "▣") else ""
     body = tok[len(mark) :].strip()
-    m = re.match(r"^([\d,]+)\s*[×x]\s*(.+)$", body)
-    if m:
-        return f"{mark}{m.group(1)} × {_pool_name_en(m.group(2))}"
-    m = re.match(r"^([\d,]+)\s+(\S+?)(\s*×\d+)?$", body)
-    if m:
-        return f"{mark}{m.group(1)} {_pool_name_en(m.group(2))}{m.group(3) or ''}"
-    return mark + _pool_name_en(body)
+    if m := re.match(r"^([\d,]+)\s*[×x]\s*(.+)$", body):
+        return f"{mark}{m[1]} × {_bounty_reward_name(m[2])}"
+    if m := re.match(r"^([\d,]+)\s+(\S+?)(\s*×\d+)?$", body):
+        if i18n.uses_tc_pack() and m[2] == "现金匣":
+            return mark + _bounty_reward_tc(f"{m[1]} {m[2]}")
+        return f"{mark}{m[1]} {_bounty_reward_name(m[2])}{m[3] or ''}"
+    return mark + _bounty_reward_name(body)
 
 
 def _disp_items(joined: str) -> str:
-    """奖励串（内部用「、」连接，供后续按它切分）→ 显示：英文模式逐项换英文名并用 ``, `` 连接。"""
     if not i18n.is_en():
         return joined
-    return ", ".join(_pool_token_en(t) for t in joined.split("、") if t)
+    return ui("common.list_separator").join(_pool_token_en(t) for t in joined.split("、") if t)
+
+
+def _render_pool_rewards(items):
+    rows = _pool_items(items)
+    if i18n.is_en():
+        return ui("common.list_separator").join(_pool_token_en(row) for row in rows)
+    return "、".join(rows)
 
 
 def _pool_key_en(key: str) -> str:
@@ -2197,7 +2611,7 @@ def _de_names(filename: str) -> set:
         return set()
 
 
-def _fmt_pool_items(items: list) -> str:
+def _pool_items(items: list) -> list[str]:
     """赏金奖励：合并同名（数量取最高，不累加），部件蓝图 / MOD 分别着色。
 
     着色标记交给 render.py 的 _draw_tokens 解析：
@@ -2287,7 +2701,11 @@ def _fmt_pool_items(items: list) -> str:
             out.append(f"▣{raw}")
         else:
             out.append(raw)
-    return "、".join(out)
+    return out
+
+
+def _fmt_pool_items(items: list) -> str:
+    return "、".join(_pool_items(items))
 
 
 try:
@@ -2554,7 +2972,17 @@ _VAULT_TIER_NAME = {
 }
 
 
+_VAULT_TIER_UI = {
+    "隔离库1阶": "bounty.vault_tier_1",
+    "隔离库2阶": "bounty.vault_tier_2",
+    "隔离库3阶": "bounty.vault_tier_3",
+}
+
+
 def _vault_tier_name(tag: str) -> str:
+    key = _VAULT_TIER_UI.get(tag)
+    if key:
+        return ui(key)
     return _BOUNTY_LABEL_EN.get(tag, tag) if i18n.is_en() else _VAULT_TIER_NAME.get(tag, tag)
 
 
@@ -2626,6 +3054,15 @@ _BOUNTY_ENC_ZH = {
 }
 
 
+_BOUNTY_ENC_TC_KEY = {
+    "Purify": "/Lotus/Language/InfestedMicroplanet/PurifyName",
+    "Ambush": "/Lotus/Language/SolarisJobs/EncounterAmbushTitle",
+    "Recovery": "/Lotus/Language/InfestedMicroplanet/DeimosBountyKeysName",
+    "Resource Recovery": "/Lotus/Language/SolarisJobs/EncounterResourceCaptureTitle",
+    "Supply Recovery": "/Lotus/Language/EidolonPlains/CachesName",
+}
+
+
 def _bounty_type(job: dict) -> str:
     """DE 侧赏金的任务类型（来自末阶段遭遇战；拿不到就返回空串）。
 
@@ -2641,6 +3078,10 @@ def _bounty_type(job: dict) -> str:
             _BOUNTY_ENC_EN if i18n.is_en() else _BOUNTY_ENC_ZH
         ).get(code)
         if zh:
+            if i18n.uses_tc_pack():
+                if lang_key := _BOUNTY_ENC_TC_KEY.get(zh):
+                    return language_term(lang_key).text
+                return de_worldstate.mission_type_display(zh)
             return zh
     return ""
 
@@ -2686,10 +3127,79 @@ def _de_zh(filename: str) -> dict:
 
 # DE 挑战文案里的富文本标记：|COUNT| 要换成实际数量，|OPEN_COLOR| 之类直接去掉。
 def _clean_challenge_desc(desc: str, count) -> str:
-    txt = (desc or "").replace("|COUNT|", str(count) if count not in (None, "") else "N")
+    txt = desc or ""
+    if i18n.uses_tc_pack():
+        txt = re.sub(r"^\|OPEN_COLOR\|.*?\|CLOSE_COLOR\|\s*", "", txt)
+    txt = txt.replace("|COUNT|", str(count) if count not in (None, "") else "N")
     txt = re.sub(r"\|[A-Z_]+\|", "", txt)
     txt = re.sub(r"^[^。\s　]*赏金任务[\s　]*", "", txt)  # 「…的赏金任务」前缀
     return re.sub(r"\s+", " ", txt).strip()
+
+
+def oracle_bounty_facts(row):
+    """同一赏金轮次的节点、任务类型和挑战原始参数，供详情与推送消费。"""
+    node_key = row.get("node") or ""
+    path = row.get("challenge") or ""
+    node = _de_zh("nodes_zh.json").get(node_key) or {}
+    challenge = _de_zh("challenges_zh.json").get(path) or {}
+    params = de_worldstate._script_parameters(row)
+    if challenge.get("count") is not None:
+        params.setdefault("COUNT", challenge["count"])
+    if row.get("ally"):
+        params.setdefault("ALLY", row["ally"])
+
+    name = (challenge.get("name") or "").strip()
+    desc = challenge.get("desc") or ""
+    node_name = node.get("name") or de_worldstate._node_name(node_key) or node_key
+    mission = (node.get("type") or "").strip()
+    if i18n.locale_view():
+        en_node = _de_zh("nodes_en.json").get(node_key) or {}
+        if node_key and i18n.uses_tc_pack():
+            localized_node = term(f"node:{node_key}", "name", official_en=en_node.get("name") or "")
+            if localized_node.resolved_locale:
+                node_name = localized_node.text
+        if node.get("mt"):
+            mission = (
+                term(node["mt"], "name", official_en=en_node.get("type") or "").text or mission
+            )
+        if path:
+            english = _de_zh("challenges_en.json").get(path) or {}
+            bound = {
+                "OPEN_COLOR": "|OPEN_COLOR|",
+                "CLOSE_COLOR": "|CLOSE_COLOR|",
+                "ALLY": "",
+                **params,
+            }
+            title = term(
+                f"challenge:{path}", "name", parameters=bound, official_en=english.get("name") or ""
+            )
+            body = term(
+                f"challenge:{path}", "desc", parameters=bound, official_en=english.get("desc") or ""
+            )
+            if title.resolved_locale:
+                name = title.text
+            if body.resolved_locale:
+                desc = body.text
+    if not params.get("ALLY") and i18n.current_lang() != "zh":
+        desc = re.sub(r"^\|OPEN_COLOR\|.*?\|CLOSE_COLOR\|\s*", "", desc)
+    elif params.get("ALLY"):
+        desc = desc.replace("|ALLY|", str(params["ALLY"]))
+        desc = desc.replace("|OPEN_COLOR|", "").replace("|CLOSE_COLOR|", " · ")
+    return {
+        "node": node_name,
+        "node_key": node_key,
+        "node_known": bool(node.get("name")),
+        "mission": mission,
+        "mission_key": node.get("mt") or "",
+        "name": name,
+        "filter_name": (challenge.get("name") or "").strip(),
+        "desc": _clean_challenge_desc(desc, params.get("COUNT")),
+        "title_source": "client" if name else "",
+        "desc_source": "client" if desc else "",
+        **de_worldstate._event_identity(
+            row.get("source") or "oracle", path, f"challenge:{path}" if path else "", params
+        ),
+    }
 
 
 # 赏金「档位行」的行首块标记（★ 2026-09-27）：渲染层据此在**块与块之间**画分隔线。
@@ -2702,7 +3212,7 @@ def _clean_challenge_desc(desc: str, count) -> str:
 _BOUNTY_HEAD_PREFIX = "　▸ "
 
 
-def _bounty_rows(jobs: list[dict], syndicate: str) -> list[str]:
+def _bounty_rows(jobs: list[dict], syndicate: str, lines=None, semantic=None) -> list[str]:
     """DE 下发 jobs 的地区：每档两行「任务名｜N-M级｜标签」+ 该档完整奖励。
 
     等级留在行内、由渲染层 :data:`core.render._LV_RE` 抽成右对齐等级列；
@@ -2712,7 +3222,7 @@ def _bounty_rows(jobs: list[dict], syndicate: str) -> list[str]:
     ``任务类型`` 前缀来自赏金末阶段（``_bounty_type``），隔离库三档 DE 侧
     jobType 为空、拿不到类型，此时不写前缀（宁可少写，别编）。
     """
-    out: list[str] = []
+    out = [] if lines is None else lines
     for j in jobs:
         lv = j.get("enemyLevels") or []
         lv_txt = _bounty_lv_txt(lv)
@@ -2739,9 +3249,9 @@ def _bounty_rows(jobs: list[dict], syndicate: str) -> list[str]:
             items = []
             for r in ("A", "B", "C"):
                 items.extend(pool.get(r) or [])
-        out.append(_bounty_head(name, _bounty_type(j), lv_txt, _bl(tag)))
+        _append_bounty_head(out, semantic, name, _bounty_type(j), lv_txt, _bl(tag))
         if items:
-            out.append("　　" + _disp_items(_fmt_pool_items(items)))
+            out.append("　　" + _render_pool_rewards(items))
     return out
 
 
@@ -2749,9 +3259,9 @@ def _bounty_lv_txt(lv: list) -> str:
     """赏金等级文案：上下限相同写单值「100级」（渲染层 _LV_RE 认两种形态），否则「40-60级」。"""
     if len(lv) < 2:
         return "?"
-    if i18n.is_en():
-        return f"Lv {lv[0]}" if lv[0] == lv[1] else f"Lv {lv[0]}-{lv[1]}"
-    return f"{lv[0]}级" if lv[0] == lv[1] else f"{lv[0]}-{lv[1]}级"
+    if lv[0] == lv[1]:
+        return ui("bounty.level_single", level=lv[0])
+    return ui("bounty.level_range", low=lv[0], high=lv[1])
 
 
 def _bounty_head(name: str, mtype: str, lv_txt: str, tag: str) -> str:
@@ -2778,11 +3288,27 @@ def _bounty_head(name: str, mtype: str, lv_txt: str, tag: str) -> str:
     return head
 
 
-def _region_block(syndicate: str, title: str, jobs: list[dict], expiry: str) -> list[str]:
+def _append_bounty_head(lines, semantic, name, mission, level, tag):
+    line = _bounty_head(name, mission, level, tag)
+    if semantic and mission and line.removeprefix(_BOUNTY_HEAD_PREFIX).startswith(mission):
+        semantic.mission_prefixes[len(lines)] = mission
+    lines.append(line)
+
+
+def _bounty_region(lines, semantic, title, expiry, region):
+    timer = _left(countdown(expiry)) if expiry else ""
+    if semantic:
+        semantic.section(lines, title, role="bounty_region", timer=timer)
+        semantic.records.append({"region": region})
+    else:
+        lines.append(f"◆ {title}" + (f"　{timer}" if timer else ""))
+
+
+def _region_block(syndicate, title, jobs, expiry, lines=None, semantic=None):
     """DE 下发 jobs 的地区（详情）：地区横幅 + 各档任务名与完整奖励。"""
-    lines = [f"◆ {title}　" + _left(countdown(expiry), "剩")]
-    lines.extend(_bounty_rows(jobs, syndicate))
-    return lines
+    lines = [] if lines is None else lines
+    _bounty_region(lines, semantic, title, expiry, syndicate)
+    return _bounty_rows(jobs, syndicate, lines, semantic)
 
 
 # 一览每地区列几个档位：取**等级最高的 3 档**（`_top_tiers`）。
@@ -2841,51 +3367,52 @@ def _rot_lines(region_pool: dict, rot, limit: int = 6) -> list[str]:
         rot = (
             rots[0]
             if len(rots) == 1
-            else (L("各档轮次 ", "Rounds ") + "/".join(rots) if rots else "")
+            else (ui("bounty.rounds_prefix") + "/".join(rots) if rots else "")
         )
-    merged = [t for t in _fmt_pool_items(list(items)).split("、") if t and _is_high_value(t)]
+    merged = [t for t in _pool_items(list(items)) if t and _is_high_value(t)]
     if not merged:
         return []
     bonds = [t for t in merged if "债券" in t]
     mods = [t for t in merged if t.startswith("★")]
     parts = [t for t in merged if t.startswith("▣") and t not in bonds]
-    name, lst = L("本轮轮换", "Current Rotation"), merged
+    name, lst = ui("bounty.rot_current"), merged
     if bonds:
-        name, lst = L("债券轮换", "Bond Rotation"), bonds
+        name, lst = ui("bounty.rot_bond"), bonds
     elif mods:
-        name, lst = L("MOD 轮换", "Mod Rotation"), mods
+        name, lst = ui("bounty.rot_mod"), mods
     elif parts:
-        name, lst = L("部件轮换", "Parts Rotation"), parts
+        name, lst = ui("bounty.rot_parts"), parts
     head = _disp_items("、".join(lst[:limit]))
     return [
-        L(f"　{name}（{rot}）：{head}", f"　{name} ({rot}): {head}")
+        ui("bounty.rot_line_with_rot", name=name, rot=rot, head=head)
         if rot
-        else L(f"　{name}：{head}", f"　{name}: {head}")
+        else ui("bounty.rot_line", name=name, head=head)
     ]
 
 
 def _bounty_entry_line(syndicate: str, job: dict) -> str:
-    """一览的档位行：``　▸ 任务类型 任务名｜N-M级｜标签``（不带奖励）。
+    lines = []
+    _append_bounty_entry(lines, None, syndicate, job)
+    return lines[0]
 
-    ★ 2026-09-27：行首标记由「·」改为 ``_BOUNTY_HEAD_PREFIX``（``▸``）——
-    渲染层据此在**块与块之间**画分隔线（旧实现块间一条线都没有）。
-    """
-    lv = job.get("enemyLevels") or []
-    lv_txt = _bounty_lv_txt(lv)
-    _pool, tag, _rot = _resolve_bounty_pool(syndicate, job)
+
+def _append_bounty_entry(lines, semantic, syndicate, job):
+    level = _bounty_lv_txt(job.get("enemyLevels") or [])
+    _, tag, _ = _resolve_bounty_pool(syndicate, job)
     name = job.get("_jobName") or ""
     if not name and tag:
         name, tag = _vault_tier_name(tag), ""
-    return _bounty_head(name, _bounty_type(job), lv_txt, _bl(tag))
+    _append_bounty_head(lines, semantic, name, _bounty_type(job), level, _bl(tag))
 
 
-def _region_summary(syndicate: str, title: str, jobs: list[dict], expiry: str) -> list[str]:
+def _region_summary(syndicate, title, jobs, expiry, lines=None, semantic=None):
     """一览（DE 地区）：地区横幅 + 轮换行 + 等级最高的若干档。"""
+    lines = [] if lines is None else lines
     region_pool = _BOUNTY_POOLS.get(syndicate) or {}
-    lines = [f"◆ {title}　" + _left(countdown(expiry), "剩")]
+    _bounty_region(lines, semantic, title, expiry, syndicate)
     lines.extend(_rot_lines(region_pool, _region_rot_map(syndicate, jobs)))
-    for j in _top_tiers(jobs or [], _OVERVIEW_N):
-        lines.append(_bounty_entry_line(syndicate, j))
+    for job in _top_tiers(jobs or [], _OVERVIEW_N):
+        _append_bounty_entry(lines, semantic, syndicate, job)
     return lines
 
 
@@ -2906,7 +3433,9 @@ def _one_word(text: str) -> str:
 # 一览卡仍走 `_oracle_task_lines` 的「任务：类型 挑战名」行（紧凑不变）。
 
 
-def _oracle_task_lines(node_key: str, ch_path: str) -> list[str]:
+def _oracle_task_lines(
+    node_key: str, ch_path: str, lines=None, semantic=None, *, facts=None
+) -> list[str]:
     """**一览卡** oracle 地区的「任务：」行 —— ``任务：类型 挑战名``。
 
     * **任务类型**取该节点的官方 ``missionName``（``nodes_zh[key]['type']``，
@@ -2921,18 +3450,27 @@ def _oracle_task_lines(node_key: str, ch_path: str) -> list[str]:
       （圣所/扎里曼无地图名；1999 挑战名 ⟦c⟧ 并入节点名后染蓝），见
       ``_oracle_region_block``。
     """
-    node = _de_zh("nodes_zh.json").get(node_key or "") or {}
-    mtype = _one_word((node.get("type") or "").strip())
-    ch = _de_zh("challenges_zh.json").get(ch_path) or {}
-    cname = _one_word((ch.get("name") or "").strip())
-    head = " ".join(x for x in (mtype, cname) if x)
-    if not head:
-        return []
-    return [L(f"　　任务：{head}", f"　　Task: {head}")]
+    facts = facts or oracle_bounty_facts({"node": node_key, "challenge": ch_path})
+    mtype, cname = _one_word(facts["mission"]), _one_word(facts["name"])
+    lines = [] if lines is None else lines
+    if mtype or cname:
+        label, sep = ui("bounty.task_label"), ui("common.label_separator")
+        if semantic:
+            semantic.task(lines, label, sep, mtype, cname)
+        else:
+            lines.append(f"　　{label}{sep}" + " ".join(filter(None, (mtype, cname))))
+    return lines
 
 
 def _oracle_summary(
-    pool_key: str, tag: str, title: str, bounties: list[dict], rot: str = "", expiry: str = ""
+    pool_key: str,
+    tag: str,
+    title: str,
+    bounties: list[dict],
+    rot: str = "",
+    expiry: str = "",
+    lines=None,
+    semantic=None,
 ) -> list[str]:
     """一览（oracle 地区）：地区横幅（含轮换倒计时）+ 轮换行 + 最高若干档。
 
@@ -2946,13 +3484,21 @@ def _oracle_summary(
     tiers = _ordered_tier_keys(region_pool)
 
     def _lv_txt(key: str) -> str:
+        if i18n.uses_tc_pack():
+            if key.startswith("等级"):
+                body = key.removeprefix("等级")
+                if "-" in body:
+                    low, high = body.split("-", 1)
+                    return ui("bounty.level_range", low=low, high=high)
+                return ui("bounty.level_single", level=body)
+            return _vault_tier_name(key)
         if i18n.is_en():
             return _pool_key_en(key)
         return key.replace("等级", "") + "级" if key.startswith("等级") else key
 
-    lines = [f"◆ {title}" + ("　" + _left(countdown(expiry), "剩") if expiry else "")]
+    lines = [] if lines is None else lines
+    _bounty_region(lines, semantic, title, expiry, tag)
     lines.extend(_rot_lines(region_pool, rot))
-    node_tbl = _de_zh("nodes_zh.json")
     if not bounties:
         for lv in tiers[-_OVERVIEW_N:]:
             lines.append(f"{_BOUNTY_HEAD_PREFIX}{_lv_txt(lv)}")
@@ -2961,26 +3507,31 @@ def _oracle_summary(
     for i, b in list(enumerate(bounties))[-_OVERVIEW_N:]:
         lv = tiers[i] if i < len(tiers) else (tiers[-1] if tiers else "")
         node_key = b.get("node") or ""
-        node = (node_tbl.get(node_key) or {}).get("name") or ""
-        if not node:
-            continue
-        mtype = ((node_tbl.get(node_key) or {}).get("type") or "").strip()
+        facts = oracle_bounty_facts(b)
+        node = facts["node"] or de_worldstate._node_name(node_key) or ui("term.missing")
+        mtype = facts["mission"]
         if mtype and node.startswith(mtype):
             # ★ 2026-10-11：1999 的节点名本身就是任务类型（「传承种收割」「歼灭：炽蛇军」），
             #   旧版再出一行「任务：传承种收割 噪音污染」⇒ 同一词连写两遍。改为把挑战名
             #   并进档位行（与详情卡同形），不再单出任务行。
-            ch = _de_zh("challenges_zh.json").get(b.get("challenge") or "") or {}
-            cname = _one_word((ch.get("name") or "").strip())
+            cname = _one_word(facts["name"])
             head = f"{node} {cname}" if cname else node
             lines.append(f"{_BOUNTY_HEAD_PREFIX}{head}｜{_lv_txt(lv)}")
             continue
         lines.append(f"{_BOUNTY_HEAD_PREFIX}{node}｜{_lv_txt(lv)}")
-        lines.extend(_oracle_task_lines(node_key, b.get("challenge") or ""))
+        _oracle_task_lines(node_key, b.get("challenge") or "", lines, semantic, facts=facts)
     return lines
 
 
 def _oracle_region_block(
-    pool_key: str, tag: str, title: str, bounties: list[dict], rot: str = "", expiry: str = ""
+    pool_key: str,
+    tag: str,
+    title: str,
+    bounties: list[dict],
+    rot: str = "",
+    expiry: str = "",
+    lines=None,
+    semantic=None,
 ) -> list[str]:
     """扎里曼 / 解剖圣所 / 1999（详情）：节点 + 挑战来自 browse.wf oracle。
 
@@ -2995,46 +3546,56 @@ def _oracle_region_block(
     tiers = _ordered_tier_keys(region_pool)
 
     def _lv_txt(key: str) -> str:
+        if i18n.uses_tc_pack():
+            if key.startswith("等级"):
+                body = key.removeprefix("等级")
+                if "-" in body:
+                    low, high = body.split("-", 1)
+                    return ui("bounty.level_range", low=low, high=high)
+                return ui("bounty.level_single", level=body)
+            return _vault_tier_name(key)
         if i18n.is_en():
             return _pool_key_en(key)
         return key.replace("等级", "") + "级" if key.startswith("等级") else key
 
-    _head = f"◆ {title}" + ("　" + _left(countdown(expiry), "剩") if expiry else "")
+    lines = [] if lines is None else lines
+    start = len(lines)
+    _bounty_region(lines, semantic, title, expiry, tag)
     if not bounties:
         # oracle 拿不到 → 按等级档列全部奖励（rot="" 时 _pool_at_rot 合并 A/B/C）
-        lines = [_head]
         for lv in tiers:
             items = _pool_at_rot(region_pool.get(lv) or {}, "")
             if items:
                 lines.append(f"{_BOUNTY_HEAD_PREFIX}{_lv_txt(lv)}")
-                lines.append("　　" + _disp_items(_fmt_pool_items(items)))
-        return lines if len(lines) > 1 else []
+                lines.append("　　" + _render_pool_rewards(items))
+        if len(lines) == start + 1:
+            lines.pop()
+            if semantic:
+                semantic.sections.pop(start)
+                semantic.section_timers.pop(start, None)
+                semantic.records.pop()
+        return lines
 
-    node_tbl = _de_zh("nodes_zh.json")
-    lines = [_head]
     for i, b in enumerate(bounties):
         lv = tiers[i] if i < len(tiers) else (tiers[-1] if tiers else "")
         node_key = b.get("node") or ""
-        node_name = (node_tbl.get(node_key) or {}).get("name") or ""
-        if not node_name:
-            continue
+        facts = oracle_bounty_facts(b)
+        node_name = facts["node"]
         lv_txt = _lv_txt(lv)
-        ch = _de_zh("challenges_zh.json").get(b.get("challenge") or "") or {}
-        cname = _one_word((ch.get("name") or "").strip())
-        # 目标描述（额外目标要怎么完成）—— 2026-10-02 曾误删，用户随即反馈
-        # 「之前有的白字不要去掉」：恢复
-        goal = _clean_challenge_desc(ch.get("desc"), ch.get("count"))
+        cname = _one_word(facts["name"])
+        goal = facts["desc"]
         # 档位行三段染色（2026-10-02 维护者定色）：段1 = 类型（圣所/扎里曼，
         # 渲染层行首类型色青）/ 节点名（1999，⟦c⟧ 整段蓝 —— 节点名里的派系词
         # 「炽蛇军」必须跟整体同色，不能被派系词表单独染橙）；
         # 段2 = 挑战名（⟦v⟧ 紫，沿用早期三段切分的挑战名配色）；
         # 段3 = 目标（⟦w⟧ 白）。段2/段3 打标记由渲染层直绘，不走语义 token。
         segs: list[str] = []
-        if pool_key == "HexCity":
-            if node_name:
-                segs.append(f"⟦c⟧{node_name}⟦/c⟧")
-        else:
-            mtype = _one_word((node_tbl[node_key].get("type") or "").strip())
+        mtype = ""
+        if pool_key == "HexCity" or not facts["node_known"]:
+            label = node_name or de_worldstate._node_name(node_key) or ui("term.missing")
+            segs.append(f"⟦c⟧{label}⟦/c⟧")
+        if pool_key != "HexCity":
+            mtype = _one_word(facts["mission"])
             if mtype:
                 segs.append(mtype)
         if cname:
@@ -3043,12 +3604,14 @@ def _oracle_region_block(
             segs.append(f"⟦w⟧{goal}⟦/w⟧")
         head = " ".join(segs)
         if head:
+            if semantic and mtype:
+                semantic.mission_prefixes[len(lines)] = mtype
             lines.append(f"{_BOUNTY_HEAD_PREFIX}{head}｜{lv_txt}")
         else:
             lines.append(f"{_BOUNTY_HEAD_PREFIX}{lv_txt}")
         items = _pool_at_rot(region_pool.get(lv) or {}, rot)
         if items:
-            lines.append("　　" + _disp_items(_fmt_pool_items(items)))
+            lines.append("　　" + _render_pool_rewards(items))
     return lines
 
 
@@ -3090,20 +3653,14 @@ def _tent_lines(
     out = ["⟦tents⟧" + "⟦tents⟧".join(f"{label}｜{'｜'.join(names)}" for label, names in rows)]
     if seed is None:
         out.append(
-            L(
-                "※ 当前点位赏金来自 browse.wf Oracle"
-                + ("，蓝字 = 快速任务" if region == "Ostrons" else ""),
-                "※ Current location bounties from browse.wf Oracle"
-                + (" (blue = quick tasks)" if region == "Ostrons" else ""),
-            )
+            ui("bounty.oracle_note_ostrons" if region == "Ostrons" else "bounty.oracle_note")
         )
         return out
     out.append(
-        (_TENT_NOTE_EN if i18n.is_en() else _TENT_NOTE).get(region)
-        or L(
-            "※ 以上为当前赏金点位（按 DE 世界种子推算，与游戏内一致）",
-            "※ The above are the current bounty locations (derived from the DE world seed, matches the game)",
-        )
+        ui("bounty.tents_" + region.lower().replace(" ", "_"))
+        if i18n.uses_tc_pack() and region in _TENT_NOTE
+        else (_TENT_NOTE_EN if i18n.is_en() else _TENT_NOTE).get(region)
+        or ui("bounty.tents_default_note")
     )
     return out
 
@@ -3114,8 +3671,8 @@ def _heist_block(title: str) -> list[str]:
     rots = [r for r in ("A", "B", "C") if pool.get(r)]
     if not rots:
         return [
-            L(f"◆ {title} · 抢劫", f"◆ {title} · Heists"),
-            L("　　暂无抢劫奖励池数据", "　　No heist reward pool data"),
+            ui("bounty.heist_section", v1=title),
+            ui("bounty.heist_unavailable"),
         ]
     same = all(pool[r] == pool[rots[0]] for r in rots)
     items: list = []
@@ -3124,14 +3681,9 @@ def _heist_block(title: str) -> list[str]:
             if t not in items:
                 items.append(t)
     return [
-        L(f"◆ {title} · 抢劫", f"◆ {title} · Heists"),
-        "　　" + _disp_items(_fmt_pool_items(items)),
-        L(
-            "※ 抢劫不在 DE 赏金轮换下发里，上列为官方导出的抢劫奖励池"
-            + ("（A/B/C 三轮相同）" if same else "（A/B/C 合并）"),
-            "※ Heists are not part of DE's bounty rotation; the list above is the official exported heist reward pool"
-            + (" (rounds A/B/C are identical)" if same else " (A/B/C combined)"),
-        ),
+        ui("bounty.heist_section", v1=title),
+        "　　" + _render_pool_rewards(items),
+        ui("bounty.heist_note_same" if same else "bounty.heist_note_merged"),
     ]
 
 
@@ -3141,6 +3693,8 @@ def fmt_bounties(
     cycle: Optional[dict] = None,
     *,
     location_bounties: Optional[dict] = None,
+    semantic: CardPage | None = None,
+    region_id: str | None = None,
 ) -> tuple[str, list[str]]:
     """赏金：裸指令 = 一览（地区分组 + 轮换行 + 高等级档），带地区词 = 详情。
 
@@ -3163,10 +3717,29 @@ def fmt_bounties(
     cycle = cycle or {}
     oracle = cycle.get("bounties") or {}
 
-    target = None
-    btitle = L("赏金任务", "Syndicate Bounties")
+    target = "Solaris United" if region_id in {"deep_mines", "heist"} else region_id
+    tc_focus_id = region_id if region_id in {"deep_mines", "heist"} else ""
+    btitle = ui("bounty.title")
     _kl = (keyword or "").lower()
-    if keyword:
+    if keyword and not target:
+        from .parser import tc_filter, tc_filter_tokens
+
+        hit = tc_filter("bounty", "region", keyword)
+        if not hit:
+            for tok, rid in sorted(
+                tc_filter_tokens("bounty", "region").items(),
+                key=lambda kv: len(kv[0]),
+                reverse=True,
+            ):
+                if tok in keyword:
+                    hit = rid
+                    break
+        if hit in {"deep_mines", "heist"}:
+            target = "Solaris United"
+            tc_focus_id = hit
+        elif hit:
+            target = hit
+    if keyword and not target:
         for k, v in _CONTINENT_TARGET.items():
             if k in keyword or (k.isascii() and k in _kl):
                 target = v
@@ -3175,16 +3748,8 @@ def fmt_bounties(
             return (
                 btitle,
                 [
-                    L(
-                        f"未识别地区「{keyword}」。可用关键词："
-                        "地球 / 金星 / 火卫二（隔离库）/ 扎里曼 / 圣所（实验室）/ 1999",
-                        f'Unrecognized region "{keyword}". Available keywords: '
-                        "earth / venus / deimos (vault) / zariman / sanctum (lab) / 1999",
-                    ),
-                    L(
-                        "例：赏金 地球｜赏金 隔离库｜赏金 扎里曼｜赏金 圣所｜赏金 1999",
-                        "e.g. bounty earth | bounty vault | bounty zariman | bounty sanctum | bounty 1999",
-                    ),
+                    ui("bounty.unknown_region", v1=keyword),
+                    ui("bounty.region_examples"),
                 ],
             )
 
@@ -3193,7 +3758,8 @@ def fmt_bounties(
     detailed = target is not None
     # ★ 2026-10-11：「深矿」「抢劫」聚焦到对应档位（旧行为：等同「赏金 金星」整板）
     focus = (
-        next((w for w in ("深矿", "抢劫") if w in keyword), "")
+        ("深矿" if tc_focus_id == "deep_mines" else "抢劫" if tc_focus_id == "heist" else "")
+        or next((w for w in ("深矿", "抢劫") if w in keyword), "")
         or ("深矿" if ("nokko" in _kl or "deep mine" in _kl) else "")
         or ("抢劫" if "heist" in _kl else "")
         if target == "Solaris United"
@@ -3223,11 +3789,11 @@ def fmt_bounties(
             # ② DE 不下发 Jobs、只能靠 oracle 拿节点与挑战的地区
             bounty_list = oracle.get(tag) or []
             if detailed:
-                lines.extend(
-                    _oracle_region_block(pool_key, tag, title, bounty_list, rot, cyc_expiry)
+                _oracle_region_block(
+                    pool_key, tag, title, bounty_list, rot, cyc_expiry, lines, semantic
                 )
             else:
-                lines.extend(_oracle_summary(pool_key, tag, title, bounty_list, rot, cyc_expiry))
+                _oracle_summary(pool_key, tag, title, bounty_list, rot, cyc_expiry, lines, semantic)
             continue
         # ① DE 直接下发 Jobs 的地区：地球 / 金星 / 火卫二
         s = de_by_synd.get(pool_key)
@@ -3240,12 +3806,10 @@ def fmt_bounties(
         if detailed and focus == "深矿":
             jobs = [j for j in jobs if "NokkoColony" in (j.get("rewardTable") or "")]
             if not jobs:
-                lines.append(
-                    L(f"◆ {title}　当前没有深矿档", f"◆ {title}　No Deep Mines tier right now")
-                )
+                lines.append(ui("bounty.no_deep_mines", v1=title))
                 continue
         if detailed:
-            lines.extend(_region_block(pool_key, title, jobs, (s or {}).get("expiry", "")))
+            _region_block(pool_key, title, jobs, (s or {}).get("expiry", ""), lines, semantic)
             if any(j.get("source") == "community" for j in jobs):
                 community_shown = True
             if focus:
@@ -3253,30 +3817,22 @@ def fmt_bounties(
             if pool_key in _tents.REGIONS and _tents.on_card(pool_key):
                 lines.extend(_tent_lines(syndicates, pool_key, location_bounties))
         else:
-            lines.extend(_region_summary(pool_key, title, jobs, (s or {}).get("expiry", "")))
+            _region_summary(pool_key, title, jobs, (s or {}).get("expiry", ""), lines, semantic)
 
     if not lines:
         have = [_synd_title(x) for x in sorted(boards)]
         return (
             btitle,
             [
-                L(
-                    f"未找到对应地区赏金。当前有赏金的板：{'、'.join(have) or '无'}",
-                    f"No bounties found for that region. Boards with bounties: {', '.join(have) or 'None'}",
+                ui(
+                    "bounty.region_not_found",
+                    boards=ui("common.list_separator").join(have) or ui("common.none"),
                 ),
-                L(
-                    "（扎里曼 / 实验室 / 1999 赏金为轮换开放，DE 不实时下发）",
-                    "(Zariman / Lab / 1999 bounties open on rotation; DE does not push them live)",
-                ),
+                ui("bounty.unreported_rotation"),
             ],
         )
     if detailed:
-        lines.append(
-            L(
-                "※ ▣ 部件/蓝图　★ MOD　列每档全部奖励；轮次随刷新而变",
-                "※ ▣ Parts/Blueprints　★ Mods　all rewards of each tier are listed; the round changes on refresh",
-            )
-        )
+        lines.append(ui("bounty.reward_note"))
         if community_shown:
             # 社区观测档的轮次无从得知（DE 不下发该档）→ 卡面直接说明列的是全轮次；
             # 深矿档另有两件必须说清的事（都是 2026-09-26 实测/官方导出对拍结论）：
@@ -3284,30 +3840,10 @@ def fmt_bounties(
             #      「企业重组」）⇒ 档名不写死任务，这里说明轮换集合；
             #   ② 社区版（沃沃）该档另含金星资源 ×20，而**官方钢铁表不含资源项**
             #      （实测：普通 A/B/C 各带一种资源，Steel/SteelB/SteelC 一个都没有）。
-            lines.append(
-                L(
-                    "※ 「社区观测」档 DE 不下发、轮次无从得知，上列为 A/B/C 全部轮次；"
-                    "深矿任务在 解放小动物／企业重组／花园除草 间轮换（DE 不下发"
-                    "当前是哪一档），社区版另含金星资源 ×20，官方钢铁表不含资源项",
-                    '※ "Community-observed" tiers are not sent by DE and their round is unknown, so all A/B/C rounds are listed; '
-                    "Deep Mines missions rotate between Free the Critters / Corporate Restructuring / Weeding the Garden "
-                    "(DE does not say which one is current); the community version also includes Venus resources x20, "
-                    "while the official Steel Path table has no resource entries",
-                )
-            )
+            lines.append(ui("bounty.community_observed_note"))
     else:
-        lines.append(
-            L(
-                "※ ▣ 部件/蓝图　★ MOD　轮换行只列高价值奖励",
-                "※ ▣ Parts/Blueprints　★ Mods　the rotation line lists high-value rewards only",
-            )
-        )
-        lines.append(
-            L(
-                "※ 发「赏金 地球」「赏金 扎里曼」等看该地区各档完整奖励",
-                '※ Send "bounty earth", "bounty zariman" etc. for the full rewards of each tier',
-            )
-        )
+        lines.append(ui("bounty.overview_legend"))
+        lines.append(ui("bounty.overview_detail_tip"))
     return (btitle, lines)
 
 
@@ -3361,7 +3897,9 @@ _SYNTH_ZH = {
 }
 
 
-def fmt_synth_targets(targets: Iterable[dict]) -> tuple[str, list[str]]:
+def fmt_synth_targets(
+    targets: Iterable[dict], *, semantic: CardPage | None = None
+) -> tuple[str, list[str]]:
     """结合仪式目标。
 
     Args:
@@ -3392,18 +3930,41 @@ def fmt_synth_targets(targets: Iterable[dict]) -> tuple[str, list[str]]:
         # ★ 2026-09-27 列对齐：第二格原来把「节点·类型（派系）」整块当一列 ⇒
         #   节点列左边界随名称长短抖动（用户截图实证）。拆成
         #   「名称 / 节点 / 类型（派系）」三列，进渲染层的列对齐。
-        tail = L(f"{mtype}（{fac}）" if fac else mtype, f"{mtype} ({fac})" if fac else mtype)
-        lines.append(f"· {shown}　{place}　{tail}")
-    title = L("结合仪式目标（39 种，静态库）", "Synthesis Targets (39, static)")
+        if i18n.uses_tc_pack():
+            base = name.removesuffix(" [Research]")
+            shown = ui("common.list_separator").join(
+                term("asset:synthesis/" + member.casefold(), "name", official_en=member).display()
+                for member in base.split(" / ")
+            )
+            if base != name:
+                shown += ui("synthesis.research")
+        tail = ui("synthesis.mission_faction", mission=mtype, faction=fac) if fac else mtype
+        lines.append((shown, place, tail))
+    title = ui("synthesis.title")
     if not lines:
-        return (title, [L("结合目标表为空", "The synthesis target table is empty")])
-    lines = [
-        L(f"◆ 共收录：{len(lines)} 种（静态库）", f"◆ Total: {len(lines)} (static library)"),
-        L("◆ 目标一览", "◆ Target List"),
-        L("　名称　节点　类型（派系）", "　Name　Node　Type (Faction)"),
-        *lines,
-    ]
-    return (title, lines)
+        return (title, [ui("synthesis.empty")])
+    card = semantic or CardPage("synthtargets", "synthesis", "SIMARIS TARGETS")
+    out = []
+    card.summary(out, ui("synthesis.count", v1=len(lines)))
+    card.heading(out, ui("synthesis.list"))
+    table = card.table(
+        out, ("name", "node", "mission_faction"), ui("synthesis.columns").lstrip("　").split("　")
+    )
+    for cells in lines:
+        table.append(out, cells)
+    return title, out
+
+
+_CONSTRUCTION_KEYS = {
+    "Balor Fomorian": (
+        "/Lotus/Language/G1Quests/FomorianRevengeBattleName",
+        "/Lotus/Language/Menu/Profile_SabotageEvent",
+    ),
+    "Razorback Armada": (
+        "/Lotus/Language/Menu/CorpusRazorbackProject",
+        "/Lotus/Language/Menu/CorpusRazorbackProject",
+    ),
+}
 
 
 def fmt_construction(data: Optional[dict]) -> tuple[str, list[str]]:
@@ -3414,9 +3975,9 @@ def fmt_construction(data: Optional[dict]) -> tuple[str, list[str]]:
     Args:
         data: ``_parse_construction`` 的产物。
     """
-    title = L("舰队建造进度", "Fleet Construction")
+    title = ui("construction.title")
     if not data:
-        return (title, [L("数据暂不可用", "Data unavailable")])
+        return (title, [ui("construction.unavailable")])
     projects = data.get("projects") or []
     assaults = data.get("assaults") or []
     S = "　"
@@ -3424,81 +3985,85 @@ def fmt_construction(data: Optional[dict]) -> tuple[str, list[str]]:
     notes: list[str] = []
 
     if assaults:
-        lines.append(
-            L(
-                f"◆ 袭击状态：进行中 {len(assaults)} 场",
-                f"◆ Assault status: {len(assaults)} in progress",
-            )
-        )
+        lines.append(ui("construction.active", v1=len(assaults)))
         for a in assaults:
             extra = []
             if a.get("health") is not None:
-                extra.append(
-                    L(
-                        f"舰体完整度 {a['health'] * 100:.0f}%",
-                        f"Hull integrity {a['health'] * 100:.0f}%",
-                    )
-                )
+                extra.append(ui("construction.health", v1=f"{a['health'] * 100:.0f}"))
             if a.get("expiry"):
                 extra.append(_left(countdown(a["expiry"])))
+            assault_name = a["name"]
+            if i18n.uses_tc_pack():
+                project_key = _CONSTRUCTION_KEYS.get(a.get("en"), ())
+                if project_key:
+                    assault_name = language_term(project_key[0]).text
             notes.append(
-                L(
-                    f"※ ⚠ 袭击进行中：{a['name']} → {a['victim'] or '一座中继站'}",
-                    f"※ ⚠ Assault in progress: {a['name']} → {a['victim'] or 'a relay'}",
+                ui(
+                    "construction.assault_line",
+                    name=assault_name,
+                    victim=a["victim"] or ui("construction.relay_fallback"),
                 )
                 + ("｜" + "｜".join(extra) if extra else "")
             )
     elif data.get("assaults_unknown"):
-        lines.append(
-            L(
-                "◆ 袭击状态：社区源未提供详情，当前状态未知",
-                "◆ Assault status: the community source gave no details; current status unknown",
-            )
-        )
+        lines.append(ui("construction.status_unknown"))
     else:
-        lines.append(
-            L(
-                "◆ 袭击状态：当前无进行中的袭击事件",
-                "◆ Assault status: no assault events in progress",
-            )
-        )
+        lines.append(ui("construction.inactive"))
 
     if projects:
         lines += [
-            L("◆ 建造项目", "◆ Construction Projects"),
-            L(
-                f"{S}项目{S}阵营{S}进度{S}满 100% 后开启（3 天）",
-                f"{S}Project{S}Faction{S}Progress{S}Opens at 100% (3 days)",
-            ),
+            ui("construction.projects"),
+            ui("construction.columns"),
         ]
     for p in projects:
         fac = faction_name(
             {"Grineer": "FC_GRINEER", "Corpus": "FC_CORPUS"}.get(p["faction"], p["faction"])
         )
-        lines.append(
-            L(
-                f"· {p['name']}（{p['en']}）{S}{fac}{S}{p['pct']:.0f}%{S}「{p['event']}」战术警报",
-                f'· {p["en"] or p["name"]}{S}{fac}{S}{p["pct"]:.0f}%{S}"{p["event"]}" Tactical Alert',
+        if i18n.uses_tc_pack():
+            project_key = _CONSTRUCTION_KEYS.get(p.get("en"), ())
+            name, event = (
+                (language_term(key).text for key in project_key)
+                if project_key
+                else (p["name"], p["event"])
             )
-        )
+            lines.append(
+                ui(
+                    "construction.project",
+                    name=name,
+                    faction=fac,
+                    progress=f"{p['pct']:.0f}",
+                    event=event,
+                )
+            )
+        else:
+            lines.append(
+                (
+                    f'· {p["en"] or p["name"]}{S}{fac}{S}{p["pct"]:.0f}%{S}"{p["event"]}" Tactical Alert'
+                    if i18n.is_en()
+                    else f"· {p['name']}（{p['en']}）{S}{fac}{S}{p['pct']:.0f}%{S}「{p['event']}」战术警报"
+                )
+            )
 
+    if (
+        any(p.get("source") == "de" and not p["en"] for p in projects)
+        and i18n.current_lang() != "zh"
+    ):
+        lines.append(ui("construction.unnamed_source"))
     if not projects and not assaults:
-        lines.append(
-            L(
-                "◆ 建造进度：两个阵营均为 0（刚结束一轮事件）",
-                "◆ Construction progress: both factions at 0 (a round of events just ended)",
-            )
-        )
+        lines.append(ui("construction.zero"))
 
     lines += notes
     lines.append(
-        L(
-            "※ 建造进度为全服累计：入侵任务中支持 Grineer 计入巴罗尔巨人战舰、"
-            "支持 Corpus 计入利刃豺狼舰队；战术警报期间该阵营攻击一座中继站，把舰体完整度打到 0% "
-            "即结束，进度归零重新累积",
+        ui("construction.progress_note")
+        if i18n.uses_tc_pack()
+        else (
             "※ Progress is server-wide: supporting Grineer in invasions builds the Balor Fomorian, "
             "supporting Corpus builds the Razorback Armada; during the Tactical Alert that faction "
-            "attacks a relay and it ends when hull integrity reaches 0%, then progress resets and accumulates again",
+            "attacks a relay and it ends when hull integrity reaches 0%, then progress resets and accumulates again"
+            if i18n.is_en()
+            else "※ 建造进度为全服累计：入侵任务中支持 Grineer 计入巴罗尔巨人战舰、"
+            "支持 Corpus 计入利刃豺狼舰队；战术警报期间该阵营攻击一座中继站，把舰体完整度打到 0% "
+            "即结束，进度归零重新累积"
         )
     )
     return (title, lines)
@@ -3551,42 +4116,84 @@ def fmt_acrichis_week(data: dict) -> tuple[str, list[str]]:
     rows = []
     for it in items:
         nm = it.get("name") or "?"
+        if i18n.uses_tc_pack():
+            english = it.get("official_en") or ""
+            nm = (
+                term(it["path"], "name", official_en=english).display()
+                if it.get("path")
+                else official_item_display(nm, official_en=english)
+            )
         qty = f" ×{it['qty']}" if int(it.get("qty", 1) or 1) != 1 else ""
         # 结算货币是 Pathos Clamp，官方简中为**「苦栓」**
         # （/Lotus/Language/Duviri/DuviriDragonDropItemName），
         # 2026-09-17 维护者指正；此前误写成「精华」。
         rows.append(
-            L(
-                f"· {nm}{qty}{S}{it.get('price', '?')} 苦栓",
-                f"· {nm}{qty}{S}{it.get('price', '?')} Pathos Clamps",
+            (
+                f"· {nm}{qty}{S}{it.get('price', '?')} Pathos Clamps"
+                if i18n.is_en()
+                else f"· {nm}{qty}{S}{it.get('price', '?')} 苦栓"
+            )
+            if not i18n.uses_tc_pack()
+            else ui(
+                "acrichis.item",
+                name=nm + qty,
+                price=it.get("price", "?"),
+                currency=language_term(
+                    "/Lotus/Language/Duviri/DuviriDragonDropItemName", official_en="Pathos Clamps"
+                ).display(),
             )
         )
     nxt = data.get("next_reset") or data.get("expiry")
-    head = L(f"◆ 本周货单：{len(items)} 件", f"◆ This week's inventory: {len(items)} items")
+    head = ui("acrichis.count", v1=len(items))
     if nxt:
-        head += L(
-            f"｜距下次刷新 剩余 {countdown(nxt)}",
-            f" ｜ Refresh: {_left_en(countdown(nxt))}",
-        )
+        head += ui("acrichis.refresh", remaining=_left(countdown(nxt)))
         when = format_time(nxt)
         if when:
-            head += L(f"（{when}）", f" ({when})")
+            head += ui("acrichis.when_parens", when=when)
     lines = [head]
     if rows:
         lines += [
-            L("◆ 货单", "◆ Inventory"),
-            L(f"{S}商品{S}价格", f"{S}Item{S}Price"),
+            ui("acrichis.inventory"),
+            ui("acrichis.columns"),
             *rows,
         ]
     if data.get("_price_note"):
         lines.append("※ " + data["_price_note"])
-    lines.append(
-        L(
-            "※ 每周一 00:00 UTC 轮换（与其它周常同点）；本周货单为社区维护快照，DE 不下发",
-            "※ Rotates every Monday 00:00 UTC (same as other weekly resets); this week's inventory is a community-maintained snapshot, not sent by DE",
-        )
-    )
-    return (L("言录使（Acrithis）本周货单", "Acrithis Weekly Inventory"), lines)
+    lines.append(ui("acrichis.snapshot_note"))
+    vendor = _acrichis_vendor_name()
+    return (ui("acrichis.week_title", vendor=vendor), lines)
+
+
+def _acrichis_vendor_name() -> str:
+    if i18n.uses_tc_pack():
+        return language_term("/Lotus/Language/Labels/MapLegend_Archivist").text
+    return "Acrithis" if i18n.is_en() else "言录使（Acrithis）"
+
+
+_ACRITHIS_TC_KEYS: dict[str, tuple[str, ...]] = {
+    "Kuva": ("/Lotus/Language/Items/Kuva",),
+    "FormaBlueprint": (
+        "/Lotus/Language/Items/Forma",
+        "/Lotus/Language/Alerts/AlertRewardCategoryBlueprint",
+    ),
+    "RawMeleeRandomMod": ("/Lotus/Language/Omega/OmegaMeleeMod",),
+    "RawPistolRandomMod": ("/Lotus/Language/Omega/OmegaPistolMod",),
+    "RawRifleRandomMod": ("/Lotus/Language/Omega/OmegaRifleMod",),
+    "RawShotgunRandomMod": ("/Lotus/Language/Omega/OmegaShotgunMod",),
+    "RawSentinelWeaponRandomMod": ("/Lotus/Language/Omega/OmegaRifleMod_Sentinel",),
+    "WeaponPrimaryArcaneUnlocker": ("/Lotus/Language/Weapons/WeaponPrimaryArcaneUnlockerName",),
+    "WeaponSecondaryArcaneUnlocker": ("/Lotus/Language/Weapons/WeaponsecondaryArcaneUnlockerName",),
+    "UtilityUnlocker": ("/Lotus/Language/Items/UtilityUnlocker",),
+    "WeaponUtilityUnlocker": ("/Lotus/Language/Items/WeaponUtilityUnlocker",),
+    "OrokinCatalystBlueprint": (
+        "/Lotus/Language/Items/OrokinCatalyst",
+        "/Lotus/Language/Alerts/AlertRewardCategoryBlueprint",
+    ),
+    "OrokinReactorBlueprint": (
+        "/Lotus/Language/Items/OrokinReactor",
+        "/Lotus/Language/Alerts/AlertRewardCategoryBlueprint",
+    ),
+}
 
 
 def fmt_acrichis(
@@ -3604,82 +4211,51 @@ def fmt_acrichis(
     """
     if pending:
         title, lines = fmt_acrichis(data, stale=False)
-        return title + L("（货单待获取）", " (Inventory Pending)"), [
-            L(
-                "◆ 本周货单待获取，下表仅为候选池",
-                "◆ This week's inventory is pending; the table below is only the candidate pool",
-            ),
+        return title + ui("acrichis.pending_suffix"), [
+            ui("acrichis.pending_status"),
             *lines,
         ]
     bins = (data or {}).get("bins") or {}
     weekly = bins.get("2") or []
-    _stale_sfx = L("（货单待更新）", " (Inventory Outdated)")
+    _stale_sfx = ui("acrichis.stale_suffix")
+    vendor = _acrichis_vendor_name()
     if not weekly:
-        lines = [
-            L(
-                "◆ 商品池：暂无数据（ExportVendors 取不到）",
-                "◆ Item pool: no data (ExportVendors unavailable)",
-            )
-        ]
+        lines = [ui("acrichis.pool_empty")]
         # ★ 过期提示不能因为「池子也没数据」就被吞掉 —— 那正是最容易让人
         #   以为「查到了」的场景
         if stale:
-            lines.append(
-                L(
-                    "※ ⚠ 本周 5 件货单已过期未更新，请以游戏内 Acrithis 为准",
-                    "※ ⚠ This week's 5-item inventory is outdated; check Acrithis in game",
-                )
-            )
-        return (L("言录使（Acrithis）", "Acrithis") + (_stale_sfx if stale else ""), lines)
+            lines.append(ui("acrichis.stale_check_ingame"))
+        return (ui("acrichis.vendor_title", vendor=vendor) + (_stale_sfx if stale else ""), lines)
     S = "　"
     n_daily = sum(len(bins.get(b) or []) for b in ("0", "1", "3"))
     lines = [
-        L("◆ 状态：", "◆ Status: ")
-        + (
-            L(
-                "本周货单已过期未更新，下表仅为候选池",
-                "This week's inventory is outdated; the table below is only the candidate pool",
-            )
-            if stale
-            else L(
-                "候选池与权重（DE 不下发本周实际货单）",
-                "Candidate pool and weights (DE does not send this week's actual inventory)",
-            )
-        ),
-        L(
-            f"◆ 每日槽：另有 {n_daily} 件（船装装饰 / 拍照场景 / 小队增益，每日轮换）",
-            f"◆ Daily slots: {n_daily} more (ship decor / photo scenes / squad boosts, rotating daily)",
-        ),
-        L("◆ 周常池（每个槽位每周期出 1 件）", "◆ Weekly pool (1 item per slot each cycle)"),
-        L(f"{S}商品{S}权重", f"{S}Item{S}Weight"),
+        ui("acrichis.status_stale" if stale else "acrichis.status_pool"),
+        ui("acrichis.daily_slots", count=n_daily),
+        ui("acrichis.weekly_pool"),
+        ui("acrichis.pool_columns"),
     ]
     for it in weekly:
-        if i18n.is_en():
+        if i18n.uses_tc_pack():
+            en_key = it.get("en") or ""
+            keys = _ACRITHIS_TC_KEYS.get(en_key)
+            if keys:
+                nm = " ".join(language_term(k).text for k in keys)
+            else:
+                nm = official_item_display(
+                    _ACRITHIS_EN.get(en_key, en_key), it.get("name") or en_key or "?"
+                )
+        elif i18n.is_en():
             nm = _ACRITHIS_EN.get(it.get("en") or "", it.get("en") or it.get("name") or "?")
         else:
             nm = _ACRITHIS_ZH.get(it.get("en") or "", it.get("name") or it.get("en") or "?")
         qty = f" ×{it['qty']}" if int(it.get("qty", 1) or 1) != 1 else ""
         lines.append(f"· {nm}{qty}{S}{it.get('pct', 0)}%")
     if stale:
-        lines.append(
-            L(
-                "※ ⚠ 本周 5 件货单已过期未更新，上面只是候选池 —— "
-                "本周实际在卖什么请以游戏内 Acrithis 为准",
-                "※ ⚠ This week's 5-item inventory is outdated; the list above is only the candidate pool — "
-                "check Acrithis in game for what is actually on sale",
-            )
-        )
+        lines.append(ui("acrichis.stale_pool_note"))
     else:
-        lines.append(
-            L(
-                "※ 价格每周期随机 roll，DE 不下发本周实际货单；"
-                "上表是池子与权重，本周实际 5 件以游戏内 Acrithis 为准",
-                "※ Prices are rolled randomly each cycle and DE does not send the actual inventory; "
-                "the table is the pool and weights; check Acrithis in game for this week's 5 items",
-            )
-        )
+        lines.append(ui("acrichis.random_price_note"))
     return (
-        L("言录使（Acrithis）商品池", "Acrithis Item Pool") + (_stale_sfx if stale else ""),
+        ui("acrichis.pool_title", vendor=vendor) + (_stale_sfx if stale else ""),
         lines,
     )
 
@@ -3692,16 +4268,13 @@ def fmt_incursions(data: Optional[dict]) -> tuple[str, list[str]]:
     四格用全角空格分开，渲染层开列对齐（_table_mode）。
     """
     nodes = (data or {}).get("nodes") or []
-    title = L("钢铁之路侵袭", "Steel Path Incursions")
+    title = game_label(
+        "/Lotus/Language/Labels/SteelPathDailies", "钢铁之路侵袭", "Steel Path Incursions"
+    )
     if not nodes:
         return (
             title,
-            [
-                L(
-                    "◆ 今日侵袭：暂无排期（browse.wf 排期表取不到）",
-                    "◆ Today's incursions: no schedule (browse.wf schedule unavailable)",
-                )
-            ],
+            [ui("incursions.empty")],
         )
     nz = _de_zh("nodes_zh.json")
     sol = _de_zh("solNodes.json")
@@ -3713,19 +4286,26 @@ def fmt_incursions(data: Optional[dict]) -> tuple[str, list[str]]:
         fac = _enemy_display(s.get("enemy") or "") or "—"
         lv = _steel_level(str(info.get("level") or ""))
         place = f"{info.get('system', '?')}-{info.get('name', key)}"
+        if i18n.uses_tc_pack():
+            mtype = de_worldstate.fissure_mission(key, s.get("type") or "")[0]
+            fac = faction_name(s.get("enemy") or "") or "—"
+            place = de_worldstate._node_name(key)
         lines.append(f"· {mtype}　{fac}　{lv}　{place}")
     _cd = countdown(data.get("expiry") or "")
     lines = [
-        L(
-            f"◆ 今日侵袭：{len(nodes)} 个节点｜每日重置 剩余 {_cd}",
-            f"◆ Today's incursions: {len(nodes)} nodes ｜ Daily reset: {_left_en(_cd)}",
+        ui(
+            "incursions.summary",
+            count=f"{len(nodes)}",
+            remaining=_left(_cd),
         ),
-        L("◆ 侵袭节点", "◆ Incursion Nodes"),
-        L("　类型　派系　等级　地点", "　Type　Faction　Level　Location"),
+        ui("incursions.section"),
+        ui("incursions.columns"),
         *lines,
-        L(
-            "※ 钢路节点等级 = 原节点 +100，完成任一侵袭可得钢铁精华",
-            "※ Steel Path node level = original level +100; completing any incursion gives Steel Essence",
+        ui(
+            "incursions.note",
+            currency=game_label(
+                "/Lotus/Language/Resources/SteelEssence", "钢铁精华", "Steel Essence"
+            ),
         ),
     ]
     return (title, lines)
@@ -3740,16 +4320,18 @@ def _steel_level(level: str) -> str:
         return level
     if not nums:
         return level
-    if i18n.is_en():
-        return "Lv " + "-".join(str(n + 100) for n in nums)
-    return "-".join(str(n + 100) for n in nums) + "级"
+    if len(nums) == 1:
+        return ui("bounty.level_single", level=nums[0] + 100)
+    return ui("bounty.level_range", low=nums[0] + 100, high=nums[-1] + 100)
 
 
 def _enemy_display(enemy: str) -> str:
     """solNodes 的 enemy 字段 -> 展示名（与裂隙卡同一套规则）。"""
     e = (enemy or "").strip()
-    if not e or e in ("Crossfire", "Tenno", "Duviri"):
+    if not e or e in ("Tenno", "Duviri"):
         return ""
+    if e.casefold() == "crossfire":
+        return faction_name(e)
     if i18n.is_en():
         return e
     return {"The Murmur": "低语者", "Orokin": "奥罗金"}.get(e, e)
@@ -3904,11 +4486,15 @@ def descent_goal_label(code: str) -> tuple[str, bool]:
     fallback = None if i18n.is_en() else _DESCENT_GOAL_ZH.get(code)
     if fallback:
         return fallback, True
+    if i18n.is_en():
+        return code, False
     shown = code[3:] if code.upper().startswith("NC_") else code
     return _pretty_code(shown), False
 
 
-def fmt_descendia(data: Optional[dict]) -> tuple[str, list[str]]:
+def fmt_descendia(
+    data: Optional[dict], *, semantic: CardPage | None = None
+) -> tuple[str, list[str]]:
     """沉沦之地（炼狱塔）：每周 21 层，每层一个任务类型 + 一个目标（复杂化）。
 
     * **任务类型**：DE 的 ``Type`` 代码（``DT_*``）→ CircleOfHell 官方简中
@@ -3922,13 +4508,19 @@ def fmt_descendia(data: Optional[dict]) -> tuple[str, list[str]]:
     * 行用全角空格分格，渲染层按列对齐并给类型上色。
     """
     chs = (data or {}).get("challenges") or []
-    title = L("沉沦之地 · 炼狱塔", "Descendia")
+    title = game_label(
+        "/Lotus/Language/CircleOfHell/CoHTitleCard_Title", "沉沦之地 · 炼狱塔", "Descendia"
+    )
     if not chs:
-        return (title, [L("暂无数据（DE Descents 取不到）", "No data (DE Descents unavailable)")])
-    lines = [
-        L("◆ 本周：", "◆ This week: ") + _left(countdown(data.get("expiry") or "")),
-        L(f"◆ 本周 {len(chs)} 层", f"◆ This week: {len(chs)} floors"),
-    ]
+        return (title, [ui("descendia.unavailable")])
+    card = semantic or CardPage("descendia", "descendia", "DESCENDIA")
+    lines = []
+    card.summary(lines, ui("descendia.this_week") + _left(countdown(data.get("expiry") or "")))
+    heading = ui("descendia.floor_count", v1=len(chs))
+    if i18n.locale_spec().id == "zh":
+        card.heading(lines, heading)
+    else:
+        card.summary(lines, heading)
     no_key: list[str] = []
     caveat: list[str] = []
     for c in chs:
@@ -3937,40 +4529,43 @@ def fmt_descendia(data: Optional[dict]) -> tuple[str, list[str]]:
         label, type_ok = descent_type_label(code, c.get("type") or "")
         goal, goal_ok = descent_goal_label(_goal_code)
         mech = (_PROTOFRAME_FLOOR_EN if i18n.is_en() else _PROTOFRAME_FLOOR).get(_goal_code)
+        if i18n.uses_tc_pack() and mech:
+            mech = ui(
+                "descendia.checkpoint_"
+                + _goal_code.lower().removeprefix("nc_").removeprefix("protoframe")
+            )
         if code == "DT_PROTOFRAME" and mech and goal_ok and goal:
             # 检查点层：主标 = 官方圣所名，右侧 = 机制（不再出类型列）
-            lines.append(L("· 炼狱", "· Floor") + f" [{c.get('index')}]　{goal}　{mech}")
+            lines.append(ui("descendia.floor") + f" [{c.get('index')}]　{goal}　{mech}")
             continue
         if not type_ok:
             no_key.append(code)
         if not goal_ok:
             no_key.append(_goal_code)
-        if _goal_code in _DESCENT_GOAL_CAVEAT:
-            caveat.append(f"{_goal_code}={goal}")
         idx = c.get("index")
-        lines.append((L("· 炼狱", "· Floor") + f" [{idx}]　{label}　{goal}").rstrip())
-    lines.append(
-        L(
-            "※ 每周轮换 21 层（7/14/21 层为检查点）；中文名取自游戏内官方文案，进本前以实机为准",
-            "※ 21 floors rotate weekly (floors 7/14/21 are checkpoints); names come from the in-game official text, verify in game before entering",
-        )
-    )
-    if no_key and not i18n.is_en():
-        # 「看不到的不描述成事实」：官方确实没有文案的层，明说保留内部代码
-        # （英文模式下无官方键的层已把内部代码拆成可读英文，不再逐个列出）
-        lines.append("※ 官方无简中、保留内部代码：" + "、".join(no_key))
+        if goal_ok and _goal_code in _DESCENT_GOAL_CAVEAT:
+            caveat.append(ui("descendia.floor_goal", v1=idx, v2=goal))
+        lines.append((ui("descendia.floor") + f" [{idx}]　{label}　{goal}").rstrip())
+    lines.append(ui("descendia.rotation_note"))
+    if no_key:
+        codes = ui("common.list_separator").join(dict.fromkeys(no_key) if i18n.is_en() else no_key)
+        lines.append(ui("descendia.no_key_note", codes=codes))
     if caveat:
-        # 「来源存疑就标明来源」：这些目标的官方键**不在沉沦之地命名空间**，
-        # 是跨族借用的（见 de_worldstate._DESCENT_GOAL_EXTERNAL 的说明）。
-        lines.append(
-            L(
-                "※ 以下译名取自官方「科研风险」键（非沉沦之地命名空间），"
-                "与 wiki 该层挑战名对应，待实机确认：" + "、".join(caveat),
-                "※ The names below come from official Archimedea risk keys (not the Descendia namespace); "
-                "they match the wiki's floor challenge names, pending in-game confirmation: "
-                + ", ".join(caveat),
+        if i18n.uses_tc_pack():
+            lines.append(ui("descendia.caveat", names=ui("common.list_separator").join(caveat)))
+        else:
+            # 「来源存疑就标明来源」：这些目标的官方键**不在沉沦之地命名空间**，
+            # 是跨族借用的（见 de_worldstate._DESCENT_GOAL_EXTERNAL 的说明）。
+            lines.append(
+                (
+                    "※ The names below come from official Archimedea risk keys (not the Descendia namespace); "
+                    "they match the wiki's floor challenge names, pending in-game confirmation: "
+                    + ", ".join(caveat)
+                    if i18n.is_en()
+                    else "※ 以下译名取自官方「科研风险」键（非沉沦之地命名空间），"
+                    "与 wiki 该层挑战名对应，待实机确认：" + "、".join(caveat)
+                )
             )
-        )
     return (title, lines)
 
 
@@ -3984,30 +4579,22 @@ def fmt_archimedea(data: Optional[dict], title: str) -> tuple[str, list[str]]:
     if not data:
         return (
             title,
-            [
-                L(
-                    "该数据源暂未开放（endpoint 未接入或返回为空）",
-                    "This data source is not available yet (endpoint not connected or returned empty)",
-                )
-            ],
+            [ui("archimedea.unavailable")],
         )
     S = "　"
     lines = []
-    _hard_tags = ("硬化", "Elite")
-    _sep = L("、", ", ")
+    _hard_tags = ("硬化", "Elite", ui("archimedea.difficulty_hard"))
+    _sep = ui("common.list_separator")
     if data.get("expiry"):
-        lines.append(L("◆ 本周：", "◆ This week: ") + _left(countdown(data["expiry"])))
+        lines.append(ui("archimedea.week") + _left(countdown(data["expiry"])))
     missions = data.get("missions") or []
     if not missions:
-        return (title, lines + [L("◆ 本周任务：暂无数据", "◆ This week's missions: no data")])
+        return (title, lines + [ui("archimedea.empty")])
     # 三个任务 × 普通/硬化：一行一个任务，「偏差 / 风险 / 硬化额外风险」分列
     # （2026-10-11 第二步改版；旧版每条风险占一行、共 10 余行缩进文字）
     lines += [
-        L("◆ 本周任务", "◆ This Week's Missions"),
-        L(
-            f"{S}任务{S}派系{S}偏差{S}风险{S}硬化额外风险",
-            f"{S}Mission{S}Faction{S}Deviation{S}Risks{S}Elite extra risks",
-        ),
+        ui("archimedea.missions"),
+        ui("archimedea.columns"),
     ]
     for m in missions:
         mt = mission_cn(m.get("missionType", ""))
@@ -4032,7 +4619,7 @@ def fmt_archimedea(data: Optional[dict], title: str) -> tuple[str, list[str]]:
     if data.get("variables"):
         # 可选个人减益**带说明**：玩家要据此决定这周选哪几个减益换奖励
         # （玩家反馈「可选减益没有详细说明」—— 之前只列了名字）。名称一行、说明缩进成从属行。
-        lines.append(L("◆ 可选个人减益", "◆ Optional Personal Debuffs"))
+        lines.append(ui("archimedea.debuffs"))
         for v in data["variables"]:
             nm = (v.get("name") or "").strip()
             if not nm:
@@ -4043,7 +4630,7 @@ def fmt_archimedea(data: Optional[dict], title: str) -> tuple[str, list[str]]:
             if desc:
                 lines.append(f"{S}{desc}")
     if data.get("risks"):
-        lines.append(L("◆ 风险说明", "◆ Risk Descriptions"))
+        lines.append(ui("archimedea.risks"))
         for r in data["risks"][:12]:
             desc = (r.get("description") or "").strip().replace("\n", " ")
             desc = re.sub(r"<[^<>]{0,40}>", "", desc)
@@ -4052,15 +4639,9 @@ def fmt_archimedea(data: Optional[dict], title: str) -> tuple[str, list[str]]:
                 lines.append(f"{S}{desc}")
     source = str(data.get("_source") or "").casefold()
     lines.append(
-        L(
-            "※ 任务与偏差来自社区世界状态；实际进入时以游戏内为准",
-            "※ Missions and deviations come from the community world state. Verify in game when you enter",
-        )
+        ui("archimedea.community_source")
         if any(label in source for label in ("社区", "community", "warframestat"))
-        else L(
-            "※ 任务与偏差来自 DE 官方下发；实际进入时以游戏内为准",
-            "※ Missions and deviations are sent by DE; verify in game when you enter",
-        )
+        else ui("archimedea.official_source")
     )
     return (title, lines)
 
@@ -4075,7 +4656,14 @@ _SEASON_EN = {
 
 
 def calendar_season_name(season: str) -> str:
-    return L(SEASON_CN.get(season, season), _SEASON_EN.get(season, season))
+    if i18n.uses_tc_pack():
+        code = _SEASON_EN.get(season, season)
+        if code in ("Spring", "Summer", "Fall", "Autumn", "Winter"):
+            return language_term(
+                "/Lotus/Language/1999/CalendarSeason" + ("Autumn" if code == "Fall" else code)
+            ).text
+        return ui("term.missing")
+    return _SEASON_EN.get(season, season) if i18n.is_en() else SEASON_CN.get(season, season)
 
 
 _MONTH_EN = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -4127,6 +4715,8 @@ def _cal_name(name: str) -> str:
     if _HAS_CJK.search(s):
         return s
     if i18n.is_en():
+        if s == "PRIMARY ARCANE ADAPTER":
+            return "Primary Arcane Adapter"
         # 英文模式：名称本来就是官方英文；只把「2000 x Kuva」「6,000 Endo」规整成「Kuva ×2000」
         m = re.match(r"^([\d,]+)\s*x\s+(.+)$", s) or re.match(
             r"^(\d{1,3}(?:,\d{3})+|\d{4,})\s+(.+)$", s
@@ -4164,35 +4754,26 @@ def fmt_calendar(data: Optional[dict]) -> tuple[str, list[str]]:
     奖励走 4 个命名空间 × 尾段变形，覆写走 `/Lotus/Language/1999/<尾段>Name/Desc`。
     词表未覆盖的条目显示已取得的名称，卡底说明回退。
     """
-    title = L("1999 日历", "1999 Calendar")
+    title = ui("calendar.title")
     if not data or not data.get("days"):
-        return (title, [L("日历数据暂不可用", "Calendar data unavailable")])
+        return (title, [ui("calendar.unavailable")])
     season = calendar_season_name(str(data.get("season") or ""))
     year = data.get("yearIteration")
     lines = [
-        L(f"◆ 本季：第 {year} 年 · {season}季", f"◆ Season: Year {year} · {season}")
+        ui("calendar.season", v1=year, v2=season)
         + (
-            L(
-                f"｜季末重置 剩余 {countdown(data['expiry'])}",
-                f" ｜ Season ends: {_left_en(countdown(data['expiry']))}",
-            )
+            ui("calendar.ends", remaining=_left(countdown(data["expiry"])))
             if data.get("expiry")
             else ""
         )
     ]
-    section_cn = L(
-        {"CHALLENGE": "待办清单", "REWARD": "选择奖励", "UPGRADE": "增益覆写"},
-        {"CHALLENGE": "To-Do List", "REWARD": "Reward Choice", "UPGRADE": "Buff Override"},
-    )
+    section_cn = {
+        kind: ui("calendar.section_" + kind.lower()) for kind in ("CHALLENGE", "REWARD", "UPGRADE")
+    }
     _cnt = Counter((d["events"][0].get("type") or "") for d in data["days"] if d.get("events"))
     _sum = " · ".join(f"{section_cn[k]} {_cnt[k]}" for k in section_cn if _cnt.get(k))
     if _sum:
-        lines.append(
-            L(
-                f"◆ 排期：共 {sum(_cnt.values())} 天有事件（{_sum}）",
-                f"◆ Schedule: {sum(_cnt.values())} days with events ({_sum})",
-            )
-        )
+        lines.append(ui("calendar.schedule", v1=sum(_cnt.values()), v2=_sum))
     shown = 0
     for day in data["days"]:
         events = day.get("events") or []
@@ -4201,7 +4782,7 @@ def fmt_calendar(data: Optional[dict]) -> tuple[str, list[str]]:
         shown += 1
         date = day.get("date", "?")  # "1999-mm-dd"
         label = section_cn.get(events[0].get("type"), "")
-        if i18n.is_en():
+        if i18n.is_en() and not i18n.uses_tc_pack():
             try:
                 _d = f"{_MONTH_EN[int(date[5:7]) - 1]} {date[8:10]}"
             except (ValueError, IndexError):
@@ -4221,34 +4802,21 @@ def fmt_calendar(data: Optional[dict]) -> tuple[str, list[str]]:
             else:
                 lines.append(f"· {name}")
     if shown == 0:
-        lines.append(L("本季暂无排定事件", "No events scheduled this season"))
+        lines.append(ui("calendar.no_events"))
     synth = data.get("synthesized") or []
     nokey = data.get("noKey") or []
     if synth:
         # 「官方没有的写法 ≠ 不存在的东西」：官方只给基名/英文数量时按同族格式合成，
         # 但必须自曝 —— 否则用户会以为是游戏内原文。
-        lines.append(
-            L(
-                "※ 合成译名（官方无对应文案，按同族官方格式产出）：" + "、".join(synth),
-                "※ Synthesized names (no official text; built in the same official format): "
-                + ", ".join(synth),
-            )
-        )
+        lines.append(ui("calendar.synth_note", names=ui("common.list_separator").join(synth)))
     if nokey:
-        lines.append(
-            L(
-                "※ 缺少简中词条，显示可用名称：" + "、".join(nokey),
-                "※ English text unavailable for: " + ", ".join(nokey),
-            )
-        )
+        lines.append(ui("calendar.nokey_note", names=ui("common.list_separator").join(nokey)))
     return (title, lines)
 
 
 def fmt_platform_footer(platform: str, extra: str = "") -> str:
-    txt = L(
-        f"平台：{PLATFORM_DISPLAY.get(platform, platform.upper())}",
-        f"Platform: {'International' if platform in PLATFORM_DISPLAY else platform.upper()}",
-    )
+    name = ui("platform.international") if platform in PLATFORM_DISPLAY else platform.upper()
+    txt = ui("platform.footer", platform=name)
     if extra:
         txt += f" · {extra}"
     return txt
@@ -4268,7 +4836,7 @@ _REP_RANK = {"ingame": 0, "online": 0, "offline": 1}
 def _rep_txt(rep) -> str:
     """WM 信誉值展示：``信46``。"""
     try:
-        return L(f"信{int(rep or 0)}", f"Rep {int(rep or 0)}")
+        return ui("market.orders.reputation", count=int(rep or 0))
     except (TypeError, ValueError):
         return ""
 
@@ -4332,7 +4900,7 @@ def dps_removal_label(full, without, *, decimals: int = 0) -> str:
 def dps_removal_columns(full, without, *, settled=True) -> tuple[str, str]:
     dps, _, change = dps_removal_label(full, without).partition(" · ")
     if without is not None and not settled:
-        change = L("差异不明显", "Within variation")
+        change = ui("riven.analysis.within_variation")
     return dps, change or "—"
 
 
@@ -4350,7 +4918,9 @@ def limit_notes(lines: list[str], limit: int = 3) -> list[str]:
     return [*body, *notes, *warns]
 
 
-def fmt_wm_set_parts(rows: list[dict]) -> list[str]:
+def fmt_wm_set_parts(
+    rows: list[dict], *, semantic: CardPage | None = None, lines=None
+) -> list[str]:
     """套装查询附带的「部件参考价」表（2026-09-14 维护者要求：查套装默认输出
     套装单的同时把分件价一起给；单独查「wm 席瓦蓝图」再走单件查询）。
 
@@ -4361,23 +4931,26 @@ def fmt_wm_set_parts(rows: list[dict]) -> list[str]:
     排版（2026-10-11 卡片改版）：「部件｜在售｜收购」三列表，部件名去掉套装公共前缀
     （「圣英 Prime 枪管」→「枪管」）；没有的价格写「—」，两边都没有挂单的整行写「暂无挂单」。
     """
+    lines = [] if lines is None else lines
     if not rows:
-        return []
+        return lines
+    card = semantic or CardPage("wm", "market", "WARFRAME.MARKET")
     names = _strip_common_prefix([r.get("name") or "?" for r in rows])
-    lines = [L("◆ 部件参考价", "◆ Part Prices"), L("　部件　在售　收购", "　Part　Selling　Buying")]
+    card.section(lines, ui("market.parts"))
+    table = card.table(
+        lines,
+        ("product", "value", "value"),
+        [ui(f"market.{key}") for key in ("part", "sell", "buy")],
+    )
     for r, name in zip(rows, names):
+        card.records.append(dict(r))
         if r.get("sell") is None and r.get("buy") is None:
-            lines.append(L(f"· {name}　暂无挂单", f"· {name}　No orders"))
+            table.append(lines, (name, ui("market.no_orders")))
             continue
         sell = f"{r['sell']}p" if r.get("sell") is not None else "—"
         buy = f"{r['buy']}p" if r.get("buy") is not None else "—"
-        lines.append(f"· {name}　{sell}　{buy}")
-    lines.append(
-        L(
-            "※ 单查某个部件：wm 部件名（如 wm 席瓦蓝图）",
-            "※ Single part: wm <part name> (e.g. wm Ash Prime Chassis Blueprint)",
-        )
-    )
+        table.append(lines, (name, sell, buy))
+    lines.append(ui("market.single_part"))
     return lines
 
 
@@ -4394,9 +4967,7 @@ _MORAN_SUBTYPE = "atragraph"  # 墨染 Mod（Foil/Atragraph）
 
 def _status_names() -> dict:
     """普通挂单、紫卡和玄骸共用的 Warframe Market 状态名称。"""
-    if i18n.is_en():
-        return {"ingame": "In Game", "online": "Web Online", "offline": "Offline"}
-    return {"ingame": "游戏在线", "online": "网页在线", "offline": "离线"}
+    return {status: ui("market.status." + status) for status in ("ingame", "online", "offline")}
 
 
 def fmt_wm_orders(
@@ -4411,7 +4982,8 @@ def fmt_wm_orders(
     refinement: Optional[str] = None,
     moran: bool = False,
     notes: Optional[list] = None,
-) -> tuple[str, list[str], Optional[dict]]:
+    semantic: CardPage | None = None,
+) -> tuple[str, list[str], Optional[dict], list[dict]]:
     """整理 WM 订单：在线优先、价格其次，并标注卖家信誉与在线状态。
 
     排序口径（玩家反馈「做了价格排序但没做在线排序」）：
@@ -4447,63 +5019,48 @@ def fmt_wm_orders(
     )
     status_cn = _status_names()
     total = len(pool)
-    pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, pages))
+    page, pages = page_window(page, total, page_size)
+    if semantic:
+        semantic.page_position = (page, pages)
     chunk = pool[(page - 1) * page_size : page * page_size]
-    title = L(
-        f"{item_name} {'收购' if buy else '在售'}单（第{page}/{pages}页，共{total}条）",
-        f"{item_name} {'Buy' if buy else 'Sell'} Orders (Page {page}/{pages}, {total} total)",
-    )
-    sort_note = L(
-        "※ 状态顺序：游戏在线 → 网页在线 → 离线，同档按价格" + ("降序" if buy else "升序"),
-        "※ Status: In Game → Web Online → Offline, then price "
-        + ("descending" if buy else "ascending"),
-    )
-    side = L("买家", "Buyer") if buy else L("卖家", "Seller")
+    title = ui("market.orders.title." + kind, item=item_name, page=page, pages=pages, total=total)
+    direction = ui("market.sort.descending" if buy else "market.sort.ascending")
+    sort_note = ui("market.orders.sort_note", direction=direction)
+    side = ui("market.orders.buyer" if buy else "market.orders.seller")
     if not pool:
         # 空结果：原因 + 怎么改（卡片化的「查不到」，见 AGENTS 行文法）
-        lines = [
-            L(
-                f"◆ 原因：没有符合条件的{'收购' if buy else '在售'}单",
-                f"◆ Reason: No matching {'buy' if buy else 'sell'} orders",
-            )
-        ]
+        lines = [ui("market.orders.empty." + kind)]
         lines += [f"※ {n}" for n in (notes or [])]
-        lines.append(
-            L(
-                "※ ⚠ 怎么改：去掉品级 / 数量 / 精炼等筛选词重发；或换一个名称写法",
-                "※ ⚠ Fix: drop the rank / quantity / refinement filters and resend, "
-                "or try another spelling of the name",
-            )
-        )
+        lines.append(ui("market.orders.adjust_filters"))
         return (title, lines, None, pool)
 
     # —— 卡首答案：最低（收购为最高）价 ｜ 在线中位 ｜ 在线单数 ——
     online = [o for o in pool if (o.get("user") or {}).get("status") in _ONLINE_STATUSES]
-    val = f"{pool[0]['platinum']}p" + ("" if online else L("（离线）", " (Offline)"))
+    val = f"{pool[0]['platinum']}p" + ("" if online else ui("market.orders.offline_suffix"))
     if online:
         ps = sorted(o["platinum"] for o in online)
         mid = ps[len(ps) // 2] if len(ps) % 2 else (ps[len(ps) // 2 - 1] + ps[len(ps) // 2]) / 2
-        val += L(f"｜在线中位 {mid:g}p", f"｜Online median {mid:g}p")
-    val += L(
-        f"｜在线合计 {len(online)} 单（共 {total} 单）",
-        f"｜{len(online)} online ({total} total)",
-    )
-    lines = [
-        L(
-            f"◆ {'最高价' if buy else '最低价'}：{val}",
-            f"◆ {'Highest price' if buy else 'Lowest price'}: {val}",
-        )
-    ]
+        val += ui("market.orders.online_median", median=f"{mid:g}")
+    val += "｜" + ui("market.orders.online_count", online=len(online), total=total)
+    lines = []
+    card = semantic or CardPage("wm", "market", "WARFRAME.MARKET")
+    card.summary(lines, ui("market.orders.best." + kind, value=val))
 
     # —— 明细表：整页全相同的列不写（相同的值并进区块标题）——
     def _tags(o: dict) -> tuple:
         sub = str(o.get("subtype") or "")
         tag = (_RELIC_SUBTYPE_EN if i18n.is_en() else _RELIC_SUBTYPE_CN).get(sub) or (
-            L("墨染", "Atragraph") if sub == _MORAN_SUBTYPE else ""
+            ui("market.atragraph_tag") if sub == _MORAN_SUBTYPE else ""
         )
+        if i18n.uses_tc_pack() and sub in _RELIC_SUBTYPE_EN:
+            from .game_terms import language_term
+
+            quality = dict(
+                zip(_RELIC_SUBTYPE_EN, ("Bronze", "Silver", "Gold", "Platinum"), strict=True)
+            )
+            tag = language_term(f"/Lotus/Language/Relics/VoidProjectionQuality_{quality[sub]}").text
         rk = (
-            L(f"{o['mod_rank']}级", f"Rank {o['mod_rank']}")
+            ui("market.orders.rank_value", rank=o["mod_rank"])
             if o.get("mod_rank") is not None
             else ""
         )
@@ -4511,7 +5068,7 @@ def fmt_wm_orders(
             f"×{o['quantity']}" if int(o.get("quantity") or 1) > 1 else "",
             rk,
             tag,
-            status_cn.get((o.get("user") or {}).get("status", ""), L("离线", "Offline")),
+            status_cn.get((o.get("user") or {}).get("status", ""), status_cn["offline"]),
         )
 
     rows_t = [_tags(o) for o in chunk]
@@ -4527,35 +5084,46 @@ def fmt_wm_orders(
         elif ci != 3 and next(iter(vals)):
             shared.append(next(iter(vals)))
     state = "" if 3 in cols else rows_t[0][3]  # 整页同一状态：写进标题（「游戏在线卖单」）
-    if i18n.is_en():
+    detail = "".join(f" · {value}" for value in shared)
+    if i18n.uses_tc_pack():
+        sec = ui("market.orders.section." + kind, state=state, detail=detail)
+        sec += ui(
+            "market.orders.details.price" if state else "market.orders.details.online",
+            direction=direction,
+        )
+    elif i18n.is_en():
         sec = f"◆ {state + ' ' if state else ''}{'Buy Orders' if buy else 'Sell Orders'}"
-        sec += "".join(f" · {x}" for x in shared)
-        _dir = "descending" if buy else "ascending"
+        sec += detail
+        _dir = direction
         sec += f" (price {_dir})" if state else f" (online first, price {_dir})"
     else:
-        sec = f"◆ {state}{'收购单' if buy else '卖单'}" + "".join(f" · {x}" for x in shared)
+        sec = f"◆ {state}{'收购单' if buy else '卖单'}" + detail
         sec += (
             f"（{'价格降序' if buy else '价格升序'}）"
             if state
             else (f"（在线优先，价格{'降序' if buy else '升序'}）")
         )
-    lines.append(sec)
+    card.heading(lines, sec)
     names = {
-        0: L("数量", "Qty"),
-        1: L("等级", "Rank"),
-        2: L("档位", "Refine"),
-        3: L("状态", "Status"),
+        0: ui("market.orders.quantity"),
+        1: ui("market.orders.rank"),
+        2: ui("market.orders.refine"),
+        3: ui("market.orders.status"),
     }
+    header = len(lines)
     lines.append(
-        L("　价格", "　Price")
+        ui("market.orders.price_header")
         + "".join(f"　{names[c]}" for c in cols)
-        + L(f"　{side}　信誉", f"　{side}　Rep")
+        + ui("market.orders.seller_header", side=side)
     )
     for o, r in zip(chunk, rows_t):
         user = o.get("user", {}) or {}
         cells = [f"{o['platinum']}p", *[r[c] for c in cols], str(user.get("ingame_name", "?"))]
         cells.append(_rep_txt(user.get("reputation")))
         lines.append("· " + "　".join(cells).rstrip("　"))
+    card.table_from_lines(
+        lines, ("value", *("value" for _ in cols), "name", "value"), header, len(lines)
+    )
     lines.append(sort_note)
     for note in notes or []:
         lines.append(f"※ {note}")
@@ -4589,8 +5157,7 @@ def _is_melee_weapon(riven_type: str = "", group: str = "") -> bool:
 
 
 # 紫卡词条标准 id → 游戏内英文名（英文模式用；与 parser.RIVEN_STAT_ZH 同一套 id）。
-# 写法取 DE 英文客户端卡面与 WM attributes 的英文名；4 个已在
-# parser.RIVEN_STAT_EN_DISPLAY 登记的以那边为准。个别新词条的英文卡面写法待实卡复核。
+# 有 Omega 独立属性键的词条优先查官方词表。
 _RIVEN_STAT_EN = {
     "gas_damage": "Gas",
     "corrosive_damage": "Corrosive",
@@ -4598,18 +5165,18 @@ _RIVEN_STAT_EN = {
     "radiation_damage": "Radiation",
     "blast_damage": "Blast",
     "magnetic_damage": "Magnetic",
-    "damage_vs_orokin": "Damage to Orokin",
-    "damage_vs_scaldra": "Damage to Scaldra",
-    "damage_vs_techrot": "Damage to Techrot",
+    "damage_vs_orokin": "Damage vs Orokin",
+    "damage_vs_scaldra": "Damage vs Scaldra",
+    "damage_vs_techrot": "Damage vs Techrot",
     "weakpoint_damage": "Weak Point Damage",
     "weakpoint_crit_chance": "Weak Point Critical Chance",
     "status_damage": "Status Damage",
     "ammo_efficiency": "Ammo Efficiency",
-    "reload_holstered": "Magazine Reloaded/s when Holstered",
-    "melee_heavy_attack_damage": "Melee Damage on Heavy Attack",
-    "melee_heavy_attack_charge": "Heavy Attack Wind Up Speed",
+    "reload_holstered": "Magazine Reload While Holstered",
+    "melee_heavy_attack_damage": "Heavy Attack Damage",
+    "melee_heavy_attack_charge": "Heavy Attack Windup Speed",
     "melee_parry_angle": "Parry Angle",
-    "melee_slam_damage": "Slam Attack Damage",
+    "melee_slam_damage": "Slam Damage",
     "melee_damage": "Melee Damage",
     "damage": "Damage",
     "crit_chance": "Critical Chance",
@@ -4659,17 +5226,114 @@ def _riven_stat_sid(url_name: str, riven_type: str = "", group: str = "") -> str
 
 
 def _riven_stat_en(sid: str, fallback: str = "", riven_type: str = "", group: str = "") -> str:
-    """标准词条 id → 游戏内英文名；查不到用 slug 的 Title Case。"""
-    from .parser import RIVEN_STAT_EN_DISPLAY
+    """标准词条 id → 独立英文属性名；未知词条保留来源标识。"""
+    from .parser import RIVEN_STAT_OMEGA_EN
 
     if sid == "melee_damage" and fallback == "base_damage_/_melee_damage":
         # WM 合并 slug：枪械是 Damage，近战是 Melee Damage
         return "Melee Damage" if _is_melee_weapon(riven_type, group) else "Damage"
-    if sid in RIVEN_STAT_EN_DISPLAY:
-        return RIVEN_STAT_EN_DISPLAY[sid][0]
-    if sid in _RIVEN_STAT_EN:
-        return _RIVEN_STAT_EN[sid]
-    return (fallback or sid).replace("_", " ").title()
+    if key := RIVEN_STAT_OMEGA_EN.get(sid):
+        if name := de_worldstate.text_cn(f"/Lotus/Language/Omega/VerboseTrait_{key}"):
+            return name
+    return _RIVEN_STAT_EN.get(sid, fallback or sid)
+
+
+_RIVEN_STAT_TC_KEYS: dict[str, tuple[str, dict[str, str] | None]] = {
+    "damage": ("/Lotus/Language/Labels/WEAPON_DAMAGE_AMOUNT", None),
+    "base_damage": ("/Lotus/Language/Labels/WEAPON_DAMAGE_AMOUNT", None),
+    "melee_damage": ("/Lotus/Language/Labels/WEAPON_MELEE_DAMAGE", None),
+    "crit_chance": ("/Lotus/Language/Labels/WEAPON_CRIT_CHANCE", None),
+    "crit_damage": ("/Lotus/Language/Labels/WEAPON_CRIT_DAMAGE", None),
+    "multishot": ("/Lotus/Language/Labels/WEAPON_FIRE_ITERATIONS", None),
+    "attack_speed": ("/Lotus/Language/Labels/WEAPON_MELEE_FIRE_RATE", None),
+    "fire_rate": ("/Lotus/Language/Labels/WEAPON_FIRE_RATE", None),
+    "status_chance": ("/Lotus/Language/Labels/WEAPON_PROC_CHANCE", None),
+    "status_duration": ("/Lotus/Language/Labels/WEAPON_PROC_TIME", None),
+    "status_damage": ("/Lotus/Language/Labels/WEAPON_PROC_DAMAGE", None),
+    "range": ("/Lotus/Language/Labels/WEAPON_RANGE", None),
+    "initial_combo": ("/Lotus/Language/Upgrades/ComboInitialBonusModDesc", {"val": ""}),
+    "combo_duration": ("/Lotus/Language/Labels/AVATAR_COMBO_DURATION", None),
+    "heavy_attack_efficiency": ("/Lotus/Language/Labels/AVATAR_COMBO_EFFICIENCY", None),
+    "melee_heavy_attack_damage": (
+        "/Lotus/Language/Omega/VerboseTrait_WeaponMeleeHeavyAttackDamageMod",
+        None,
+    ),
+    "melee_heavy_attack_charge": (
+        "/Lotus/Language/Omega/VerboseTrait_WeaponMeleeHeavyAttackChargeMod",
+        None,
+    ),
+    "melee_parry_angle": ("/Lotus/Language/Labels/WEAPON_PARRY_ANGLE", None),
+    "melee_slam_damage": (
+        "/Lotus/Language/Omega/VerboseTrait_WeaponMeleeSlamDamageMod",
+        None,
+    ),
+    "finisher_damage": ("/Lotus/Language/Labels/WEAPON_MELEE_FINISHER_DAMAGE", None),
+    "slide_crit": ("/Lotus/Language/Upgrades/SlideAttackCritChanceModDesc", {"STAT1": ""}),
+    "slash_damage": ("/Lotus/Language/Game/DT_SLASH_NoIcon", None),
+    "impact_damage": ("/Lotus/Language/Game/DT_IMPACT_NoIcon", None),
+    "puncture_damage": ("/Lotus/Language/Game/DT_PUNCTURE_NoIcon", None),
+    "heat_damage": ("/Lotus/Language/Game/DT_FIRE_NoIcon", None),
+    "cold_damage": ("/Lotus/Language/Game/DT_FREEZE_NoIcon", None),
+    "toxin_damage": ("/Lotus/Language/Game/DT_POISON_NoIcon", None),
+    "electric_damage": ("/Lotus/Language/Game/DT_ELECTRICITY_NoIcon", None),
+    "gas_damage": ("/Lotus/Language/Game/DT_GAS_NoIcon", None),
+    "corrosive_damage": ("/Lotus/Language/Game/DT_CORROSIVE_NoIcon", None),
+    "viral_damage": ("/Lotus/Language/Game/DT_VIRAL_NoIcon", None),
+    "radiation_damage": ("/Lotus/Language/Game/DT_RADIATION_NoIcon", None),
+    "blast_damage": ("/Lotus/Language/Game/DT_EXPLOSION_NoIcon", None),
+    "magnetic_damage": ("/Lotus/Language/Game/DT_MAGNETIC_NoIcon", None),
+    "damage_vs_grineer": ("/Lotus/Language/Upgrades/DamageTo_Grineer", None),
+    "damage_vs_corpus": ("/Lotus/Language/Upgrades/DamageTo_Corpus", None),
+    "damage_vs_infested": (
+        "/Lotus/Language/Upgrades/WeaponFactionDamageInfestedDesc",
+        {"val": ""},
+    ),
+    "damage_vs_orokin": ("/Lotus/Language/Omega/VerboseTrait_WeaponFactionDamageOrokin", None),
+    "damage_vs_scaldra": ("/Lotus/Language/Omega/VerboseTrait_WeaponFactionDamageScaldra", None),
+    "damage_vs_techrot": ("/Lotus/Language/Omega/VerboseTrait_WeaponFactionDamageTechrot", None),
+    "weakpoint_damage": ("/Lotus/Language/Labels/WEAPON_WEAKPOINT_MULTIPLIER", None),
+    "weakpoint_crit_chance": (
+        "/Lotus/Language/Omega/VerboseTrait_WeaponWeakpointCriticalChance",
+        None,
+    ),
+    "ammo_efficiency": ("/Lotus/Language/Labels/WEAPON_AMMO_CONSUME_RATE", None),
+    "reload_holstered": (
+        "/Lotus/Language/Omega/VerboseTrait_WeaponMagazineReloadHolstered",
+        None,
+    ),
+    "magazine_capacity": ("/Lotus/Language/Labels/WEAPON_CLIP_MAX", None),
+    "ammo_max": ("/Lotus/Language/Labels/WEAPON_AMMO_MAX", None),
+    "projectile_speed": ("/Lotus/Language/Upgrades/WeaponProjectileSpeedModDesc", {"val": ""}),
+    "punch_through": ("/Lotus/Language/Labels/WEAPON_PUNCTURE_DEPTH", None),
+    "reload_speed": ("/Lotus/Language/Labels/WEAPON_RELOAD_SPEED", None),
+    "recoil": ("/Lotus/Language/Labels/WEAPON_RECOIL", None),
+    "zoom": ("/Lotus/Language/Labels/WEAPON_ZOOM", None),
+    "extra_combo_count": ("/Lotus/Language/Upgrades/ComboPointsGainOnHitMod", {"val": ""}),
+    "combo_gain_chance": ("/Lotus/Language/Upgrades/ComboPointsMissOnHitMod", {"val": ""}),
+}
+
+
+def _tc_riven_stat_name(
+    canon: str, riven_type: str = "", group: str = "", *, locale=None, missing=None
+) -> str:
+    """按规范词条 ID 从官方繁中键表取词条显示名。"""
+    from .parser import RIVEN_STAT_OMEGA_EN
+
+    lookup_id = canon
+    if canon == "melee_damage" and not _is_melee_weapon(riven_type, group):
+        lookup_id = "damage"
+    if spec := _RIVEN_STAT_TC_KEYS.get(lookup_id):
+        key, params = spec
+        val = language_term(key, locale, parameters=params)
+        if val.resolved_locale:
+            text = re.sub(r"\s+", " ", val.text.replace("%", " ")).strip()
+            if text:
+                return text
+    if omega := RIVEN_STAT_OMEGA_EN.get(lookup_id):
+        val = language_term(f"/Lotus/Language/Omega/VerboseTrait_{omega}", locale)
+        if val.resolved_locale:
+            return val.text
+    return ui("term.missing", locale) if missing is None else missing
 
 
 def _riven_stat_cn(url_name: str, riven_type: str = "", group: str = "") -> str:
@@ -4683,6 +5347,8 @@ def _riven_stat_cn(url_name: str, riven_type: str = "", group: str = "") -> str:
     from .parser import RIVEN_STAT_ZH
 
     canon = _riven_stat_sid(url_name, riven_type, group)
+    if i18n.uses_tc_pack():
+        return _tc_riven_stat_name(canon, riven_type, group)
     if i18n.is_en():
         return _riven_stat_en(canon, url_name, riven_type, group)
     return RIVEN_STAT_ZH.get(canon, url_name.replace("_", " "))
@@ -4727,6 +5393,7 @@ def fmt_wr_auctions(
     *,
     presorted: bool = False,
     exact_ids: Optional[set] = None,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str], Optional[dict]]:
     """紫卡拍卖列表。
 
@@ -4768,43 +5435,46 @@ def fmt_wr_auctions(
     pool = wr_sorted_auctions(auctions, presorted=presorted, exact_ids=exact_ids)
     rank_max = 8  # 紫卡满级 8 级
     total = len(pool)
-    pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, pages))
+    page, pages = page_window(page, total, page_size)
+    if semantic:
+        semantic.page_position = (page, pages)
     chunk = pool[(page - 1) * page_size : page * page_size]
-    title = L(
-        f"{weapon} 紫卡拍卖（第{page}/{pages}页，共{total}条）",
-        f"{weapon} Riven Auctions (Page {page}/{pages}, {total} total)",
+    title = ui(
+        "riven.auctions_title",
+        weapon=f"{weapon}",
+        page=f"{page}",
+        pages=f"{pages}",
+        total=f"{total}",
     )
     # ★ 2026-10-08：空池必须明说「没有挂单」；2026-10-11 卡片化为「原因 + 怎么改」。
     if not pool:
         return (
             title,
             [
-                L("◆ 原因：没有符合条件的紫卡挂单", "◆ Reason: No matching riven listings"),
-                L(
-                    "※ ⚠ 怎么改：放宽词条 / 洗数 / 价格上限等筛选词重发；或去掉筛选只发「wr 武器名」",
-                    "※ ⚠ Fix: loosen the stat / reroll / price-cap filters and resend, "
-                    'or drop the filters and send just "wr <weapon>"',
-                ),
+                ui("riven.auctions_empty"),
+                ui("riven.auctions_retry"),
             ],
             None,
         )
     status_name = _status_names()
     online = [a for a in pool if status_of(a) in _ONLINE_STATUSES]
     _bos = [a for a in online if a.get("buyout_price")]
-    _lab = L("在线最低一口价", "Lowest online buyout")
+    _lab = ui("riven.lowest_online")
     if not _bos:
         _bos = [a for a in pool if a.get("buyout_price")]
-        _lab = L("最低一口价（均离线）", "Lowest buyout (all offline)")
+        _lab = ui("riven.lowest_offline")
     _kv = []
     if _bos:
         _kv.append(f"{int(min(a['buyout_price'] for a in _bos))}p")
-    _kv.append(
-        L(f"在线合计 {len(online)} 条（共 {total} 条）", f"{len(online)} online ({total} total)")
+    _kv.append(ui("riven.auctions_online_count", count=f"{len(online)}", total=f"{total}"))
+    card = semantic or CardPage("wr", "auctions", "RIVEN AUCTIONS")
+    lines = []
+    card.summary(
+        lines,
+        f"◆ {_lab if _bos else ui('riven.online_listings')}"
+        + ui("common.label_separator")
+        + "｜".join(_kv),
     )
-    lines = [
-        f"◆ {_lab if _bos else L('在线挂单', 'Online listings')}" + L("：", ": ") + "｜".join(_kv)
-    ]
 
     # —— 明细行：整页全相同的列不写（相同的值并进区块标题）——
     recs = []
@@ -4843,14 +5513,15 @@ def fmt_wr_auctions(
             {
                 "price": f"{int(_bo)}p"
                 if _bo
-                else (L(f"∞（起拍价 {int(_st)}p）", f"∞ (starting {int(_st)}p)") if _st else "∞"),
-                "state": status_name.get(owner.get("status"), L("离线", "Offline")),
+                else (ui("riven.starting_bid", value_1=f"{int(_st)}") if _st else "∞"),
+                "state": status_name.get(owner.get("status"), ui("market.offline")),
                 "who": str(owner.get("ingame_name", "?")),
-                "roll": L(
-                    f"洗{_riven_rolls(a)}次",
-                    f"{_riven_rolls(a)} Reroll" + ("" if _riven_rolls(a) == 1 else "s"),
+                "roll": ui(
+                    "riven.roll_count",
+                    count=_riven_rolls(a),
+                    plural="s" if i18n.current_lang() == "en" and _riven_rolls(a) != 1 else "",
                 ),
-                "lv": L(f"{rank}/{rank_max}级", f"Rank {rank}/{rank_max}")
+                "lv": ui("riven.rank_ratio", rank=f"{rank}", rank_max=f"{rank_max}")
                 if rank is not None
                 else "",
                 "rep": _rep_txt(owner.get("reputation")),
@@ -4867,47 +5538,36 @@ def fmt_wr_auctions(
         elif key in ("roll", "lv") and next(iter(vals)):
             shared.append(next(iter(vals)))
     state = "" if "state" in cols else recs[0]["state"]
-    if i18n.is_en():
-        sec = f"◆ {state + ' ' if state else ''}Listings" + "".join(f" · {x}" for x in shared)
-        _exact = " → exact stat matches first" if exact_ids else ""
-        sec += (
-            f" (buyout first{_exact}, price ascending)"
-            if state
-            else f" (buyout first, online first{_exact}, price ascending)"
-        )
-    else:
-        sec = f"◆ {state}挂单" + "".join(f" · {x}" for x in shared)
-        _exact = " → 完全命中词条优先" if exact_ids else ""
-        sec += (
-            f"（一口价在前{_exact}，价格升序）"
-            if state
-            else f"（一口价在前，在线优先{_exact}，价格升序）"
-        )
-    lines.append(sec)
+    state_label = f"{state} " if state and i18n.current_lang() == "en" else state
+    sec = ui("riven.listings", state=state_label, shared="".join(f" · {x}" for x in shared))
+    exact = ui("riven.sort_exact") if exact_ids else ""
+    sec += ui("riven.sort_by_price" if state else "riven.sort_by_status", exact=exact)
+    card.heading(lines, sec)
     hdr = {
-        "state": L("状态", "Status"),
-        "roll": L("洗数", "Rerolls"),
-        "lv": L("等级", "Rank"),
+        "state": ui("market.status"),
+        "roll": ui("riven.rerolls"),
+        "lv": ui("market.rank"),
     }
-    lines.append(
-        L("　一口价", "　Buyout")
+    headers = (
+        ui("riven.buyout_column")
         + "".join(f"　{hdr[c]}" for c in cols)
-        + L("　卖家　信誉", "　Seller　Rep")
+        + ui("riven.seller_columns")
+    )
+    table = card.table(
+        lines,
+        ("value", *("value" for _ in cols), "name", "value", "timer"),
+        headers.lstrip("　").split("　"),
     )
     for r in recs:
         cells = [r["price"], *[r[c] for c in cols], r["who"], r["rep"]]
         row = "· " + "　".join(cells).rstrip("　")
-        if r["age"]:  # 行尾「上架 Nh」由渲染层抽成右对齐时间列
-            row += L(f"　上架{r['age']}", f"　Listed {r['age']}")
+        age = ui("riven.listed_age", value_1=r["age"]) if r["age"] else ""
+        table.members.append((len(lines), (*cells, age.lstrip("　")), False))
+        row += age
         lines.append(row)
         if r["attrs"]:
             lines.append("　" + "　".join(r["attrs"][:6]))
-    lines.append(
-        L(
-            "※ ▲正面词条（同色）· ▼负面词条（红色）",
-            "※ ▲Positive stats (same color) · ▼Negative stats (red)",
-        )
-    )
+    lines.append(ui("riven.stats_legend"))
     best = pool[0] if pool else None
     return (title, lines, best)
 
@@ -4927,7 +5587,13 @@ _DUCAT_TIER_NAME_EN = {
 
 
 def fmt_ducat_junk(
-    tier: str, rows: list[dict], page: int = 1, pages: int = 1, total: int = 0
+    tier: str,
+    rows: list[dict],
+    page: int = 1,
+    pages: int = 1,
+    total: int = 0,
+    *,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """杜卡德垃圾榜：列出「杜卡德/白金」最高的部件。
 
@@ -4944,52 +5610,44 @@ def fmt_ducat_junk(
     Returns:
         ``(标题, 行列表)``。
     """
-    S = "　"
-    if i18n.is_en():
+    if i18n.uses_tc_pack() and tier in _DUCAT_TIER:
+        name = ui("ducats.tier_" + {"金": "gold", "银": "silver", "铜": "bronze"}[tier])
+    elif i18n.is_en():
         name = _DUCAT_TIER_NAME_EN.get(tier, f"{tier} Parts (Ducats)")
     else:
         name = _DUCAT_TIER.get(tier, {}).get("name", f"{tier}垃圾")
     if not rows:
         return (
             name,
-            [
-                L(
-                    "◆ 榜单：当前取不到杜卡德榜单（WM tools/ducats 不可用）",
-                    "◆ Rankings: Ducat rankings unavailable right now (WM tools/ducats unreachable)",
-                )
-            ],
+            [ui("ducats.unavailable")],
         )
-    head = L(f"◆ 榜单：共 {total or len(rows)} 件", f"◆ Rankings: {total or len(rows)} parts")
+    head = ui("ducats.count", v1=total or len(rows))
     if pages > 1:
-        head += L(
-            f"（第 {page}/{pages} 页，加 -2 / -3 翻页）",
-            f" (Page {page}/{pages}, add -2 / -3 to flip pages)",
-        )
-    lines = [
-        head,
-        L("◆ 杜/p 排行", "◆ Ducats per Platinum"),
-        L(f"{S}序{S}部件{S}杜卡德{S}白金{S}杜/p", f"{S}#{S}Part{S}Ducats{S}Plat{S}D/p"),
-    ]
-    for i, r in enumerate(rows, (page - 1) * len(rows) + 1 if pages else 1):
-        lines.append(
-            L(
-                f"· {i}{S}{r['name']}{S}{r['ducats']}杜{S}{r['plat']:.0f}p{S}{r['dpp']:.1f}",
-                f"· {i}{S}{r['name']}{S}{r['ducats']} Ducats{S}{r['plat']:.0f}p{S}{r['dpp']:.1f}",
-            )
-            + (
-                L(f"（加权 {r['dpp_wa']:.1f}）", f" (weighted {r['dpp_wa']:.1f})")
-                if r.get("dpp_wa")
-                else ""
-            )
-        )
-    lines.append(
-        L(
-            "※ 杜/p = 每 1 白金能换到多少杜卡德，越高越值得买来换；"
-            "数据源 warframe.market/tools/ducats（与官网杜卡德计算器同源）",
-            "※ D/p = Ducats you get per 1 Platinum; higher means a better buy-to-convert deal. "
-            "Source: warframe.market/tools/ducats (same as the official Ducat calculator)",
-        )
+        head += ui("ducats.page", v1=page, v2=pages)
+    card = semantic or CardPage("ducats", "ducats", "DUCAT DIRECTORY")
+    lines = []
+    card.summary(lines, head)
+    card.heading(lines, ui("ducats.ratio_title"))
+    table = card.table(
+        lines,
+        ("value", "name", "ducats", "value", "value"),
+        ui("ducats.columns").lstrip("　").split("　"),
     )
+    for i, r in enumerate(rows, (page - 1) * len(rows) + 1 if pages else 1):
+        ratio = f"{r['dpp']:.1f}"
+        if r.get("dpp_wa"):
+            ratio += ui("ducats.weighted", v1=f"{r['dpp_wa']:.1f}")
+        table.append(
+            lines,
+            (
+                str(i),
+                _item_name(r) if i18n.uses_tc_pack() else r["name"],
+                format_currency("ducats", r["ducats"], "compact"),
+                f"{r['plat']:.0f}p",
+                ratio,
+            ),
+        )
+    lines.append(ui("ducats.ratio_note"))
     return (name, lines)
 
 
@@ -5003,6 +5661,7 @@ _RAILJACK_TYPE_CN = {
     "spy": "间谍",
     "survival": "生存",
     "extermination": "歼灭",
+    "exterminate": "歼灭",
     "defense": "防御",
     "sabotage": "破坏",
     "assassinate": "刺杀",
@@ -5025,15 +5684,6 @@ _RAILJACK_TYPE_EN = {
 }
 
 
-_SPACE_SUFFIX = re.compile(r"比邻星域$")
-_SPACE_SUFFIX_EN = re.compile(r"\s*\([A-Za-z ]*Proxima\)$")
-
-
-def _space_node(name: str) -> str:
-    """虚空风暴节点名去掉「比邻星域」括注（英文为「(Earth Proxima)」）。"""
-    return (_SPACE_SUFFIX_EN if i18n.is_en() else _SPACE_SUFFIX).sub("", name)
-
-
 def fmt_void_storms(storms: Iterable[dict]) -> tuple[str, list[str]]:
     """九重天（航道星舰）虚空风暴。
 
@@ -5041,9 +5691,9 @@ def fmt_void_storms(storms: Iterable[dict]) -> tuple[str, list[str]]:
     更好扫读（旧版每行只有 ``节点｜类型｜T1｜剩0s``，12 行完全一样看不出重点）。
     """
     storms = list(storms or [])
-    title = L("九重天虚空风暴", "Void Storms")
+    title = ui("storm.title")
     if not storms:
-        return (title, [L("当前没有可用的虚空风暴", "No Void Storms available right now")])
+        return (title, [ui("storm.empty")])
     groups: dict[str, list] = {}
     for s in storms:
         groups.setdefault(s.get("tier") or "?", []).append(s)
@@ -5060,46 +5710,35 @@ def fmt_void_storms(storms: Iterable[dict]) -> tuple[str, list[str]]:
     ):
         cn = tier_cn({"T1": "Lith", "T2": "Meso", "T3": "Neo", "T4": "Axi"}.get(tier, tier))
         for s in groups[tier]:
-            node = _space_node(s.get("nodeCn") or "?")
-            if i18n.is_en():
-                mt = _RAILJACK_TYPE_EN.get(
-                    (s.get("missionType") or "").lower(),
-                    (s.get("missionType") or "?").title(),
-                )
-            else:
-                mt = _RAILJACK_TYPE_CN.get(
-                    (s.get("missionType") or "").lower(), s.get("missionType") or "?"
-                )
+            node = s.get("nodeCn") or "?"
+            mt = fissure_mission_name(dict(s, isStorm=True)) or "?"
             # ★ 2026-10-11：渲染时按 expiry **现算**（旧写法用解析时算好的 timeLeft 字符串，
             #   缓存 N 分钟后卡面仍是解析那一刻的剩余；格式也与全卡「X小时X分」不统一）
             left = (
                 countdown(s.get("expiry") or "") if s.get("expiry") else (s.get("timeLeft") or "?")
             )
             # 第二步改版：纪元走芯片列，不再按 T1..T4 分四个小区块（每块 2～4 行、各自一套列宽）
-            rows.append((s.get("expiry") or "", f"· [{cn}]{S}{node}{S}{mt}{S}{_left(left, '剩')}"))
+            rows.append((s.get("expiry") or "", f"· [{cn}]{S}{node}{S}{mt}{S}{_left(left)}"))
     soonest = min((r for r in storms if r.get("expiry")), key=lambda r: r["expiry"], default=None)
-    lines = [L(f"◆ 进行中：{len(storms)} 处", f"◆ Active: {len(storms)}")]
+    lines = [ui("storm.active", v1=len(storms))]
     if soonest is not None:
         lines.append(
-            L("◆ 最近到期：", "◆ Ends soonest: ")
-            + f"{_space_node(soonest.get('nodeCn') or '?')}{S}"
-            + _left(countdown(soonest["expiry"]), "剩")
+            ui("storm.next")
+            + f"{soonest.get('nodeCn') or '?'}{S}"
+            + _left(countdown(soonest["expiry"]))
         )
     lines += [
-        L("◆ 风暴列表", "◆ Storm List"),
-        L(f"{S}纪元{S}节点{S}类型", f"{S}Era{S}Node{S}Type"),
+        ui("storm.list"),
+        ui("storm.columns"),
     ]
     lines += [ln for _k, ln in rows]
-    lines.append(
-        L(
-            "※ 航道星舰虚空风暴裂缝，可刷对应纪元遗物",
-            "※ Railjack Void Storm fissures drop relics of the matching era",
-        )
-    )
+    lines.append(ui("storm.note"))
     return (title, lines)
 
 
-def fmt_events(events: Iterable[dict]) -> tuple[str, list[str]]:
+def fmt_events(
+    events: Iterable[dict], *, semantic: CardPage | None = None
+) -> tuple[str, list[str]]:
     """限时活动（社区目标）。
 
     DE 的 Goal 带 ``GracePeriod``：活动本体到期后仍在宽限期内下发。这类条目
@@ -5108,43 +5747,57 @@ def fmt_events(events: Iterable[dict]) -> tuple[str, list[str]]:
     events = list(events or [])
     if not events:
         return (
-            L("活动", "Active Events"),
-            [L("当前没有进行中的限时活动", "No limited-time events running right now")],
+            ui("events.title"),
+            [ui("events.empty")],
         )
-    S = "　"
-    lines = [L(f"◆ 进行中：{len(events)} 项", f"◆ Active: {len(events)}")]
+    lines = [ui("events.count", count=f"{len(events)}")]
+
+    def source_note(event, field):
+        language = event.get(f"{field}_language")
+        if i18n.uses_tc_pack() and language:
+            if language != "tc":
+                lines.append(_source_language_line(language))
+            if semantic is not None:
+                semantic.records.append(
+                    {
+                        "field": field,
+                        "text": event[field],
+                        "source": event.get("source"),
+                        "language": language,
+                        "expiry": event.get("expiry"),
+                    }
+                )
+
     for e in events:
         lines.append(f"◆ {e.get('name')}")
+        source_note(e, "name")
         if e.get("node"):
-            lines.append(L(f"· 地点{S}{e['node']}", f"· Location{S}{e['node']}"))
+            lines.append(ui("events.location", value_1=f"{e['node']}"))
         if e.get("ended"):
-            lines.append(
-                L(f"· 时限{S}已结束（结算宽限期）", f"· Time Limit{S}Ended (grace period)")
-            )
+            lines.append(ui("events.grace_period"))
         else:
             # ★ 2026-10-11：按 expiry 现算（旧：解析时的 timeLeft「254h 56m」）
             left = countdown(e.get("expiry") or "") if e.get("expiry") else e.get("timeLeft")
-            lines.append(L(f"· 时限{S}", f"· Time Limit{S}") + _left(str(left), "剩"))
+            lines.append(ui("events.time_limit") + _left(str(left)))
         if e.get("count") is not None and e.get("goal"):
             try:
                 pct = int(e["count"]) / max(1, int(e["goal"])) * 100
                 lines.append(
-                    L(
-                        f"· 进度{S}{e['count']}/{e['goal']}（{pct:.0f}%）",
-                        f"· Progress{S}{e['count']}/{e['goal']} ({pct:.0f}%)",
+                    ui(
+                        "events.progress_count",
+                        value_1=f"{e['count']}",
+                        value_2=f"{e['goal']}",
+                        pct=f"{pct:.0f}",
                     )
                 )
             except (TypeError, ValueError, ZeroDivisionError):
-                lines.append(
-                    L(f"· 进度{S}", f"· Progress{S}") + f"{e.get('count')}/{e.get('goal')}"
-                )
+                lines.append(ui("events.progress") + f"{e.get('count')}/{e.get('goal')}")
         if e.get("desc") and (i18n.is_en() or _HAS_CJK.search(e["desc"])):
-            # 官方简中缺失时 desc 会是英文长句（如 "Seal fractures across…"），
-            # 中文卡片里塞英文只会更乱 —— 只在拿到中文说明时才展示。英文模式照常展示。
-            lines.append(L(f"· 说明{S}", f"· Info{S}") + f"{e['desc']}")
+            lines.append(ui("events.info") + f"{e['desc']}")
+            source_note(e, "desc")
         if e.get("rewards"):
-            lines.append(L(f"· 奖励{S}", f"· Rewards{S}") + L("、", ", ").join(e["rewards"][:8]))
-    return (L("进行中的活动", "Active Events"), lines)
+            lines.append(ui("events.rewards") + ui("common.list_separator").join(e["rewards"][:8]))
+    return (ui("events.active_title"), lines)
 
 
 # 武形秘仪（Conclave）声望来源（wiki.warframe.com/w/Conclave）：
@@ -5167,20 +5820,20 @@ def fmt_conclave(challenges: Iterable[dict]) -> tuple[str, list[str]]:
     challenges = list(challenges or [])
     if not challenges:
         return (
-            L("武形秘仪", "Conclave"),
-            [L("◆ 状态：当前没有可用的武形秘仪挑战", "◆ Status: No Conclave challenges available")],
+            ui("conclave.short_title"),
+            [ui("conclave.empty")],
         )
     lines = []
     cur = None
     for c in challenges:
         if c.get("cat") != cur:
             cur = c.get("cat")
-            lines.append(L(f"◆ {cur}挑战", f"◆ {cur} Challenges"))
-            lines.append(L("　模式　挑战", "　Mode　Challenge"))
+            lines.append(ui("conclave.section", v1=cur))
+            lines.append(ui("conclave.columns"))
         val = f" ×{c['value']}" if c.get("value") else ""
         lines.append(f"· {str(c.get('mode')).replace('　', ' ')}　{c.get('text')}{val}")
-    lines.append(L(PVP_STANDING_NOTE, _PVP_STANDING_NOTE_EN))
-    return (L("武形秘仪挑战（Conclave）", "Conclave Challenges"), lines)
+    lines.append(ui("conclave.standing_note"))
+    return (ui("conclave.title"), lines)
 
 
 def _vault_left(data: dict) -> str:
@@ -5194,62 +5847,52 @@ def _vault_unnamed_note(data: dict) -> list[str]:
     n = len(data.get("unnamed") or [])
     if not n:
         return []
-    return [
-        L(
-            f"※ {n} 件官方简中词表未收录，按资产路径显示（标「未收录」）",
-            f'※ {n} item(s) missing from the official name list, shown by asset path (marked "unlisted")',
-        )
-    ]
+    return [ui("resurgence.unnamed_note", count=n)]
 
 
 def _vault_currency(it: dict) -> str:
     """阿耶商店的兑换货币名：御品阿耶 / 阿耶精华（英文 Regal Aya / Aya）。"""
+    if i18n.uses_tc_pack():
+        key = (
+            "/Lotus/Language/PrimeStore/Store_PrimeTokens"
+            if it.get("prime_currency", True)
+            else "/Lotus/Language/Consumables/SchismKeysName"
+        )
+        english = "Regal Aya" if it.get("prime_currency", True) else "Aya"
+        return language_term(key, official_en=english).display()
     if it.get("prime_currency", True):
-        return L("御品阿耶", "Regal Aya")
-    return L("阿耶精华", "Aya")
+        return "Regal Aya" if i18n.is_en() else "御品阿耶"
+    return "Aya" if i18n.is_en() else "阿耶精华"
 
 
-def _vault_head(data: dict, with_empty_hint: bool = False) -> list[str]:
+def _vault_head(data: dict, card: CardPage, *, with_empty_hint: bool = False) -> list[str]:
     """出库 / 阿耶两张卡共用的卡首：本期剩余 + 下一期（均为「◆ 标签：值」答案行）。"""
     _left_v = _vault_left(data)
-    lines = [L(f"◆ 本期剩余：剩余 {_left_v}", f"◆ Current rotation: {_left_en(_left_v)}")]
+    lines = []
+    card.summary(lines, ui("resurgence.rotation", remaining=_left(_left_v)))
     if data.get("next"):
         _cd = countdown(data.get("next_expiry", ""))
-        lines.append(
-            L(
-                f"◆ 下一期：{data['next']}｜{_cd} 后开启",
-                f"◆ Next rotation: {data['next']}｜opens {_in_en(_cd)}",
-            )
-        )
+        _when = _in_en(_cd) if i18n.is_en() else ui("resurgence.opens_in", duration=_cd)
+        card.summary(lines, ui("resurgence.next", name=data["next"], when=_when))
     elif data.get("next_unannounced"):
         # DE 给了下一轮的时间点、但没公布内容（FeaturedItem 为空串）
         _cd = countdown(data.get("next_open", ""))
-        lines.append(
-            L(
-                f"◆ 下一期：内容 DE 尚未公布｜下一轮 {_cd} 后开启",
-                f"◆ Next rotation: contents not yet announced by DE｜next round opens {_in_en(_cd)}",
-            )
-        )
+        _when = _in_en(_cd) if i18n.is_en() else ui("resurgence.opens_in", duration=_cd)
+        card.summary(lines, ui("resurgence.next_unannounced", when=_when))
     elif with_empty_hint:
         # 排期表里没有更多数据时明说，别留空标题让用户以为插件坏了
-        lines.append(
-            L(
-                "◆ 下一期：排期 DE 尚未下发（只公布到当前期）",
-                "◆ Next rotation: schedule not yet released by DE (only the current rotation is published)",
-            )
-        )
+        card.summary(lines, ui("resurgence.next_unknown"))
     if data.get("evergreen_unavailable"):
-        lines.append(
-            L(
-                "※ 社区源只提供本期商品，常驻货单未提供。",
-                "※ The community feed only provides the current rotation; permanent stock is unavailable.",
-            )
-        )
+        lines.append(ui("resurgence.community_source"))
     return lines
 
 
 def fmt_prime_vault(
-    data: Optional[dict], page: int = 1, page_size: int = 12
+    data: Optional[dict],
+    page: int = 1,
+    page_size: int = 12,
+    *,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """御品阿耶精华 / Prime 重生（Varzia），支持翻页。
 
@@ -5263,49 +5906,56 @@ def fmt_prime_vault(
     """
     if not data or not (data.get("items") or data.get("evergreen")):
         return (
-            L("御品阿耶精华", "Prime Resurgence"),
-            [L("数据暂不可用", "Data temporarily unavailable")],
+            ui("resurgence.title"),
+            [ui("resurgence.data_unavailable")],
         )
-    lines = _vault_head(data, with_empty_hint=True)
+    card = semantic or CardPage("primevault", "redemption", "PRIME VAULT")
+    lines = _vault_head(data, card, with_empty_hint=True)
 
     S = "　"
 
-    def _line(tag: str, it: dict) -> str:
+    def _cells(tag: str, it: dict) -> tuple[str, str, str]:
         cur = _vault_currency(it)
-        return f"· [{tag}]{S}{it['name']}{S}{it.get('prime', 1)} {cur}"
+        return f"[{tag}]", it["name"], f"{it.get('prime', 1)} {cur}"
 
-    rows = [_line(L("本期", "Current"), it) for it in (data.get("items") or [])] + [
-        _line(L("常驻", "Permanent"), it) for it in (data.get("evergreen") or [])
+    rows = [_cells(ui("resurgence.current"), it) for it in (data.get("items") or [])] + [
+        _cells(ui("resurgence.permanent"), it) for it in (data.get("evergreen") or [])
     ]
     if rows:
         total = len(rows)
-        pages = max(1, (total + page_size - 1) // page_size)
-        page = max(1, min(page, pages))
+        page, pages = page_window(page, total, page_size)
+        card.page_position = (page, pages)
+        if data.get("evergreen_unavailable") or pages > 1:
+            card.page_line = len(lines)
         if data.get("evergreen_unavailable"):
-            lines.append(
-                L(
-                    f"◆ 本期可兑换：{total} 项（第 {page}/{pages} 页）",
-                    f"◆ Current rotation: {total} items (page {page}/{pages})",
-                )
+            card.summary(
+                lines,
+                ui("resurgence.current_count", total=f"{total}", page=f"{page}", pages=f"{pages}"),
             )
         else:
-            lines.append(
-                L(
-                    f"◆ 可兑换：本期 {len(data.get('items') or [])} + "
-                    f"常驻 {len(data.get('evergreen') or [])}，共 {total} 项"
-                    + (f"（第 {page}/{pages} 页，加 -2 / -3 翻页）" if pages > 1 else ""),
-                    f"◆ Redeemable: {len(data.get('items') or [])} current + "
-                    f"{len(data.get('evergreen') or [])} permanent, {total} total"
-                    + (f" (Page {page}/{pages}, add -2 / -3 to flip pages)" if pages > 1 else ""),
-                )
+            count = ui(
+                "resurgence.count",
+                current=len(data.get("items") or []),
+                evergreen=len(data.get("evergreen") or []),
+                total=total,
             )
-        lines += [
-            L("◆ 兑换列表", "◆ Redemption List"),
-            L(f"{S}类别{S}名称{S}价格", f"{S}Type{S}Name{S}Price"),
-        ]
-        lines += rows[(page - 1) * page_size : page * page_size]
+            card.summary(
+                lines,
+                count + (ui("resurgence.page_hint", page=page, pages=pages) if pages > 1 else ""),
+            )
+        card.heading(lines, ui("resurgence.table"))
+        table = card.table(
+            lines, ("chip", "name", "value"), ui("resurgence.columns").lstrip(S).split(S)
+        )
+        for cells in rows[(page - 1) * page_size : page * page_size]:
+            table.append(lines, cells)
     lines += _vault_unnamed_note(data)
-    return (L("御品阿耶精华 / Prime 重生", "Prime Resurgence (Varzia)"), lines)
+    return (
+        ui("resurgence.title")
+        if i18n.uses_tc_pack()
+        else ("Prime Resurgence (Varzia)" if i18n.is_en() else "御品阿耶精华 / Prime 重生"),
+        lines,
+    )
 
 
 # ★ 2026-10-16 部件按**杜卡德价值**金 / 银 / 铜三色（渲染层 render._SPAN_COLORS 的 g / s / b）：
@@ -5316,11 +5966,23 @@ def fmt_prime_vault(
 
 def ducats_of(prices: Optional[dict], name: str) -> int:
     """部件名 → 杜卡德价值（查不到返回 0）。键与 fmt_relic_rewards 同口径（原名或去空格名）。"""
-    p = (prices or {}).get(name) or (prices or {}).get(re.sub(r"\s+", "", name or "")) or {}
+    return _ducat_value(_reward_price(prices or {}, name)) or 0
+
+
+def _reward_price(prices: dict, name: str, identity=None) -> dict:
+    if identity and (by_id := getattr(prices, "identities", None)) is not None:
+        keys = (identity.get("asset"), identity.get("language_key"))
+        return next((by_id[key] for key in keys if key and key in by_id), {})
+    compact = re.sub(r"\s+", "", name or "")
+    return prices.get(name) or prices.get(compact) or prices.get(compact.casefold()) or {}
+
+
+def _ducat_value(p: dict) -> Optional[int]:
     try:
-        return int(p.get("ducats") or 0)
+        value = p.get("ducats")
+        return int(value) if value is not None else None
     except (TypeError, ValueError):
-        return 0
+        return None
 
 
 def ducat_span(ducats: int, text: str) -> str:
@@ -5331,12 +5993,10 @@ def ducat_span(ducats: int, text: str) -> str:
 
 def _vault_relic_order(name: str) -> tuple:
     """出库遗物排序：古纪 → 前纪 → 中纪 → 后纪（→ 安魂 / 全能），同档按代号自然序。"""
-    cn = relic_cn(name)
-    tier = cn.split(" ")[0] if " " in cn else ""
-    if tier in _RELIC_TIER_EN2CN:  # 英文模式 relic_cn 给的是 Lith A1
-        tier = _RELIC_TIER_EN2CN[tier]
-    rank = _RELIC_CN_TIERS.index(tier) if tier in _RELIC_CN_TIERS else 99
-    return (rank, _relic_sort_key(cn.split(" ")[-1]) if " " in cn else (9, cn, 0))
+    era, _, category = drops.relic_lookup_key(name).partition(" ")
+    tier = _RELIC_TIER_EN2CN.get(era.title())
+    rank = _RELIC_CN_TIERS.index(tier) if tier else 99
+    return (rank, _relic_sort_key(category.upper()) if category else (9, name, 0))
 
 
 # 「出库」清单的分组顺序与标题（kind 值见 de_worldstate._vault_kind）
@@ -5352,20 +6012,6 @@ _VAULT_GROUPS_EN = {
 }
 
 
-# DE 官方英文掉落表原文；旧索引未保存资产键的蓝图/部件。
-_RELIC_REWARD_EN = {
-    "石晶之花 Prime 枪托": "Steflos Prime Stock",
-    "石晶之花 Prime 枪机": "Steflos Prime Receiver",
-    "石晶之花 Prime 枪管": "Steflos Prime Barrel",
-    "闪劫 Prime 握柄": "Corufell Prime Handle",
-    "闪劫 Prime 枪托": "Corufell Prime Stock",
-    "闪劫 Prime 枪机": "Corufell Prime Receiver",
-    "闪劫 Prime 蓝图": "Corufell Prime Blueprint",
-    "陨蜓 Prime 外甲蓝图": "Odonata Prime Harness Blueprint",
-    "陨蜓 Prime 机翼蓝图": "Odonata Prime Wings Blueprint",
-    "陨蜓 Prime 系统蓝图": "Odonata Prime Systems Blueprint",
-}
-
 # DE 名称表中的装备分类及源力石图标。市场部件名使用去掉图标的文本。
 _REWARD_PREFIX = re.compile(
     r"^(?:<(?:ARCHWING|SHARD_(?:RED|BLUE|GREEN|YELLOW|ORANGE|VIOLET)_SIMPLE)>\s*)+"
@@ -5373,47 +6019,26 @@ _REWARD_PREFIX = re.compile(
 
 
 def relic_reward_name(zh: str) -> str:
-    """英文模式下把遗物表里的中文物品名换成官方英文名（双语表精确命中才换，否则原样）。
-
-    ★ 遗物索引（relic_index / relic_inverse）只有中文名；奖励行按名字查杜卡德 / 白金价，
-      价格表在英文模式下以英文名为键，不换名就查不到价格列。
-    """
-    if not i18n.is_en() or not zh:
+    """用同一遗物奖励身份查目标语，最后使用已核对的英文奖励原文。"""
+    if not zh or not i18n.is_en():
         return zh
-    name = _RELIC_REWARD_EN.get(zh) or _pool_name_en(zh)
-    if name == zh:
-        hits = matching.bilingual_lookup(zh, limit=1).get("hits")
-        name = hits[0][0] if hits else _part_zh_to_en(zh)
-    return _REWARD_PREFIX.sub("", name)
-
-
-# 反查键末尾的中文部件词 → 英文（与 parser.WM_PART_EN 同一张表反向；战甲部件键带「蓝图」尾）
-_INV_PART_EN = {
-    "头部神经光元蓝图": "Neuroptics Blueprint",
-    "机体蓝图": "Chassis Blueprint",
-    "系统蓝图": "Systems Blueprint",
-    "蓝图": "Blueprint",
-}
-
-
-def _part_zh_to_en(zh: str) -> str:
-    """双语名表没有的部件名（「月神 Prime 枪管」「Mesa Prime 机体蓝图」）→ 英文；认不出原样返回。"""
-    from .parser import WM_PART_EN
-
-    for tail, en_tail in [*_INV_PART_EN.items(), *((v, k.title()) for k, v in WM_PART_EN.items())]:
-        if zh.endswith(" " + tail) or (zh.endswith(tail) and tail in _INV_PART_EN):
-            head = zh[: -len(tail)].strip()
-            if not head:
-                break
-            hits = matching.bilingual_lookup(head, limit=1).get("hits")
-            if not hits and _HAS_CJK.search(head):
-                return zh
-            return f"{hits[0][0] if hits else head} {en_tail}"
-    return zh
+    row = drops.legacy_reward_id(zh)
+    name = drops.relic_reward_term(row)
+    if not name:
+        legacy = _REWARD_PREFIX.sub("", _pool_name_en(zh))
+        english = legacy if legacy.isascii() else ""
+        if i18n.uses_tc_pack():
+            return official_item_display(english, official_en=english)
+        return english or ui("term.missing")
+    return f"{row['quantity']}X {name}" if row.get("quantity") else name
 
 
 def fmt_prime_vault_list(
-    data: Optional[dict], relic_parts: Optional[dict] = None, prices: Optional[dict] = None
+    data: Optional[dict],
+    relic_parts: Optional[dict] = None,
+    prices: Optional[dict] = None,
+    *,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """出库清单：整套名按战甲、武器、守护分组，遗物另列各档奖励。
 
@@ -5426,41 +6051,48 @@ def fmt_prime_vault_list(
 
     def priced_part(part) -> str:
         name = relic_reward_name(str(part))
-        return ducat_span(ducats_of(prices, name), name)
+        identity = drops.legacy_reward_id(str(part))
+        value = _ducat_value(_reward_price(prices if prices is not None else {}, name, identity))
+        return ducat_span(value or 0, name)
 
     if not data:
         return (
-            L("Prime 出库清单", "Prime Vault List"),
-            [L("数据暂不可用", "Data temporarily unavailable")],
+            ui("resurgence.vault_list_title"),
+            [ui("resurgence.data_unavailable")],
         )
     items = list(data.get("items") or [])
-    lines = _vault_head(data)
+    card = semantic or CardPage("primevault", "relic_parts", "PRIME VAULT")
+    lines = _vault_head(data, card)
 
     known = {k for k, _ in _VAULT_GROUPS}
+    _group_keys = {
+        "warframe": "resurgence.group_warframe",
+        "weapon": "resurgence.group_weapon",
+        "companion": "resurgence.group_companion",
+    }
     for kind, label in _VAULT_GROUPS:
         group = [it for it in items if it.get("kind") == kind]
         if not group:
             continue
-        lines.append(L(f"◆ {label}（{len(group)}）", f"◆ {_VAULT_GROUPS_EN[kind]} ({len(group)})"))
+        g_label = ui(_group_keys[kind]) if kind in _group_keys else label
+        card.heading(lines, ui("resurgence.group_heading", label=g_label, count=len(group)))
         lines += [f"· {it['name']}" for it in group]
 
     # ★ 2026-10-16：本期出库遗物 + 每个遗物的全部部件（稀有 → 罕见 → 常见，对应金 / 银 / 铜）。
     #   旧实现把遗物也算进下面「装饰 / 组合包（不能用遗物刷取）」注脚，等于把遗物说成了装饰品。
     relics = sorted(
         (it for it in items if it.get("kind") == "relic"),
-        key=lambda it: _vault_relic_order(it["name"]),
+        key=lambda it: _vault_relic_order(drops.varzia_item_key(it) or it["name"]),
     )
     if relics:
-        lines.append(
-            L(
-                f"◆ 出库遗物（{len(relics)}，瓦奇娅处用阿耶精华兑换）",
-                f"◆ Vaulted Relics ({len(relics)}, buy with Aya from Varzia)",
-            )
-        )
+        card.heading(lines, ui("resurgence.vaulted_relics_heading", count=len(relics)))
         for it in relics:
             cur = _vault_currency(it)
-            lines.append(f"◆ {relic_cn(it['name'])}　{it.get('prime', 1)} {cur}")
-            rw = (relic_parts or {}).get(it["name"]) or {}
+            key = drops.varzia_item_key(it)
+            name = relic_cn(key.title()) if key and it.get("quality", True) else it["name"]
+            card.section(lines, f"{name}　{it.get('prime', 1)} {cur}")
+            index = relic_parts or {}
+            rw = index.get(key) or index.get(it["name"]) or {}
             rows = [
                 (tag, tag_en, rw.get(tag) or [])
                 for tag, tag_en in (("稀有", "Rare"), ("罕见", "Uncommon"), ("常见", "Common"))
@@ -5468,56 +6100,37 @@ def fmt_prime_vault_list(
             rows = [(tag, tag_en, parts) for tag, tag_en, parts in rows if parts]
             if rows:
                 lines += [
-                    f"· {L(tag, tag_en)}　" + L("、", ", ").join(map(priced_part, parts))
+                    f"· {language_term(f'/Lotus/Language/Labels/{tag_en.upper()}').text if i18n.uses_tc_pack() else (tag_en if i18n.is_en() else tag)}　"
+                    + ui("common.list_separator").join(map(priced_part, parts))
                     for tag, tag_en, parts in rows
                 ]
             else:
-                lines.append(
-                    L(
-                        "· 部件　遗物表未收录（发「遗物 名称」查询）",
-                        '· Parts　Not in the relic table (send "relic <name>" to look up)',
-                    )
-                )
-    other = [it for it in items if it.get("kind") not in known and it.get("kind") != "relic"]
+                lines.append(ui("resurgence.relic_parts_unlisted"))
+    other = [
+        it
+        for it in items
+        if it.get("kind") not in known and it.get("kind") not in {"relic", "unknown"}
+    ]
     if other:
-        names = L("、", ", ").join(it["name"] for it in other[:3])
-        more = (
-            L(f" 等 {len(other)} 件", f" and {len(other)} items in total") if len(other) > 3 else ""
-        )
-        lines.append(
-            L(
-                f"※ 另有装饰 / 组合包：{names}{more}（不能用遗物刷取；发「阿耶」看带价格的完整兑换表）",
-                f'※ Also decor / bundles: {names}{more} (not obtainable from relics; send "varzia" for the full priced list)',
-            )
-        )
+        names = ui("common.list_separator").join(it["name"] for it in other[:3])
+        more = ui("resurgence.other_more", count=len(other)) if len(other) > 3 else ""
+        lines.append(ui("resurgence.other_note", names=names, more=more))
     if not items:
-        lines.append(
-            L(
-                "◆ 出库：本期没有出库的 Prime 道具",
-                "◆ Vault: no Prime items leaving the vault this rotation",
-            )
-        )
-    lines.append(
-        L(
-            "※ 战甲 / 武器 / 守护为整套名；遗物部件取自遗物掉落表快照，单件出处发「遗物 名称」查询",
-            '※ Warframes / weapons / companions are full-set names; relic parts come from a drop-table snapshot, send "relic <name>" for a single part',
-        )
-        if relics
-        else L(
-            "※ 均为整套（不含部件）；部件与出处发「遗物 名称」查询",
-            '※ Full sets only (no parts); send "relic <name>" for parts and sources',
-        )
-    )
+        lines.append(ui("resurgence.vault_empty"))
+    lines.append(ui("resurgence.vault_note_relics" if relics else "resurgence.vault_note_sets"))
     lines += _vault_unnamed_note(
         {
             "unnamed": [
                 it["name"]
                 for it in items
-                if "（未收录）" in it["name"] or "(unlisted)" in it["name"]
+                if it["name"] == ui("term.missing")
+                or "（未收录）" in it["name"]
+                or "(unlisted)" in it["name"]
+                or ui("resurgence.unlisted", name="") in it["name"]
             ]
         }
     )
-    return (L("Prime 出库清单（本期）", "Prime Vault List (Current)"), lines)
+    return (ui("resurgence.vault_list_current"), lines)
 
 
 def fmt_clan_rewards(rewards: Iterable[dict]) -> tuple[str, list[str]]:
@@ -5525,40 +6138,34 @@ def fmt_clan_rewards(rewards: Iterable[dict]) -> tuple[str, list[str]]:
     rewards = list(rewards or [])
     if not rewards:
         return (
-            L("氏族组队奖励", "Clan Rewards"),
-            [
-                L(
-                    "◆ 状态：本周暂无可用的氏族组队奖励",
-                    "◆ Status: No clan team rewards available this week",
-                )
-            ],
+            ui("clan.empty_title"),
+            [ui("clan.empty")],
         )
     lines = []
     for w in rewards:
-        lines.append(
-            L(
-                f"◆ {w.get('region')}（第 {w.get('week')} 周）",
-                f"◆ {w.get('region')} (Week {w.get('week')})",
-            )
-        )
-        lines.append(L("　积分　奖励", "　Points　Reward"))
+        lines.append(ui("clan.week", region=f"{w.get('region')}", week=f"{w.get('week')}"))
+        lines.append(ui("clan.columns"))
         for r in w.get("rewards") or []:
             cnt = f" ×{r['count']}" if r.get("count") else ""
             lines.append(
-                L(
-                    f"· {r.get('points')} 分　{str(r.get('name')).replace('　', ' ')}{cnt}",
-                    f"· {r.get('points')} pts　{str(r.get('name')).replace('　', ' ')}{cnt}",
+                ui(
+                    "clan.reward",
+                    points=f"{r.get('points')}",
+                    value_2=str(r.get("name")).replace("　", " "),
+                    cnt=f"{cnt}",
                 )
             )
     if any(w.get("next_unavailable") for w in rewards):
-        lines.append(
-            L("社区源只提供本周奖励", "The community source only provides this week's rewards")
-        )
-    return (L("每周氏族组队奖励", "Weekly Clan Rewards"), lines)
+        lines.append(ui("clan.community_source"))
+    return (ui("clan.weekly_title"), lines)
 
 
 def fmt_flash_sales(
-    sales: Iterable[dict], page: int = 1, page_size: int = 15
+    sales: Iterable[dict],
+    page: int = 1,
+    page_size: int = 15,
+    *,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """游戏内商店在售礼包，支持翻页。
 
@@ -5573,40 +6180,38 @@ def fmt_flash_sales(
     sales = list(sales or [])
     if not sales:
         return (
-            L("商城在售礼包", "Flash Sales"),
-            [L("◆ 状态：当前没有在售的限时礼包", "◆ Status: No limited-time bundles on sale")],
+            ui("flashsales.short_title"),
+            [ui("flashsales.empty")],
         )
     total = len(sales)
-    pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, pages))
+    page, pages = page_window(page, total, page_size)
+    card = semantic or CardPage("flashsales", "bundles", "DAILY DEALS")
+    card.page_position = (page, pages)
     chunk = sales[(page - 1) * page_size : page * page_size]
     n_long = sum(1 for s in sales if (s.get("end") or "")[:10] >= "2029")
-    lines = [
-        L(
-            f"◆ 在售礼包：共 {total} 项｜长期在售 {n_long} 项｜限时 {total - n_long} 项",
-            f"◆ On sale: {total} total｜{n_long} long-running｜{total - n_long} limited-time",
-        ),
-        L("◆ 礼包", "◆ Bundles"),
-        L("　礼包　期限", "　Bundle　Duration"),
-    ]
+    lines = []
+    card.summary(
+        lines,
+        ui("flashsales.count", total=f"{total}", n_long=f"{n_long}", value_3=f"{total - n_long}"),
+    )
+    card.heading(lines, ui("flashsales.bundles"))
+    table = card.table(lines, ("name", "prose"), ui("flashsales.columns").lstrip("　").split("　"))
     for s in chunk:
         end = (s.get("end") or "")[:10]
         long_run = end >= "2029"  # DE 用 2030 表示「长期在售」
         tag = (
-            L("长期在售", "Long-running")
+            ui("flashsales.ongoing")
             if long_run
-            else (L(f"至 {end}", f"Until {end}") if end else "—")
+            else (ui("flashsales.until", end=f"{end}") if end else "—")
         )
-        lines.append(f"· {str(s.get('name')).replace('　', ' ')}　{tag}")
+        table.append(lines, (str(s.get("name")).replace("　", " "), tag))
     if pages > 1:
+        card.page_line = len(lines)
         lines.append(
-            L(
-                f"※ 第{page}/{pages}页，共{total}项；加 -2 / -3 翻页",
-                f"※ (Page {page}/{pages}, {total} total) add -2 / -3 to flip pages",
-            )
+            ui("flashsales.pagination", page=f"{page}", pages=f"{pages}", total=f"{total}")
         )
-    lines.append(L("※ DE 未提供礼包中文名时显示原名", "※ Bundle names are shown as provided by DE"))
-    return (L("游戏内商店在售礼包", "In-Game Store Flash Sales"), lines)
+    lines.append(ui("flashsales.name_source"))
+    return (ui("flashsales.title"), lines)
 
 
 # ---------------------------------------------------------------------------
@@ -5614,8 +6219,46 @@ def fmt_flash_sales(
 # ---------------------------------------------------------------------------
 
 
+def official_item_display(english: str, legacy: str = "", *, official_en="") -> str:
+    """消费已登记的旧奖励名，或定位唯一的官方资产身份。"""
+    from .game_terms import tc_name_matches
+
+    if legacy and (name := drops.relic_reward_term(drops.legacy_reward_id(legacy))):
+        return name
+    matches = tc_name_matches(english)
+    identities = {row[0] for row in matches if row[2].casefold() == english.casefold()}
+    if len(identities) == 1:
+        return term(next(iter(identities)), "name", official_en=official_en).display()
+    if len(identities) > 1:
+        resolved = {
+            res.text
+            for ident in identities
+            if (res := term(ident, "name")).resolved_locale and res.text
+        }
+        if len(resolved) == 1:
+            return next(iter(resolved))
+    return official_en or ui("term.missing")
+
+
 def _item_name(r: dict) -> str:
     """排行行的物品名：中文模式 zh 优先，英文模式 en 优先。"""
+    if i18n.uses_tc_pack():
+        english = r.get("en") or r.get("official_en") or ""
+        ref = r.get("game_ref") or r.get("gameRef")
+        if not ref and "mod" in (r.get("tags") or ()):
+            from .damage_calc import find_mod_exact
+
+            mod = find_mod_exact(r.get("en") or r.get("zh") or "") or {}
+            ref = mod.get("_source_unique_name")
+        if ref:
+            result = term(ref, "name", official_en=english)
+            if result.resolved_locale:
+                return result.text
+        label = r.get("name") or ""
+        legacy = r.get("zh") or label
+        if not english and label and not _HAS_CJK.search(label):
+            english = label
+        return official_item_display(english, legacy, official_en=english)
     if i18n.is_en():
         return r.get("en") or r.get("zh") or r.get("slug") or "?"
     return r.get("zh") or r.get("en") or r["slug"]
@@ -5650,7 +6293,7 @@ def _short_t(t: str, hourly: bool) -> str:
     local = local_datetime(dt)
     if local.minute:
         return local.strftime("%m-%d %H:%M")
-    return local.strftime(L("%m-%d %H时", "%m-%d %Hh"))
+    return local.strftime(ui("trend.hour"))
 
 
 # 图表行协议（见 core/render.py「图表行（§CHART）」一节）：格式层只产出**机器行**，
@@ -5727,9 +6370,9 @@ def fmt_rank_overview(rows: list[dict]) -> tuple[str, list[str]]:
     卡组在落盘时已只保留 0 级成交（维护者要求「全部可交易的 0 级卡片」）。
     """
     groups = [
-        ("甲", L("甲价格排行", "Warframe Price Ranking")),
-        ("武器", L("武器价格排行", "Weapon Price Ranking")),
-        ("卡", L("MOD卡价格排行", "MOD Price Ranking")),
+        ("甲", ui("rank.warframe")),
+        ("武器", ui("rank.weapon")),
+        ("卡", ui("rank.mod")),
     ]
     lines: list[str] = []
     tops: list[str] = []  # 卡首答案：各榜榜首
@@ -5747,13 +6390,11 @@ def fmt_rank_overview(rows: list[dict]) -> tuple[str, list[str]]:
         # ◆ 行是 section（整行绘制、不参与列对齐），表头必须独立成行才能与
         # 数据列对齐
         lines.append(f"◆ {title}")
-        lines.append(
-            L("　名称　当前价　最低　最高　上期中位", "　Name　Current　Low　High　Prev Median")
-        )
+        lines.append(ui("rank.columns"))
         _tl = {
-            "甲": L("甲", "Warframes"),
-            "武器": L("武器", "Weapons"),
-            "卡": L("MOD卡", "MODs"),
+            "甲": ui("rank.warframes"),
+            "武器": ui("rank.weapons"),
+            "卡": ui("rank.mods"),
         }[cat]
         tops.append(f"{_tl} {_item_name(sel[0])} {_fmt_p(sel[0].get('median48'))}")
         for r in sel:
@@ -5772,47 +6413,33 @@ def fmt_rank_overview(rows: list[dict]) -> tuple[str, list[str]]:
             )
     if empty:
         return (
-            L("价格排行", "Price Rankings"),
-            [
-                L(
-                    "暂无落盘数据，需管理员发「排行 刷新」建立全量榜单",
-                    'No stored data yet; an admin must send "rank refresh" to build the full rankings',
-                )
-            ],
+            ui("rank.title"),
+            [ui("rank.no_snapshot")],
         )
     # ★ 2026-10-03 口径注脚（选 A）：数据源 = statistics_closed 真实成交，
     #   不是 statistics_live 挂单价（第三方「加权平均价」实为后者，实测高 13~15%）。
-    lines.insert(0, L("◆ 各榜榜首：", "◆ Top of each list: ") + "｜".join(tops))
-    lines.append(
-        L(
-            "※ 主要物品的当前成交价；当前价=48h 成交中位（真实成交·非挂单价；挂单请看「wm 物品名」）",
-            "※ Current trade prices of major items; Current = 48h median of completed trades "
-            '(real trades, not listing prices; see "wm <item>" for listings)',
-        )
-    )
-    lines.append(
-        L(
-            "※ 按当前价降序；最低/最高=48h 成交区间；上期中位=前一 48 小时成交中位",
-            "※ Sorted by current price, descending; Low/High = 48h trade range; "
-            "Prev Median = median of the previous 48 hours",
-        )
-    )
-    lines.append(
-        L(
-            "※ 完整 20 名榜单：「排行 甲/武器/卡/赋能/部件/主武/副武/近战/遗物」",
-            '※ Full top-20 lists: "rank warframe/weapon/mod/arcane/parts/primary/secondary/melee/relic"',
-        )
-    )
-    lines.append(L(RANK_MIN_VOL_NOTE, _RANK_MIN_VOL_NOTE_EN))
-    return (L("价格排行榜", "Price Rankings"), lines)
+    lines.insert(0, ui("rank.leaders") + "｜".join(tops))
+    lines.append(ui("rank.price_note"))
+    lines.append(ui("rank.history_note"))
+    lines.append(ui("rank.categories_note"))
+    lines.append(ui("rank.minimum_trades", count=RANK_MIN_VOL48))
+    return (ui("rank.overview_title"), lines)
 
 
 def fmt_rank_table(category: str, rows: list[dict]) -> tuple[str, list[str]]:
     """分类价格榜：取 20 种按当前成交中位价降序。"""
     pred = _RANK_TAG_PRED.get(category)
-    cat_title = L(f"{category}价格排行", f"{_RANK_CAT_EN.get(category, category)} Price Rankings")
+    cat_title = (
+        ui("rank.tc_category", category=ui("rank.category_" + _RANK_CAT_EN[category].lower()))
+        if i18n.uses_tc_pack() and category in _RANK_CAT_EN
+        else (
+            f"{_RANK_CAT_EN.get(category, category)} Price Rankings"
+            if i18n.is_en()
+            else f"{category}价格排行"
+        )
+    )
     if not pred:
-        return (cat_title, [L(f"未知分类「{category}」", f'Unknown category "{category}"')])
+        return (cat_title, [ui("rank.unknown_category", v1=category)])
     sel = sorted(
         [r for r in rows if pred(set(r.get("tags") or [])) and _rank_has_price(r)],
         key=_rank_sort_key,
@@ -5821,24 +6448,13 @@ def fmt_rank_table(category: str, rows: list[dict]) -> tuple[str, list[str]]:
     if not sel:
         return (
             cat_title,
-            [
-                L(
-                    "该分类暂无成交数据（榜单未建立或物品无成交）",
-                    "No trade data for this category (rankings not built yet, or no trades)",
-                )
-            ],
+            [ui("rank.no_trades")],
         )
     _top = sel[0]
     lines = [
-        L(
-            f"◆ 榜首：{_item_name(_top)}｜当前价 {_fmt_p(_top.get('median48'))}｜共 {len(sel)} 名",
-            f"◆ Top: {_item_name(_top)}｜Current {_fmt_p(_top.get('median48'))}｜{len(sel)} listed",
-        ),
-        L(
-            f"◆ 前 {len(sel)} 名 · 按当前成交中位价降序",
-            f"◆ Top {len(sel)} · by current median trade price, descending",
-        ),
-        L("　名称　当前价　最低　最高　上期中位", "　Name　Current　Low　High　Prev Median"),
+        ui("rank.leader", v1=_item_name(_top), v2=_fmt_p(_top.get("median48")), v3=len(sel)),
+        ui("rank.current_top", v1=len(sel)),
+        ui("rank.columns"),
     ]
     for r in sel:
         name = _item_name(r)
@@ -5855,14 +6471,8 @@ def fmt_rank_table(category: str, rows: list[dict]) -> tuple[str, list[str]]:
             )
         )
     # ★ 2026-10-03 口径注脚（同上）：真实成交↔挂单价 必须写明，防与挂单站对比误判。
-    lines.append(
-        L(
-            "※ 当前价=48h 成交中位（真实成交·非挂单价）　上期中位=前一 48 小时；MOD 卡按 0 级成交计",
-            "※ Current = 48h median of completed trades (real trades, not listing prices)　"
-            "Prev Median = previous 48 hours; MODs counted at rank 0",
-        )
-    )
-    lines.append(L(RANK_MIN_VOL_NOTE, _RANK_MIN_VOL_NOTE_EN))
+    lines.append(ui("rank.current_note"))
+    lines.append(ui("rank.minimum_trades", count=RANK_MIN_VOL48))
     return (cat_title, lines)
 
 
@@ -5936,11 +6546,25 @@ _RIVEN_CAT_EN = {
 }
 
 
+_VEILED_TYPE_UI_KEYS = {
+    "Melee": "riven.veiled_type_melee",
+    "Rifle": "riven.veiled_type_rifle",
+    "Shotgun": "riven.veiled_type_shotgun",
+    "Pistol": "riven.veiled_type_pistol",
+    "Archgun": "riven.veiled_type_archgun",
+    "Zaw": "riven.veiled_type_zaw",
+    "Kitgun": "riven.veiled_type_kitgun",
+    "Robotic": "riven.veiled_type_robotic",
+    "Amalgam": "riven.veiled_type_amalgam",
+}
+
+
 def _veiled_name(key: str) -> str:
     """未开紫卡类别名（键为 DE 的 Melee / Rifle / … 英文类别）。"""
-    if i18n.is_en():
-        return _VEILED_TYPE_EN.get(key, f"{key} Riven Mod (Veiled)")
-    return _VEILED_TYPE_ZH.get(key, key + "未开紫卡")
+    ui_key = _VEILED_TYPE_UI_KEYS.get(key)
+    if ui_key:
+        return ui(ui_key)
+    return ui("riven.veiled_type_fallback", key=key)
 
 
 _VEILED_TYPE_ZH = {
@@ -5966,20 +6590,12 @@ def fmt_wm_veiled_summary(stats: dict) -> tuple[str, list[str]]:
     """
     if not stats:
         return (
-            L("未开紫卡 · warframe.market", "Unrevealed Rivens · warframe.market"),
-            [
-                L(
-                    "※ 未取到未开紫卡的实时成交（稍后再试）",
-                    "※ Could not fetch live trades for unrevealed rivens (try again later)",
-                )
-            ],
+            ui("riven.veiled_wm_title"),
+            [ui("riven.veiled_wm_empty")],
         )
     lines = [
-        L(
-            "◆ 未开紫卡 · warframe.market 实时成交（48h）",
-            "◆ Unrevealed Rivens · live warframe.market trades (48h)",
-        ),
-        L("　类别　当前中位　最低　最高", "　Type　Median　Low　High"),
+        ui("riven.veiled_wm_heading"),
+        ui("riven.veiled_wm_columns"),
     ]
     for key in _VEILED_ORDER:
         d = stats.get(key)
@@ -5996,14 +6612,8 @@ def fmt_wm_veiled_summary(stats: dict) -> tuple[str, list[str]]:
                 ]
             )
         )
-    lines.append(
-        L(
-            "※ 加类别看具体卖家：wr 手枪未开（也认 近战/步枪/霰弹/曲翼/组合枪/Zaw/守护）",
-            "※ Add a type to see sellers: wr pistol unrevealed "
-            "(also melee/rifle/shotgun/archgun/kitgun/zaw/companion)",
-        )
-    )
-    return (L("未开紫卡 · 各类别行情", "Unrevealed Rivens · Prices by Type"), lines)
+    lines.append(ui("riven.veiled_wm_tip"))
+    return (ui("riven.veiled_prices_title"), lines)
 
 
 # 「WM挂单 vs 周报参考价」的变化：相对偏离不足此值记「≈」（挂单价≠成交价，只看大幅偏离）
@@ -6051,30 +6661,16 @@ _RIVEN_HEAD_EN = "　Weapon　Unrolled Median　Unrolled Pop　Rerolled Median�
 
 def _riven_head(with_now: bool = False) -> str:
     """紫卡热度榜表头；with_now 时追加「WM挂单 / 变化」两列。"""
-    return L(_RIVEN_HEAD, _RIVEN_HEAD_EN) + (
-        L("　WM挂单　变化", "　WM Listing　Change") if with_now else ""
-    )
+    return ui("riven.trends_columns") + (ui("riven.trends_columns_now") if with_now else "")
 
 
 def _riven_now_note(now_ts: str) -> str:
     """WM 现价两列的注脚；没拉过现价时提示管理员可拉。"""
     if not now_ts:
-        return L(
-            "※ 大更后价格波动大时，管理员可发「紫卡排行 刷新」拉一次 WM 现价对比（重抓保护 10 分钟，耗时看进度）",
-            "※ When prices swing after a big update, an admin can send "
-            '"rank riven refresh" to pull live WM prices for comparison '
-            "(10-minute re-crawl guard; progress shown while running)",
-        )
+        return ui("riven.trends_now_prompt")
     when = format_time(now_ts, "%Y-%m-%d %H:%M")
-    pulled = L(f" {when}", f" at {when}") if when else ""
-    return L(
-        f"※ WM挂单 = 管理员{pulled} 手动拉取的挂单最低 20 条中位；变化 = 对比周报参考价"
-        f"（挂单价≠成交价，±{_RIVEN_NOW_FLAT * 100:.0f}% 内记 ≈，看大幅偏离即可）",
-        f"※ WM Listing = median of the 20 lowest listings, pulled manually by an admin{pulled}; "
-        f"Change = vs. the weekly-report reference price "
-        f"(listing price != trade price; within ±{_RIVEN_NOW_FLAT * 100:.0f}% counts as ≈, "
-        "only large deviations matter)",
-    )
+    pulled = ui("riven.trends_pulled_at", when=when) if when else ""
+    return ui("riven.trends_now_note", pulled=pulled, flat=f"{_RIVEN_NOW_FLAT * 100:.0f}")
 
 
 def _riven_weapon_name(c, zhmap: dict) -> str:
@@ -6096,11 +6692,11 @@ def fmt_riven_weekly(
     with_now = bool(now)
     lines: list[str] = []
     for label, itype in (
-        (L("近战", "Melee"), ("Melee Riven Mod",)),
-        (L("手枪", "Pistol"), ("Pistol Riven Mod",)),
-        (L("步枪", "Rifle"), ("Rifle Riven Mod",)),
-        (L("霰弹枪", "Shotgun"), ("Shotgun Riven Mod",)),
-        (L("空战", "Archgun"), ("Archgun Riven Mod",)),
+        (ui("riven.cat_melee"), ("Melee Riven Mod",)),
+        (ui("riven.cat_pistol"), ("Pistol Riven Mod",)),
+        (ui("riven.cat_rifle"), ("Rifle Riven Mod",)),
+        (ui("riven.cat_shotgun"), ("Shotgun Riven Mod",)),
+        (ui("riven.cat_archgun"), ("Archgun Riven Mod",)),
     ):
         pool = _riven_pair(entries, itype)
         ranked = sorted(pool, key=lambda c: -(pool[c]["p0"] or 0))[:5]
@@ -6114,41 +6710,37 @@ def fmt_riven_weekly(
                 _riven_row(name, pool[c], now=(now or {}).get((c or "").lower()), with_now=with_now)
             )
     when = format_time(snap.get("fetched"))
-    lines.append(
-        L(
-            "※ 0洗与已洗并列展示，按本周成交热度（≈7 天销量）降序；参考价为两者较低的中位价",
-            "※ Unrolled and rerolled are shown side by side, sorted by this week's trade popularity "
-            "(~7-day sales) descending; Ref Price is the lower of the two medians",
-        )
-    )
-    lines.append(
-        L(
-            "※ 完整榜：「紫卡排行 近战/步枪/霰弹枪/手枪/主武/副武/空战/组合枪/Zaw/未开」"
-            "｜未开紫卡实时价（warframe.market 成交）：「紫卡排行 未开」",
-            '※ Full lists: "rank riven melee/rifle/shotgun/pistol/primary/secondary/archgun/kitgun/zaw/unrevealed"'
-            '｜Live unrevealed riven prices (warframe.market trades): "rank riven unrevealed"',
-        )
-    )
+    lines.append(ui("riven.weekly_sort_note"))
+    lines.append(ui("riven.weekly_full_list_tip"))
     lines.append(_riven_now_note(now_ts if with_now else ""))
-    lines.append(
-        L(
-            f"※ DE 官方周报（每周一更新），抓取于 {when or '时间未知'}",
-            f"※ DE official weekly report (updated every Monday), fetched {when or 'at an unknown time'}",
-        )
-    )
-    return (L("紫卡热度排行榜", "Riven Trends"), lines)
+    lines.append(ui("riven.weekly_fetched_note", when=when or ui("riven.time_unknown")))
+    return (ui("riven.trends_title"), lines)
 
 
 def _riven_page_note(cat: str, page: int, pages: int, veiled: bool = False) -> str:
     """紫卡热度榜的翻页注脚（veiled=True 为「未开」视图，命令词固定为「未开」）。"""
     zh_cat = "未开" if veiled else cat
     en_cat = "unrevealed" if veiled else _RIVEN_CAT_EN.get(cat, cat).lower()
+    cat_key = {
+        "近战": "riven.cat_melee",
+        "手枪": "riven.cat_pistol",
+        "步枪": "riven.cat_rifle",
+        "霰弹枪": "riven.cat_shotgun",
+        "空战": "riven.cat_archgun",
+        "组合枪": "riven.cat_kitgun",
+        "Zaw": "riven.cat_zaw",
+        "未开": "riven.cat_veiled",
+        "主武": "riven.cat_primary",
+        "副武": "riven.cat_secondary",
+    }.get(zh_cat)
+    shown_cat = (
+        ui(cat_key) if i18n.uses_tc_pack() and cat_key else (en_cat if i18n.is_en() else zh_cat)
+    )
     if page < pages:
-        return L(
-            f"※ 页码:{page}/{pages}　使用「紫卡排行 {zh_cat} -{page + 1}」查看下一页",
-            f'※ (Page {page}/{pages}) send "rank riven {en_cat} -{page + 1}" for the next page',
+        return ui(
+            "riven.trends_page_next", page=page, pages=pages, cat=shown_cat, next_page=page + 1
         )
-    return L(f"※ 页码:{page}/{pages}　已是最后一页", f"※ (Page {page}/{pages}) last page")
+    return ui("riven.trends_page_last", page=page, pages=pages)
 
 
 def fmt_riven_type(
@@ -6160,6 +6752,8 @@ def fmt_riven_type(
     veiled_wm: Optional[dict] = None,
     now: Optional[dict] = None,
     now_ts: str = "",
+    *,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """「紫卡排行 类型」：按首要排序 0洗热度降序、次要已洗热度降序；参考价=较低中位。
 
@@ -6185,41 +6779,38 @@ def fmt_riven_type(
         itypes = _RIVEN_ITEM_TYPE.get(cat)
         if not itypes:
             return (
-                L(f"紫卡热度·{cat}", f"Riven Trends: {cat}"),
-                [
-                    L(
-                        f"未知分类「{cat}」。可用：近战/步枪/霰弹枪/手枪/主武/副武/空战/组合枪/Zaw/未开",
-                        f'Unknown category "{cat}". Available: '
-                        "melee/rifle/shotgun/pistol/primary/secondary/archgun/kitgun/zaw/unrevealed",
-                    )
-                ],
+                ui("riven.trends_cat_title", cat=cat),
+                [ui("riven.trends_unknown_cat", cat=cat)],
             )
         pool = _riven_pair(snap.get("entries") or [], itypes)
         # 首要排序：0洗热度；次要：已洗热度（均降序）
         rows = sorted(pool.items(), key=lambda kv: (-(kv[1]["p0"] or 0), -(kv[1]["p1"] or 0)))
-    cat_title = L(f"紫卡热度·{cat}", f"Riven Trends: {_RIVEN_CAT_EN.get(cat, cat)}")
+    _cat_key = {
+        "近战": "riven.cat_melee",
+        "手枪": "riven.cat_pistol",
+        "步枪": "riven.cat_rifle",
+        "霰弹枪": "riven.cat_shotgun",
+        "空战": "riven.cat_archgun",
+        "组合枪": "riven.cat_kitgun",
+        "Zaw": "riven.cat_zaw",
+        "未开": "riven.cat_veiled",
+        "主武": "riven.cat_primary",
+        "副武": "riven.cat_secondary",
+    }.get(cat)
+    cat_disp = ui(_cat_key) if _cat_key else (_RIVEN_CAT_EN.get(cat, cat) if i18n.is_en() else cat)
+    cat_title = ui("riven.trends_cat_title", cat=cat_disp)
     if not rows:
         return (
             cat_title,
-            [
-                L(
-                    "DE 本周数据里该分类暂无成交记录",
-                    "No trade records for this category in this week's DE data",
-                )
-            ],
+            [ui("riven.trends_no_records")],
         )
     total = len(rows)
-    pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, pages))
+    page, pages = page_window(page, total, page_size)
+    if semantic:
+        semantic.page_position = (page, pages)
     chunk = rows[(page - 1) * page_size : page * page_size]
     if cat == "未开" and veiled_wm:
-        lines = [
-            L(
-                "◆ 未开紫卡 · warframe.market 实时成交（48h 中位）",
-                "◆ Unrevealed Rivens · live warframe.market trades (48h median)",
-            )
-        ]
-        lines.append(L("　类别　当前中位　最低　最高", "　Type　Median　Low　High"))
+        lines = [ui("riven.veiled_wm_heading_median"), ui("riven.veiled_wm_columns")]
         for tkey, d in chunk:
             name = _veiled_name(tkey)
             lines.append(
@@ -6228,24 +6819,17 @@ def fmt_riven_type(
                     [name, _fmt_p(d.get("median")), _fmt_p(d.get("min")), _fmt_p(d.get("max"))]
                 )
             )
-        lines.append(
-            L(
-                "※ 来源：warframe.market 未开紫卡条目的实时成交统计（DE 周报口径滞后且偏高，已弃用）",
-                "※ Source: live trade stats of unrevealed rivens on warframe.market "
-                "(the DE weekly figures lag and run high, so they are no longer used)",
-            )
-        )
+        if semantic:
+            semantic.table_from_lines(lines, ("name", "value", "value", "value"), 1, len(lines))
+        lines.append(ui("riven.veiled_wm_source_note"))
+        if semantic:
+            semantic.page_line = len(lines)
         lines.append(_riven_page_note(cat, page, pages, veiled=True))
         return (cat_title, lines)
-    lines = [
-        L(
-            f"◆ 共 {total} 种 · 按首要 0洗热度降序（次要：已洗热度）",
-            f"◆ {total} total · sorted by unrolled popularity, descending (then rerolled popularity)",
-        )
-    ]
+    lines = [ui("riven.trends_total_header", total=total)]
     with_now = bool(now) and cat != "未开"
     if cat == "未开":
-        lines.append(L("　类别　中位　热度　参考价", "　Type　Median　Pop　Ref Price"))
+        lines.append(ui("riven.trends_veiled_columns"))
     else:
         lines.append(_riven_head(with_now))
     for c, d in chunk:
@@ -6267,8 +6851,14 @@ def fmt_riven_type(
             continue
         name = _riven_weapon_name(c, zhmap)
         lines.append(_riven_row(name, d, now=(now or {}).get((c or "").lower()), with_now=with_now))
+    if semantic:
+        values = 3 if cat == "未开" else 7 if with_now else 5
+        roles = ("name",) + ("value",) * values
+        semantic.table_from_lines(lines, roles, 1, len(lines))
     if cat != "未开":
         lines.append(_riven_now_note(now_ts if with_now else ""))
+    if semantic:
+        semantic.page_line = len(lines)
     lines.append(_riven_page_note(cat, page, pages))
     return (cat_title, lines)
 
@@ -6319,20 +6909,20 @@ def _riven_range_text(RA, sid: str, lo: float, hi: float, *, negative: bool) -> 
     return f"−{a}~−{b}"
 
 
-# 「词条范围」的组合写法 → 中文标签（卡面用）
-_RIVEN_COMBO_ZH = {(2, 0): "2正", (2, 1): "2正1负", (3, 0): "3正", (3, 1): "3正1负"}
-# 卡上给出的组合切换提示（列出当前组合以外的三种）
-_RIVEN_COMBO_EN = {
-    (2, 0): "2 Pos",
-    (2, 1): "2 Pos 1 Neg",
-    (3, 0): "3 Pos",
-    (3, 1): "3 Pos 1 Neg",
-}
-
-
-def _combo_label(c: tuple[int, int]) -> str:
+def _combo_label(c: tuple[int, int], locale=None) -> str:
     """组合标签：中文「3正1负」/ 英文「3 Pos 1 Neg」。"""
-    return (_RIVEN_COMBO_EN if i18n.is_en() else _RIVEN_COMBO_ZH).get(c, "")
+    if c == (2, 0):
+        return ui("riven.ranges.combo_two_positive", locale)
+    if c == (2, 1):
+        return ui("riven.ranges.combo_two_positive_negative", locale)
+    if c == (3, 0):
+        return ui("riven.ranges.combo_three_positive", locale)
+    if c == (3, 1):
+        return ui("riven.ranges.combo_three_positive_negative", locale)
+    return ""
+
+
+_RIVEN_COMBO_ZH = {combo: _combo_label(combo, "zh") for combo in ((2, 0), (2, 1), (3, 0), (3, 1))}
 
 
 def _stat_name(sid: str, cls: str = "") -> str:
@@ -6342,9 +6932,16 @@ def _stat_name(sid: str, cls: str = "") -> str:
     """
     from .parser import RIVEN_STAT_ZH
 
+    sid = riven_analysis.stat_id_for_class(sid, cls)
+    if i18n.uses_tc_pack():
+        return _tc_riven_stat_name(sid, cls)
+    if sid == "melee_damage" and cls:
+        if i18n.is_en():
+            return "Melee Damage" if cls == "melee" else "Damage"
+        return "近战伤害" if cls == "melee" else "基伤"
     if i18n.is_en():
-        if sid == "melee_damage" and cls and cls != "melee":
-            return "Damage"
+        if sid in {"fire_rate", "attack_speed"}:
+            return _RIVEN_STAT_EN[sid]
         return _riven_stat_en(sid, sid)
     return RIVEN_STAT_ZH.get(sid, sid)
 
@@ -6419,9 +7016,9 @@ def fmt_riven_ranges(
     neg_unc = unconfirmed if negative_unconfirmed is None else negative_unconfirmed
     lines: list[str] = []
     for label, sids, is_neg in (
-        (L("正面", "Positive"), pos, False),
-        (L("融合词条·正面", "Spliced Stats · Positive"), spliced, False),
-        (L("负面", "Negative"), neg, True),
+        (ui("riven.ranges.positive"), pos, False),
+        (ui("riven.ranges.spliced_stats_positive"), spliced, False),
+        (ui("riven.ranges.negative"), neg, True),
     ):
         # 负面段只出「带负词条槽」的组合（3+ / 2+ 整列都会是「—」，留着只是噪声）
         sec = [c for c in cols if c[1] > 0] if is_neg else list(cols)
@@ -6456,85 +7053,59 @@ def fmt_riven_ranges(
             "primary": sec.index(combo) if combo in sec else 0,
             "rows": rows,
             "text_hint": (
-                L(f"※ 其余组合：词条范围 {weapon} ", f"※ Other combos: rivenranges {weapon} ")
+                ui("riven.ranges.other_combos_rivenranges", weapon=weapon)
                 + " / ".join(v for k, v in _RIVEN_COMBO_HINT.items() if k != combo)
             ),
         }
         _title_txt = f"⟦v⟧{label}⟦/v⟧" if _name_span == "v" else label
         lines.append(
-            L(
-                f"◆ {_title_txt}（{len(rows)} 条）",
-                f"◆ {_title_txt} ({len(rows)} stat{'' if len(rows) == 1 else 's'})",
+            (
+                ui("riven.ranges.group_single", label=_title_txt, count=len(rows))
+                if len(rows) == 1
+                else ui("riven.ranges.group_multiple", label=_title_txt, count=len(rows))
             )
         )
         lines.append("§RANGES" + json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
     if not lines:
-        lines.append(
-            L(
-                "◆ 原因：该武器在这个组合下列不出词条（职业池为空？）",
-                "◆ Reason: no stats can be listed for this weapon under this combo (empty class pool?)",
-            )
-        )
+        lines.append(ui("riven.ranges.reason_no_stats_can_be_listed_for"))
 
     if only:
-        lines.append(
-            L(
-                f"※ 已按你点名的 {len(only)} 条词条过滤",
-                f"※ Filtered to the {len(only)} stat(s) you named",
-            )
-        )
+        lines.append(ui("riven.ranges.filtered_to_the_stat_s_you_named", count=len(only)))
     if dropped:
         lines.append(
-            L(
-                f"※ ⚠ 这些词条该武器刷不出，已略去：{'、'.join(dropped)}",
-                f"※ ⚠ This weapon cannot roll these stats, omitted: {', '.join(dropped)}",
+            ui(
+                "riven.ranges.this_weapon_cannot_roll_these_stats_omitted",
+                stats=ui("common.list_separator").join(dropped),
             )
         )
     if spliced:
-        lines.append(
-            L(
-                "※ 融合词条同一张卡最多 1 项（Update 44 Riven Splicer）",
-                "※ A riven can have at most 1 spliced stat (Update 44 Riven Splicer)",
-            )
-        )
+        lines.append(ui("riven.ranges.a_riven_can_have_at_most_1", splicer=riven_splicer_name()))
     shown_unc = (unconfirmed & (set(pos) | set(spliced))) | (neg_unc & set(neg))
     _unseen = set((survey or {}).get("unseen") or ()) & shown_unc
     if shown_unc - _unseen:
-        lines.append(
-            L(
-                "※ 带 ? 的物理伤害词条资格待确认，当前证据不足。",
-                "※ Physical damage stats marked ? have limited evidence and remain unconfirmed.",
-            )
-        )
+        lines.append(ui("riven.ranges.physical_damage_stats_marked_have_limited_evidence"))
     if _unseen:
         # 缺少挂单样本的词条仍列出，以问号和样本时间标示。
         _names = " / ".join(_stat_name(x, cls) for x in sorted(_unseen))
         lines.append(
-            L(
-                f"※ 带 ? 的 {_names}：warframe.market 挂单抽样（{survey.get('surveyed') or '时间未知'}，"
-                f"{survey.get('n') or '?'} 条）里没见过，可能只是样本里没有或样本早于热修，按「未确认」照列",
-                f"※ Stats marked ? ({_names}): not seen in the warframe.market listing sample "
-                f"({survey.get('surveyed') or 'time unknown'}, {survey.get('n') or '?'} listings); "
-                'the sample may simply lack them or predate a hotfix; listed as "unconfirmed"',
+            ui(
+                "riven.ranges.stats_marked_not_seen_in_the_warframe",
+                stats=_names,
+                sample_count=survey.get("n") or "?",
+                survey_time=(survey.get("surveyed") or ui("riven.ranges.unknown_survey_time")),
             )
         )
     # 图例（一行，替代原来的「切换组合」长句）：四种组合都在表里，不必再点名；
     # 每个组合名染各自组合色（与表头/数据格同一套字母）。
     lines.append(
-        L("※ 列：", "※ Columns: ")
+        ui("riven.ranges.columns")
         + " / ".join(
             f"⟦{_RIVEN_COMBO_SPAN[c]}⟧{_combo_label(c)}⟦/{_RIVEN_COMBO_SPAN[c]}⟧" for c in cols
         )
-        + L(
-            f"（满级卡面，统一倾向 {disp}，随机系数 ±10%）",
-            f" (max-rank card, unified disposition {disp}, random factor ±10%)",
-        )
+        + ui("riven.ranges.max_rank_card_unified_disposition_random_factor", disp=disp)
     )
     return (
-        L(
-            f"{weapon} 紫卡词条范围（{_RIVEN_COMBO_ZH.get(combo, '')}）",
-            f"{weapon} Riven Stat Ranges ({_combo_label(combo)})",
-        ),
+        ui("riven.ranges.riven_stat_ranges_detail", weapon=weapon, combo=_combo_label(combo)),
         lines,
     )
 
@@ -6575,55 +7146,44 @@ def fmt_riven_analysis(
     """
     from . import riven_analysis as RA
 
-    class _Zh:
-        """词条名查表（中文 RIVEN_STAT_ZH / 英文游戏内名），保持 zh.get(sid, sid) 的写法。"""
+    def stat_name(sid):
+        return _stat_name(sid, cls)
 
-        @staticmethod
-        def get(sid, _default=None):
-            return _stat_name(sid, cls)
-
-    zh = _Zh
     if stat_multipliers:
         infos = list(infos or []) + [
-            L("武器机制：", "Weapon mechanics: ")
-            + L("、", ", ").join(
-                f"{zh.get(sid, sid)} ×{factor:g}" for sid, factor in stat_multipliers.items()
+            ui("riven.analysis.weapon_mechanics")
+            + ui("common.list_separator").join(
+                f"{stat_name(sid)} ×{factor:g}" for sid, factor in stat_multipliers.items()
             )
-            + L(
-                "；区间按卡面倍率计算，原读数保留",
-                "; ranges use the card multipliers, raw readings kept",
-            )
+            + ui("riven.analysis.ranges_use_the_card_multipliers_raw_readings")
         ]
-    # 近战没有「射速」：合并词条 fire_rate 在近战上就是攻速（与拍卖卡同一套口径）
-    _melee = cls == "melee"
-
-    def _sid(s: str) -> str:
-        return "attack_speed" if (_melee and s == "fire_rate") else s
-
     lines = [
-        L(
-            f"◆ 武器：{name}｜倾向 {disposition:g}（{_disp_dots(disposition)}）",
-            f"◆ Weapon: {name}｜Disposition {disposition:g} ({_disp_dots(disposition)})",
+        ui(
+            "riven.analysis.weapon_disposition",
+            name=name,
+            disposition=f"{disposition:g}",
+            dots=_disp_dots(disposition),
         )
     ]
     if verdict:
-        lines.append(L(f"◆ 判定：{verdict}", f"◆ Verdict: {verdict}"))
+        lines.append(ui("riven.analysis.verdict", verdict=verdict))
     for w in warns or []:
         lines.append("※ ⚠ " + str(w).lstrip("⚠\ufe0f "))
     n_pos, n_neg = counts or (len(stats_pos), len(stats_neg))
-    if i18n.is_en():
-        lines.append(
-            (f"◆ Stats ({n_pos} pos {n_neg} neg" if n_neg else f"◆ Stats ({n_pos} pos")
-            + (f", {hidden} unrevealed)" if hidden else ")")
-        )
-    else:
-        lines.append(
-            (f"◆ 词条（{n_pos} 正 {n_neg} 负" if n_neg else f"◆ 词条（{n_pos} 正")
-            + (f"，{hidden} 条未揭示）" if hidden else "）")
-        )
-    lines.append(L("　词条　区间　距中　区间位", "　Stat　Range　Vs Mid　Position"))
+    counts_label = ui("riven.analysis.stats_positive", positive=n_pos)
+    if n_neg:
+        counts_label += ui("riven.analysis.stats_negative", negative=n_neg)
+    counts_label += (
+        ui("riven.analysis.stats_hidden", hidden=hidden)
+        if hidden
+        else ")"
+        if i18n.locale_spec().id == "en"
+        else "）"
+    )
+    lines.append(counts_label)
+    lines.append(ui("riven.analysis.stat_range_vs_mid_position"))
     for sid0, v in stats_pos:
-        sid = _sid(sid0)
+        sid = RA.stat_id_for_class(sid0, cls)
         lo, hi = RA.stat_range(
             sid, cls, disposition, n_pos, n_neg, stat_multipliers=stat_multipliers
         )
@@ -6632,18 +7192,12 @@ def fmt_riven_analysis(
         #   其余正词条照旧 +（用户口径：显示符号必须与卡面一致，极性用标注传达）。
         _inv = RA.is_inverted(sid)
         _head = (
-            f"▲{zh.get(sid, sid)} -{RA.fmt_value(sid, v)}"
-            + L("（卡面-号·正面）", " (card shows -; positive)")
+            f"▲{stat_name(sid)} -{RA.fmt_value(sid, v)}" + ui("riven.analysis.card_shows_positive")
             if _inv
-            else f"▲{zh.get(sid, sid)} +{RA.fmt_value(sid, v)}"
+            else f"▲{stat_name(sid)} +{RA.fmt_value(sid, v)}"
         )
         if lo is None:
-            lines.append(
-                L(
-                    f"· {_head}　该词条无官方基值（wiki 未收录），无法算区间",
-                    f"· {_head}　No official base value (not on the wiki); range unavailable",
-                )
-            )
+            lines.append(ui("riven.analysis.no_official_base_value_not_on_the", stat_value=_head))
             continue
         dev = RA.deviation_pct(v, lo, hi)
         pos_pct = RA.range_position(v, lo, hi)
@@ -6651,7 +7205,7 @@ def fmt_riven_analysis(
             "· " + "　".join([_head, _range_txt(RA, sid, lo, hi), f"{dev:+.1f}%", f"{pos_pct}%"])
         )
     for sid0, v in stats_neg:
-        sid = _sid(sid0)
+        sid = RA.stat_id_for_class(sid0, cls)
         lo, hi = RA.stat_range(
             sid, cls, disposition, n_pos, n_neg, negative=True, stat_multipliers=stat_multipliers
         )
@@ -6660,18 +7214,12 @@ def fmt_riven_analysis(
         #   （卡面+号·负面）」；区间仍按**负面档**系数计算（分组不变）。
         _inv = RA.is_inverted(sid)
         _head = (
-            f"▼{zh.get(sid, sid)} +{RA.fmt_value(sid, v)}"
-            + L("（卡面+号·负面）", " (card shows +; negative)")
+            f"▼{stat_name(sid)} +{RA.fmt_value(sid, v)}" + ui("riven.analysis.card_shows_negative")
             if _inv
-            else f"▼{zh.get(sid, sid)} -{RA.fmt_value(sid, v)}"
+            else f"▼{stat_name(sid)} -{RA.fmt_value(sid, v)}"
         )
         if lo is None:
-            lines.append(
-                L(
-                    f"· {_head}　该词条无官方基值（wiki 未收录），无法算区间",
-                    f"· {_head}　No official base value (not on the wiki); range unavailable",
-                )
-            )
+            lines.append(ui("riven.analysis.no_official_base_value_not_on_the", stat_value=_head))
             continue
         dev = RA.deviation_pct(v, lo, hi)
         position = f"{RA.range_position(v, lo, hi)}%"
@@ -6679,12 +7227,7 @@ def fmt_riven_analysis(
         deviation = f"{dev:+.1f}%" if dev else "0.0%"
         lines.append("· " + "　".join([_head, _range_txt(RA, sid, lo, hi), deviation, position]))
     for _ in range(hidden):
-        lines.append(
-            L(
-                "· ？？？　未揭示（融合选定后再分析）　—　—",
-                "· ???　Unrevealed (analyzed after splicing)　—　—",
-            )
-        )
+        lines.append(ui("riven.analysis.unrevealed_analyzed_after_splicing"))
     notes = []
     if splice:
         lines += _riven_splice_lines(RA, splice, cls, notes, limit=splice_limit)
@@ -6693,89 +7236,52 @@ def fmt_riven_analysis(
     if infos:
         lines.append(
             "※ "
-            + L("；", "; ").join(
+            + ui("common.detail_separator").join(
                 str(x)[1:-1] if str(x).startswith("（") and str(x).endswith("）") else str(x)
                 for x in infos
             )
         )
     if hidden:
-        lines.append(
-            L(
-                "※ 「？？？」词条正负未知，只计入词条数：词条数决定系数，已知词条的区间照常给出",
-                '※ "???" stats have unknown polarity and only count toward the stat total: '
-                "the count sets the multiplier; ranges for known stats are unchanged",
-            )
-        )
+        lines.append(ui("riven.analysis.stats_have_unknown_polarity_and_only_count"))
     # 注脚压到每类一行（手机上整段注释曾占 5–6 行）；详细机制在「紫卡融合」卡与帮助里
-    lines.append(
-        L(
-            "※ 距中为正 = 高卷；负词条按幅度算距中和幅度位，幅度越大越友好；"
-            "区间 = DE 基值 × 倾向 × 词条数系数 × 0.9~1.1",
-            "※ Positive Vs Mid = high roll; for negative stats both columns measure magnitude; "
-            "Range = DE base × disposition × stat-count factor × 0.9~1.1",
-        )
-    )
+    lines.append(ui("riven.analysis.positive_vs_mid_high_roll_for_negative"))
     lines += notes
-    return L("紫卡分析", "Riven Analysis"), lines
+    return ui("riven.analysis.riven_analysis"), lines
 
 
 # 融合建议阻断原因 → 卡面短句（键与 RA.splice_preview 的 reasons 一致）
-_SPLICE_REASON_ZH = {
-    "hidden_stats": "有未揭示的「？？？」词条",
-    "incomplete_stats": "词条没读全或两路识别不一致",
-    "legacy_values": "疑似倾向调整前的旧截图",
-    "non_current_disposition": "手输倾向不是当前倾向",
-    "unknown_weapon_class": "武器类别未确定",
-    "unverified_values": "数值与当前区间对不上",
-    "unverified_weapon_traits": "这把武器的词条可用性未确认",
-    "duplicate_stat": "有重复词条",
-    "unknown_stat": "有认不出的词条",
-    "out_of_range": "数值超出区间",
-    "invalid_value": "数值不合法",
-    "stat_not_allowed": "词条与武器类别或正负不符",
-    "counts_mismatch": "词条数与正负布局不符",
-    "invalid_counts": "正负条数不合法",
-    "pool_unavailable": "缺少词条池数据",
-    "missing_base": "缺少词条基值",
-    "unsupported_class": "该武器类别暂不支持",
-    "no_matching_recipe": "现有词条凑不成任何配方",
-    "invalid_stats": "词条结构不合法",
-    "invalid_disposition": "倾向参数不合法",
-}
-_SPLICE_REASON_EN = {
-    "hidden_stats": 'has unrevealed "???" stats',
-    "incomplete_stats": "stats not fully read or the two readers disagree",
-    "legacy_values": "looks like a screenshot from before the disposition change",
-    "non_current_disposition": "the typed disposition is not the current one",
-    "unknown_weapon_class": "weapon class not determined",
-    "unverified_values": "values do not match the current ranges",
-    "unverified_weapon_traits": "stat availability for this weapon is unconfirmed",
-    "duplicate_stat": "has duplicate stats",
-    "unknown_stat": "has unrecognized stats",
-    "out_of_range": "value out of range",
-    "invalid_value": "invalid value",
-    "stat_not_allowed": "stat does not fit the weapon class or polarity",
-    "counts_mismatch": "stat count does not fit the positive/negative layout",
-    "invalid_counts": "invalid positive/negative counts",
-    "pool_unavailable": "stat pool data missing",
-    "missing_base": "stat base value missing",
-    "unsupported_class": "this weapon class is not supported yet",
-    "no_matching_recipe": "current stats form no recipe",
-    "invalid_stats": "invalid stat structure",
-    "invalid_disposition": "invalid disposition parameter",
-}
+_SPLICE_REASONS = frozenset(
+    {
+        "hidden_stats",
+        "incomplete_stats",
+        "legacy_values",
+        "non_current_disposition",
+        "unknown_weapon_class",
+        "unverified_values",
+        "unverified_weapon_traits",
+        "duplicate_stat",
+        "unknown_stat",
+        "out_of_range",
+        "invalid_value",
+        "stat_not_allowed",
+        "counts_mismatch",
+        "invalid_counts",
+        "pool_unavailable",
+        "missing_base",
+        "unsupported_class",
+        "no_matching_recipe",
+        "invalid_stats",
+        "invalid_disposition",
+    }
+)
 # 融合建议首屏最多列几条（直接可融合在前）；其余进续页，不用通用配方表代替当前卡的预测
 SPLICE_FIRST_ROWS = 6
 
 
-def _riven_short(sid: str, cls: str) -> str:
-    from .parser import RIVEN_STAT_ZH
-
-    if cls == "melee" and sid == "fire_rate":
-        sid = "attack_speed"
-    if i18n.is_en():
-        return _riven_stat_en(sid, sid)
-    return RIVEN_STAT_ZH.get(sid, sid)
+def _game_stat_text(zh, en, sid):
+    if i18n.uses_tc_pack():
+        return _tc_riven_stat_name(sid)
+    return en if i18n.is_en() else zh
 
 
 def _splice_value(RA, sid: str, v: float) -> str:
@@ -6821,11 +7327,13 @@ def _splice_rows(RA, splice: dict, cls: str) -> list[tuple[str, str]]:
                 conditional=conditional,
                 score=float("-inf") if score is None else score,
                 cells=_splice_cells(RA, r, pred, out, cls, conditional),
-                present=L("、", ", ").join(
-                    ("▼" if p.get("negative") else "▲") + _riven_short(p.get("stat_id", ""), cls)
+                present=ui("common.list_separator").join(
+                    ("▼" if p.get("negative") else "▲") + _stat_name(p.get("stat_id", ""), cls)
                     for p in r.get("present") or []
                 ),
-                lack=L("、", ", ").join(_riven_short(x, cls) for x in r.get("missing") or []),
+                lack=ui("common.list_separator").join(
+                    _stat_name(x, cls) for x in r.get("missing") or []
+                ),
                 pol=_splice_pol(r.get("missing_polarities")) if r.get("missing") else "",
                 order=i,
             )
@@ -6851,7 +7359,7 @@ def _splice_rows(RA, splice: dict, cls: str) -> list[tuple[str, str]]:
     rows = []
     for group in picked:
         rows.append(
-            ("· " + "　".join(group[0]["cells"]), L("　消耗 ", "　Uses ") + _splice_used(group))
+            ("· " + "　".join(group[0]["cells"]), ui("riven.splice.uses") + _splice_used(group))
         )
     return rows
 
@@ -6859,8 +7367,12 @@ def _splice_rows(RA, splice: dict, cls: str) -> list[tuple[str, str]]:
 def _splice_pol(pols) -> str:
     pols = set(pols or [])
     if pols >= {"positive", "negative"}:
-        return L("正负皆可", "either polarity")
-    return L("需负面", "needs negative") if "negative" in pols else L("需正面", "needs positive")
+        return ui("riven.splice.either_polarity")
+    return (
+        ui("riven.splice.needs_negative")
+        if "negative" in pols
+        else ui("riven.splice.needs_positive")
+    )
 
 
 def _splice_used(group: list[dict]) -> str:
@@ -6869,16 +7381,16 @@ def _splice_used(group: list[dict]) -> str:
     def one(c: dict, lack: str) -> str:
         if not lack:
             return c["present"]
-        return (c["present"] + L("、", ", ") if c["present"] else "") + L(
-            f"缺{lack}（{c['pol']}）", f"Missing {lack} ({c['pol']})"
+        return (c["present"] + ui("common.list_separator") if c["present"] else "") + ui(
+            "riven.splice.missing", lack=lack, direction=c["pol"]
         )
 
     head = group[0]
     if len(group) > 1 and all(
         c["lack"] and c["present"] == head["present"] and c["pol"] == head["pol"] for c in group
     ):
-        return one(head, L("或", " or ").join(dict.fromkeys(c["lack"] for c in group)))
-    return L(" 或 ", " or ").join(dict.fromkeys(one(c, c["lack"]) for c in group))
+        return one(head, ui("riven.splice.or").join(dict.fromkeys(c["lack"] for c in group)))
+    return ui("subscription.rule.or").join(dict.fromkeys(one(c, c["lack"]) for c in group))
 
 
 def _splice_cells(RA, r: dict, pred: dict, out: str, cls: str, conditional: bool) -> list[str]:
@@ -6890,7 +7402,7 @@ def _splice_cells(RA, r: dict, pred: dict, out: str, cls: str, conditional: bool
     out_zh = (
         _splice_damage_name("melee" if cls == "melee" else "gun")
         if out == "melee_damage"
-        else _splice_full(out) or _riven_short(out, cls)
+        else _splice_full(out, cls) or _stat_name(out, cls)
     )
     head = f"⟦v⟧{out_zh}⟦/v⟧ "
     # 点估计（value / deviation_pct / position_pct）只有直接融合才有；缺字段写「—」，不当 0
@@ -6899,7 +7411,7 @@ def _splice_cells(RA, r: dict, pred: dict, out: str, cls: str, conditional: bool
         head += (
             "—"
             if v_lo is None
-            else L(_splice_value(RA, out, v_lo) + "起", "from " + _splice_value(RA, out, v_lo))
+            else ui("riven.splice.from_amount", amount=_splice_value(RA, out, v_lo))
         )
         d_lo, d_hi = pred.get("deviation_min_pct"), pred.get("deviation_max_pct")
         p_lo, p_hi = pred.get("position_min_pct"), pred.get("position_max_pct")
@@ -6912,24 +7424,11 @@ def _splice_cells(RA, r: dict, pred: dict, out: str, cls: str, conditional: bool
             dev = f"{_splice_dev(d_lo)}~{_splice_dev(d_hi)}%"
         pos = "—" if p_lo is None or p_hi is None else f"{round(p_lo)}~{round(p_hi)}%"
     else:
-        head += L("约", "~") + _splice_value(RA, out, pred["value"])
+        head += ui("riven.splice.approximate_prefix") + _splice_value(RA, out, pred["value"])
         d, pp = pred.get("deviation_pct"), pred.get("position_pct")
         dev = "—" if d is None else _splice_dev(d) + "%"
         pos = "—" if pp is None else f"{round(pp)}%"  # 与上方词条表同为整数
     return [head, rng, dev, pos]
-
-
-_SPLICE_HEADER = "　融合词条　理论区间　距中　区间位"
-_SPLICE_HEADER_EN = "　Spliced Stat　Range　Vs Mid　Position"
-_SPLICE_NOTE = (
-    "※ 融合建议按英文 wiki 公式预计：继承被消耗两条中较高的随机值；"
-    "「起」= 保留现有词条、洗出缺项后再融合"
-)
-_SPLICE_NOTE_EN = (
-    "※ Splice suggestions are projected with the English wiki formula: the result inherits the "
-    'higher random value of the two consumed stats; "from" = keep the current stat, reroll the '
-    "missing one, then splice"
-)
 
 
 def _riven_splice_lines(
@@ -6942,49 +7441,46 @@ def _riven_splice_lines(
     """
     status = splice.get("status")
     if status == "already_spliced":
-        names = L("、", ", ").join(
-            _riven_short(s, cls) for s in splice.get("existing_spliced") or []
+        names = ui("common.list_separator").join(
+            _stat_name(s, cls) for s in splice.get("existing_spliced") or []
         )
         return [
-            L(
-                f"◆ 融合建议：已有融合词条{f'（{names}）' if names else ''}，不能再融合",
-                f"◆ Splice Suggestions: already has a spliced stat"
-                f"{f' ({names})' if names else ''}; cannot splice again",
+            (
+                ui("riven.splice.already_spliced_named", names=names)
+                if names
+                else ui("riven.splice.already_spliced")
             )
         ]
     if status != "ready":
-        _rmap = _SPLICE_REASON_EN if i18n.is_en() else _SPLICE_REASON_ZH
-        why = [_rmap.get(r, "") for r in splice.get("reasons") or []]
-        why = L("、", ", ").join(w for w in why if w) or L("条件不足", "insufficient conditions")
-        return [L(f"◆ 融合建议：暂不判断（{why}）", f"◆ Splice Suggestions: not assessed ({why})")]
+        why = [
+            ui(f"riven.splice.reason_{reason}")
+            for reason in splice.get("reasons") or []
+            if reason in _SPLICE_REASONS
+        ]
+        why = ui("common.list_separator").join(w for w in why if w) or ui(
+            "riven.splice.insufficient_conditions"
+        )
+        return [ui("riven.splice.splice_suggestions_not_assessed", why=why)]
     rows = _splice_rows(RA, splice, cls)
     if not rows:
-        return [
-            L(
-                "◆ 融合建议：现有词条凑不成任何配方",
-                "◆ Splice Suggestions: current stats form no recipe",
-            )
-        ]
+        return [ui("riven.splice.splice_suggestions_current_stats_form_no_recipe")]
     shown = rows if limit is None else rows[:limit]
     title = (
-        L("◆ 融合建议（预计）", "◆ Splice Suggestions (projected)")
+        ui("riven.splice.splice_suggestions_projected")
         if len(shown) == len(rows)
-        else L(
-            f"◆ 融合建议（预计，共 {len(rows)} 条）",
-            f"◆ Splice Suggestions (projected, {len(rows)} total)",
-        )
+        else ui("riven.splice.splice_suggestions_projected_total", count=len(rows))
     )
-    out_lines = [title, L(_SPLICE_HEADER, _SPLICE_HEADER_EN)]
+    out_lines = [title, ui("riven.splice.header")]
     for row, used in shown:
         out_lines += [row, used]
     if len(shown) < len(rows):
         notes.append(
-            L(
-                f"※ 融合建议其余 {len(rows) - len(shown)} 条见续页",
-                f"※ {len(rows) - len(shown)} more splice suggestions on the next page",
+            ui(
+                "riven.splice.more_splice_suggestions_on_the_next_page",
+                remaining=len(rows) - len(shown),
             )
         )
-    notes.append(L(_SPLICE_NOTE, _SPLICE_NOTE_EN))
+    notes.append(ui("riven.splice.note"))
     return out_lines
 
 
@@ -7003,17 +7499,14 @@ def fmt_riven_splice_more(
     if len(rows) <= skip:
         return None
     lines = [
-        L(f"◆ 武器：{name}", f"◆ Weapon: {name}"),
-        L(
-            f"◆ 融合建议（预计，第 {skip + 1}–{len(rows)} 条，共 {len(rows)} 条）",
-            f"◆ Splice Suggestions (projected, {skip + 1}–{len(rows)} of {len(rows)})",
-        ),
-        L(_SPLICE_HEADER, _SPLICE_HEADER_EN),
+        ui("riven.splice.weapon", name=name),
+        ui("riven.splice.splice_suggestions_projected_of", start=skip + 1, total=len(rows)),
+        ui("riven.splice.header"),
     ]
     for row, used in rows[skip:]:
         lines += [row, used]
-    lines.append(L(_SPLICE_NOTE, _SPLICE_NOTE_EN))
-    return (L("紫卡分析 · 融合建议续", "Riven Analysis · Splice Suggestions (cont.)"), lines)
+    lines.append(ui("riven.splice.note"))
+    return (ui("riven.splice.riven_analysis_splice_suggestions_cont"), lines)
 
 
 def _riven_price_lines(price: dict, cls: str, notes: list) -> list[str]:
@@ -7023,48 +7516,32 @@ def _riven_price_lines(price: dict, cls: str, notes: list) -> list[str]:
     pos / neg（完整匹配词条 id）、match_mode（正负名称与条数全同）、error（查询失败）。
     """
     cond = " ".join(
-        [f"▲{_riven_short(s, cls)}" for s in price.get("pos") or []]
-        + [f"▼{_riven_short(s, cls)}" for s in price.get("neg") or []]
+        [f"▲{_stat_name(s, cls)}" for s in price.get("pos") or []]
+        + [f"▼{_stat_name(s, cls)}" for s in price.get("neg") or []]
     )
 
     if price.get("error"):
         return [
-            L(
-                "◆ 同词条挂单：warframe.market 暂时查不到，稍后重试",
-                "◆ Same-Stat Listings: warframe.market is unreachable right now, try again later",
-            ),
-            L(f"· 匹配词条：{cond}", f"· Matched stats: {cond}"),
+            ui("riven.analysis.same_stat_listings_warframe_market_is_unreachable"),
+            ui("riven.analysis.matched_stats", cond=cond),
         ]
 
     def _p(v):
         return f"{v:g}p" if v is not None else "—"
 
     out = [
-        L("◆ 同词条挂单（一口价）", "◆ Same-Stat Listings (buyout)"),
-        L("　匹配词条　最低　在线最低　中位", "　Matched Stats　Lowest　Lowest Online　Median"),
+        ui("riven.analysis.same_stat_listings_buyout"),
+        ui("riven.analysis.matched_stats_lowest_lowest_online_median"),
     ]
     n = price.get("sample_count") or 0
     if n:
         out.append(
             f"· {cond}　{_p(price.get('low'))}　{_p(price.get('online_low'))}"
-            f"　{_p(price.get('median'))}" + L(f"（{n} 条）", f" ({n} listings)")
+            f"　{_p(price.get('median'))}" + ui("riven.analysis.listings", n=n)
         )
     else:
-        out.append(
-            L(
-                f"· {cond}　本次未找到完全同词条样本　—　—",
-                f"· {cond}　No exact same-stat samples found this time　—　—",
-            )
-        )
-    notes.append(
-        L(
-            "※ 同词条挂单：正负词条名称与条数全同（不比数值、洗数）；"
-            "warframe.market 一口价，非成交价；中位取低价样本（最多 20 条）",
-            "※ Same-stat listings: positive/negative stat names and counts match exactly "
-            "(values and rerolls not compared); warframe.market buyout prices, not trade prices; "
-            "the median uses the low-price samples (up to 20)",
-        )
-    )
+        out.append(ui("riven.analysis.no_exact_same_stat_samples_found_this", cond=cond))
+    notes.append(ui("riven.analysis.same_stat_listings_positive_negative_stat_names"))
     return out
 
 
@@ -7125,11 +7602,62 @@ _SPLICE_DAMAGE_EN = {"gun": "Damage", "melee": "Melee Damage", "any": "Damage / 
 
 
 def _splice_damage_name(kind: str) -> str:
+    if i18n.uses_tc_pack():
+        if kind == "any":
+            return " / ".join(_splice_damage_name(k) for k in ("gun", "melee"))
+        return _tc_riven_stat_name("melee_damage", "melee" if kind == "melee" else "")
     return (_SPLICE_DAMAGE_EN if i18n.is_en() else _SPLICE_DAMAGE_ZH)[kind]
 
 
-def _splice_full(sid: str) -> str:
+def tc_riven_stat_aliases() -> dict[str, str]:
+    """反查固定词源，歧义词只在原有规范中解析。"""
+    from .parser import RIVEN_STAT_ZH
+
+    matches = {}
+    for sid in RIVEN_STAT_ZH:
+        for category in ("", "melee") if sid == "melee_damage" else ("",):
+            name = _tc_riven_stat_name(sid, category, locale="tc", missing="")
+            if name:
+                matches.setdefault(name, set()).add(sid)
+    return {name: next(iter(ids)) for name, ids in matches.items() if len(ids) == 1}
+
+
+_SPLICE_CLASS_KEYS = {
+    "rifle": "RifleCategoryName",
+    "shotgun": "ShotgunCategoryName",
+    "pistol": "PistolCategoryName",
+    "archgun": "ArchwingGun",
+    "melee": "MeleeCategoryName",
+}
+
+
+def splice_class_name(cls, *, locale=None):
+    key = _SPLICE_CLASS_KEYS.get(cls)
+    if locale == "tc" or i18n.uses_tc_pack():
+        if key:
+            return language_term(f"/Lotus/Language/Items/{key}", locale).text
+        return ui("term.missing", locale)
+    return cls.capitalize() if i18n.is_en() else _SPLICE_CLASS_ZH.get(cls, cls)
+
+
+def tc_splice_class(token):
+    for cls, key in _SPLICE_CLASS_KEYS.items():
+        result = language_term(f"/Lotus/Language/Items/{key}", "tc")
+        if result.resolved_locale == "tc" and token.casefold() == result.text.casefold():
+            return cls
+    return None
+
+
+def riven_splicer_name(zh="Riven Splicer"):
+    return game_label("/Lotus/Language/Iceblade/RivenSplicer", zh, "Riven Splicer")
+
+
+def _splice_full(sid: str, cls: str = "") -> str:
     """融合词条的卡面全称：中文取 _SPLICE_FULL_ZH（没有返回空串），英文取游戏内英文名。"""
+    if cls and sid in {"fire_rate", "attack_speed"}:
+        return _stat_name(sid, cls)
+    if i18n.uses_tc_pack():
+        return _tc_riven_stat_name(sid, cls)
     if i18n.is_en():
         return _riven_stat_en(sid, sid)
     return _SPLICE_FULL_ZH.get(sid, "")
@@ -7152,74 +7680,77 @@ def fmt_riven_splice(
             if cls:
                 kind = "melee" if cls == "melee" else "gun"
             return _splice_damage_name(kind)
-        return _splice_full(sid) or RIVEN_STAT_ZH.get(sid, sid)
+        return _splice_full(sid, cls or "") or RIVEN_STAT_ZH.get(sid, sid)
 
     groups = (
         (
-            L("通用 · 所有武器", "Universal · All Weapons"),
+            ui("riven.splice.universal_all_weapons"),
             "any",
             lambda r: "melee" in r[3] and "rifle" in r[3],
         ),
         (
-            L("枪械 · 步枪 / 霰弹枪 / 手枪 / 空战", "Guns · Rifle / Shotgun / Pistol / Archgun"),
+            ui(
+                "riven.splice.guns",
+                classes=" / ".join(
+                    splice_class_name(cls) for cls in ("rifle", "shotgun", "pistol", "archgun")
+                )
+                if i18n.uses_tc_pack()
+                else (
+                    "Rifle / Shotgun / Pistol / Archgun"
+                    if i18n.is_en()
+                    else "步枪 / 霰弹枪 / 手枪 / 空战"
+                ),
+            ),
             "gun",
             lambda r: "melee" not in r[3],
         ),
-        (L("近战", "Melee"), "melee", lambda r: r[3] == ("melee",)),
+        (splice_class_name("melee"), "melee", lambda r: r[3] == ("melee",)),
     )
     lines: list[str] = []
     if scope:
-        lines.append(L(f"◆ 适用：{scope}", f"◆ Applies to: {scope}"))
+        lines.append(ui("riven.splice.applies_to", scope=scope))
     for label, kind, pick in groups:
         rows = [r for r in recipes if pick(r)]
         if not rows:
             continue
         lines.append(
-            L(
-                f"◆ {label}（{len({r[2] for r in rows})} 个）",
-                f"◆ {label} ({len({r[2] for r in rows})})",
-            )
+            ui("riven.splice.recipe_group_count", label=label, count=len({r[2] for r in rows}))
         )
-        lines.append(L("　融合词条　原词条一　原词条二", "　Spliced Stat　Stat 1　Stat 2"))
+        lines.append(ui("riven.splice.spliced_stat_stat_1_stat_2"))
         for a, b, out, _cls in rows:
             lines.append(f"· ⟦v⟧{zh(out, kind)}⟦/v⟧　⟦w⟧{zh(a, kind)}⟦/w⟧　⟦w⟧{zh(b, kind)}⟦/w⟧")
     if not lines or (scope and len(lines) == 1):
         lines.append(
-            L(
-                "◆ 原因：没有符合条件的融合配方" + (f"（{stat_zh}）" if stat_zh else ""),
-                "◆ Reason: no matching splice recipes" + (f" ({stat_zh})" if stat_zh else ""),
+            (
+                ui("riven.splice.no_recipe_stat", stat=stat_zh)
+                if stat_zh
+                else ui("riven.splice.no_recipe")
             )
         )
     if any(r[2] == "reload_holstered" for r in recipes):
         lines.append(
-            L(
-                "※ 收起武器时弹匣每秒自动装填：空战武器不可融合",
-                "※ Magazine Reloaded/s when Holstered: Archgun weapons cannot splice it",
+            ui(
+                "riven.splice.weapons_cannot_splice_it",
+                stat=_game_stat_text(
+                    "收起武器时弹匣每秒自动装填",
+                    "Magazine Reloaded/s when Holstered",
+                    "reload_holstered",
+                ),
+                archgun=splice_class_name("archgun"),
             )
         )
+    lines.append(ui("riven.splice.both_source_stats_are_consumed_the_spliced"))
+    lines.append(ui("riven.splice.the_spliced_stat_inherits_the_higher_random"))
     lines.append(
-        L(
-            "※ 两条原词条被消耗；融合词条总是正面，若消耗的原词条里有负面，补上的随机词条也是负面",
-            "※ Both source stats are consumed; the spliced stat is always positive, and if a consumed "
-            "stat was negative, the random stat added in its place is negative too",
+        ui(
+            "riven.splice.source_english_wiki_riven_mods_splicing",
+            splicer=riven_splicer_name("融合器 Riven Splicer"),
         )
     )
-    lines.append(
-        L(
-            "※ 融合词条继承两条原词条中较高的随机值；一张卡只能有 1 条融合词条，锁定、不随洗卡变",
-            "※ The spliced stat inherits the higher random value of the two sources; a card can have "
-            "only 1 spliced stat, and it is locked and does not change on reroll",
-        )
-    )
-    lines.append(
-        L(
-            "※ 来源：英文 wiki「Riven Mods · Splicing」（融合器 Riven Splicer）",
-            '※ Source: English wiki "Riven Mods · Splicing" (Riven Splicer)',
-        )
-    )
-    title = L(
-        "紫卡融合配方" + (f"：{stat_zh}" if stat_zh else ""),
-        "Riven Splicing Recipes" + (f": {stat_zh}" if stat_zh else ""),
+    title = (
+        ui("riven.splice.recipe_title_stat", stat=stat_zh)
+        if stat_zh
+        else ui("riven.splice.recipe_title")
     )
     return (title, lines)
 
@@ -7228,96 +7759,64 @@ def fmt_trend(name: str, stats: dict, summary: dict) -> tuple[str, list[str]]:
     """单个物品的价格趋势（v1 统计 48h + 90d）。"""
     h48 = stats.get("h48") or []
     d90 = stats.get("d90") or []
-    title = L(f"{name} 价格趋势", f"{name} Price Trend")
+    title = ui("trend.title", name=f"{name}")
     if not h48 and not d90:
         return (
             title,
             [
-                L(
-                    "◆ 原因：warframe.market 未返回该物品的成交统计",
-                    "◆ Reason: warframe.market returned no trade stats for this item",
-                ),
-                L(
-                    "※ ⚠ 怎么改：该物品可能近期无成交；换个写法重发，或改查「wm 物品名」看挂单",
-                    "※ ⚠ Fix: the item may have no recent trades; resend with another spelling, "
-                    'or try "wm <item>" to see listings',
-                ),
+                ui("trend.empty"),
+                ui("trend.retry"),
             ],
         )
     lines = []
     s = summary
     lines.append(
-        L(
-            f"◆ 近 48 小时：{s['vol48']} 笔成交｜中位 {s['median48']}p",
-            f"◆ Last 48h: {s['vol48']} trades｜Median {s['median48']}p",
-        )
-        + (
-            L(f"｜90 天均价 {s['avg90']}p", f"｜90d average {s['avg90']}p")
-            if s.get("avg90")
-            else ""
-        )
+        ui("trend.trades_48h", value_1=f"{s['vol48']}", value_2=f"{s['median48']}")
+        + (ui("trend.average_90d", value_1=f"{s['avg90']}") if s.get("avg90") else "")
     )
     if s.get("change"):
         arrow = "▲" if s["change"] > 0 else "▼"
-        _span = s.get("base_span") or L("区间", "range")
-        if i18n.is_en():
-            _span = {"90 天": "90d", "48 小时": "48h", "区间": "range"}.get(_span, _span)
-            lines.append(
-                f"◆ Trend: {arrow}{abs(s['change'])}% (latest {s['last']}p vs "
-                + (
-                    f"early {_span} average {s['base']}p)"
-                    if s.get("base")
-                    else f"range start {s['first']}p)"
-                )
-            )
+        span = s.get("base_span") or ui("trend.range")
+        span_id = {"90 天": "trend.period_days", "48 小时": "trend.period_hours"}.get(span)
+        if span_id:
+            span = ui(span_id)
+        values = {"arrow": arrow, "change": abs(s["change"]), "latest": s["last"]}
+        if s.get("base"):
+            lines.append(ui("trend.change_base", **values, period=span, base=s["base"]))
         else:
-            lines.append(
-                f"◆ 走势：{arrow}{abs(s['change'])}%（最新 {s['last']}p vs "
-                + (
-                    f"{_span}前段均价 {s['base']}p）"
-                    if s.get("base")
-                    else f"区间初 {s['first']}p）"
-                )
-            )
+            lines.append(ui("trend.change_first", **values, base=s["first"]))
     # 走势图：交给渲染层画真实折线图（§CHART 机器行）；文本模式自动回退方块字 +
     # 「最高/最低/最新」一行。有效点 < 2 的序列不出图 —— 出一个点的「图」没有意义，
     # 而且会让「◆ 走势图」分区标题下面空着。
     charts = []
     if sum(1 for r in h48 if r["median"]) >= 2:
-        charts.append(_chart_line(L("48h 中位走势", "48h Median Trend"), h48, hourly=True))
+        charts.append(_chart_line(ui("trend.chart_48h"), h48, hourly=True))
     if sum(1 for r in d90 if r["median"]) >= 2:
-        charts.append(_chart_line(L("90d 中位走势", "90d Median Trend"), d90, hourly=False))
+        charts.append(_chart_line(ui("trend.chart_90d"), d90, hourly=False))
     if charts:
-        lines.append(L("◆ 走势图", "◆ Trend Chart"))
+        lines.append(ui("trend.chart"))
         lines += charts
     rows = []
     best = [r for r in (d90 or h48) if r["volume"]]
     if best:
         peak = max(best, key=lambda r: r["volume"])
         rows.append(
-            L(
-                f"· 峰值成交　{_short_t(peak['t'], not d90)}｜{peak['volume']} 笔｜中位 {peak['median']}p",
-                f"· Peak Volume　{_short_t(peak['t'], not d90)}｜{peak['volume']} trades｜"
-                f"Median {peak['median']}p",
+            ui(
+                "trend.peak",
+                value_1=f"{_short_t(peak['t'], not d90)}",
+                value_2=f"{peak['volume']}",
+                value_3=f"{peak['median']}",
             )
         )
     lo = min((r for r in h48 if r["min"]), key=lambda r: r["min"], default=None)
     if lo:
         rows.append(
-            L(
-                f"· 48h 最低成交　{lo['min']}p（{_short_t(lo['t'], True)}）",
-                f"· 48h Lowest Trade　{lo['min']}p ({_short_t(lo['t'], True)})",
-            )
+            ui("trend.minimum", value_1=f"{lo['min']}", value_2=f"{_short_t(lo['t'], True)}")
         )
     if rows:
-        lines.append(L("◆ 成交要点", "◆ Highlights"))
+        lines.append(ui("trend.highlights"))
         lines += rows
-    lines.append(
-        L(
-            "※ 数据源：warframe.market 官方成交统计（48 小时逐小时 / 90 天逐日）",
-            "※ Source: warframe.market official trade statistics (hourly for 48h / daily for 90 days)",
-        )
-    )
+    lines.append(ui("trend.source"))
     return (title, lines)
 
 
@@ -7355,7 +7854,9 @@ def _tier_key(t: str) -> str:
 
 
 def _tier_disp(t: str) -> str:
-    """纪元展示名：中文模式原样，英文模式 古纪 → Lith（「其他」→ Other）。"""
+    """纪元展示名与排序键分开，繁中取客户端的纪元语言键。"""
+    if i18n.uses_tc_pack():
+        return ui("relic.other_tier") if t == "其他" else tier_cn(t)
     if not i18n.is_en():
         return t
     if t == "其他":
@@ -7383,7 +7884,7 @@ def fmt_prime_relics(
     """
     title = _relic_title(title)
     if not rows:
-        return (title, [L("没有可展示的遗物", "No relics to show")])
+        return (title, [ui("relic_list.empty")])
     total = len(rows)
     pages = max(1, (total + page_size - 1) // page_size)
     page = max(1, min(page, pages))
@@ -7392,41 +7893,25 @@ def fmt_prime_relics(
     lines: list[str] = []
     for i, r in enumerate(chunk, (page - 1) * page_size + 1):
         drop = bool(r.get("unvaulted"))
-        tag = L("可掉落", "Droppable") if drop else L("已入库", "Vaulted")
+        tag = ui("relic_list.tag_droppable" if drop else "relic_list.tag_vaulted")
         lines.append(f"{i}. [{tag}] {r.get('cn', '?')}　{r.get('tier', '')}".rstrip())
         src = r.get("sources") or []
         if src:
             more = r.get("source_total", len(src)) - len(src)
-            tail = (
-                L(f"（共 {r['source_total']} 处）", f" ({r['source_total']} total)")
-                if more > 0
-                else ""
-            )
-            lines.append(L("　　掉落位置：", "　　Drops: ") + L("；", "; ").join(src) + tail)
-        elif not drop:
+            tail = ui("relic_list.sources_total", total=r["source_total"]) if more > 0 else ""
             lines.append(
-                L(
-                    "　　掉落位置：已入库，当前不在任何掉落池中",
-                    "　　Drops: Vaulted, not in any drop pool right now",
+                ui(
+                    "relic_list.drops_line",
+                    sources=ui("common.section_separator").join(src),
+                    tail=tail,
                 )
             )
-    lines.append(
-        L(
-            f"※ 第{page}/{pages}页，共{total}个；加 -2 / -3 翻页",
-            f"※ (Page {page}/{pages}, {total} total) add -2 / -3 to flip pages",
-        )
-    )
-    lines.append(
-        L(
-            "※ 出库=可掉落，入库=不可刷取；判定依据是 DE 官方掉落池",
-            "※ Unvaulted = droppable, Vaulted = not farmable; based on DE's official drop pools",
-        )
-    )
+        elif not drop:
+            lines.append(ui("relic_list.drops_vaulted"))
+    lines.append(ui("relic_list.page_footer", page=page, pages=pages, total=total))
+    lines.append(ui("relic_list.vault_legend"))
     return (
-        L(
-            f"{title}（第{page}/{pages}页，共{total}个）",
-            f"{title} (Page {page}/{pages}, {total} total)",
-        ),
+        ui("relic_list.page", title=title, page=page, pages=pages, total=total),
         lines,
     )
 
@@ -7503,6 +7988,39 @@ def _relic_sort_key(name: str):
     return (0, name, 0)
 
 
+_TC_RELIC_SUFFIX = "遺物"
+_TC_RELIC_TIERS = {
+    "古紀": "古纪",
+    "前紀": "前纪",
+    "中紀": "中纪",
+    "後紀": "后纪",
+    "鎮魂": "安魂",
+    "全紀": "全能",
+    "先鋒": "先锋",
+}
+# /Lotus/Language/Relics/Category_Omni 在客户端对应 Eterna，冻结包未收录该参数。
+_TC_RELIC_ETERNA = "永恆"
+
+
+def relic_asset_name(era: str, category: str) -> str:
+    """由 DE 遗物身份绑定官方纪元与遗物模板。"""
+    key = "/Lotus/Language/Relics/VoidProjectionName"
+    english = " ".join((era, category, "Relic"))
+    locale = i18n.current_lang()
+    tier = _RELIC_TIER_EN2CN.get(era, era) if locale == "zh" else tier_cn(era)
+    code = category
+    if era == "Requiem" and category == "Eterna":
+        code = {"zh": "永恒", "tc": _TC_RELIC_ETERNA}.get(locale, category)
+    result = language_term(key, parameters={"ERA": tier, "CATEGORY": code})
+    if result.resolved_locale == locale:
+        return result.text
+    if locale == "zh":
+        return " ".join((tier, code, "遗物"))
+    return language_term(
+        key, "en", parameters={"ERA": era, "CATEGORY": category}, official_en=english
+    ).display()
+
+
 def relic_en_key(name: str) -> str:
     """遗物名 → 掉落库/AH 口径的键前缀（``后纪 Axi A12`` / ``古纪 A12`` / ``Axi A12`` → ``axi a12``）。
 
@@ -7512,10 +8030,19 @@ def relic_en_key(name: str) -> str:
 
     常规代号为字母加一至两位数字，安魂另有 I–IV 和 Eterna。未知代号返回空串。
     """
-    raw = _REL_SUFFIX_RE.sub("", name or "").strip()
-    requiem = re.fullmatch(r"(?:安魂\s*(?:Requiem\s+)?|Requiem\s+)(I{1,3}|IV|Eterna)", raw, re.I)
+    raw = _REL_SUFFIX_RE.sub("", (name or "").strip().removesuffix(_TC_RELIC_SUFFIX)).strip()
+    for tc, zh in _TC_RELIC_TIERS.items():
+        if raw.startswith(tc):
+            raw = zh + raw[len(tc) :]
+            break
+    requiem = re.fullmatch(
+        rf"(?:安魂\s*(?:Requiem\s+)?|Requiem\s+)(I{{1,3}}|IV|Eterna|永恒|{_TC_RELIC_ETERNA})",
+        raw,
+        re.I,
+    )
     if requiem:
-        return f"requiem {requiem[1].lower()}"
+        code = "eterna" if requiem[1] in {"永恒", _TC_RELIC_ETERNA} else requiem[1].lower()
+        return f"requiem {code}"
     toks = raw.split()
     if not toks:
         return ""
@@ -7580,6 +8107,9 @@ def fmt_relic_by_tier(
     page_size: int = 90,
     farm_hints: Optional[dict[str, list[str]]] = None,
     specials: Optional[dict[str, str]] = None,
+    *,
+    semantic: CardPage | None = None,
+    status: str = "",
 ) -> tuple[str, list[str]]:
     """遗物按**纪元**分组展示（2026-09-17 维护者要求）。
 
@@ -7601,9 +8131,15 @@ def fmt_relic_by_tier(
             纪元下单独起一行标出（维护者要求：「有一部分遗物只要指定位置能获取，
             那种单独去标记」）。
     """
-    title = _relic_title(title)
+    if semantic is None:
+        title = _relic_title(title)
+    card = semantic or CardPage("relic", "relic_list", "VOID RELICS")
+    lines: list[str] = []
+    if status:
+        card.section(lines, status, role="relic_status")
     if not rows:
-        return (title, [L("没有可展示的遗物", "No relics to show")])
+        lines.append(ui("relic_list.empty"))
+        return title, lines
 
     unknown_names = {relic_cn(r["cn"]) for r in rows if r.get("state") == "unknown"}
     groups: dict[str, list[str]] = {}
@@ -7626,16 +8162,34 @@ def fmt_relic_by_tier(
             flat.append((t, cn))
 
     total = len(flat)
-    pages = max(1, (total + page_size - 1) // page_size)
-    page = max(1, min(page, pages))
+    page, pages = page_window(page, total, page_size)
+    card.page_position = (page, pages)
     chunk = flat[(page - 1) * page_size : page * page_size]
+    if semantic:
+        semantic.records.extend(
+            {
+                "tier": TIER_CN.get(t, t).casefold(),
+                "relic": relic_en_key(relic),
+                "unknown": relic in unknown_names,
+            }
+            for t, relic in chunk
+        )
 
-    lines: list[str] = []
+    if semantic:
+        semantic.total = total
+    summary = " · ".join(f"{_tier_disp(t)} {len(groups[t])}" for t in order)
+    lines.append(
+        ui(
+            "relic_list.summary_one" if total == 1 else "relic_list.summary_many",
+            total=total,
+            summary=summary,
+        )
+    )
     cur, buf = None, []
 
     def _flush_buf():
         if buf:
-            lines.append("· " + "　".join(buf))
+            card.grid(lines, buf)
             buf.clear()
 
     # 该纪元的两个补充行（只在出库卡传参时出现）。
@@ -7652,19 +8206,23 @@ def fmt_relic_by_tier(
                 # 这一行撑到两行（实测 1829px，可用只有 1352px）。
                 by_reason: dict[str, list[str]] = {}
                 for n, why in hits:
-                    if i18n.is_en():
+                    if i18n.is_en() and not i18n.uses_tc_pack():
                         from .drops import place_en
 
                         why = place_en(why)
                     by_reason.setdefault(why, []).append(n)
-                shown = L("；", "; ").join(
-                    L(f"{'、'.join(ns)}（{why}）", f"{', '.join(ns)} ({why})")
+                shown = ui("common.section_separator").join(
+                    ui(
+                        "relic_list.special_item",
+                        names=ui("common.list_separator").join(ns),
+                        reason=why,
+                    )
                     for why, ns in by_reason.items()
                 )
-                lines.append(L("　特殊渠道：", "　Special channels: ") + shown)
+                lines.append(ui("relic_list.special_channels", items=shown))
         _fh = (farm_hints or {}).get(t) or (farm_hints or {}).get(_tier_disp(t))
         if _fh:
-            _pre = L("　推荐刷取：", "　Suggested farming: ")
+            _pre = ui("relic_list.suggested_farming")
             lines.append(_pre + " ｜ ".join(_fit_hints(_fh, prefix=_pre)))
 
     # 每行放几个：整段都在本页时**按行数均分**，不要出现「9 个一行 + 1 个
@@ -7688,7 +8246,11 @@ def fmt_relic_by_tier(
                 _flush_buf()
                 _tier_notes(cur)
             cur = t
-            lines.append(L(f"◆ {t}（{len(groups[t])}）", f"◆ {_tier_disp(t)} ({len(groups[t])})"))
+            card.section(
+                lines,
+                ui("relic_list.group", tier=_tier_disp(t), count=len(groups[t])),
+                role="relic_tier",
+            )
             per_line = _per_line(chunk_counts[t])
         buf.append(_short(t, short) + ("?" if short in unknown_names else ""))
         if len(buf) >= per_line:
@@ -7697,23 +8259,10 @@ def fmt_relic_by_tier(
     if cur is not None:
         _tier_notes(cur)
 
-    summary = " · ".join(f"{_tier_disp(t)} {len(groups[t])}" for t in order)
-    lines.insert(
-        0,
-        L(f"◆ 共 {total} 个：{summary}", f"◆ {total} relic{'' if total == 1 else 's'}: {summary}"),
-    )
-    lines.append(
-        L(
-            f"※ 第{page}/{pages}页，加 -2 / -3 翻页；查某个遗物的奖励与出处用「遗物 名称」",
-            f'※ (Page {page}/{pages}) add -2 / -3 to flip pages; send "relic <name>" for a relic\'s '
-            "rewards and sources",
-        )
-    )
+    card.page_line = len(lines)
+    lines.append(ui("relic_list.tier_page_footer", page=page, pages=pages))
     return (
-        L(
-            f"{title}（第{page}/{pages}页，共{total}个）",
-            f"{title} (Page {page}/{pages}, {total} total)",
-        ),
+        ui("relic_list.page", title=title, page=page, pages=pages, total=total),
         lines,
     )
 
@@ -7775,6 +8324,31 @@ LICH_ELEM_ALT = {
 _LICH_ELEM_DISP_EN = {k: k.capitalize() for k in LICH_ELEM_CN}
 
 
+_LICH_ELEMENT_KEYS = {
+    "impact": "IMPACT",
+    "puncture": "PUNCTURE",
+    "slash": "SLASH",
+    "heat": "FIRE",
+    "cold": "FREEZE",
+    "electricity": "ELECTRICITY",
+    "toxin": "POISON",
+    "magnetic": "MAGNETIC",
+    "radiation": "RADIATION",
+}
+
+
+def lich_element_name(element: str) -> str:
+    if not i18n.uses_tc_pack():
+        table = _LICH_ELEM_DISP_EN if i18n.is_en() else LICH_ELEM_CN
+        return table.get(element, element or "?")
+    if not element:
+        return "?"
+    key = _LICH_ELEMENT_KEYS.get(element)
+    return (
+        language_term(f"/Lotus/Language/Game/DT_{key}_NoIcon").text if key else ui("term.missing")
+    )
+
+
 def fmt_lich_cells(auction: dict) -> list[str]:
     """玄骸拍卖的一行拆成列：[价格, 元素, 伤害, 状态, 信用, 幻纹]（缺字段用「?」/空串占位）。
 
@@ -7785,13 +8359,13 @@ def fmt_lich_cells(auction: dict) -> list[str]:
     ow = auction.get("owner") or {}
     price = auction.get("buyout_price") or auction.get("starting_price") or 0
     raw_elem = str(it.get("element") or "")
-    elem = (_LICH_ELEM_DISP_EN if i18n.is_en() else LICH_ELEM_CN).get(raw_elem, raw_elem or "?")
+    elem = lich_element_name(raw_elem)
     dmg = it.get("damage")
     dmg_s = f"{int(dmg)}%" if isinstance(dmg, (int, float)) else "?"
-    status = _status_names().get(ow.get("status"), L("离线", "Offline"))
+    status = _status_names().get(ow.get("status"), ui("lich.status_offline"))
     rep = ow.get("reputation")
-    rep_s = L(f"信用{int(rep)}", f"Rep {int(rep)}") if isinstance(rep, (int, float)) else ""
-    eph = L("幻纹★", "Ephemera★") if it.get("having_ephemera") else ""
+    rep_s = ui("lich.rep_amount", count=int(rep)) if isinstance(rep, (int, float)) else ""
+    eph = ui("lich.ephemera_present") if it.get("having_ephemera") else ""
     return [f"{price}p", elem, dmg_s, status, rep_s, eph]
 
 
@@ -7816,19 +8390,16 @@ def fmt_lich_table(pool: list[dict], *, total: Optional[int] = None) -> list[str
         prices = [int(c[0][:-1]) for c in rows if c[0][:-1].isdigit()]
     kv = [
         f"{min(prices)}p" if prices else "—",
-        L(
-            f"在线合计 {len(online)} 条（共 {total or len(rows)} 条）",
-            f"{len(online)} online ({total or len(rows)} total)",
-        ),
+        ui("lich.online_count", count=f"{len(online)}", value_2=f"{total or len(rows)}"),
     ]
-    lines = [L("◆ 最低价：", "◆ Lowest price: ") + "｜".join(kv)]
+    lines = [ui("lich.lowest") + "｜".join(kv)]
     names = [
-        L("价格", "Price"),
-        L("元素", "Element"),
-        L("伤害", "Damage"),
-        L("状态", "Status"),
-        L("信用", "Rep"),
-        L("幻纹", "Ephemera"),
+        ui("lich.price"),
+        ui("lich.element"),
+        ui("lich.damage"),
+        ui("market.status"),
+        ui("lich.reputation"),
+        ui("lich.ephemera"),
     ]
     keep = [0, 1, 2]  # 价格 / 元素 / 伤害 恒写
     state = ""
@@ -7842,25 +8413,37 @@ def fmt_lich_table(pool: list[dict], *, total: Optional[int] = None) -> list[str
     if any(c[5] for c in rows):
         keep.append(5)
     lines.append(
-        L(
-            f"◆ {state}挂单（在线优先 → 伤害降序 → 价格升序）",
-            f"◆ {state + ' ' if state else ''}Listings (online first → damage descending → price ascending)",
+        ui(
+            "lich.listings",
+            state=f"{(state + ' ' if state else '')}"
+            if i18n.current_lang() == "en"
+            else f"{state}",
         )
     )
     lines.append("　" + "　".join(names[k] for k in keep))
     for c in rows:
         lines.append("· " + "　".join(c[k] for k in keep).rstrip("　"))
-    lines.append(
-        L(
-            "※ 信用 = 卖家交易信誉等级（0~5）；幻纹★ = 带幻纹；游戏在线 → 网页在线 → 离线",
-            "※ Rep = seller trade reputation level (0-5); Ephemera★ = has an ephemera; In Game → Web Online → Offline",
-        )
-    )
+    lines.append(ui("lich.legend"))
     return lines
 
 
+def _piece_state_display(state: str) -> str:
+    return ui("parts.state_" + state)
+
+
+def _rarity_display(rarity: str) -> str:
+    english = _RARITY_EN.get(rarity, _SORTIE_RARITY_EN.get(rarity, rarity))
+    if i18n.uses_tc_pack() and english in {"Common", "Uncommon", "Rare", "Legendary"}:
+        return ui("relic.rarity_" + english.lower())
+    return english if i18n.is_en() else rarity
+
+
 def fmt_relic_piece(
-    piece: str, origins: list[dict], *, farm_hints: Optional[dict[str, list[str]]] = None
+    piece: str,
+    origins: list[dict],
+    *,
+    farm_hints: Optional[dict[str, list[str]]] = None,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """部件反查卡：这个部件出自哪些遗物、**现在还能不能拿到**、去哪刷。
 
@@ -7892,12 +8475,16 @@ def fmt_relic_piece(
                 "cn": cn,
                 "rarity": (o.get("rarity") or "").strip(),
                 "state": state,
-                "tier": _tier_key(cn.split()[0]) if " " in cn else "其他",
+                "tier": _tier_key(relic_en_key(o.get("relic") or "").split()[0].title())
+                if i18n.uses_tc_pack() and relic_en_key(o.get("relic") or "")
+                else _tier_key(cn.split()[0])
+                if " " in cn
+                else "其他",
             }
         )
-    ptitle = L(f"部件出处：{piece}", f"Part Sources: {piece}")
+    ptitle = ui("parts.title", v1=piece)
     if not rows:
-        return (ptitle, [L("未找到该部件的遗物出处", "No relic sources found for this part")])
+        return (ptitle, [ui("parts.empty")])
 
     rows.sort(
         key=lambda r: (
@@ -7912,25 +8499,30 @@ def fmt_relic_piece(
     n_ok = sum(r["state"] in ("drop", "varzia") for r in rows)
     n_vaulted = sum(r["state"] == "vaulted" for r in rows)
     n_unknown = len(rows) - n_vaulted - n_ok
-    S = "　"
-    _state_txt = _PIECE_STATE_TEXT_EN if i18n.is_en() else _PIECE_STATE_TEXT
-    lines = [
-        L(
-            f"◆ 可获取：{n_ok} 把｜已入库 {n_vaulted} 把",
-            f"◆ Obtainable: {n_ok}｜Vaulted {n_vaulted}",
-        )
-        + (L(f"｜待确认 {n_unknown}", f"｜Unconfirmed {n_unknown}") if n_unknown else ""),
-        L("◆ 遗物出处", "◆ Relic Sources"),
-        L(f"{S}遗物{S}槽位{S}状态", f"{S}Relic{S}Slot{S}Status"),
-    ]
+    card = semantic or CardPage("relic", "relic_piece", "VOID RELICS")
+    lines = []
+    card.summary(
+        lines,
+        ui("parts.summary", v1=n_ok, v2=n_vaulted)
+        + (ui("parts.unconfirmed_count", v1=n_unknown) if n_unknown else ""),
+    )
+    card.heading(lines, ui("parts.relic_sources"))
+    table = card.table(
+        lines,
+        ("name", "value", "prose"),
+        [ui("parts.column_" + col) for col in ("relic", "slot", "status")],
+    )
     for r in rows[:_PIECE_MAX_ROWS]:
-        _rar = r["rarity"] or "?"
-        lines.append(
-            L(
-                f"· {r['cn']}{S}{_rar}槽{S}{_PIECE_STATE_TEXT[r['state']]}",
-                f"· {r['cn']}{S}{_RARITY_EN.get(_rar, _rar)} slot{S}{_state_txt[r['state']]}",
-            )
+        rarity = r["rarity"] or "?"
+        table.append(
+            lines,
+            (
+                r["cn"],
+                ui("parts.rarity_slot", rarity=_rarity_display(rarity)),
+                _piece_state_display(r["state"]),
+            ),
         )
+        card.records.append(dict(r, rarity=_RARITY_EN.get(rarity, rarity).casefold()))
     if len(rows) > _PIECE_MAX_ROWS:
         # ★ 「另有 N 把已入库」是当初按「可掉落排最前」想当然写的：Forma 蓝图
         #   有 30 把可掉落、545 把总数，截到 12 行后**隐藏的 533 把里还有 18 把
@@ -7938,21 +8530,11 @@ def fmt_relic_piece(
         hidden = rows[_PIECE_MAX_ROWS:]
         hidden_ok = sum(r["state"] == "drop" for r in hidden)
         if hidden_ok:
-            lines.append(
-                L(
-                    f"※ 还有 {len(hidden)} 把未列出（其中 {hidden_ok} 把现在就能掉落）",
-                    f"※ {len(hidden)} more not shown ({hidden_ok} of them droppable right now)",
-                )
-            )
+            lines.append(ui("parts.more_droppable", v1=len(hidden), v2=hidden_ok))
         elif any(r["state"] != "vaulted" for r in hidden):
-            lines.append(L(f"※ 还有 {len(hidden)} 把未列出", f"※ {len(hidden)} more not shown"))
+            lines.append(ui("parts.more", v1=len(hidden)))
         else:
-            lines.append(
-                L(
-                    f"※ 另有 {len(hidden)} 把已入库遗物未展开",
-                    f"※ {len(hidden)} more vaulted relics not shown",
-                )
-            )
+            lines.append(ui("parts.more_vaulted", v1=len(hidden)))
 
     # ------------------------------------------------------------------
     # 推荐刷取：**永远只给「当前出库（可掉落）」的那几把所属纪元**。
@@ -7974,7 +8556,7 @@ def fmt_relic_piece(
             continue
         # 纪元名放在括号里：写成「古纪推荐刷取：」读着像机器话，
         # 且与出库卡那句「※ 推荐刷取：」保持同一个说法更好认。
-        prefix = L(f"※ 推荐刷取（{t}）：", f"※ Suggested farming ({_tier_disp(t)}): ")
+        prefix = ui("parts.suggested_farming", tier=_tier_disp(t) if i18n.is_en() else t)
         picked = _fit_hints(hints, prefix=prefix)
         if picked:
             lines.append(prefix + " ｜ ".join(picked))
@@ -7982,36 +8564,25 @@ def fmt_relic_piece(
 
     n_drop = sum(1 for r in rows if r["state"] == "drop")
     if n_vaulted == len(rows):
-        lines.append(
-            L(
-                "※ 这些遗物都已入库，当前任务里刷不到；可留意阿耶（Varzia）兑换或等 DE 重新出库",
-                "※ All of these relics are vaulted and cannot be farmed right now; "
-                "watch for Varzia redemptions or wait for DE to unvault them",
-            )
-        )
+        lines.append(ui("parts.vaulted_note"))
     elif n_drop and not hinted:
         # 有可掉落遗物却没算出推荐点（该纪元不在 farm_hints 里）—— 理论上
         # 不会发生（当前 34 把可掉落遗物都在古/前/中/后四纪元），但真发生了
         # 也必须说清是哪把，不能静默把「能刷」的信息吞掉。
-        names = L("、", ", ").join(r["cn"] for r in rows if r["state"] == "drop")[:36]
-        lines.append(
-            L(
-                f"※ 能掉落的是 {names}，用「遗物 名称」可看具体出处",
-                f'※ Droppable: {names}; use "relic <name>" for exact sources',
-            )
-        )
+        names = ui("common.list_separator").join(r["cn"] for r in rows if r["state"] == "drop")[:36]
+        lines.append(ui("parts.drops_note", v1=names))
     elif n_ok and not n_drop:
-        lines.append(
-            L(
-                "※ 可获取的那几把只在阿耶（Varzia）商店出售，任务里刷不到",
-                "※ The obtainable ones are only sold in Varzia's shop and cannot be farmed in missions",
-            )
-        )
+        lines.append(ui("parts.shop_only"))
     return (ptitle, lines)
 
 
 def fmt_relic_rewards(
-    relic: str, slots: list[dict], prices: Optional[dict] = None
+    relic: str,
+    slots: list[dict],
+    prices: Optional[dict] = None,
+    *,
+    semantic: CardPage | None = None,
+    status: str = "",
 ) -> tuple[str, list[str]]:
     """遗物三槽位奖励 + 每件奖励的杜卡德 / 白金 / 杜・白比值。
 
@@ -8023,43 +8594,63 @@ def fmt_relic_rewards(
     Returns:
         ``(标题, 行列表)``。
     """
-    relic = relic_cn(relic)  # 「古纪 Lith A1」→「古纪 A1」（英文模式 Lith A1）
-    rtitle = L(f"遗物：{relic}", f"Relic: {relic}")
+    if i18n.uses_tc_pack():
+        tier, _, code = relic_en_key(relic).removesuffix(" relic").partition(" ")
+        relic = f"{tier_cn(tier.title())} {code.upper()}" if tier and code else ui("term.missing")
+    else:
+        relic = relic_cn(relic)  # 「古纪 Lith A1」→「古纪 A1」（英文模式 Lith A1）
+    rtitle = ui("relic.title", relic=relic)
+    prices = {} if prices is None else prices
+    card = semantic or CardPage("relic", "relic_rewards", "VOID RELICS")
+    chance_column = any(s.get("chance") is not None for s in slots)
+    lines = []
+    if status:
+        card.summary(lines, f"◆ {ui('relic.status', status=status)}")
     if not slots:
-        return (rtitle, [L("未找到该遗物的奖励数据", "No reward data found for this relic")])
-    prices = prices or {}
-    S = "　"
-    lines = [
-        L("◆ 三槽位奖励", "◆ Three Reward Slots"),
-        L(f"{S}稀有度{S}奖励{S}杜卡德{S}白金{S}杜/p", f"{S}Rarity{S}Reward{S}Ducats{S}Plat{S}D/p"),
-    ]
+        return rtitle, [*lines, ui("relic.empty")]
+    card.section(lines, ui("relic.slots"))
+    names = ["rarity", "reward", "ducats", "plat", "ratio"]
+    roles = ["chip", "reward", "ducats", "value", "value"]
+    if chance_column:
+        names.append("chance")
+        roles.append("value")
+    table = card.table(lines, roles, [ui(f"relic.{key}") for key in names])
     for s in slots:
         name = s.get("name") or "?"
         if i18n.is_en():
             name = _REWARD_PREFIX.sub("", name)
-        p = prices.get(name) or prices.get(re.sub(r"\s+", "", name)) or {}
+        p = _reward_price(prices, name, s.get("identity"))
+        ducats = _ducat_value(p)
         _rar = s.get("rarity", "?")
+        rarity = _RARITY_EN.get(_rar, _rar)
+        if i18n.uses_tc_pack():
+            rarity_display = language_term(f"/Lotus/Language/Labels/{rarity.upper()}").text
+        else:
+            rarity_display = rarity if i18n.is_en() else _rar
         cells = [
-            f"[{L(_rar, _RARITY_EN.get(_rar, _rar))}]",
-            ducat_span(ducats_of(prices, name), name),
+            f"[{rarity_display}]",
+            ducat_span(ducats or 0, name),
+            ducat_span(ducats, format_currency("ducats", ducats, "compact"))
+            if ducats is not None
+            else "—",
+            f"{p['plat']:.0f}p" if p.get("plat") is not None else "—",
+            f"{p['dpp']:.1f}" if p.get("dpp") is not None else "—",
         ]
-        if p:
-            cells += [
-                L(f"{int(p['ducats'])}杜", f"{int(p['ducats'])} Ducats") if p.get("ducats") else "",
-                f"{p['plat']:.0f}p" if p.get("plat") else "",
-                f"{p['dpp']:.1f}" if p.get("dpp") else "",
-            ]
-        if s.get("chance"):
-            cells.append(f"{s['chance']}%")
-        lines.append("· " + S.join(cells))
-    lines.append(
-        L(
-            "※ 杜=杜卡德　p=白金　杜/p=每白金换到的杜卡德（越高越值）；"
-            "价格来自 warframe.market 杜卡德计算器同源数据（近 1 小时）",
-            "※ Ducats = Ducats　p = Platinum　D/p = Ducats per Platinum (higher is better); "
-            "prices come from the same data as the warframe.market Ducat calculator (last hour)",
+        if chance_column:
+            chance = s.get("chance")
+            cells.append(f"{chance}%" if chance is not None else "—")
+        table.append(lines, cells)
+        card.records.append(
+            {
+                "reward": s.get("identity"),
+                "rarity": _RARITY_EN.get(_rar, _rar).casefold(),
+                "ducats": ducats,
+                "platinum": p.get("plat"),
+                "ratio": p.get("dpp"),
+                "chance": s.get("chance"),
+            }
         )
-    )
+    lines.append(ui("relic.valuation_legend"))
     return (rtitle, lines)
 
 
@@ -8078,6 +8669,7 @@ def fmt_farm_plan(
     fissure_error: bool = False,
     part_label=None,
     item_name=None,
+    semantic: CardPage | None = None,
 ) -> tuple[str, list[str]]:
     """刷取规划卡：部件 → 遗物 → 最少开哪几把 → 遗物去哪刷 → 现在能开的裂隙。
 
@@ -8093,6 +8685,8 @@ def fmt_farm_plan(
     part_label = part_label or (lambda k: k)
     item_name = item_name or (lambda s: s)
     en = i18n.is_en()
+    tc = i18n.uses_tc_pack()
+    farm_relic = relic_cn if tc else str
     S = "　"
     parts = plan.get("parts") or []
     picks = plan.get("picks") or []
@@ -8100,78 +8694,82 @@ def fmt_farm_plan(
     n_varzia = sum(1 for p in parts if p["state"] == "varzia")
     n_vaulted = sum(p["state"] == "vaulted" for p in parts)
     n_unknown = len(parts) - n_drop - n_varzia - n_vaulted
-    title = L(f"刷取规划：{item}", f"Farming Plan: {item}")
-    state_txt = _PIECE_STATE_TEXT_EN if en else _PIECE_STATE_TEXT
+    title = ui("farm.title", v1=item)
 
-    lines = [
-        L(
-            f"◆ 结论：{len(parts)} 个部件｜可刷 {n_drop}｜仅阿耶 {n_varzia}｜已入库 {n_vaulted}",
-            f"◆ Summary: {len(parts)} part{'' if len(parts) == 1 else 's'}｜Farmable {n_drop}"
-            f"｜Varzia only {n_varzia}｜Vaulted {n_vaulted}",
+    card = semantic or CardPage("farm", "farming", "")
+    lines = []
+    card.summary(
+        lines,
+        ui(
+            "farm.summary_one" if len(parts) == 1 else "farm.summary",
+            total=len(parts),
+            drop=n_drop,
+            shop=n_varzia,
+            vaulted=n_vaulted,
         )
-        + (L(f"｜待确认 {n_unknown}", f"｜Unconfirmed {n_unknown}") if n_unknown else "")
-    ]
+        + (ui("farm.unconfirmed_count", v1=n_unknown) if n_unknown else ""),
+    )
     if picks:
-        names = L("、", ", ").join(p["relic"] for p in picks)
-        lines.append(
-            L(
-                f"◆ 建议开：{names}（{len(picks)} 把覆盖全部可刷部件）",
-                f"◆ Crack: {names} ({len(picks)} relic{' covers' if len(picks) == 1 else 's cover'} "
-                "every farmable part)",
-            )
+        names = ui("common.list_separator").join(farm_relic(p["relic"]) for p in picks)
+        card.summary(
+            lines,
+            ui(
+                "farm.crack_one" if len(picks) == 1 else "farm.crack",
+                relics=names,
+                count=len(picks),
+            ),
         )
 
-    lines += [
-        L("◆ 部件与遗物", "◆ Parts and Relics"),
-        L(f"{S}部件{S}遗物{S}槽位{S}状态", f"{S}Part{S}Relic{S}Slot{S}Status"),
-    ]
+    card.heading(lines, ui("farm.parts"))
+    table = card.table(
+        lines,
+        ("name", "name", "value", "prose"),
+        ui("farm.parts_columns").lstrip(S).split(S),
+        aligned=True,
+    )
     for p in parts:
         rar = p["rarity"] or ""
-        rar_txt = (_RARITY_EN.get(rar, rar) if en else rar) or "—"
-        status = state_txt[p["state"]]
+        rar_txt = _rarity_display(rar) or "—"
+        status = _piece_state_display(p["state"])
         if p["others"] > 0:
-            status += L(f"（另 {p['others']} 把）", f" (+{p['others']} more)")
-        lines.append(f"· {part_label(p['key'])}{S}{p['relic'] or '—'}{S}{rar_txt}{S}{status}")
+            status += ui("farm.more_relics", v1=p["others"])
+        table.append(
+            lines,
+            (part_label(p["key"]), farm_relic(p["relic"]) if p["relic"] else "—", rar_txt, status),
+        )
 
     if picks:
-        lines += [
-            L("◆ 遗物去哪刷", "◆ Where to Farm the Relics"),
-            L(f"{S}遗物{S}部件{S}推荐刷取点{S}几率", f"{S}Relic{S}Part{S}Best Spot{S}Chance"),
-        ]
+        card.heading(lines, ui("farm.relic_sources"))
+        table = card.table(
+            lines,
+            ("name", "prose", "node", "value"),
+            ui("farm.sources_columns").lstrip(S).split(S),
+            aligned=True,
+        )
         for pk in picks:
-            got = L("、", ", ").join(part_label(k) for k in pk["keys"])
+            got = ui("common.list_separator").join(part_label(k) for k in pk["keys"])
             if not pk["places"]:
-                lines.append(
-                    f"· {pk['relic']}{S}{got}{S}{L('无常规任务出处', 'No regular mission')}{S}—"
-                )
+                table.append(lines, (farm_relic(pk["relic"]), got, ui("farm.no_mission"), "—"))
                 continue
             head, rot, pct = pk["places"][0]
-            where = _drops.place_en(head) if en else head
-            rot_txt = L(f"{rot}轮 ", f"Rot {rot} ") if rot else ""
-            lines.append(f"· {pk['relic']}{S}{got}{S}{where}{S}{rot_txt}{pct:g}%")
-        lines.append(
-            L(
-                f"※ 其它出处发「遗物 {picks[0]['relic']}」查看",
-                f'※ For other sources send "relic {picks[0]["relic"]}"',
-            )
-        )
+            where = _drops.place_tc(head) if tc else _drops.place_en(head) if en else head
+            rot_txt = ui("farm.rotation", v1=rot) if rot else ""
+            table.append(lines, (farm_relic(pk["relic"]), got, where, f"{rot_txt}{pct:g}%"))
+        lines.append(ui("farm.other_sources", relic=farm_relic(picks[0]["relic"])))
 
     tiers = list(plan.get("crack_tiers") or [])
     if tiers:
-        tiers_txt = L(" / ", " / ").join(_tier_disp(t) for t in tiers)
+        tiers_txt = " / ".join(_tier_disp(t) for t in tiers)
         if fissure_error:
-            lines.append(
-                L(
-                    f"◆ 现在能开的裂隙（{tiers_txt}）：裂隙数据暂时取不到，稍后再查",
-                    f"◆ Open fissures ({tiers_txt}): fissure data is unavailable right now, try again later",
-                )
-            )
+            card.summary(lines, ui("farm.fissures_unavailable", v1=tiers_txt))
         elif not fissures:
-            lines.append(
-                L(
-                    f"◆ 现在能开的裂隙（{tiers_txt}）：当前没有，可用「蹲 裂隙 {tiers[0]}」等它刷出来",
-                    f'◆ Open fissures ({tiers_txt}): none right now; use "sub fissure {_tier_disp(tiers[0])}" to get notified',
-                )
+            card.summary(
+                lines,
+                ui(
+                    "farm.no_open_fissures",
+                    tiers=tiers_txt,
+                    first_tier=_tier_disp(tiers[0]) if i18n.is_en() else tiers[0],
+                ),
             )
         else:
             # 地面裂隙：同纪元 无尽 → 速刷 → 其它（与「开核桃」同一口径），同类里普通在钢铁前；
@@ -8192,86 +8790,47 @@ def fmt_farm_plan(
                 marks = " ".join(
                     x
                     for x in (
-                        L("钢铁", "Steel Path") if r["hard"] else "",
-                        L("无尽", "Endless") if r.get("endless") else "",
-                        L("速刷", "Quick") if r["quick"] else "",
+                        ui("fissure.hard_tag") if r["hard"] else "",
+                        ui("relic_open.endless") if r.get("endless") else "",
+                        ui("relic_open.quick") if r["quick"] else "",
                     )
                     if x
                 )
                 return (
                     f"· [{_tier_disp(r['tier'])}]{S}{r['type'] or ''}{S}{r['node']}{S}{marks}{S}"
-                    + _left(countdown(r["expiry"]), "剩")
+                    + _left(countdown(r["expiry"]))
                 )
 
-            head = L(f"{S}纪元{S}类型{S}节点{S}标记{S}剩余", f"{S}Era{S}Type{S}Node{S}Tags{S}Left")
+            head = ui("farm.fissure_columns")
             g_shown = ground[:_FARM_FISSURE_CAP]
             s_shown = storms[:_FARM_STORM_CAP]
             if g_shown:
                 lines += [
-                    L(f"◆ 现在能开的裂隙（{tiers_txt}）", f"◆ Open Fissures ({tiers_txt})"),
+                    ui("farm.active_fissures", v1=tiers_txt),
                     head,
                     *(_fis_line(r) for r in g_shown),
                 ]
                 if any(r.get("endless") for r in g_shown):
-                    lines.append(
-                        L(
-                            "※ 无尽 = 每轮能换一把遗物接着开，第 5 / 10 轮还送随机遗物，同纪元排前；"
-                            "速刷 = 只开一两把时挑它",
-                            "※ Endless fissures first within each era: crack a new relic every rotation, "
-                            "bonus relics at rounds 5 / 10; pick Quick ones for just one or two",
-                        )
-                    )
+                    lines.append(ui("farm.endless_note"))
             if s_shown:
                 lines += [
-                    L(f"◆ 九重天裂隙（{tiers_txt}）", f"◆ Void Storm Fissures ({tiers_txt})"),
+                    ui("farm.active_storms", v1=tiers_txt),
                     head,
                     *(_fis_line(r) for r in s_shown),
-                    L(
-                        "※ 九重天：做完可在导航台直接接下一场，结算还多一份奖励；首选地球 / 土星前哨战"
-                        "（全程太空最快），Corpus 星域要登舰，慢，排最后",
-                        "※ Void Storms: start the next one from the navigation console, plus an extra reward; "
-                        "Earth / Saturn Proxima Skirmishes are fastest (all in space), Corpus Proxima ones "
-                        "need boarding and come last",
-                    ),
+                    ui("farm.storm_note"),
                 ]
             more = len(ground) - len(g_shown) + len(storms) - len(s_shown)
             if more:
-                lines.append(
-                    L(
-                        f"※ 另有 {more} 场未列出，发「开核桃」看全部",
-                        f'※ {more} more not shown; send "openrelic" for all',
-                    )
-                )
+                lines.append(ui("farm.more_fissures", v1=more))
 
     # 注释：只写和这张卡有关的
     if n_vaulted:
         sample = next(p["key"] for p in parts if p["state"] == "vaulted")
-        lines.append(
-            L(
-                f"※ 已入库的部件任务里刷不到，只能交易：例如「wm {item_name(sample)}」",
-                f'※ Vaulted parts cannot be farmed, only traded: e.g. "wm {item_name(sample)}"',
-            )
-        )
+        lines.append(ui("farm.vaulted_parts_trade", v1=item_name(sample)))
     if parts and n_vaulted == len(parts):
-        lines.append(
-            L(
-                "※ 整套都已入库：留意阿耶（Varzia）轮换，或等 DE 重新出库",
-                "※ The whole set is vaulted: watch Varzia's rotation or wait for DE to unvault it",
-            )
-        )
+        lines.append(ui("farm.set_vaulted"))
     if n_varzia:
-        lines.append(
-            L(
-                "※ 仅阿耶兑换：遗物用阿耶精华在阿耶（Varzia）那里换，换到后同样进对应纪元的裂隙开",
-                "※ Varzia only: trade Aya for the relic at Varzia, then crack it in a fissure of its era",
-            )
-        )
+        lines.append(ui("farm.shop_note"))
     if picks:
-        lines.append(
-            L(
-                "※ 刷取点按单次奖励几率排序（耐久任务的 B/C 轮按半数计）；建议遗物优先选部件在常见槽的",
-                "※ Spots are ranked by per-reward chance (endless B/C rotations count half); "
-                "relics with the part in a Common slot are preferred",
-            )
-        )
+        lines.append(ui("farm.sources_note"))
     return title, lines

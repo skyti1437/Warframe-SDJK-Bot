@@ -1,53 +1,38 @@
 # -*- coding: utf-8 -*-
-"""wiki 简介卡片：知识库条目的离线查询。
-
-数据由 ``scripts/build_wiki_intro.py`` 在构建期从知识库 Markdown 抽取
-（``core/data/wiki_intro.json``：战甲 / 武器 / MOD / 资源 / 同伴等）。
-数据与读取代码随开源、市场包分发；文件缺失时返回 None，调用方回落纯链接。
-"""
+"""Wiki 的同代双语正文、随包结构化资料和卡片格式化。"""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import lru_cache, wraps
 from pathlib import Path
+
 from typing import Optional
 
 try:
-    from . import matching  # core 包内正常导入（变体词表同源）
+    from . import damage_calc as dc, drops, i18n, matching
+    from . import paths as _paths
+    from .ui_messages import ui
 except ImportError:  # 离线脚本把 core/ 当顶层路径导入时
-    import matching
-
-try:
-    from . import paths as _paths  # 共享只读 JSON 缓存（drops.json 三处读者同一份）
-except ImportError:  # 离线脚本把 core/ 当顶层路径导入时
-    import paths as _paths
-
-try:
-    from . import i18n  # 显示语言（英文模式只换卡片框架文案，数据原样）
-except ImportError:  # 离线脚本把 core/ 当顶层路径导入时
+    if __package__:
+        raise
+    import damage_calc as dc
+    import drops
     import i18n
+    import matching
+    import paths as _paths
+    from ui_messages import ui
 
 L = i18n.L
 
-_FILE = Path(__file__).resolve().parent / "data" / "wiki_intro.json"
 _DROPS_FILE = Path(__file__).resolve().parent / "data" / "drops.json"
 _EFFECT_ZH_FILE = Path(__file__).resolve().parent / "data" / "wiki_effect_zh.json"
-
-try:
-    from .parser import TIER_CN as _TIER_CN  # 档位中英对照（含先锋/Vanguard）
-except ImportError:
-    # ★ 包内导入失败 = 真错误 → 原样抛出（别再静默降级成空表：档位中英对照
-    #   一旦为空，遗物档位会显示不出中文，且没有痕迹）。只有**非包上下文**
-    #   （离线脚本把 core/ 当顶层路径）才走绝对导入兜底。
-    if __package__:
-        raise
-    try:
-        from parser import TIER_CN as _TIER_CN
-    except ImportError:  # pragma: no cover
-        _TIER_CN = {}
 
 # 效果行：「效果（满级 5）：+40% Status Chance per Combo Multiplier」
 _EFFECT_LINE = re.compile(r"^(?P<head>效果(?:（[^）]*）)?)：(?P<val>.+)$")
@@ -143,10 +128,14 @@ def _clean_hw_tags(text: str) -> str:
     def sub(m: "re.Match[str]") -> str:
         tag = m.group(1)
         if tag in _HW_MAP_ALWAYS:
-            return L(_HW_MAP_ALWAYS[tag], "Secondary Fire")
-        word = _HW_WORD_AFTER.get(tag)
-        if word:
-            word = L(word, _HW_WORD_AFTER_EN.get(tag, word))
+            return ui("wiki.hw_secondary_fire")
+        key = {
+            "ENERGY": "wiki.hw_energy",
+            "SHIELD": "wiki.hw_shield",
+            "AFFINITY_SHARE": "wiki.hw_affinity_share",
+        }.get(tag)
+        if key:
+            word = ui(key)
             rest = (text or "")[m.end() :].lstrip()
             return "" if rest.lower().startswith(word.lower()) else word
         return ""  # <DT_*_COLOR> / <LOWER_IS_BETTER> 等
@@ -230,13 +219,70 @@ class _EntryRows(list):
         self.views = views or {}
 
 
-@cached_index
-def _table() -> tuple[list, dict, dict]:
-    """兼容旧下标、完整身份格式与紧凑数字引用；保留同名资产。"""
+@dataclass(frozen=True)
+class WikiView:
+    table: tuple
+    english: dict
+    version: str = ""
+
+
+_EMPTY_VIEW = WikiView(((), {}, {}), {})
+_VIEW: ContextVar[WikiView] = ContextVar("wiki_view", default=_EMPTY_VIEW)
+PACK_ID = "wiki-intro"
+
+
+@contextmanager
+def use_view(view):
+    token = _VIEW.set(view or _EMPTY_VIEW)
     try:
-        data = json.loads(_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return [], {}, {}
+        yield
+    finally:
+        _VIEW.reset(token)
+
+
+def decode_view(chinese: bytes, english: bytes, version: str = "") -> WikiView:
+    table = parse_table(json.loads(chinese))
+    localized = json.loads(english)
+    if (
+        not isinstance(localized, dict)
+        or not table[0]
+        or not all(
+            isinstance(row, list)
+            and len(row) == 2
+            and isinstance(row[0], str)
+            and isinstance(row[1], list)
+            and all(isinstance(line, str) for line in row[1])
+            for row in table[0]
+        )
+        or localized.get("schema") != 1
+        or localized.get("source_sha256", {}).get("wiki_intro.json")
+        != hashlib.sha256(chinese).hexdigest()
+        or any(not isinstance(localized.get(k), dict) for k in ("cards", "lines", "titles"))
+    ):
+        raise ValueError("Wiki 中英文结构或正文摘要不一致")
+    return WikiView(table, localized, version)
+
+
+def _decode_snapshot(snapshot):
+    if set(snapshot.members) != {"wiki_intro.json", "wiki_intro_en.json"}:
+        raise ValueError("Wiki 包成员不完整")
+    return decode_view(
+        snapshot.read_bytes("wiki_intro.json"),
+        snapshot.read_bytes("wiki_intro_en.json"),
+        snapshot.version,
+    )
+
+
+def load_view(manager):
+    return manager.snapshot_value(PACK_ID, _decode_snapshot) if manager is not None else None
+
+
+def _table() -> tuple[list, dict, dict]:
+    return _VIEW.get().table
+
+
+def parse_table(data) -> tuple[list, dict, dict]:
+    """兼容旧下标、完整身份格式与紧凑数字引用；保留同名资产。"""
     if not isinstance(data, dict):
         return [], {}, {}
     entries, keys, uses = data.get("entries") or [], data.get("keys") or {}, data.get("uses") or {}
@@ -308,7 +354,7 @@ def candidates(name: str) -> list[dict]:
 
 
 def available() -> bool:
-    """简介数据是否存在（随开源/市场包分发）。"""
+    """当前查询是否持有已解析的完整资料包。"""
     return bool(_table()[1])
 
 
@@ -383,7 +429,18 @@ def _clean_damage(line: str) -> Optional[str]:
 def _sanitize(lines: list[str]) -> list[str]:
     out: list[str] = []
     dropped = False
-    modular = any("Zaw 部件" in x for x in lines)
+    modular = next(
+        (
+            kind
+            for kind, labels in (
+                ("zaw", ("Zaw 部件",)),
+                ("kitgun", ("Kitgun 部件", "组合枪部件", "组合枪 部件")),
+                ("amp", ("Amp 部件", "增幅器部件", "增幅器 部件")),
+            )
+            if any(label in line for label in labels for line in lines)
+        ),
+        "",
+    )
     for raw in lines:
         x = _FLOAT_TAIL_RE.sub(_round_float_tail, raw)
         if x.startswith("总伤害"):
@@ -398,7 +455,9 @@ def _sanitize(lines: list[str]) -> list[str]:
         out.append(x)
     if modular and dropped and not any(x.startswith("说明") for x in out):
         at = next((i + 1 for i, x in enumerate(out) if x.startswith("定位")), 0)
-        out.insert(at, L(MODULAR_NOTE, _MODULAR_NOTE_EN))
+        if modular == "zaw" or i18n.current_lang() != "zh":
+            key = "wiki.modular_note" if modular == "zaw" else f"wiki.modular_note.{modular}"
+            out.insert(at, ui(key))
     return out
 
 
@@ -477,13 +536,12 @@ def _acquire_rows(line: str) -> list[str]:
             inner = inner[:-1]  # 截断的最后一个部件只剩半截
         # 小节标题不能带「：」，否则会被当成「标签：值」行、下面的表头接不上
         rows = [
-            L(f"◆ 获取 · {rm.group(1)}", "◆ Acquisition · Void Relic")
-            + (
-                L("（部分部件，完整见 wiki）", " (some parts, see the wiki for the full list)")
-                if cut
-                else ""
+            ui(
+                "wiki.acquire_relic_head",
+                title="Void Relic" if i18n.is_en() else rm.group(1),
+                tail=ui("wiki.acquire_partial") if cut else "",
             ),
-            L("　部件　所在遗物", "　Part　Relic"),
+            ui("wiki.acquire_relic_columns"),
         ]
         for x in inner:
             part, sep, relics = x.partition("：")
@@ -496,21 +554,18 @@ def _acquire_rows(line: str) -> list[str]:
         parts, pcts = parts[:-1], pcts[:-1]  # 半截末项（地点被截断、没有几率）
     if len(parts) < 2 and not total:
         if cut and parts:  # 截断后只剩一处完整来源：去掉半截，注明还有其他来源
-            return [f"◆ 获取：{parts[0]}" + L("（还有其他来源）", " (and other sources)")]
+            return [f"◆ 获取：{parts[0]}" + ui("wiki.acquire_other_sources")]
         return [line]
     shown = len(parts)
     if total > shown:
-        head = L(
-            f"◆ 获取（共 {total} 处，列前 {shown} 处）",
-            f"◆ Acquisition ({total} sources, top {shown} shown)",
-        )
+        head = ui("wiki.acquire_total_shown", total=total, shown=shown)
     elif cut:
-        head = L(f"◆ 获取（列前 {shown} 处）", f"◆ Acquisition (top {shown} shown)")
+        head = ui("wiki.acquire_top_shown", shown=shown)
     else:
-        head = L(f"◆ 获取（{shown} 处）", f"◆ Acquisition ({shown} sources)")
+        head = ui("wiki.acquire_count", shown=shown)
     if not any(pcts):  # 都没有几率（商店 / 任务奖励这类）：只列来源
         return [head, *(f"· {x.replace('　', ' ')}" for x in parts)]
-    rows = [head, L("　来源　几率", "　Source　Chance")]
+    rows = [head, ui("wiki.source_chance_columns")]
     for x, pm in zip(parts, pcts):
         place = x[: pm.start()].rstrip(" ,，") if pm else x
         rows.append(f"· {place.replace('　', ' ')}　{pm.group(1) if pm else '—'}")
@@ -523,6 +578,8 @@ def intro(*names: str) -> Optional[tuple[str, list[str]]]:
     Returns:
         ``(标题, 行列表)``；都查不到返回 ``None``。
     """
+    if i18n.uses_tc_pack():
+        return None
     # 页面名与原查询会一起传入；显式 PvP 查询不能被排在前面的普通页面别名盖掉。
     ordered_names = sorted(names, key=lambda name: not _norm(name).endswith(" pvp"))
     for name in ordered_names:
@@ -530,20 +587,22 @@ def intro(*names: str) -> Optional[tuple[str, list[str]]]:
         if not rows:
             continue
         chosen = _prefer_full_rank(rows)
-        lines = _intro_lines(chosen["lines"])
+        lines = _intro_lines(chosen["lines"], title=chosen["title"])
         if chosen.get("variant") == "pvp":
-            lines.append("◆ 版本：" + L("PvP 变体", "PvP variant"))
+            lines.append("◆ 版本：" + ("PvP variant" if i18n.is_en() else "PvP 变体"))
         if len(rows) > 1:
             hint = (
-                L(
-                    "（含 PvP 变体，可加 PvP 查询）",
-                    " (includes a PvP variant; add PvP to the query)",
+                (
+                    " (includes a PvP variant; add PvP to the query)"
+                    if i18n.is_en()
+                    else "（含 PvP 变体，可加 PvP 查询）"
                 )
                 if any(r.get("variant") == "pvp" for r in rows)
                 else ""
             )
             lines.append(
-                "◆ 同名条目：" + L(f"共 {len(rows)} 条{hint}", f"{len(rows)} entries{hint}")
+                "◆ 同名条目："
+                + (f"{len(rows)} entries{hint}" if i18n.is_en() else f"共 {len(rows)} 条{hint}")
             )
         if i18n.is_en():
             lines = [_english_intro_line(chosen["title"], _en_line(x)) for x in lines]
@@ -551,11 +610,55 @@ def intro(*names: str) -> Optional[tuple[str, list[str]]]:
     return None
 
 
-def _intro_lines(raw_lines: list[str]) -> list[str]:
+_UNKNOWN_PASSIVE = re.compile(r"(?<![A-Za-z0-9_])X\s*[%×]|\|[A-Z_]+\|")
+
+
+def _unique_effects(values):
+    seen = set()
+    unique = []
+    for value in values:
+        # 词序不同的同一条独立数值（如「+30% 装填速度」和「装填速度 +30%」）。
+        key = " ".join(value.split()).rstrip(".。")
+        if match := re.fullmatch(r"([+-]?[\d.]+%)\s+(.+)", key):
+            key = f"{match[2].removeprefix('to ')} {match[1]}"
+        key = key.casefold()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(value)
+    return unique
+
+
+def _intro_effect(line):
+    localized = _localize_effect(line)
+    if not i18n.is_en() and (effect := _EFFECT_LINE.fullmatch(localized)):
+        parts = _split_top(effect["val"])
+        unique = _unique_effects(parts)
+        if len(unique) < len(parts):
+            return f"{effect['head']}：{'；'.join(unique)}"
+    return localized
+
+
+def _unresolved_passive(line):
+    return _PH_RE.search(_COLOR_RE.sub("", line)) or _UNKNOWN_PASSIVE.search(line)
+
+
+def _intro_lines(raw_lines: list[str], *, title=None) -> list[str]:
+    def show(line):
+        if title is None or not line.startswith(("被动：", "被动:", "Passive:", "Passive：")):
+            return True
+        if not _unresolved_passive(line):
+            return True
+        if i18n.is_en():
+            # 冻结英文快照有已核对的数值时，仍允许它替换原文模板。
+            translated = _english_intro_line(title, _en_line(_kvify(_localize(line))))
+            return translated.startswith("◆ Passive:") and not _unresolved_passive(translated)
+        return False
+
     return [
         row
         for x in _sanitize([str(x) for x in raw_lines])
-        for row in _acquire_rows(_kvify(_localize(_localize_effect(x))))
+        if show(x)
+        for row in _acquire_rows(_kvify(_localize(_intro_effect(x))))
     ]
 
 
@@ -620,19 +723,18 @@ def _drops_card(*names: str, limit: int = 5) -> Optional[tuple[str, list[str]]]:
     rows = sorted(srcs, key=_rank)[:limit]
     title = (names[0] or key).strip() or key
     lines = [
-        L(
-            f"◆ 掉落来源（共 {len(srcs)} 处，按几率排序）",
-            f"◆ Drop Sources ({len(srcs)} total, by chance)",
-        ),
-        L("　来源　几率", "　Source　Chance"),
+        ui("wiki.drop_sources_head", count=len(srcs)),
+        ui("wiki.source_chance_columns"),
     ]
     for row in rows:
         pid, _rarity, chance = row[0], row[1], row[2]
         place = str(places.get(str(pid)) or places.get(pid) or "?").replace("　", " ")
+        if i18n.is_en():
+            place = official_place_en(place)
         lines.append(
             f"· {place}　{chance}%"
             if chance is not None
-            else L(f"· {place}　几率未知", f"· {place}　chance unknown")
+            else ui("wiki.chance_unknown", place=place)
         )
     return title, lines
 
@@ -659,60 +761,29 @@ def _uses_card(*names: str, limit: int = 5) -> Optional[tuple[str, list[str]]]:
         return None
     title = (names[0] or prods[0]).strip() or prods[0]
     _n = hit.get("n", len(prods))
-    lines = [L(f"◆ 用途 · 用于制造（共 {_n} 个配方）", f"◆ Uses · Crafting ({_n} recipes)")]
+    lines = [ui("wiki.uses_crafting", count=_n)]
     lines += [f"· {str(p).replace('　', ' ')}" for p in prods]
     return title, lines
 
 
 def _relics() -> tuple[dict, dict]:
-    """遗物正反查表，与遗物指令共享当前文件版本。"""
-    root = _paths.run_dir()
-    return _paths.load_table("relic_index.json", root=root), _paths.load_table(
-        "relic_inverse.json", root=root
-    )
+    return drops.relic_tables()
 
 
-def _relic_key(name: str) -> str:
-    """遗物口语名 → relic_index 键（「前纪 V11 遗物」→「前纪 Meso V11」）。
-
-    档位中英对照用 ``core.parser.TIER_CN``（含先锋 Vanguard / 全能 Omnia），
-    别在本模块再硬编一份（遗物指令就栽在局部表缺档位上，见交接说明）。
-    """
-    s = re.sub(r"\s+", "", (name or "").replace("遗物", ""))
-    m = re.match(r"^([一-鿿]{2,4})([A-Za-z]\d{1,2})$", s)
-    if not m and i18n.is_en():  # 英文模式：「Meso V11 Relic」这类英文写法，换成中文档位再走原路径
-        em = re.match(r"(?i)^([A-Za-z]{3,8}?)([A-Za-z]\d{1,2})(?:relics?)?$", s)
-        cn_of = {en.lower(): cn for cn, en in _TIER_CN.items()}
-        if em and em.group(1).lower() in cn_of:
-            m = re.match(r"^(.+?)([A-Za-z]\d{1,2})$", cn_of[em.group(1).lower()] + em.group(2))
-    if not m:
-        return ""
-    cn, code = m.group(1), m.group(2)
-    en = _TIER_CN.get(cn) or ""
-    if not en or (en, cn) not in _TIER_CN.items():
-        return ""
-    return f"{cn} {en} {code.upper()}"
+def _relic_names():
+    return drops.relic_identity_view()[0]
 
 
 def relic_rewards(name: str) -> Optional[dict]:
-    """遗物名 → ``{"稀有"/"罕见"/"常见": [部件…]}``；查不到返回 None（不猜）。
+    """用规范遗物键查询随包正表。"""
+    key = drops.relic_lookup_key(name)
+    hit = _relic_names().get(key) if key else None
+    return drops.relic_tables()[0].get(hit) or None
 
-    中英文写法都吃：「古纪 K5 遗物」（DE 简中）/「Lith B12 Relic」（新出库遗物简中词表常缺，
-    回落英文名 —— 2026-10-16 实测本期 6 个出库遗物全是英文名）/「后纪A2」。
-    """
-    s = re.sub(r"(?i)\s*(?:遗物|relics?)\s*$", "", (name or "").strip())
-    m = re.match(r"^([A-Za-z]+)\s*([A-Za-z]\d{1,2})$", s)
-    if m:
-        en2cn = {en.lower(): cn for cn, en in _TIER_CN.items()}
-        cn = en2cn.get(m.group(1).lower())
-        if not cn:
-            return None
-        s = f"{cn}{m.group(2)}"
-    key = _relic_key(s)
-    if not key:
-        return None
-    idx, _inv = _relics()
-    return idx.get(key) or None
+
+def _relic_title_en(key: str) -> str:
+    era, code = key.split()
+    return f"{era.title()} {code.title() if code == 'eterna' else code.upper()} Relic"
 
 
 _RARITY_EN = {"常见": "Common", "罕见": "Uncommon", "稀有": "Rare"}
@@ -720,41 +791,35 @@ _RARITY_EN = {"常见": "Common", "罕见": "Uncommon", "稀有": "Rare"}
 
 def _relic_card(*names: str, limit: int = 3) -> Optional[tuple[str, list[str]]]:
     """遗物卡：三档奖励（前纪 V11 遗物这类 —— 知识库/掉落表都没有条目）。"""
-    idx, _inv = _relics()
-    if not idx:
-        return None
-    flat = {k.replace(" ", ""): k for k in idx}
-    hit = ""
-    for n in names:
-        for cand in (_relic_key(n), re.sub(r"\s+", "", n or "")):
-            key = re.sub(r"\s+", "", cand or "")
-            if key and key in flat:
-                hit = flat[key]
-                break
-        if hit:
-            break
+    from .formatters import relic_en_key, relic_reward_name
+
+    index = _relic_names()
+    hit = next((index[key] for n in names if (key := drops.relic_lookup_key(n)) in index), "")
     if not hit:
         return None
-    rar = idx.get(hit) or {}
+    rar = drops.relic_tables()[0].get(hit) or {}
     lines = []
     for tag in ("常见", "罕见", "稀有"):
         items = [str(x) for x in (rar.get(tag) or [])]
         if items:
-            lines.append(
-                L(
-                    f"· {tag}　{'、'.join(items[:limit])}",
-                    f"· {_RARITY_EN.get(tag, tag)}　{', '.join(items[:limit])}",
-                )
+            rarity_disp = _RARITY_EN.get(tag, tag) if i18n.is_en() else tag
+            item_list = (
+                [relic_reward_name(x) for x in items[:limit]] if i18n.is_en() else items[:limit]
             )
+            lines.append(f"· {rarity_disp}　{ui('common.list_separator').join(item_list)}")
     if not lines:
         return None
-    lines.insert(0, L("◆ 奖励（三档）", "◆ Rewards (by rarity)"))
+    lines.insert(0, ui("wiki.relic_rewards_head"))
     title = next((n for n in names if (n or "").strip()), hit).strip() or hit
+    if i18n.is_en() and (english := relic_en_key(hit)):
+        title = _relic_title_en(english)
     return title, lines
 
 
 def _relic_part_card(*names: str, limit: int = 8) -> Optional[tuple[str, list[str]]]:
     """部件卡：这个部件出自哪些遗物（relic_inverse 反查）。"""
+    from .formatters import relic_en_key, relic_reward_name
+
     _idx, inv = _relics()
     if not inv:
         return None
@@ -767,30 +832,38 @@ def _relic_part_card(*names: str, limit: int = 8) -> Optional[tuple[str, list[st
             if cand and cand in flat:
                 hit = flat[cand]
                 break
-        if hit:
+        if not hit and i18n.is_en():
+            hit = drops.relic_reward_lookup(n)
+        if hit in inv:
             break
+        hit = ""
+    if not hit:
+        hit = next((key for name in names if (key := drops.relic_reward_lookup(name)) in inv), "")
     if not hit:
         return None
     rows = inv.get(hit) or []
     if not rows:
         return None
     title = next((n for n in names if (n or "").strip()), hit).strip() or hit
+    if i18n.is_en():
+        title = relic_reward_name(hit)
     lines = [
-        L(f"◆ 所在遗物（共 {len(rows)} 个）", f"◆ Found In Relics ({len(rows)} total)"),
-        L("　遗物　稀有度", "　Relic　Rarity"),
+        ui("wiki.found_in_relics", count=len(rows)),
+        ui("wiki.relic_rarity_columns"),
     ]
     lines += [
-        f"· {r.get('relic')}　"
-        + L(str(r.get("rarity")), _RARITY_EN.get(str(r.get("rarity")), str(r.get("rarity"))))
+        f"· {relic_en_key(r['relic']).title() if i18n.is_en() else r['relic']}　"
+        + (
+            _RARITY_EN.get(str(r.get("rarity")), str(r.get("rarity")))
+            if i18n.is_en()
+            else str(r.get("rarity"))
+        )
         for r in rows[:limit]
     ]
     if " Prime" in hit:
         base = hit[: hit.index(" Prime") + len(" Prime")]
         lines.append(
-            L(
-                f"※ 哪把能刷、去哪刷：发「刷 {base}」看整套刷取规划",
-                f'※ Which relics are farmable and where: send "farm {base}" for the full plan',
-            )
+            ui("wiki.farm_plan_tip", item=relic_reward_name(base) if i18n.is_en() else base)
         )
     return title, lines
 
@@ -801,8 +874,8 @@ def _minimal_card(*names: str) -> Optional[tuple[str, list[str]]]:
     if not title:
         return None
     return title, [
-        L("◆ 状态：本地资料库暂无该条目的简介", "◆ Status: no local summary for this entry yet"),
-        L("※ 详见下方 wiki 页面链接", "※ See the wiki link below"),
+        ui("wiki.minimal_status"),
+        ui("wiki.minimal_footer_tip"),
     ]
 
 
@@ -907,6 +980,7 @@ _EN_LABEL = {
     "同名条目": "Same-Name Entries",
 }
 _EN_SEG = {
+    "伤害": "Damage",
     "精通等级需求": "Mastery Rank",
     "精通需求": "Mastery Rank",
     "暴击几率": "Critical Chance",
@@ -994,7 +1068,7 @@ def _en_seg(seg: str) -> str:
 @cached_index
 def _description_en() -> dict[str, str]:
     """简介与 DE 官方简中原文完全相同，才按同一语言键取英文正文。"""
-    root = _FILE.parent / "de"
+    root = _paths.PKG_DATA / "de"
     try:
         zh = json.loads((root / "languages_zh.json").read_text(encoding="utf-8"))
         en = json.loads((root / "languages_en.json").read_text(encoding="utf-8"))
@@ -1004,12 +1078,15 @@ def _description_en() -> dict[str, str]:
     for key, value in zh.items():
         original = en.get(key)
         if (
-            key.casefold().endswith(("desc", "description"))
+            key.casefold().endswith(("desc", "description", "passiveability"))
             and isinstance(value, str)
             and isinstance(original, str)
             and original
         ):
-            pairs.setdefault(" ".join(value.split()), set()).add(" ".join(original.split()))
+            placeholder = r"\|[A-Z_]+\|(?=%)"
+            clean = _localize(re.sub(placeholder, "X", value))
+            translated = _localize(re.sub(placeholder, "X", original))
+            pairs.setdefault(" ".join(clean.split()), set()).add(" ".join(translated.split()))
     return {key: next(iter(values)) for key, values in pairs.items() if len(values) == 1}
 
 
@@ -1017,9 +1094,26 @@ def _en_line(line: str) -> str:
     """简介行英文化：``◆ 标签：值`` → ``◆ Label: value``，固定术语段（暴击几率 …）一并换名。"""
     m = _EN_KV_RE.match(line)
     if not m:
+        attack = re.fullmatch(r"攻击·(.+?)(?:·(构成|数据))?：(.+)", line)
+        if attack:
+            name, group, value = attack.groups()
+            section = {"构成": "Damage Types", "数据": "Stats", None: "Damage"}
+            value = re.sub(r"^该段伤害 ", "", value)
+            return f"Attack · {name} · {section[group]}: " + "｜".join(
+                map(_en_seg, value.split("｜"))
+            )
+        form = re.fullmatch(r"灵化形态：形态面板：(.+?)(?:｜灵化之源：(.+))?", line)
+        if form:
+            stats, summary = form.groups()
+            values = "｜".join(map(_en_seg, stats.split("｜")))
+            description = _description_en().get(" ".join((summary or "").split()))
+            return f"Incarnon Form: {values}" + (f"｜{description}" if description else "")
+        price = re.fullmatch(r"蓝图价：(\d+) 现金", line)
+        if price:
+            return f"Blueprint Cost: {price[1]} Credits"
         return line
     label, value = m.group(1), m.group(2)
-    if label == "简介":
+    if label in ("简介", "被动"):
         value = _description_en().get(" ".join(value.split()), value)
     if label in _EN_SEG_LINES:
         if (
@@ -1035,27 +1129,374 @@ def _en_line(line: str) -> str:
     return f"◆ {_en_label(label)}: {value}"
 
 
-@cached_index
 def _english_intro_data() -> dict:
-    """加载经官方语言键、资产等级或配方校验的英文资料。"""
-    try:
-        data = json.loads(_FILE.with_name("wiki_intro_en.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if isinstance(data, dict) and data.get("schema") == 1:
-        return data
-    return {}
+    return _VIEW.get().english
 
 
 def _english_intro_line(title: str, line: str) -> str:
     data = _english_intro_data()
     scoped = data.get("cards", {}).get(title, {})
     result = scoped.get(line) or data.get("lines", {}).get(line) or line
+    if result.startswith(("◆ Effect:", "◆ Effect (")):
+        head, sep, value = result.partition(": ")
+        result = head + sep + "｜".join(_en_seg(part) for part in value.split("｜"))
     if result.startswith("◆ Effect (0 级): "):
         return "◆ Effect (Rank 0): " + result.removeprefix("◆ Effect (0 级): ")
     if result.startswith("◆ Effect (效果): "):
         return "◆ Effect: " + result.removeprefix("◆ Effect (效果): ")
     return result
+
+
+_FIELD_EN = {
+    "primary": "主武器",
+    "secondary": "副武器",
+    "melee": "近战",
+    "rifle": "步枪",
+    "shotgun": "霰弹枪",
+    "pistol": "手枪",
+    "warframe": "战甲",
+    "common": "常见",
+    "uncommon": "罕见",
+    "rare": "稀有",
+    "legendary": "传说",
+    "primary arcane": "主要赋能",
+    "secondary arcane": "次要赋能",
+    "melee arcane": "近战赋能",
+}
+_EFFECT_FIELDS = {
+    "base_dmg": ("伤害", "Damage"),
+    "crit_chance": ("暴击几率", "Critical Chance"),
+    "crit_dmg": ("暴击伤害", "Critical Damage"),
+    "status_chance": ("触发几率", "Status Chance"),
+    "status_dmg": ("触发伤害", "Status Damage"),
+    "multishot": ("多重射击", "Multishot"),
+    "fire_rate": ("射速", "Fire Rate"),
+    "reload_pct": ("装填速度", "Reload Speed"),
+    "magazine_pct": ("弹匣容量", "Magazine Capacity"),
+    "status_duration": ("触发持续时间", "Status Duration"),
+    "heavy_windup": ("重击准备速度", "Heavy Attack Wind Up Speed"),
+    "headshot_bonus": ("爆头倍率", "Headshot Multiplier"),
+    "heavy_dmg": ("重击伤害", "Heavy Attack Damage"),
+    "crit_per_combo": ("每倍连击数的暴击几率", "Critical Chance per Combo Multiplier"),
+    "status_per_combo": ("每倍连击数的触发几率", "Status Chance per Combo Multiplier"),
+    "dmg_per_status": ("每种异常状态的近战伤害", "Melee Damage per Status Type"),
+    "throw_dmg": ("连续投掷伤害", "Consecutive Throw Damage"),
+    "punch_through": ("穿透", "Punch Through"),
+    "combo_duration": ("连击持续时间", "Combo Duration"),
+    "initial_combo": ("初始连击数", "Initial Combo"),
+    "heavy_crit_mult": ("重击暴击几率倍率", "Heavy Attack Critical Chance Multiplier"),
+    "throw_max_stacks": ("连续投掷叠加上限", "Max Consecutive Throw Stacks"),
+}
+_EFFECT_UNITS = {
+    "punch_through": ("+g", " 米", " m"),
+    "combo_duration": ("+g", " 秒", " s"),
+    "initial_combo": ("+g", "", ""),
+    "heavy_crit_mult": ("g", " 倍", "×"),
+    "throw_max_stacks": ("g", " 层", " stacks"),
+}
+_CONDITION_TRIGGERS = {
+    "on kill": "击杀时",
+    "on headshot kill": "爆头击杀时",
+    "on precision headshot kill": "精准爆头击杀时",
+}
+_EFFECT_STAT_EN = {en.casefold(): zh for zh, en in _EFFECT_FIELDS.values()}
+_EFFECT_STAT_EN.update({"to headshot multiplier": "爆头倍率", "weapon recoil": "武器后坐力"})
+
+
+def _field(zh, en, value):
+    return f"◆ {zh}：{value}" if not i18n.is_en() else f"◆ {en}: {value}"
+
+
+def _stat_label(value):
+    return value if i18n.is_en() else _FIELD_EN.get(str(value).casefold(), value)
+
+
+def _effect_translation(text):
+    return _effect_zh().get(_norm(text)) or _effect_zh().get(_norm(tidy_effect_text(text)))
+
+
+def _translate_condition(text):
+    if translated := _effect_translation(text):
+        return translated
+    trigger, colon, body = text.partition(":")
+    if colon and (label := _CONDITION_TRIGGERS.get(trigger.casefold())):
+        return f"{label}：{_translate_condition(body.strip())}"
+    parts = re.split(r"(?<=\.)\s+", text)
+    if len(parts) > 1:
+        return " ".join(map(_translate_condition, parts)).replace("。 ", "。")
+    if value := re.fullmatch(r"([+-]?[\d.]+%) (.+?) for ([\d.]+)\s*s\.?", text, re.I):
+        if label := _EFFECT_STAT_EN.get(value[2].casefold()):
+            return f"{label} {value[1]}，持续 {value[3]} 秒。"
+    if stacks := re.fullmatch(r"Stacks up to (\d+)x\.?", text, re.I):
+        return f"最多叠加 {stacks[1]} 层。"
+    if value := re.fullmatch(r"([+-]?[\d.]+%) (.+?)\.?", text):
+        if label := _EFFECT_STAT_EN.get(value[2].casefold()):
+            return f"{label} {value[1]}"
+    return text
+
+
+def _conditional_effects(effects, *, separate=False):
+    values = []
+    for raw in effects.get("conditional", ()):
+        raw = raw.replace("\\n", "\n")
+        lines = raw.splitlines()
+        text = " ".join(raw.split())
+        # 先匹配整条译文，再考虑结构化语法；保留换行表达的独立数值。
+        if not i18n.is_en() and (translated := _effect_translation(text)):
+            values.append(translated)
+            continue
+        if separate and len(lines) > 1 and lines[0].strip().endswith(":"):
+            chunks = [" ".join(lines[:2]), *lines[2:]]
+        else:
+            chunks = [text]
+        for chunk in chunks:
+            chunk = " ".join(chunk.split())
+            if chunk:
+                values.append(
+                    chunk.removesuffix(".") if i18n.is_en() else _translate_condition(chunk)
+                )
+    return values
+
+
+def _constant_effects(effects):
+    values = []
+    for key, (zh, en) in _EFFECT_FIELDS.items():
+        if isinstance(value := effects.get(key), (int, float)):
+            spec, zh_unit, en_unit = _EFFECT_UNITS.get(key, ("+g", "%", "%"))
+            number = format(value, spec)
+            values.append(f"{en} {number}{en_unit}" if i18n.is_en() else f"{zh} {number}{zh_unit}")
+    for key in ("elements", "physical", "physical_convert"):
+        for element, value in (effects.get(key) or {}).items():
+            en = element.title()
+            zh = dc.TYPE_ZH.get(element, en)
+            elem_disp = en if i18n.is_en() else zh
+            if key == "physical_convert":
+                values.append(ui("wiki.effect_convert", value=f"{value:g}", element=elem_disp))
+            else:
+                values.append(f"{elem_disp} {value:+g}%")
+    if faction := effects.get("faction_of"):
+        zh = dc.FACTION_ZH.get(faction, faction)
+        fac_disp = faction if i18n.is_en() else zh
+        if multiplier := effects.get("faction_mul"):
+            values.append(ui("wiki.effect_faction_mul", faction=fac_disp, value=f"{multiplier:g}"))
+        elif isinstance(value := effects.get("faction_dmg"), (int, float)):
+            values.append(ui("wiki.effect_faction_dmg", faction=fac_disp, value=f"{value:+g}"))
+    if note := effects.get("note"):
+        values.append(note if i18n.is_en() else _translate_condition(note))
+    return values
+
+
+@_paths.table_index("de/languages_zh.json", "de/languages_en.json")
+def _exact_english_labels(zh, en):
+    names = {}
+    for key, value in zh.items():
+        translation = en.get(key)
+        if not isinstance(value, str) or not isinstance(translation, str):
+            continue
+        if len(value) <= 36 and 0 < len(translation) <= 100:
+            names.setdefault(value, set()).add(translation)
+    return {name: next(iter(values)) for name, values in names.items() if len(values) == 1}
+
+
+def official_place_en(place):
+    labels = _exact_english_labels()
+
+    def translate_bounty(match):
+        name = match["place"]
+        return match["level"] + labels.get(name, name) + " Bounty"
+
+    parts = drops.place_en(place).split(" · ")
+    return " · ".join(
+        labels.get(
+            part,
+            re.sub(
+                r"(?P<level>\bLevel\s+\d+\s*-\s*\d+\s+)(?P<place>[\u3400-\u9fff]+) Bounty\b",
+                translate_bounty,
+                part,
+            ),
+        )
+        for part in parts
+    )
+
+
+def structured_english_name(name):
+    if key := drops.relic_lookup_key(name):
+        return _relic_title_en(key)
+    key = _drops()[3].get(name) or _drops()[3].get(name.replace(" ", ""))
+    if key:
+        return key.removesuffix(" blueprint").title()
+    return _exact_english_labels().get(name, "")
+
+
+def _stats_card(row, kind):
+    name = row["name"] if i18n.is_en() else (row.get("zh") or row["name"])
+    if kind == "weapon":
+        category = row.get("category")
+        group = row.get("type")
+        attack = next(iter(row.get("attacks") or []), {})
+        lines = [
+            _field("类别", "Category", " · ".join(_stat_label(x) for x in (category, group) if x))
+        ]
+        mastery = row.get("masteryReq", row.get("mastery_rank", row.get("mastery")))
+        if isinstance(mastery, (int, float)):
+            lines.append(_field("精通段位", "Mastery Rank", mastery))
+        crit, mult, status, speed = (
+            attack.get(k) for k in ("crit_chance", "crit_mult", "status_chance", "speed")
+        )
+        if crit is not None and mult is not None:
+            lines.append(_field("基础暴击", "Base Critical", f"{crit:g}% ×{mult:g}"))
+        if status is not None:
+            lines.append(_field("触发几率", "Status Chance", f"{status:g}%"))
+        if speed is not None and group not in ("Melee",):
+            lines.append(_field("射速", "Fire Rate", speed))
+        return name, lines
+    rank = row.get("max_rank")
+    lines = []
+    if kind == "mod":
+        compat, polarity = row.get("compat"), row.get("polarity")
+        if compat:
+            lines.append(_field("类型", "Type", _stat_label(compat)))
+        if polarity:
+            lines.append(_field("极性", "Polarity", f"⟦pol:{polarity}⟧ {polarity.title()}"))
+        base, maximum = row.get("base_drain"), row.get("drain_at_max")
+        if base is not None and maximum is not None and rank is not None:
+            lines.append(
+                _field(
+                    "需求",
+                    "Requirements",
+                    ui("wiki.mod_requirements", base=base, rank=rank, maximum=maximum),
+                )
+            )
+            rank_line = False
+        else:
+            rank_line = rank is not None
+    else:
+        rank_line = rank is not None
+        lines.append(_field("类型", "Type", _stat_label(row.get("type") or "Arcane")))
+        if row.get("rarity"):
+            lines.append(_field("稀有度", "Rarity", _stat_label(row["rarity"])))
+    if rank_line:
+        lines.append(_field("满级", "Max Rank", rank))
+    effects = row.get("effects") or {}
+    values = _unique_effects(
+        [*_constant_effects(effects), *_conditional_effects(effects, separate=True)]
+    )
+    if values:
+        lines.append(_field(f"效果（满级 {rank}）", f"Effect (Max Rank {rank})", "｜".join(values)))
+    return name, lines
+
+
+@_paths.table_index(
+    "de/name_zh.json", "de/name_en.json", "de/languages_zh.json", "de/languages_en.json"
+)
+def _official_cards(zh, en, langs_zh, langs_en):
+    suits_prefix = "/Lotus/Language/Suits/"
+    primes_prefix = "/Lotus/Language/Primes/"
+    suit_labels = {key.casefold(): key for key in langs_en if key.startswith(suits_prefix)}
+    language_names = {}
+    for key, z in langs_zh.items():
+        if not key.endswith("Name") or not isinstance(z, str):
+            continue
+        desc = key[:-4] + "Desc"
+        e = langs_en.get(key)
+        if not all(isinstance(table.get(desc), str) for table in (langs_zh, langs_en)):
+            continue
+        if isinstance(e, str):
+            language_names.setdefault((z, e), []).append(key)
+    result = {}
+    for asset, z in zh.items():
+        e = en.get(asset)
+        if not isinstance(z, str) or not isinstance(e, str):
+            continue
+        labels = language_names.get((z, e), ())
+        desc = None
+        suit = False
+        suit_asset = re.fullmatch(r"(/lotus/powersuits/([^/]+))/([^/]+)", asset)
+        if suit_asset:
+            root, family, leaf = suit_asset.groups()
+            base = en.get(f"{root}/{family}")
+            suit = leaf == family or any(
+                base
+                and e == f"{base} {variant}"
+                and leaf in (family + variant.lower(), _norm(e).replace(" ", ""))
+                for variant in ("Prime", "Umbra")
+            )
+            if not suit:
+                # 内部资产名可以与显示名不同。使用精确的本体名称和双语描述键。
+                stem = _norm(e).replace(" ", "")
+                suit_name = f"{suits_prefix}{stem}Name".casefold()
+                body_names = {
+                    suit_name,
+                    f"{primes_prefix}{stem}Name".casefold(),
+                    f"{primes_prefix}{stem}SuitName".casefold(),
+                }
+                suit = any(key.casefold() in body_names for key in labels)
+                if not suit and leaf.endswith("suit"):
+                    # 双形态资产的名称键按显示名编排，描述键按各自资产名编排。
+                    name_key = suit_labels.get(suit_name)
+                    desc_key = suit_labels.get(f"{suits_prefix}{leaf}Desc".casefold())
+                    if (
+                        name_key
+                        and desc_key
+                        and (langs_zh.get(name_key), langs_en[name_key]) == (z, e)
+                        and all(
+                            isinstance(table.get(desc_key), str) for table in (langs_zh, langs_en)
+                        )
+                    ):
+                        suit, desc = True, desc_key
+        arcane = any(
+            group in asset
+            for group in (
+                "/arcanes/",
+                "/enhancements/",
+                "/cosmeticenhancers/",
+            )
+        )
+        if not (suit or arcane):
+            continue
+        if desc is None:
+            prefixes = (suits_prefix, primes_prefix) if suit else ("/Lotus/Language/",)
+            keys = [key for key in labels if key.startswith(prefixes)]
+            if len(keys) == 1:
+                desc = keys[0][:-4] + "Desc"
+        pair = (langs_zh[desc], langs_en[desc]) if desc is not None else ("", "")
+        row = (z, e, suit, pair)
+        for key in (_norm(z), _norm(e)):
+            result.setdefault(key, set()).add(row)
+    return {key: next(iter(rows)) for key, rows in result.items() if len(rows) == 1}
+
+
+def structured_card(*names):
+    """按精确资产身份选择随包数值，再查遗物和掉落。"""
+    for name in filter(None, names):
+        for kind, lookup in (
+            ("mod", dc.find_mod_exact),
+            ("arcane", lambda q: dc.find_arcane(q, exact=True)),
+            ("weapon", dc.find_weapon_exact),
+        ):
+            if row := lookup(name):
+                return _stats_card(row, kind)
+        if row := _official_cards().get(_norm(name)):
+            zh, en, suit, pair = row
+            title = en if i18n.is_en() else zh
+            lines = [
+                _field(
+                    "类别",
+                    "Category",
+                    ui("wiki.kind_warframe" if suit else "wiki.kind_arcane"),
+                )
+            ]
+            desc = pair[1] if i18n.is_en() else pair[0]
+            if desc and not re.search(r"\|[A-Z_]+\|", desc):
+                lines.append(_field("简介", "Description", " ".join(desc.split())))
+            return title, lines
+    if relic := _relic_card(*names):
+        return relic
+    part = _relic_part_card(*names, limit=3)
+    sources = _drops_card(*names, limit=3)
+    if part and sources:
+        return part[0], [*part[1], *sources[1]]
+    return part or sources
 
 
 def card_for(*names: str) -> Optional[tuple[str, list[str]]]:
@@ -1064,24 +1505,18 @@ def card_for(*names: str) -> Optional[tuple[str, list[str]]]:
     用户口径（2026-09-25）：「正常情况下无论什么内容都得绘制」——命中条目时
     哪怕本地没有简介数据，也要出一张只含名字的卡（链接另发 Plain）。
     """
-    card = (
-        intro(*names)
-        or _drops_card(*names)
-        or _uses_card(*names)
-        or _relic_card(*names)
-        or _relic_part_card(*names)
-        or _minimal_card(*names)
-    )
-    # ★ 2026-10-22：出口统一兜底标题 —— 内部资产名/路径不许原样上卡面（维护者 10-19 报）。
-    if card:
-        _t, _lines = card
-        _t2 = display_title(_t)
-        if i18n.is_en():
-            _t2 = _en_title(_t2)
-            _t2 = _english_intro_data().get("titles", {}).get(_t2, _t2)
-        if _t2 != _t:
-            return _t2, _lines
-    return card
+    if i18n.uses_tc_pack():
+        return None
+    card = intro(*names) or structured_card(*names) or _uses_card(*names) or _minimal_card(*names)
+    return (localized_title(card[0]), card[1]) if card else None
+
+
+def localized_title(title):
+    title = display_title(title)
+    if i18n.is_en():
+        title = _en_title(title)
+        return _english_intro_data().get("titles", {}).get(title, title)
+    return title
 
 
 def _is_variant_title(title: str, base_cmp: str) -> bool:

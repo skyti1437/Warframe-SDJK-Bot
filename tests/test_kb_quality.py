@@ -143,16 +143,14 @@ class QualityTest(unittest.TestCase):
         payload = {"entries": entries, "keys": {"mode bow": 0}, "uses": {}}
         data = self.base / "modes.json"
         data.write_text(json.dumps(payload), encoding="utf-8")
-        with patch.object(wiki_intro, "_FILE", data):
-            wiki_intro._table.cache_clear()
-            try:
-                title, lines = wiki_intro.card_for("Mode Bow")
-                self.assertEqual(title, "Mode Bow")
-                self.assertTrue(any("完美射击·数据" in x for x in lines))
-                self.assertTrue(any(x.endswith("获取：测试来源") for x in lines))
-                self.assertEqual(sum(x.startswith("攻击·") for x in lines), 9)
-            finally:
-                wiki_intro._table.cache_clear()
+        from asset_pack_cases import fixture_view
+
+        with fixture_view(json.loads(data.read_bytes())):
+            title, lines = wiki_intro.card_for("Mode Bow")
+            self.assertEqual(title, "Mode Bow")
+            self.assertTrue(any("完美射击·数据" in x for x in lines))
+            self.assertTrue(any(x.endswith("获取：测试来源") for x in lines))
+            self.assertEqual(sum(x.startswith("攻击·") for x in lines), 9)
 
     def test_attack_pellets_and_segments_do_not_share_global_values(self):
         b = self.builder
@@ -248,7 +246,6 @@ class QualityTest(unittest.TestCase):
                 self.assertEqual(self.cards.translate_source(got, names), got)
 
     def test_source_names_before_truncation_through_runtime_card(self):
-        from unittest.mock import patch
         from core import wiki_intro
 
         long_name = "Long Enemy " * 10
@@ -259,14 +256,12 @@ class QualityTest(unittest.TestCase):
         self.assertEqual(entries[0][1], ["获取：完整敌名 12.5%"])
         data = self.base / "source-card.json"
         data.write_text(json.dumps({"entries": entries, "keys": {"来源测试卡": 0}, "uses": {}}))
-        with patch.object(wiki_intro, "_FILE", data):
-            wiki_intro._table.cache_clear()
-            try:
-                title, lines = wiki_intro.card_for("来源测试卡")
-                self.assertEqual(title, "来源测试卡")
-                self.assertTrue(any(line.endswith("获取：完整敌名 12.5%") for line in lines))
-            finally:
-                wiki_intro._table.cache_clear()
+        from asset_pack_cases import fixture_view
+
+        with fixture_view(json.loads(data.read_bytes())):
+            title, lines = wiki_intro.card_for("来源测试卡")
+            self.assertEqual(title, "来源测试卡")
+            self.assertTrue(any(line.endswith("获取：完整敌名 12.5%") for line in lines))
 
     def test_source_name_cli_requires_pair_and_records_source(self):
         from contextlib import redirect_stdout
@@ -529,34 +524,14 @@ class QualityTest(unittest.TestCase):
     def test_legacy_and_malformed_identity_lookup(self):
         from core import wiki_intro
 
-        original = wiki_intro._FILE
-        try:
-            path = self.base / "legacy.json"
-            path.write_text(
-                json.dumps(
-                    {"entries": [["Old", ["说明：旧数据"]]], "keys": {"old": 0}, "uses": {}}
-                ),
-                encoding="utf-8",
-            )
-            wiki_intro._FILE = path
-            wiki_intro._table.cache_clear()
+        from asset_pack_cases import fixture_view
+
+        payload = {"entries": [["Old", ["说明：旧数据"]]], "keys": {"old": 0}, "uses": {}}
+        with fixture_view(payload):
             self.assertEqual(wiki_intro.intro("Old")[0], "Old")
-            path.write_text(
-                json.dumps(
-                    {
-                        "entries": [["Old", ["说明：旧数据"]]],
-                        "keys": {"old": [{"bad": 1}]},
-                        "assets": {},
-                        "uses": {},
-                    }
-                ),
-                encoding="utf-8",
-            )
-            wiki_intro._table.cache_clear()
+        payload["keys"] = {"old": [{"bad": 1}]}
+        with fixture_view(payload):
             self.assertEqual(wiki_intro.candidates("Old"), [])
-        finally:
-            wiki_intro._FILE = original
-            wiki_intro._table.cache_clear()
 
     def test_compact_projection_preserves_assets_views_and_priority(self):
         from core import wiki_intro
@@ -573,50 +548,34 @@ class QualityTest(unittest.TestCase):
         recovered = [full["entries"][i] for i in compact["keys"]["同名"]]
         self.assertEqual(recovered, full["entries"][:2])
         self.assertEqual(compact["views"], {"1": [2]})
-        original = wiki_intro._FILE
-        try:
-            path = self.base / "compact.json"
-            path.write_text(json.dumps(compact), encoding="utf-8")
-            wiki_intro._FILE = path
-            wiki_intro._table.cache_clear()
+        from asset_pack_cases import fixture_view
+
+        with fixture_view(compact):
             rows = wiki_intro.candidates("同名")
             self.assertEqual(len(rows), 2)
             self.assertEqual(rows[0]["variant"], "normal")
             self.assertEqual(wiki_intro.exact_title("同名"), "普通")
             self.assertEqual(wiki_intro.intro("同名")[0], "普通")
-        finally:
-            wiki_intro._FILE = original
-            wiki_intro._table.cache_clear()
 
     def test_schema_two_reader_and_exact_title(self):
         from core import wiki_intro
+        from asset_pack_cases import fixture_view
 
-        original = wiki_intro._FILE
-        try:
-            path = self.base / "schema2.json"
-            path.write_text(
-                json.dumps(
-                    {
-                        "_meta": {"schema": 2},
-                        "entries": [["PvP", ["说明"]], ["普通", ["说明"]]],
-                        "keys": {"同名": ["de:/pvp", "de:/normal"]},
-                        "assets": [
-                            {"asset_id": "de:/pvp", "variant": "pvp"},
-                            {"asset_id": "de:/normal", "variant": "normal"},
-                        ],
-                        "id_entries": {"de:/pvp": [0], "de:/normal": [1]},
-                        "uses": {},
-                    }
-                ),
-                encoding="utf-8",
-            )
-            wiki_intro._FILE = path
-            wiki_intro._table.cache_clear()
+        with fixture_view(
+            {
+                "_meta": {"schema": 2},
+                "entries": [["PvP", ["说明"]], ["普通", ["说明"]]],
+                "keys": {"同名": ["de:/pvp", "de:/normal"]},
+                "assets": [
+                    {"asset_id": "de:/pvp", "variant": "pvp"},
+                    {"asset_id": "de:/normal", "variant": "normal"},
+                ],
+                "id_entries": {"de:/pvp": [0], "de:/normal": [1]},
+                "uses": {},
+            }
+        ):
             self.assertEqual(wiki_intro.exact_title("同名"), "普通")
             self.assertEqual(len(wiki_intro.candidates("同名")), 2)
-        finally:
-            wiki_intro._FILE = original
-            wiki_intro._table.cache_clear()
 
     def test_real_command_preserves_explicit_pvp(self):
         import asyncio
@@ -635,8 +594,11 @@ class QualityTest(unittest.TestCase):
         harness = WikiMiscCommands()
         harness.cfg = {"wiki_intro": True}
         harness.client = client
-        normal = asyncio.run(harness._h_wiki(parser.parse("wiki Balla"), None, "pc"))
-        pvp = asyncio.run(harness._h_wiki(parser.parse("wiki Balla PvP"), None, "pc"))
+        from asset_pack_cases import fixture_view
+
+        with fixture_view():
+            normal = asyncio.run(harness._h_wiki(parser.parse("wiki Balla"), None, "pc"))
+            pvp = asyncio.run(harness._h_wiki(parser.parse("wiki Balla PvP"), None, "pc"))
         self.assertEqual(normal.title, "宝拉（Balla）")
         self.assertEqual(pvp.title, "宝拉（Balla）")
         self.assertIn("◆ 版本：PvP 变体", pvp.lines)
@@ -645,20 +607,23 @@ class QualityTest(unittest.TestCase):
     def test_real_card_lookup_and_all_candidates(self):
         from core import wiki_intro
 
-        for query, title in [
-            ("Balla", "宝拉（Balla）"),
-            ("Balla PvP", "宝拉（Balla）"),
-            ("宝拉", "宝拉（Balla）"),
-            ("Wisp Prime", "Wisp Prime"),
-        ]:
-            self.assertEqual(wiki_intro.intro(query)[0], title)
-        rows = wiki_intro.candidates("Balla")
-        self.assertEqual(len(rows), 2)
-        self.assertEqual({r["variant"] for r in rows}, {"normal", "pvp"})
-        self.assertEqual(rows[0]["variant"], "normal")
-        self.assertIn("PvP 变体", "\n".join(wiki_intro.intro("Balla PvP")[1]))
-        self.assertEqual(len(wiki_intro.candidates("头盔或披饰")), 18)
-        self.assertGreaterEqual(len(wiki_intro.candidates("未融合过的神器")), 43)
+        from asset_pack_cases import fixture_view
+
+        with fixture_view():
+            for query, title in [
+                ("Balla", "宝拉（Balla）"),
+                ("Balla PvP", "宝拉（Balla）"),
+                ("宝拉", "宝拉（Balla）"),
+                ("Wisp Prime", "Wisp Prime"),
+            ]:
+                self.assertEqual(wiki_intro.intro(query)[0], title)
+            rows = wiki_intro.candidates("Balla")
+            self.assertEqual(len(rows), 2)
+            self.assertEqual({r["variant"] for r in rows}, {"normal", "pvp"})
+            self.assertEqual(rows[0]["variant"], "normal")
+            self.assertIn("PvP 变体", "\n".join(wiki_intro.intro("Balla PvP")[1]))
+            self.assertEqual(len(wiki_intro.candidates("头盔或披饰")), 18)
+            self.assertGreaterEqual(len(wiki_intro.candidates("未融合过的神器")), 43)
 
 
 if __name__ == "__main__":

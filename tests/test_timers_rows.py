@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from core import formatters as fmt  # noqa: E402
+from core.i18n import use_lang  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FAILED: list[str] = []
@@ -36,6 +37,28 @@ def check(name: str, cond: bool, detail: str = ""):
 
 # ★ 2026-10-11 第二步改版：行内只写「暂无数据」，「= 数据源未下发该项计时」的解释挪到卡尾注脚
 MISSING = "暂无数据"
+
+
+def t_open_world_states():
+    now = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    expiry = (now + timedelta(minutes=30)).isoformat()
+    data = [
+        ("夜灵平野", {"state": "night", "expiry": expiry}),
+        ("奥布山谷", {"state": "warm", "expiry": expiry}),
+        ("魔胎之境", {"state": "vome", "expiry": expiry}),
+        ("双衍王境", {"state": "Joy", "stateCn": "喜悦", "expiry": expiry}),
+        ("扎里曼派系", {"state": "corpus", "expiry": expiry}),
+    ]
+    for locale, expected in (
+        ("zh", ["夜晚", "温暖", "Vome（夜晚）", "喜悦（Joy）", "Corpus"]),
+        ("en", ["Night", "Warm", "Vome (Night)", "Joy", "Corpus"]),
+    ):
+        with use_lang(locale), patch.object(fmt, "_now", return_value=now):
+            _, lines = fmt.fmt_timers(data)
+            states = [line.split("　")[1] for line in lines if line.startswith("· ")]
+            check(f"时效显示五项实时状态（{locale}）", states == expected, str(lines))
+            _, fallback = fmt.fmt_timers([("魔胎之境", {"expiry": expiry})])
+            check(f"仅缺少状态时使用静态说明（{locale}）", "　Fass / Vome　" in fallback[1])
 
 
 # ---------------------------------------------------------------- 1. 行位不丢
@@ -105,9 +128,9 @@ def t_deal_expiries():
     check(
         "特惠无偏移时间按 UTC，坏值仅影响本行倒计时",
         len(rows) == 3
-        and rows[0].endswith("剩1小时0分")
-        and rows[1].endswith("剩?")
-        and rows[2].endswith("剩2小时0分"),
+        and rows[0].endswith("剩余 1小时0分")
+        and rows[1].endswith("剩余 ?")
+        and rows[2].endswith("剩余 2小时0分"),
         str(rows),
     )
     check(
@@ -404,6 +427,7 @@ def main():
     asyncio.run(t_utc_incursion_cache())
     asyncio.run(t_arbi_schedule_cache_validation())
     t_no_silent_drop()
+    t_open_world_states()
     t_deal_expiries()
     t_all_missing()
     t_source_guards()

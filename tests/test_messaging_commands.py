@@ -352,7 +352,12 @@ async def main(clock):
         # 行上限双向检查：有分页保留末行，无分页允许第五行；超额动作不丢弃。
         for paged, limit in ((True, 4), (False, 5)):
             source = [Action(f"动作{i}", f"查询{i}", row=i // 4) for i in range(24)]
-            grouped = Reply("第2/3页" if paged else "普通卡", [], actions=source)
+            grouped = Reply(
+                "普通卡" if paged else "查询（第2/3页）",
+                [],
+                actions=source,
+                page_position=(2, 3) if paged else None,
+            )
             result = plugin.WarframeSDJK._reply_actions(grouped, parse("wm 绝路"))
             normal = result[:24]
             check(
@@ -363,6 +368,8 @@ async def main(clock):
             )
             if paged:
                 check("分页动作独占末行", [a.row for a in result[24:]] == [4, 4])
+            else:
+                check("标题上的页码文字不生成按钮", result[24:] == [])
 
         print("③ 紫卡分析与伤害：只使用已解析武器，不从报错文本猜命令")
         analysis = await call("紫卡分析 Rubico 暴击178.2 暴伤142.6")

@@ -210,6 +210,31 @@ check(
     f"stats={w.stats}",
 )
 
+for parts, bounds in (
+    (["500p"], (None, 500)),
+    (["500p以下"], (None, 500)),
+    (["<=500p"], (None, 500)),
+    (["500p以上"], (500, None)),
+    ([">=500p"], (500, None)),
+    (["500p+"], (500, None)),
+    (["500-1000p"], (500, 1000)),
+    (["500~1000p"], (500, 1000)),
+    (["500p-1000p"], (500, 1000)),
+    (["500p+", "1000p"], (500, 1000)),
+    (["1000p", "500p+"], (500, 1000)),
+    (["1-1000p", "500.5p+", "750.5p以下"], (501, 750)),
+    (["0-0p"], (0, 0)),
+):
+    w = parse_wr(parse("wr " + " ".join([parts[0], "绝路", *parts[1:]])).content)
+    check(
+        f"紫卡价格范围 {parts}",
+        w.weapon == "绝路" and (w.min_price, w.max_price) == bounds and not w.invalid_prices,
+        repr(w),
+    )
+for parts in (["1000-500p"], ["1000p+", "500p"], ["500p", "1000p+"], ["-10p+"], ["500--10p"]):
+    w = parse_wr(["绝路", *parts])
+    check(f"紫卡拒绝无效价格 {parts}", w.weapon == "绝路" and bool(w.invalid_prices), repr(w))
+
 w = parse_wr(["r槽", "绝路"])
 check("极性槽 r槽->madurai", w.polarity == "madurai" and w.weapon == "绝路")
 w = parse_wr(["基伤", "多重", "负G伤", "绝路"])

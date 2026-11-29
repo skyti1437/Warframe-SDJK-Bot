@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -24,8 +23,7 @@ from core import drops as drops_db  # noqa: E402
 from core import formatters as fmt  # noqa: E402
 from core import render as R  # noqa: E402
 
-IDX = json.loads((ROOT / "core" / "data" / "relic_index.json").read_text(encoding="utf-8"))
-INV = json.loads((ROOT / "core" / "data" / "relic_inverse.json").read_text(encoding="utf-8"))
+IDX, INV = drops_db.relic_tables()
 TIER_EN = {
     "古纪": "lith",
     "前纪": "meso",

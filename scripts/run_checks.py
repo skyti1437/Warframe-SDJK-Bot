@@ -14,8 +14,8 @@
 
 regression 每个脚本用 ``sys.executable`` 独立子进程、固定工作目录（仓库根）运行，
 互不共享桩对象与全局状态；失败 / 超时 / 起不来都计非零，超时会结束整个子进程组。
-脚本内部的跳过只能从输出里的 ``[SKIP]`` 行识别，汇总里如实标为「跳过记录」，
-不折算成用例数。日志写在被测树之外（默认系统临时目录），ruff 不写缓存。
+汇总读取 unittest 和自定义 PASS/FAIL/SKIP 计数，并单列未执行任何用例的脚本。
+日志写在被测树之外（默认系统临时目录），ruff 不写缓存。
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -40,12 +41,56 @@ AUDIT = "tests/audit_damage_calc.py"
 class Result:
     name: str
     cmd: list[str]
-    status: str  # PASS / FAIL / TIMEOUT / ERROR
+    status: str  # PASS / SKIP / FAIL / TIMEOUT / ERROR
     rc: int | None = None
     seconds: float = 0.0
     log: str = ""
     skips: list[str] = field(default_factory=list)
     detail: str = ""
+    executed: int | None = None
+    skipped: int | None = None
+
+
+_UNITTEST_SUMMARY = re.compile(
+    r"^Ran (\d+) tests? in [^\n]+\n\s*(OK|FAILED)(?: \(([^\n]*)\))?\s*$", re.MULTILINE
+)
+_CUSTOM_STATUS = re.compile(r"^\s*\[(PASS|FAIL|SKIP)\](?:\s|$)")
+_SYMBOL_STATUS = re.compile(r"^[ \t]+[✓✗](?:\s|$)")
+
+
+def apply_test_output(result: Result, output: str) -> None:
+    """优先统计 unittest 汇总或方括号结果，保留跳过说明。"""
+    counts = dict.fromkeys(("PASS", "FAIL", "SKIP"), 0)
+    lines = output.splitlines()
+    for line in lines:
+        if match := _CUSTOM_STATUS.match(line):
+            status = match[1]
+            counts[status] += 1
+            if status == "SKIP":
+                result.skips.append(line.strip())
+    summaries = list(_UNITTEST_SUMMARY.finditer(output))
+    failed = bool(counts["FAIL"])
+    if summaries:
+        skipped = total = 0
+        for summary in summaries:
+            total += int(summary[1])
+            if match := re.search(r"\bskipped=(\d+)", summary[3] or ""):
+                skipped += int(match[1])
+            failed |= summary[2] == "FAILED"
+        result.executed = total - skipped
+        result.skipped = skipped
+    else:
+        executed = counts["PASS"] + counts["FAIL"]
+        if not executed:
+            executed = sum(_SYMBOL_STATUS.match(line) is not None for line in lines)
+        if executed or counts["SKIP"]:
+            result.executed = executed
+            result.skipped = counts["SKIP"]
+    if result.status == "PASS":
+        if failed:
+            result.status = "FAIL"
+        elif result.executed == 0:
+            result.status = "SKIP"
 
 
 def _env() -> dict:
@@ -86,8 +131,8 @@ def run_one(name: str, cmd: list[str], cwd: Path, log_dir: Path, timeout: float)
         res.status, res.detail = "ERROR", f"启动失败：{exc}"
     res.seconds = round(time.monotonic() - t0, 2)
     try:
-        text = log.read_text(encoding="utf-8", errors="replace")
-        res.skips = [ln.strip() for ln in text.splitlines() if ln.lstrip().startswith("[SKIP]")]
+        if name.startswith("tests/"):
+            apply_test_output(res, log.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         pass
     return res
@@ -274,8 +319,8 @@ def report(title: str, results: list[Result]) -> bool:
         line = f"[{r.status}] {r.name}"
         if r.seconds:
             line += f"  ({r.seconds}s)"
-        if r.skips:
-            line += f"  · 含 {len(r.skips)} 条 [SKIP] 记录"
+        if r.executed is not None:
+            line += f"  · 执行 {r.executed}｜跳过 {r.skipped}"
         print(line)
         if r.cmd:
             print(f"    命令：{' '.join(r.cmd)}")
@@ -285,16 +330,24 @@ def report(title: str, results: list[Result]) -> bool:
             print(f"    日志：{r.log}")
         for s in r.skips:
             print(f"    {s}")
-    bad = [r for r in results if r.status != "PASS"]
+    bad = [r for r in results if r.status not in ("PASS", "SKIP")]
+    whole_skips = [r.name for r in results if r.status == "SKIP"]
     counts = {
         s: sum(1 for r in results if r.status == s) for s in ("PASS", "FAIL", "TIMEOUT", "ERROR")
     }
-    n_skip = sum(len(r.skips) for r in results)
+    executed = sum(r.executed or 0 for r in results)
+    skipped = sum(r.skipped or 0 for r in results)
     print(
         f"---- {title} 汇总：{len(results)} 项｜通过 {counts['PASS']}｜失败 {counts['FAIL']}"
-        f"｜超时 {counts['TIMEOUT']}｜起不来 {counts['ERROR']}｜[SKIP] 记录 {n_skip} 条"
-        f"（出现在 {sum(1 for r in results if r.skips)} 个脚本）"
+        f"｜超时 {counts['TIMEOUT']}｜起不来 {counts['ERROR']}｜整组跳过 {len(whole_skips)}"
     )
+    counted = sum(r.executed is not None for r in results)
+    if counted:
+        print(f"可统计的 {counted} 个脚本共执行 {executed} 项，跳过 {skipped} 项")
+    if whole_skips:
+        print("整组跳过清单")
+        for name in whole_skips:
+            print(f"    {name}")
     return not bad and bool(results)
 
 
@@ -337,7 +390,9 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     parts = "，".join(f"{k}={'通过' if v['ok'] else '未通过'}" for k, v in summary.items())
-    print(f"\n结论：{'全部通过' if ok else '有未通过项'}（{parts}）")
+    has_skips = any(r["status"] == "SKIP" for s in summary.values() for r in s["results"])
+    conclusion = "有未通过项" if not ok else "有整组跳过" if has_skips else "全部通过"
+    print(f"\n结论：{conclusion}（{parts}）")
     print(f"结构化结果：{log_dir / 'summary.json'}")
     return 0 if ok else 1
 

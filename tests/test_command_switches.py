@@ -120,6 +120,17 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("默认关闭", row["description"])
                 self.assertIn("Disabled by default", row["description_en"])
 
+    async def test_catalog_ids_join_settings_and_stats(self):
+        groups = (await self.panel.commands_config())["groups"]
+        self.assertEqual(len({group["id"] for group in groups}), 8)
+        for group in groups:
+            self.assertEqual(group["label_key"], f"commands.group.{group['id']}")
+            for command in group["commands"]:
+                self.assertEqual(command["group_id"], group["id"])
+                self.assertEqual(command["label_key"], f"command.{command['key']}.label")
+                self.assertEqual(command["summary_key"], f"command.{command['key']}.summary")
+        self.assertEqual(sum(len(group["commands"]) for group in groups), 59)
+
     async def test_scan_dispatch_defaults_and_explicit_enable(self):
         for key in EXPERIMENTAL:
             self.bot._routes[key] = AsyncMock(return_value=chat.plugin.Reply(raw_text=key))
@@ -147,6 +158,8 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
                 failed = await self.save(["news", key])
                 self.assertEqual(failed["status"], "error")
                 self.assertIn("核心必留", failed["message"])
+                self.assertEqual(failed["code"], "commands.protected")
+                self.assertEqual(failed["params"], {"command": key})
         for values in (None, "news", ["新闻"], ["unknown"], [{}]):
             with self.subTest(values=values):
                 self.assertEqual((await self.save(values))["status"], "error")
@@ -251,6 +264,8 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repeat["disabled"], latest)
         conflict = await post({"revision": rev, "changes": {"news": False, "sortie": True}})
         self.assertEqual((conflict["status"], conflict["conflicts"]), ("conflict", ["news"]))
+        self.assertEqual(conflict["code"], "revision_conflict")
+        self.assertEqual(conflict["params"], {"commands": ["news"]})
         self.assertEqual(self.bot.cfg[CONFIG_KEY], latest)
         self.assertEqual(json.loads(self.conf.path.read_bytes())[CONFIG_KEY], latest)
         # 新窗口明确改回原值。旧草稿此时虽与初始快照同基线，仍有同键的真实冲突。

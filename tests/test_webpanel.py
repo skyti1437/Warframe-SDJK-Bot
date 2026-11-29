@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64 as _b64
 import json
+import os
 import re
 import struct as _st
 import sys
@@ -140,63 +141,85 @@ check(
     all(r[0].startswith(f"/{PLUGIN}/") for r in routes),
     str([r[0] for r in routes]),
 )
-check(
-    "写操作走 POST、读走 GET",
-    {r[0].rsplit("/", 1)[1]: r[2] for r in routes}
-    == {
-        "overview": ["GET"],
-        "command_stats": ["GET"],
-        "refresh": ["POST"],
-        "pull": ["POST"],
-        "crawl": ["POST"],
-        "conntest": ["POST"],
-        "resources": ["GET"],
-        "deps_install": ["POST"],
-        "font_download": ["POST"],
-        "settings": ["GET"],
-        "settings_save": ["POST"],
-        "commands_config": ["GET"],
-        "commands_config_save": ["POST"],
-        "damage_engine_status": ["GET"],
-        "damage_engine_action": ["POST"],
-        "panel_language": ["GET"],
-        "vision_migration_status": ["GET"],
-        "vision_migration_prepare": ["POST"],
-        "vision_migration_apply": ["POST"],
-        "vision_migration_release": ["POST"],
-        "vision_prompts": ["GET"],
-        "vision_prompt_presets": ["GET"],
-        "vision_compare_prepare": ["POST"],
-        "vision_compare_run": ["POST"],
-        "vision_compare_status": ["GET"],
-        "vision_compare_release": ["POST"],
-        "vision_prompt_update": ["POST"],
-        "riven_ocr_status": ["GET"],
-        "riven_ocr_check": ["POST"],
-        "riven_ocr_save": ["POST"],
-        "riven_mode_switch": ["POST"],
-        "riven_ocr_enable": ["POST"],
-        "riven_ocr_try": ["POST"],
-        "riven_ocr_install_status": ["GET"],
-        "riven_ocr_install": ["POST"],
-        "sub_remove": ["POST"],
-        "group_push": ["POST"],
-        "push_resume": ["POST"],
-        "font_import_url": ["POST"],
-        "font_upload": ["POST"],
-        "font_select": ["POST"],
-        "font_delete": ["POST"],
-        "font_sample": ["GET"],
-        "theme": ["GET"],
-        "theme_preview": ["POST"],
-        "theme_save": ["POST"],
-        "theme_upload_bg": ["POST"],
-        "theme_upload_logo": ["POST"],
-        "theme_image_delete": ["POST"],
-        "theme_draft_release": ["POST"],
-        "about": ["GET"],
-    },
+WEB_ROUTE_METHODS = {
+    "overview": ["GET"],
+    "command_stats": ["GET"],
+    "refresh": ["POST"],
+    "pull": ["POST"],
+    "crawl": ["POST"],
+    "conntest": ["POST"],
+    "resources": ["GET"],
+    "deps_install": ["POST"],
+    "asset_packs_status": ["GET"],
+    "asset_pack_install": ["POST"],
+    "asset_pack_rollback": ["POST"],
+    "asset_pack_import": ["POST"],
+    "font_download": ["POST"],
+    "settings": ["GET"],
+    "settings_save": ["POST"],
+    "commands_config": ["GET"],
+    "commands_config_save": ["POST"],
+    "damage_engine_status": ["GET"],
+    "damage_engine_action": ["POST"],
+    "panel_language": ["GET"],
+    "vision_migration_status": ["GET"],
+    "vision_migration_prepare": ["POST"],
+    "vision_migration_apply": ["POST"],
+    "vision_migration_release": ["POST"],
+    "vision_prompts": ["GET"],
+    "vision_prompt_presets": ["GET"],
+    "vision_compare_prepare": ["POST"],
+    "vision_compare_run": ["POST"],
+    "vision_compare_status": ["GET"],
+    "vision_compare_release": ["POST"],
+    "vision_prompt_update": ["POST"],
+    "riven_ocr_status": ["GET"],
+    "riven_ocr_check": ["POST"],
+    "riven_ocr_save": ["POST"],
+    "riven_mode_switch": ["POST"],
+    "riven_ocr_enable": ["POST"],
+    "riven_ocr_try": ["POST"],
+    "riven_ocr_install_status": ["GET"],
+    "riven_ocr_install": ["POST"],
+    "sub_remove": ["POST"],
+    "group_push": ["POST"],
+    "push_resume": ["POST"],
+    "font_import_url": ["POST"],
+    "font_upload": ["POST"],
+    "font_select": ["POST"],
+    "font_delete": ["POST"],
+    "font_sample": ["GET"],
+    "theme": ["GET"],
+    "theme_preview": ["POST"],
+    "theme_save": ["POST"],
+    "theme_upload_bg": ["POST"],
+    "theme_upload_logo": ["POST"],
+    "theme_image_delete": ["POST"],
+    "theme_draft_release": ["POST"],
+    "about": ["GET"],
+}
+
+WEB_SCHEMA_FIELDS = frozenset(
+    """
+worldsource de_worldstate_url default_language panel_language panel_language_initialized
+disabled_commands display_timezone default_platform render_mode page_size digest_timezone
+push_interval http_timeout proxy super_admins qq_markdown_cards qq_merge_image_actions
+text_chunk_limit vision_provider_id riven_single_ocr vision_provider_id_riven
+vision_provider_id_line vision_provider_id_line_recheck vision_provider_id_scan
+vision_provider_id_scan_equipment allow_private_urls scan_debug_save flaresolverr_enabled
+flaresolverr_urls community_data_url asset_auto_download asset_mirror_base_url
+wfhelper_valence wiki_intro wiki_link_source damage_engine_mode damage_engine_url
+damage_engine_portable_port damage_engine_portable_bundle_sha256 damage_engine_token
+riven_sale_sheet_url scan_detail_mode scan_cooldown scan_max_concurrent panel_platforms
+vision_routes_isolated
+""".split()
 )
+check(
+    "55 路由登记完整，写操作走 POST、读走 GET",
+    len(routes) == len(WEB_ROUTE_METHODS) == 55
+    and {row[0].rsplit("/", 1)[1]: row[2] for row in routes} == WEB_ROUTE_METHODS,
+)
+
 
 got = []
 
@@ -601,6 +624,7 @@ check(
     bool(_opt_block)
     and all(
         (k == "display_timezone" and re.fullmatch(r"UTC[+-]\d{2}:\d{2}", o))
+        or (k == "default_language" and "item?.native_name || f.option_labels?.[o]" in _html)
         or re.search(rf"{k}: \{{[^}}]*\b{re.escape(o)}: ", _opt_block.group(1))
         for k, opts in _schema_opts.items()
         for o in opts
@@ -1736,21 +1760,21 @@ _engine_hint = "支持 Linux x86_64 / arm64 与 macOS arm64，无需特定 Pytho
 check(
     "伤害引擎静态提示和双语状态提示覆盖 Rust 三端",
     f'id="engineDownloadHint">{_engine_hint}</p>' in html
-    and _engine_hint in _engine_task
-    and "Supports Linux x86_64 / arm64 and macOS arm64 without a Python 3.12 requirement."
-    in _engine_task,
+    and 'templateText("word.engine_platform_requirements", {})' in _engine_task
+    and f'["word.engine_platform_requirements", "{_engine_hint}", '
+    '"Supports Linux x86_64 / arm64 and macOS arm64 without a Python 3.12 requirement."]'
+    in html,
 )
 check(
     "伤害引擎显示双语升级入口，已装且不可升级时禁用入口",
-    all(
-        text in _engine_task
+    all(text in _engine_task for text in ("d.upgrade_available", '"import_upgrade"', '"upgrade"'))
+    and 'templateText("engine.action." + action, {})' in _engine_task
+    and all(
+        text in html
         for text in (
-            "d.upgrade_available",
-            "升级到纯 Rust 引擎",
-            "Upgrade to standalone Rust engine",
-            "导入并升级",
-            "Import and upgrade",
-            "本机引擎可升级到纯 Rust 版",
+            '["engine.action.upgrade", "升级到纯 Rust 引擎", "Upgrade to standalone Rust engine"]',
+            '["engine.action.import_upgrade", "导入并升级", "Import and upgrade"]',
+            '["engine.state.upgrade", "本机引擎可升级到纯 Rust 版"',
         )
     )
     and re.search(r"install\.disabled\s*=.*\(!upgrade\s*&&\s*\(d\.installed", _engine_task)
@@ -1860,65 +1884,74 @@ if _sub is not None:
     finally:
         _sh.rmtree(_fd, ignore_errors=True)
 
-    # 下载流程：MockTransport 模拟「第一个源返回错误页、第二个源返回字体」
-    import httpx  # noqa: E402
+    async def _dl():
+        from unittest.mock import AsyncMock
 
-    _font_bytes = _sub.read_bytes()
-
-    def _handler(req):
-        if "cdn.jsdelivr" in str(req.url):
-            return httpx.Response(200, content=b"<html>rate limited</html>")
-        return httpx.Response(
-            200, content=_font_bytes, headers={"Content-Length": str(len(_font_bytes))}
-        )
-
-    class _Rnd:
-        def __init__(self, d):
-            self.user_font_dir = d
-            self.reloaded = 0
-            self.kind = "subset"
-
-        def reload_fonts(self):
-            self.reloaded += 1
-            self.kind = "full"
-
-        def font_kind(self):
-            return self.kind
-
-    _fd = Path(tempfile.mkdtemp(prefix="_tmp_webpanel_dl_"))
-    _old_min = W._MIN_FONT_BYTES
-    W._MIN_FONT_BYTES = 1024 * 1024
-    try:
-        pf = _panel()
-        pf.p.renderer = _Rnd(_fd / "fonts")
-        pf._http_factory = lambda **kw: httpx.AsyncClient(
-            transport=httpx.MockTransport(_handler), **{k: v for k, v in kw.items() if k != "proxy"}
-        )
-
-        async def _dl():
+        with tempfile.TemporaryDirectory(prefix="sdjk-font-panel-") as directory:
+            pf = _panel()
+            renderer = _R.ImageRenderer(Path(directory) / "cards")
+            pf.p.renderer = renderer
+            install = AsyncMock(return_value={"active_version": "1.0.0"})
+            pf.p.asset_packs = type("PackManager", (), {})()
+            pf.p.asset_packs.install_pack = install
             r0 = await pf.font_download()
-            r1 = await pf.font_download()  # 进行中再点：不重复起任务
+            r1 = await pf.font_download()
             await pf._font_task
-            return r0, r1
+            check(
+                "下载任务启动且进行中不重复启动", r0["started"] is True and r1["started"] is False
+            )
+            install.assert_awaited_once_with("fonts-sc-enhanced")
+            check("按钮共用资产安装任务且保留轮询状态", pf.font_job["state"] == "done")
+            check("安装无需写用户字体目录", not renderer.user_font_dir.exists())
 
-        r0, r1 = asyncio.run(_dl())
-        names = sorted(p.name for p in (_fd / "fonts").iterdir())
-        check("下载任务启动 / 进行中不重复启动", r0["started"] is True and r1["started"] is False)
-        check(
-            "★ 错误页源被拒（过小）后换源，两个字库都落到用户字体目录",
-            names == sorted(W.FULL_FONTS) and pf.font_job["state"] == "done",
-            f"{names} {pf.font_job}",
-        )
-        check("失败的源写进日志", any("cdn.jsdelivr.net 失败" in x for x in pf.font_job["log"]))
-        check("没有残留 .part 半截文件", not any(n.endswith(".part") for n in names))
-        check("下载完重新挑字体（立即生效）", pf.p.renderer.reloaded == 1)
-        st = pf._fonts_state()
-        check("资源状态带回已下载文件大小", all(v > 0 for v in st["files"].values()), str(st))
-    finally:
-        W._MIN_FONT_BYTES = _old_min
-        _sh.rmtree(_fd, ignore_errors=True)
+    asyncio.run(_dl())
 else:
     print("[SKIP] 没有随包子集字体，跳过字库相关用例")
+
+
+def _review_enhanced_font_library():
+    with tempfile.TemporaryDirectory(prefix="sdjk-font-library-") as directory:
+        root = Path(directory)
+        renderer = _R.ImageRenderer(root / "cards")
+        raw = _sub.read_bytes()
+        faces = {slot: (f"NotoSansCJKsc-{slot.title()}.otf", raw) for slot in ("regular", "bold")}
+        user = root / "selected.otf"
+        user.write_bytes(raw)
+        panel = _panel()
+        for count in range(3):
+            renderer.fonts = _R._Fonts(
+                prefer_regular=user if count >= 1 else None,
+                prefer_bold=user if count >= 2 else None,
+                enhanced=("1.0.0", faces),
+                system=False,
+            )
+            # 夹具用随包字体字节模拟已验证快照，成员身份由 Regular/Bold 插槽决定。
+            expected = {
+                faces[slot][0]: (
+                    slot == "regular" and count < 1,
+                    slot == "bold" and count < 2,
+                    True,
+                )
+                for slot in faces
+            }
+            by_file = {
+                row["file"]: (row["regular"], row["bold"], row.get("read_only"))
+                for row in panel._font_library(renderer)
+                if row["origin"] == "enhanced"
+            }
+            check(
+                f"缺口-3 覆盖 {count} 槽后仍列两个只读增强成员", by_file == expected, str(by_file)
+            )
+
+
+if _sub is not None:
+    _review_enhanced_font_library()
+check(
+    "缺口-3 字体总览的中英文文案采用 3,500 一级字和业务字",
+    "6763 字" not in html
+    and "3,500 个一级通用规范汉字" in html
+    and "3,500 common Han characters and card vocabulary" in html,
+)
 
 p9 = _panel()
 p9.close()
@@ -2171,6 +2204,11 @@ asyncio.run(_font_import_close_during_validation())
 
 # ---- 10. 设置 / 订阅操作（2026-10-16 维护者定：面板要能调整，不能比配置页还少）----
 _schema = W.load_schema()
+check(
+    "46 个 schema 字段登记完整",
+    len(WEB_SCHEMA_FIELDS) == 46 and set(_schema) == WEB_SCHEMA_FIELDS,
+    f"缺少={sorted(WEB_SCHEMA_FIELDS - _schema.keys())} 新增={sorted(_schema.keys() - WEB_SCHEMA_FIELDS)}",
+)
 check("schema 读得到 17 项以上", len(_schema) >= 17, str(len(_schema)))
 check("RELOAD_KEYS 都是 schema 里的键", W.RELOAD_KEYS <= set(_schema))
 check(
@@ -2259,6 +2297,306 @@ _plat_of = {f["key"]: f["platforms"] for g in st10["groups"] for f in g["fields"
 check(
     "设置项带适用平台（通用项为空）",
     _plat_of["qq_merge_image_actions"] == ["qq_official"] and _plat_of["render_mode"] == [],
+)
+
+
+async def _asset_route_checks():
+    import io
+
+    from test_asset_packs import PACK, Fixture, pack, reply
+
+    with tempfile.TemporaryDirectory() as temp:
+        f = Fixture(Path(temp))
+        one, two = pack("1.0.0"), pack("2.0.0")
+        panel = _panel()
+        panel.p.cfg = f.settings
+
+        class AssetConfig(dict):
+            def save_config(self):
+                pass
+
+        panel.p._config = AssetConfig()
+        panel.p.asset_packs = f.manager
+        start_index = len(got)
+        assert panel.register(_Ctx())
+        api = {route.rsplit("/", 1)[1]: handler for route, handler, _, _ in got[start_index:]}
+        stat = api["asset_packs_status"]
+        install = api["asset_pack_install"]
+        rollback = api["asset_pack_rollback"]
+        upload = api["asset_pack_import"]
+        save = api["settings_save"]
+        check("已注册资产状态端点可返回空清单", (await stat())["packs"] == [])
+        f.add(one)
+
+        body = {}
+
+        async def read_body():
+            return body
+
+        panel._body = read_body
+        query = {"pack_id": PACK, "validate_only": "1"}
+        panel._query_pairs = lambda: query.items()
+
+        class Upload:
+            def __init__(self, data):
+                self.stream = io.BytesIO(data)
+                self.requests = []
+
+            async def read(self, size):
+                self.requests.append(size)
+                return self.stream.read(size)
+
+        class SyncUpload(Upload):
+            def read(self, size):
+                self.requests.append(size)
+                return self.stream.read(size)
+
+        uploaded = None
+        multipart_reads = []
+
+        async def read_upload():
+            multipart_reads.append(True)
+            return uploaded
+
+        panel._upload_file = read_upload
+        for invalid, code in (("../other", "invalid_pack_id"), ("unknown", "unknown_pack")):
+            query["pack_id"] = invalid
+            check(
+                f"上传拒绝包 ID {invalid}，无需解析 multipart",
+                (await upload())["error"] == code and not multipart_reads,
+            )
+        query["pack_id"] = PACK
+        f.publish({"pack_id": PACK})
+        check(
+            "上传先拒绝非法随包清单，避免暂存上传体",
+            (await upload())["error"] == "invalid_manifest" and not multipart_reads,
+        )
+        f.publish()
+        check(
+            "空清单先拒绝离线导入，避免暂存上传体",
+            (await upload())["error"] == "unknown_pack" and not multipart_reads,
+        )
+        f.add(one)
+        check("上传缺文件时返回稳定错误", (await upload())["error"] == "missing_file")
+        body = {"pack_id": PACK, "url": "https://elsewhere.test"}
+        check("安装拒绝额外 URL", (await install())["error"] == "invalid_request")
+        body = {"pack_id": PACK, "retry": 1}
+        check("安装拒绝非布尔 retry", (await install())["error"] == "invalid_retry")
+        body = {"pack_id": "../other"}
+        check("回退拒绝非法 ID", (await rollback())["error"] == "invalid_pack_id")
+        body = {"pack_id": PACK}
+        check("无历史版本时回退返回稳定错误", (await rollback())["error"] == "no_previous_version")
+
+        start, release = asyncio.Event(), asyncio.Event()
+        origin = one[0]["download_urls"][0]
+
+        async def blocked(req, private):
+            start.set()
+            await release.wait()
+            return reply(one[1])
+
+        f.responses[origin] = blocked
+        first = await install()
+        await start.wait()
+        body = {"pack_id": PACK, "retry": True}
+        second = await install()
+        check(
+            "已注册安装与重试接口并发合并同一任务",
+            first["state"] == second["state"] == "running"
+            and first["job_id"] == second["job_id"]
+            and f.calls == [origin],
+        )
+        release.set()
+        await f.manager.install_pack(PACK)
+        f.add(one, two)
+        uploaded = Upload(two[1])
+        query["validate_only"] = "2"
+        reads_before = len(multipart_reads)
+        check(
+            "上传拒绝无效只验参数且无需解析 multipart",
+            (await upload())["error"] == "invalid_request"
+            and len(multipart_reads) == reads_before
+            and not uploaded.requests,
+        )
+        query["validate_only"] = "1"
+        checked = await upload()
+        check(
+            "只验接口返回摘要、成员数和归档大小并按块消费，指针不变",
+            checked["archive_sha256"] == two[0]["archive_sha256"]
+            and checked["members"] == len(two[2])
+            and checked["archive_bytes"] == len(two[1])
+            and uploaded.requests
+            and all(n == W.ASSET_BLOCK for n in uploaded.requests)
+            and (await stat())["packs"][0]["active_version"] == "1.0.0",
+        )
+        query.pop("validate_only")
+        uploaded = Upload(two[1])
+        check("正式导入处理完整上传流并激活", (await upload())["active_version"] == "2.0.0")
+        body = {"pack_id": PACK}
+        check("回退已注册接口切换活动版", (await rollback())["active_version"] == "1.0.0")
+        for validate in (True, False):
+            if validate:
+                query["validate_only"] = "1"
+            else:
+                query.pop("validate_only")
+            uploaded = SyncUpload(two[1])
+            try:
+                result = await upload()
+            except TypeError as exc:
+                result = {"error": str(exc)}
+            expected_version = "1.0.0" if validate else "2.0.0"
+            check(
+                f"Quart 同步上传分块{'只验' if validate else '导入'}",
+                result.get("archive_sha256") == two[0]["archive_sha256"]
+                and uploaded.requests
+                and all(n == W.ASSET_BLOCK for n in uploaded.requests)
+                and (await stat())["packs"][0]["active_version"] == expected_version,
+                str(result),
+            )
+
+        body = {
+            "changes": {
+                "asset_auto_download": False,
+                "asset_mirror_base_url": "https://mirror.test/assets/",
+            }
+        }
+        saved = await save()
+        check(
+            "配置保存后热生效且不需重载",
+            not saved["need_reload"]
+            and (await stat())["asset_auto_download"] is False
+            and f.settings["asset_mirror_base_url"] == "https://mirror.test/assets",
+        )
+        body = {
+            "changes": {"asset_auto_download": True, "asset_mirror_base_url": "http://mirror.test"}
+        }
+        check(
+            "非法镜像阻止整个设置保存",
+            (await save())["status"] == "error" and not f.settings["asset_auto_download"],
+        )
+        body = {"changes": {"asset_auto_download": True, "asset_mirror_base_url": ""}}
+        with _patch.object(AssetConfig, "save_config", side_effect=OSError("disk")):
+            check(
+                "宿主保存失败后资产设置与运行配置保持原值",
+                (await save())["status"] == "error"
+                and not f.settings["asset_auto_download"]
+                and f.settings["asset_mirror_base_url"] == "https://mirror.test/assets",
+            )
+
+        opened, release_upload = asyncio.Event(), asyncio.Event()
+
+        async def stalled_upload():
+            opened.set()
+            await release_upload.wait()
+            return Upload(two[1])
+
+        panel._upload_file = stalled_upload
+        pending = asyncio.create_task(upload())
+        await opened.wait()
+        panel.close()
+        release_upload.set()
+        check("解析上传挂起时停用，恢复后拒绝操作", (await pending)["status"] == "error")
+        results = await asyncio.gather(stat(), install(), rollback(), upload())
+        check("停用后四个已注册资产接口均关闭", all(row["status"] == "error" for row in results))
+        await f.manager.close()
+
+
+asyncio.run(_asset_route_checks())
+
+
+async def _asset_import_query_checks():
+    from types import SimpleNamespace
+    from urllib.parse import parse_qsl
+
+    from test_asset_packs import PACK, Fixture, pack
+
+    class QuartArgs:
+        def __init__(self, pairs):
+            self.values = {}
+            for key, value in pairs:
+                self.values.setdefault(key, []).append(value)
+
+        def get(self, key, default=None):
+            return self.values.get(key, [default])[0]
+
+        def lists(self):
+            return self.values.items()
+
+    class StarletteParams:
+        def __init__(self, pairs):
+            self.pairs = pairs
+
+        def multi_items(self):
+            return self.pairs
+
+    class PluginQuery:
+        def __init__(self, pairs):
+            self.pairs = pairs
+
+        def get(self, key, default=None):
+            return dict(self.pairs).get(key, default)
+
+        def keys(self):
+            return dict(self.pairs).keys()
+
+        def getlist(self, key):
+            return [value for name, value in self.pairs if name == key]
+
+    with tempfile.TemporaryDirectory() as temp:
+        fixture = Fixture(Path(temp))
+        fixture.add(pack("1.0.0"))
+        panel = _panel()
+        panel.p.asset_packs = fixture.manager
+        reads = 0
+
+        async def read_files():
+            nonlocal reads
+            reads += 1
+            return {}
+
+        class QuartRequest:
+            @property
+            def files(self):
+                return read_files()
+
+        for host in ("Quart", "AstrBot/Starlette", "AstrBot/PluginMultiDict"):
+            for extra, error, expected_reads in (
+                ("&validate_only=", "invalid_request", 0),
+                ("&validate_only=1&validate_only=", "invalid_request", 0),
+                ("&foo=1", "invalid_request", 0),
+                (f"&pack_id={PACK}", "invalid_request", 0),
+                ("", "missing_file", 1),
+                ("&validate_only=1", "missing_file", 1),
+            ):
+                reads = 0
+                pairs = parse_qsl(f"pack_id={PACK}{extra}", keep_blank_values=True)
+                if host == "Quart":
+                    request = QuartRequest()
+                    request.args = QuartArgs(pairs)
+                    modules = {"astrbot.api.web": None, "quart": SimpleNamespace(request=request)}
+                else:
+                    request = SimpleNamespace(query=PluginQuery(pairs), files=read_files)
+                    if host == "AstrBot/Starlette":
+                        request.query_params = StarletteParams(pairs)
+                    modules = {"astrbot.api.web": SimpleNamespace(request=request)}
+                with _patch.dict(sys.modules, modules):
+                    result = await panel.asset_pack_import()
+                check(
+                    f"{host} 资产导入查询 {extra or '缺省'}",
+                    result.get("error") == error and reads == expected_reads,
+                    f"error={result.get('error')}, multipart={reads}",
+                )
+        await fixture.manager.close()
+
+
+asyncio.run(_asset_import_query_checks())
+_asset_html = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
+check(
+    "设置 schema 默认值与英文映射",
+    _schema["asset_auto_download"]["default"] is True
+    and _schema["asset_mirror_base_url"]["default"] == ""
+    and '"asset_auto_download": ["Automatically download registered asset packs"' in _asset_html
+    and '"asset_mirror_base_url": ["Asset pack HTTPS mirror"' in _asset_html,
 )
 
 
@@ -2392,7 +2730,14 @@ def _initial_language_checks():
         p = panel_with(config)
         check(
             "首次语言：未保存时返回空偏好，不写配置",
-            asyncio.run(p.panel_language()) == {"language": "", "sync_card_language": True}
+            (first := asyncio.run(p.panel_language()))["language"] == ""
+            and first["sync_card_language"] is True
+            and [
+                (row["id"], row["config_value"], row["html_lang"])
+                for row in first["available_locales"]
+            ]
+            == [("zh", "cn", "zh-CN"), ("en", "en", "en")]
+            and first["dictionary_version"] == "1"
             and not config.writes,
         )
         check(
@@ -2426,8 +2771,8 @@ def _initial_language_checks():
         reopened = panel_with(Config(json.loads(target.read_text(encoding="utf-8"))))
         check(
             "首次语言：重载读回界面偏好，迟到的首选不覆盖任一语种",
-            asyncio.run(reopened.panel_language())
-            == {"language": "en", "sync_card_language": False}
+            (preference := asyncio.run(reopened.panel_language()))["language"] == "en"
+            and not preference["sync_card_language"]
             and initial(reopened, "cn") == {"saved": [], "need_reload": [], key: "en"}
             and reopened.p.cfg["default_language"] == "cn"
             and not reopened.p._config.writes,
@@ -2442,7 +2787,8 @@ def _initial_language_checks():
         manual = panel_with(Config(default_language="en", **{flag: True}))
         check(
             "旧版已完成卡片设置：只补存界面语种",
-            asyncio.run(manual.panel_language()) == {"language": "", "sync_card_language": False}
+            (preference := asyncio.run(manual.panel_language()))["language"] == ""
+            and not preference["sync_card_language"]
             and initial(manual, "cn")["saved"] == [key]
             and manual.p.cfg["default_language"] == "en"
             and _save(manual, {flag: False}).get("status") == "error",
@@ -2747,15 +3093,28 @@ async def _settings_private_policy_checks():
             payload = await client._community_json(urls)
             label = f"同批来源与内网开关{new}，策略键在{'前' if policy_first else '后'}"
             check(
-                label + "：保存字段及即时状态一致",
-                result == {"saved": ["allow_private_urls", "community_data_url"], "need_reload": []}
-                and client.community_base == url
-                and client.allow_private_urls is new,
+                label + "：按同批次的新策略接受或拒绝整笔配置",
+                (
+                    result
+                    == {
+                        "saved": ["allow_private_urls", "community_data_url"],
+                        "need_reload": [],
+                        "values": {"community_data_url": url},
+                    }
+                    and client.community_base == url
+                    and client.allow_private_urls is True
+                )
+                if new
+                else (
+                    result.get("errors", [{}])[0].get("code") == "field.community_url_not_public"
+                    and not result.get("saved")
+                    and client.community_base == "http://127.0.0.1/old"
+                    and client.allow_private_urls is True
+                ),
             )
             check(
-                label + "：只按新来源与新策略请求",
-                (payload is not None) is new
-                and requests == ([url + "/synthetic.json"] if new else []),
+                label + "：接受时请求新来源，拒绝时继续请求已保存的来源",
+                payload is not None and requests == [client.community_base + "/synthetic.json"],
             )
         finally:
             await client.close()
@@ -3553,7 +3912,7 @@ check(
     asyncio.run(_c13.get("community:valence.json")) is None and asyncio.run(_c13.get("wm:x")) == 2,
 )
 p13._apply_live({"community_data_url": "javascript:alert(1)"})
-check("非 http(s) 地址等同留空（回落本项目 bot-data）", _P13.client.community_base == "")
+check("宿主非法旧配置的运行时回退仍可用", _P13.client.community_base == "")
 
 
 async def _community_switch_inflight():
@@ -4565,7 +4924,15 @@ async def _font_exclusive_publish_checks():
     import httpx
 
     regular = (ROOT / "core/data/fonts/NotoSansCJKsc-Subset-Regular.otf").read_bytes()
-    bold = (ROOT / "core/data/fonts/NotoSansCJKsc-Subset-Bold.otf").read_bytes()
+    from io import BytesIO
+    from fontTools.ttLib import TTFont
+
+    changed = BytesIO()
+    with TTFont(BytesIO(regular), recalcTimestamp=False) as font:
+        font["name"].setName("SDJK Upload Test", 0, 3, 1, 0x409)
+        font.save(changed)
+    bold = changed.getvalue()
+    assert bold != regular
 
     class Upload:
         filename = "custom.otf"
@@ -4693,20 +5060,26 @@ async def _font_exclusive_publish_checks():
                 transport=httpx.MockTransport(download_handler), **kw
             )
             try:
-                with (
-                    _patch.object(W, "_MIN_FONT_BYTES", len(bold) - 1),
-                    _patch.object(
-                        W,
-                        "FULL_FONTS",
-                        {
-                            "custom.otf": [
-                                "https://fonts.example/a.otf",
-                                "https://fonts.example/b.otf",
-                            ]
-                        },
-                    ),
-                ):
-                    await downloader.font_download()
+
+                async def direct_download():
+                    job = downloader.font_job = {"state": "running", "log": []}
+                    repair = downloader._font_identity(destination)
+                    async with downloader._http_factory() as http:
+                        for url in ("https://fonts.example/a.otf", "https://fonts.example/b.otf"):
+                            if await downloader._fetch_font(
+                                http,
+                                url,
+                                destination,
+                                job,
+                                min_bytes=len(bold) - 1,
+                                _repair_identity=repair,
+                            ):
+                                job["state"] = "done"
+                                return
+                    job["state"] = "failed"
+
+                with _patch.object(W, "_MIN_FONT_BYTES", len(bold) - 1):
+                    downloader._font_task = asyncio.create_task(direct_download())
                     if mode in ("download_race", "repair_race"):
                         await entered.wait()
                         if mode == "repair_race":
@@ -5551,8 +5924,8 @@ check(
 check(
     "页面：新鲜度表有「用于」列、概览过期提示带影响、关于页渲染来源链接、外观有显示方式选择",
     "<th>用于</th>" in _html
-    and "影响：${used}" in _html
-    and '"data", stale ? "去刷新" : "查看", r.used]' in _html
+    and 'templateText("freshness.impact", {}), used' in _html
+    and '"data", stale ? "refresh" : "view", r.used_key ? templateText(r.used_key, {})' in _html
     and 'class: "srclink"' in _html
     and 'id="bgFit"' in _html
     and "bg_fit: TH.cur.bg_fit, bg_pos: TH.cur.bg_pos, bg_scale: TH.cur.bg_scale" in _html
@@ -5576,7 +5949,9 @@ check(
     and "navigator.clipboard.writeText(text)" in _html
     and 'document.execCommand("copy")' in _html
     and "请长按或按 Ctrl+C" in _html
-    and "无法打开新标签页。" in _about_js
+    and 'templateText("about.link.no_tab", {})' in _about_js
+    and '["about.link.no_tab", "无法打开新标签页。"' in _html
+    and '"about.link.copied" : "about.link.manual_copy"' in _about_js
     and "else copy(true)" in _about_js,
 )
 
@@ -6145,7 +6520,7 @@ check(
     "提示词方案：有未保存改动时启用不可用、切换前先处理；提示词按纯文本显示",
     "先「保存草稿」再启用" in _vp
     and "VP.pending = { pid, task }" in _vp
-    and 'el("pre", { class: "vpText" }, text)' in _vp
+    and 'el("pre", { class: "vpText", "data-raw": true }, text)' in _vp
     and "innerHTML" not in _vp,
 )
 check(
@@ -6170,10 +6545,13 @@ check(
 )
 check(
     "固定方案：状态、评测样本数与验证边界取后端字段；继承原版的步骤写明仍是原版；页面不写「最优」「提升」",
-    "p.protocol_boundary" in _ps
+    "p.boundary_key" in _ps
+    and "p.status_code" in _ps
+    and "p.offline_validation_code" in _ps
     and "p.samples_per_model" in _ps
     and "p.repeats_per_image_and_scheme" in _ps
-    and "此步骤仍是内置原版" in _ps
+    and 'templateText("vision.preset.no_override"' in _ps
+    and "此步骤仍是内置原版" in _js
     and not any(k in _ps + _vc for k in ("最优", "准确率提升", "更准")),
 )
 check(
@@ -6496,9 +6874,11 @@ check(
     and "same(state.edits[k], state.orig[k])" in _load_js,
 )
 check(
-    "保存等待期间的最后输入：先按旧基线取 curVal，再以已提交值为新基线重建差异，不同则保留为新草稿",
-    "const want = curVal(k);\n        state.orig[k] = FIELDS[k]?.secret ? null : v;\n"
-    "        if (same(want, v)) delete state.edits[k]; else state.edits[k] = want;" in _save_js,
+    "保存等待期间的最后输入：按旧基线取当前值，用保存回执更新基线并保留后续草稿",
+    "const submitted = changes[k], want = curVal(k)" in _save_js
+    and "d.values[k] : submitted" in _save_js
+    and "if (same(want, submitted) || same(want, v))" in _save_js
+    and "else state.edits[k] = want" in _save_js,
 )
 check(
     "紫卡和配卡识卡分别存设置，识卡模型、详情和排查位于引擎页",
@@ -6554,7 +6934,8 @@ check(
     "任务区生效状态：读不到写「状态未知」；留空继承兼容主渠道注明迁移前兼容模式，严格独立后留空写明停止；已启用自定义写明关闭高级不会停用",
     "状态未知（${vr.err}）" in _b17
     and "状态未知（${VP.cat.customized_error" in _b17
-    and "当前沿用旧配置的兼容主渠道（迁移前兼容模式）" in _b17
+    and '"vision.routes.inherited_pending" : "vision.routes.inherited"' in _b17
+    and "当前沿用旧配置的兼容主渠道（迁移前兼容模式）" in _html
     and "已严格独立，这一任务会停止" in _b17
     and 'r?.source_mode === "unconfigured"' in _b17
     and "后端调用层尚未与另一类彻底隔离" not in _b17
@@ -7518,11 +7899,11 @@ check(
 _crawl = _js[_js.index("const CRAWL_ST = {") : _js.index('crawlBtn("crawlWm", "wm_ranks"')]
 check(
     "后台立即抓：只有 started / running 显示为已启动或进行中；status=error（重抓保护、额度繁忙）与其它状态写「未启动」，不自动重试",
-    'started: "已在后台启动"' in _crawl
-    and 'running: "已经在抓了，不另起一份"' in _crawl
-    and "if (CRAWL_ST[d.state])" in _crawl
-    and "：未启动——" in _crawl
-    and "按未启动处理" in _crawl
+    'started: "crawl.started"' in _crawl
+    and 'running: "crawl.running"' in _crawl
+    and "Object.hasOwn(CRAWL_ST, d.state)" in _crawl
+    and 'templateText("crawl.error", args)' in _crawl
+    and 'receiptText(d) || message("error.panel.unconfirmed")' in _crawl
     and not any(w in _crawl for w in ("setTimeout", "setInterval", "force"))
     and _crawl.count('apiPost("crawl"') == 1
     and "约 30 分钟" not in _js
@@ -8399,6 +8780,2272 @@ async def _rust_standalone_engine_checks():
 
 
 asyncio.run(_rust_standalone_engine_checks())
+
+
+async def _browser_language_preferences(root):
+    from core import i18n
+    from test_asset_packs import Fixture, chunks
+    from test_multilang_core import LOCALE_PACK, translation_fixture
+
+    class Config(dict):
+        fail = False
+
+        def save_config(self):
+            if self.fail:
+                raise OSError("fixture disk failure")
+            (root / "config.json").write_text(json.dumps(self))
+
+    panel = _panel()
+    panel.p._config = Config(default_language="cn")
+    panel.p.cfg = dict(panel.p._config)
+    panel.p.client.community_report = lambda: [
+        {"name": "test", "label": "Fixture", "result": "stale"}
+    ]
+    panel.p.subs._s = [Subscription("fixture", "pc", "裂隙")]
+    two = await panel.panel_language()
+    settings_two = await panel.settings()
+    fixture = Fixture(root)
+    archive = translation_fixture()
+    fixture.add(archive)
+    await fixture.manager.import_local_archive(LOCALE_PACK, chunks(archive[1]))
+    panel.p.locales = i18n.LocaleProvider(fixture.manager)
+    try:
+        three = await panel.panel_language()
+        assert [row["config_value"] for row in three["available_locales"]] == ["cn", "en", "tc"]
+
+        async def first():
+            return {"initial_language": "tc"}
+
+        panel._body = first
+        panel.p._config.fail = True
+        rejected = await panel.settings_save()
+        assert rejected["code"] == "save_failed"
+        assert panel.p._config == panel.p.cfg == {"default_language": "cn"}
+        assert not (root / "config.json").exists()
+        panel.p._config.fail = False
+        selected = await panel.settings_save()
+        assert selected == {
+            "saved": ["default_language", "panel_language"],
+            "need_reload": [],
+            "panel_language": "tc",
+        }
+        assert json.loads((root / "config.json").read_bytes()) == panel.p.cfg
+        settings = await panel.settings()
+        field = next(
+            field
+            for group in settings["groups"]
+            for field in group["fields"]
+            if field["key"] == "default_language"
+        )
+        assert field["options"] == ["cn", "en", "tc"] and field["value"] == "tc"
+        assert W.load_schema()["default_language"]["options"] == ["cn", "en"]
+        return (
+            (two, three),
+            (settings_two, settings),
+            await panel._overview_snapshot(False),
+            await panel.resources(),
+        )
+    finally:
+        await fixture.manager.close()
+
+
+def _complete_settings_node():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        print("[SKIP] 完整生产设置响应：未找到 Node.js")
+        return
+    with tempfile.TemporaryDirectory(prefix="sdjk-settings-node-") as root:
+        _, settings, _, _ = asyncio.run(_browser_language_preferences(Path(root)))
+    source = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
+    start = source.index("  function fieldRow(")
+    end = source.index("  const SAVEBAR", start)
+    program = r"""
+const assert = require("node:assert/strict");
+const [source, settings] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const FIELDS = {}, form = {replaceChildren(...nodes) { this.nodes = nodes; }};
+const state = {settings}, $ = () => form;
+const document = {querySelectorAll: () => [], activeElement: null};
+const el = (tag, attrs, ...children) => ({tag, attrs, children});
+const splitLabel = label => [label, ""], english = text => text, localText = text => text;
+const message = () => undefined, control = () => ({}), switchControl = () => ({});
+const scopeOf = () => "settings", markDirty = () => {}, syncCommandPanels = () => {};
+const render = eval(source + "\nrenderSettings");
+for (const response of [...settings, {...settings[0], platform_info: {}}]) {
+  state.settings = response;
+  render();
+  const all = JSON.stringify(form.nodes);
+  for (const key of ["page_size", "default_language", "push_interval", "http_timeout"])
+    assert(all.includes('"data-key":"' + key + '"'), key);
+  assert(form.nodes.filter(node => node.tag === "details").length > 2);
+}
+"""
+    proc = subprocess.run(
+        [node, "-e", program],
+        input=json.dumps([source[start:end], settings]),
+        text=True,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    check("Node 完整生产设置响应与空平台回退", proc.returncode == 0, proc.stderr)
+
+
+_complete_settings_node()
+
+
+def _dynamic_locale_node():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        print("[SKIP] 稳定面板模板：未找到 Node.js")
+        return
+    with tempfile.TemporaryDirectory(prefix="sdjk-dynamic-node-") as root:
+        prefs, _, _, _ = asyncio.run(_browser_language_preferences(Path(root)))
+    dictionary = prefs[1]["dictionaries"]["tc"]
+    source = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
+
+    def segment(start, end):
+        offset = source.index(start)
+        return source[offset : source.index(end, offset)]
+
+    javascript = "\n".join(
+        (
+            segment("  for (const [id, zh, en] of [", "  function localeAttributes("),
+            segment("  const COMM =", "  const COMM_FAILURE"),
+            segment("  function subscriptionSummaryText(", "  function renderSubs("),
+            segment("  const VTASK =", "  const VNOTSENT"),
+            segment("  function vRouteRow(", "  async function loadVisionSaved("),
+            segment("  function vSavedNodes(", "  function vAuditNodes("),
+        )
+    )
+    program = r"""
+const assert = require("node:assert/strict");
+const [source, dictionary] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const catalog = new Map(), legacyWords = new Map(), messages = [];
+const document = {createTextNode: data => ({data})};
+const route = {route: "riven", source_mode: "unknown", available: false};
+const state = {vr: {at: new Date()}};
+const el = (_tag, _attrs, ...children) => ({children});
+const productText = data => ({data});
+const vrRoutes = () => [route], vrRoute = () => route, fmtTime = () => "00:00";
+const rivenMode = () => ({mode: "dual"}), rmUses = () => true, vLimits = () => "", renderVisionSummary = () => {};
+const elements = new Map();
+const $ = id => {
+  if (!elements.has(id)) elements.set(id, {value: "riven", replaceChildren(...children) { this.children = children; }});
+  return elements.get(id);
+};
+function text(node, localize) {
+  if (typeof node === "string") return node;
+  if (node.children) return node.children.map(child => text(child, localize)).join("");
+  localize(node);
+  return node.data || "";
+}
+eval(source + `
+const rows = [
+  [communitySnapshotText({name: "fixture", label: "Fixture", result: "stale"}),
+    "TEST STALE / Fixture / TEST SNAPSHOT"],
+  [subscriptionSummaryText({total: 3, events: {demo: 3}, event_names_en: {demo: "Example"}}),
+    "Example 3 / TEST SUBSCRIPTIONS / 3"],
+  [visionTaskText("riven", "unknown"), "TEST SOURCE / TEST VISION / TEST ROUTE"],
+];
+dictionaries.tc = dictionary;
+for (const lang of ["tc", "en", "tc"]) {
+  locale = lang;
+  for (const [node, expected] of rows) {
+    localeTextNode(node);
+    if (lang === "tc") assert.equal(node.data, expected);
+    else assert.notEqual(node.data, expected);
+  }
+  renderVisionSaved();
+  for (const id of ["visionSaved", "vlInfo"]) {
+    const result = text($(id), localeTextNode);
+    if (lang === "tc") assert.match(result, /TEST SOURCE/, id + ": " + result);
+    else assert.doesNotMatch(result, /TEST SOURCE/);
+  }
+}
+`);
+"""
+    proc = subprocess.run(
+        [node, "-e", program],
+        input=json.dumps([javascript, dictionary]),
+        text=True,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    check("Node 社区、订阅、视觉具名模板三语往返", proc.returncode == 0, proc.stderr)
+
+
+_dynamic_locale_node()
+
+
+WEB_BASELINE_PROBES = dict.fromkeys(
+    (
+        "tc-setting-options",
+        "tc-command-switches",
+        "tc-freshness",
+        "tc-riven-sale-reference",
+        "tc-vision-output-formats",
+        "structured-error-codes",
+    ),
+    "S4",
+)
+WEB_DESCRIPTIVE_OPTIONS = {
+    "worldsource": ["de"],
+    "display_timezone": ["system"],
+    "render_mode": ["image", "auto", "text"],
+    "wiki_link_source": ["en", "huiji"],
+    "damage_engine_mode": ["builtin", "simulation"],
+    "scan_detail_mode": ["auto", "lazy", "eager"],
+}
+WEB_VISION_TASKS = (
+    "riven_json",
+    "riven_lines",
+    "scan_main",
+    "scan_title",
+    "scan_panel",
+    "scan_mods",
+    "scan_tiles",
+    "scan_arcanes",
+)
+
+WEB_TC_SETTING_MEANINGS = {
+    "worldsource.de": r"官方.*(?:直連|直通|API|來源)",
+    "display_timezone.system": r"系統.*時區",
+    "render_mode.image": r"(?:圖片|圖像)卡片?",
+    "render_mode.auto": r"長.*(?:圖片|圖像)",
+    "render_mode.text": r"純(?:文字|文本)",
+    "wiki_link_source.en": r"英文.*(?:官方|預設)|官方.*英文",
+    "wiki_link_source.huiji": r"灰機.*(?:中文|wiki)",
+    "damage_engine_mode.builtin": r"內[建置].*(?:估算|估計)",
+    "damage_engine_mode.simulation": r"完整模擬",
+    "scan_detail_mode.auto": r"自動.*(?:按鈕|按需|依需求)",
+    "scan_detail_mode.lazy": r"(?:一律|總是|僅|固定).*(?:按需|依需求)",
+    "scan_detail_mode.eager": r"(?:直接|一律|總是).*(?:兩|雙|2)\s*頁",
+}
+WEB_TC_GROUP_MEANINGS = {
+    "Core": r"核心",
+    "World State and Cycles": r"世界.*週期",
+    "Weekly Activities and Rotations": r"(?:週常|每週).*輪[替換]",
+    "Shops and Exchanges": r"商店.*兌換",
+    "Market and Prices": r"市場.*(?:查價|價格)",
+    "Relics and Farming": r"遺物.*(?:刷取|取得|農取)",
+    "Rivens, Damage, and Builds": r"(?:裂罅|紫卡).*傷害.*(?:配卡|配裝|配置)",
+    "Reference and Push": r"(?:資料|查詢|參考).*(?:推送|通知|提醒|訂閱)",
+}
+WEB_TC_COMMAND_MEANINGS = {
+    "help": r"指令.*(?:用法|使用)|可用指令",
+    "status": r"版本|訂閱狀態|目前設定",
+    "timers": r"計時|週期.*(?:剩餘|時間)|重設時間",
+    "cetus": r"晝夜|露天.*週期",
+    "bounty": r"賞金|任務等級.*獎勵",
+    "fissures": r"裂縫|裂隙",
+    "sortie": r"突擊|今日.*(?:關卡|任務)",
+    "archon": r"執政官|本週.*(?:關卡|任務).*獎勵",
+    "arbitration": r"仲裁|目前.*後續.*場次",
+    "arbtable": r"(?:整週|每週).*仲裁|仲裁.*(?:排程|時程|排期)",
+    "alerts": r"警報",
+    "invasions": r"入侵",
+    "nightwave": r"午夜電波",
+    "events": r"限時活動",
+    "conclave": r"PvP|武形秘儀|武鬥場",
+    "deeparchimedea": r"深度探研|深研|深層科研",
+    "temporalarchimedea": r"時空探研|時研|時光科研",
+    "descendia": r"樓層|沉淪之地",
+    "calendar": r"1999.*(?:日期|曆)",
+    "incursions": r"(?:鋼韌|鋼鐵).*侵襲",
+    "voidstorms": r"虛空風暴",
+    "incarnon": r"(?:應感|靈化).*輪[替換]",
+    "tenet": r"(?:教條|信條).*武器",
+    "coda": r"(?:勾瘩體武器|終幕.*武器|Coda Weapons)",
+    "construction": r"艦隊.*(?:建造|進度)",
+    "clanrewards": r"氏族.*(?:研究|獎勵)",
+    "voidtrader": r"(?:Baro|虛空商人).*(?:到訪|庫存|貨單)",
+    "dailydeals": r"Darvo|每日特惠",
+    "steelpath": r"鋼韌之道|鋼鐵精華|Teshin",
+    "slivershop": r"Palladino|(?:碎片|碎銀).*兌換",
+    "acrichis": r"Acrithis|言錄使|週常.*貨單",
+    "primevault": r"Prime.*(?:出庫|阿耶|御品)|阿耶.*兌換",
+    "flashsales": r"限時.*(?:禮包|組合包|折扣)",
+    "wm": r"(?:出售|販售|賣單|賣出|在售).*(?:收購|買單|買入|購買)",
+    "wr": r"(?:裂罅|紫卡).*拍賣",
+    "rm": r"源裂罅報價",
+    "xh": r"赤毒.*教條.*拍賣.*勾瘩體.*類目",
+    "rank": r"(?:排行|排名).*週報|交易.*(?:排行|排名)",
+    "trend": r"價格.*(?:走勢|趨勢|歷史)",
+    "relic": r"遺物.*(?:獎勵|入庫狀態)",
+    "openrelic": r"(?:裂縫|裂隙).*遺物",
+    "parts": r"部件.*藍圖.*(?:來源|出處)",
+    "farm": r"(?:整套|套裝).*遺物",
+    "ducats": r"(?:杜卡德|金幣).*(?:價值|部件)",
+    "damage": r"傷害.*(?:面板|DPS)",
+    "scan": r"(?:讀取|辨識).*(?:截圖|螢幕擷取|配卡|配裝)",
+    "scandamage": r"(?:重算|複算|重新計算).*傷害",
+    "loadoutrecommend": r"武器.*配[卡裝]|配裝建議",
+    "analysis": r"(?:裂罅|紫卡).*詞條|詞條.*(?:融合|報價)",
+    "riventraits": r"詞條.*(?:建議|出售|參考)",
+    "ranges": r"詞條.*(?:區間|範圍)",
+    "splice": r"融合.*(?:配方|組成)",
+    "disposition": r"傾向",
+    "valence": r"融合.*元素加成",
+    "wiki": r"(?:維基|wiki).*(?:條目|頁面)",
+    "translate": r"(?:中英|英文).*(?:對照|譯名)|遊戲.*(?:翻譯|對照)",
+    "news": r"公告.*更新|最新公告",
+    "synthtargets": r"(?:Simaris|結合).*目標",
+    "dun": r"訂閱.*(?:取消|提醒|推送)|符合條件.*提醒",
+}
+WEB_TC_FRESHNESS_MEANINGS = {
+    "信条元素加成": r"(?:本輪|換輪|本期).*(?:過期|超過|結束|來源)",
+    "终幕元素加成": r"(?:本輪|換輪|本期).*(?:過期|超過|結束|來源)",
+    "言录使本周货单": r"(?:本期|輪[換替]).*本週貨單",
+    "紫卡周报（DE 官方）": r"6\s*小時.*(?:查詢|更新|重新整理)",
+    "紫卡 WM 现价（手动拉取）": r"手動.*10\s*分鐘",
+    "WM 价格排行": r"(?:兩天|2\s*天).*2[–－~～-]7",
+    "奸商到访历史": r"到訪.*3\s*小時.*社群快照",
+    "仲裁评级（社区实测）": r"(?:隨附|隨包|內建|種子).*3\s*小時.*社群快照",
+    "掉落表": r"官方掉落表.*快照.*版本更新",
+}
+WEB_TC_FRESHNESS_STATUS = {
+    "ok": r"^正常$",
+    "warn": r"^(?:該更新了|待更新|需要更新|即將過期|該重新整理了)$",
+    "stale": r"^已過期$",
+    "info": r"^靜態快照$",
+}
+WEB_TC_SALE_MEANINGS = {
+    "label": r"裂罅.*出售參考.*(?:網址|連結|URL)",
+    "hint": r"(?=.*每週|.*週更|.*週度)(?=.*CSV)(?=.*JSON)(?=.*weapon)(?=.*positive)(?=.*negative)",
+}
+WEB_TC_VISION_MEANINGS = {
+    "riven_json": r"(?=.*JSON)(?=.*weapon)(?=.*stat_lines)(?=.*詞條)",
+    "riven_lines": r"逐行.*詞條.*(?:正負|單位)",
+    "scan_main": r"(?=.*JSON)(?=.*weapon)(?=.*capacity)(?=.*mods)(?=.*panel)(?=.*arcanes)(?=.*damage_rows)",
+    "scan_title": r"(?=.*斜線|.*斜槓)(?=.*單行|.*一行)(?=.*40)",
+    "scan_panel": r"(?=.*面板)(?=.*panel)(?=.*rows)(?=.*數值)",
+    "scan_mods": r"(?=.*容量)(?=.*姿態)(?=.*一行|.*逐行)",
+    "scan_tiles": r"(?=.*slots)(?=.*tile)(?=.*state)(?=.*drain)(?=.*空槽)",
+    "scan_arcanes": r"(?:賦能|秘奧).*(?:主要|次要|近戰)|(?:逐行|一行).*(?:賦能|秘奧)",
+}
+WEB_SC_FALLBACK = re.compile(
+    r"[设开说数参简体输项选显时区图处组轮遗伤译库质识拟内预读标录称"
+    r"与汇总间昼赏奖筛当虚执猎续报进战楼历钢舰灵终兑访礼卖挂买价蓝规节计单"
+    r"击验较挡认词围倾缩维术对订阅态错测启闭载钮"
+    r"]"
+)
+WEB_SETTINGS_VALIDATION_CODES = (
+    "settings.invalid",
+    "invalid_settings",
+    "settings.validation_failed",
+)
+WEB_FIELD_ERROR_CODES = {
+    "render_mode": {"field.invalid_choice", "settings.invalid_choice", "field.invalid_enum"},
+    "asset_auto_download": {
+        "field.invalid_boolean",
+        "field.expected_boolean",
+        "settings.invalid_boolean",
+    },
+    "http_timeout": {"field.expected_integer", "field.invalid_integer", "settings.invalid_integer"},
+}
+WEB_PROTECTED_COMMAND_CODES = ("commands.protected", "command.protected", "commands.cannot_disable")
+
+
+async def _s4_bridge_routes():
+    panel = _panel()
+    mode = "ok"
+    registered = {}
+
+    class Context:
+        def register_web_api(self, path, handler, methods, _description):
+            registered[path.rsplit("/", 1)[1]] = handler, methods
+
+    def stub(name):
+        async def handler():
+            if mode == "exception":
+                raise RuntimeError("fixture failed")
+            if mode == "error":
+                return {
+                    "status": "error",
+                    "code": "panel.closed",
+                    "params": {},
+                    "message": "旧文案",
+                }
+            if mode == "empty":
+                return {}
+            return {"status": "ok", "route": name}
+
+        handler.__name__ = name
+        return handler
+
+    for path, handler, *_ in panel.routes():
+        setattr(panel, handler.__name__, stub(path.rsplit("/", 1)[1]))
+    assert panel.register(Context()) and set(registered) == set(WEB_ROUTE_METHODS)
+    receipts = {}
+    for mode in ("ok", "empty", "error", "exception"):
+        receipts[mode] = {}
+        for name, (handler, methods) in registered.items():
+            assert methods == WEB_ROUTE_METHODS[name]
+            receipts[mode][name] = await handler()
+    return receipts
+
+
+async def _community_url_save_checks():
+    from unittest.mock import patch
+
+    panel = _panel()
+    key = "community_data_url"
+    panel.p._config = _Conf({key: "", "allow_private_urls": False})
+    panel.p.cfg = dict(panel.p._config)
+
+    async def save(value):
+        async def body():
+            return {"changes": {key: value}}
+
+        panel._body = body
+        return await panel.settings_save()
+
+    async def resolve(host, port, **_kw):
+        addresses = {"mirror.example": "8.8.8.8", "private.example": "10.0.0.2"}
+        return [(None, None, None, "", (addresses[host], port))]
+
+    normalized = "https://mirror.example/data"
+    results = {}
+    with patch.object(asyncio.get_running_loop(), "getaddrinfo", side_effect=resolve):
+        for label, value in (("lower", normalized), ("upper", "HTTPS://mirror.example/data/")):
+            receipt = await save(value)
+            assert receipt == {"saved": [key], "need_reload": [], "values": {key: normalized}}
+            assert (
+                panel.p.cfg[key]
+                == panel.p._config[key]
+                == panel.p.client.community_base
+                == normalized
+            )
+            results[label] = receipt
+        saved = _Conf.saved
+        for label, value, code in (
+            ("missing_scheme", "mirror.example/data", "field.community_url"),
+            ("bad_host", "https://bad..example/data", "field.community_url"),
+            ("bad_port", "https://mirror.example:65536/", "field.community_url"),
+            ("credentials", "https://token@mirror.example/", "field.community_url"),
+            ("query", "https://mirror.example/data?x=1", "field.community_url"),
+            ("whitespace", "  ", "field.community_url"),
+            ("null", None, "field.community_url"),
+            ("private_ip", "https://127.0.0.1/data", "field.community_url_not_public"),
+            ("private_dns", "https://private.example/data", "field.community_url_not_public"),
+        ):
+            receipt = await save(value)
+            assert "saved" not in receipt
+            assert receipt["code"] == "settings.invalid"
+            assert [(row["field"], row["code"]) for row in receipt["errors"]] == [(key, code)]
+            assert _Conf.saved == saved
+            assert (
+                panel.p.cfg[key]
+                == panel.p._config[key]
+                == panel.p.client.community_base
+                == normalized
+            )
+            results[label] = receipt
+    results["clear"] = await save("")
+    assert results["clear"] == {"saved": [key], "need_reload": [], "values": {key: ""}}
+    assert panel.p.cfg[key] == panel.p._config[key] == panel.p.client.community_base == ""
+    check("社区地址：保存合法值、规范化 scheme、拒绝非法和内网、留空复位", True)
+    return results
+
+
+async def _s4_regression_receipts(root):
+    from unittest.mock import AsyncMock, patch
+
+    from core import damage_engine as engine
+    from core.local_ocr import LocalRivenOCR
+
+    panel = _panel(provs=[])
+    panel.p.cfg = {"damage_engine_mode": "simulation", "damage_engine_portable_port": 8789}
+
+    async def post(route, **fields):
+        async def body():
+            return fields
+
+        panel._body = body
+        return await getattr(panel, route)()
+
+    vision = await post("conntest", target="vision")
+    assert vision["ok"] is False and vision["code"] == "connection.vision_unavailable"
+    assert vision["params"] == {"field": "vision_provider_id"}
+
+    local = panel.p.local_ocr = LocalRivenOCR(root, ROOT)
+    settings = {"engine": "rapidocr", "python": sys.executable, "model_dir": str(root / "models")}
+    await local.save({**settings, "revision": local.status()["revision"]})
+    checks = {}
+    for field, value, code in (
+        ("python", "relative/bin/python", "python_absolute_path"),
+        ("python", str(root / "missing-python"), "python_unavailable"),
+        ("model_dir", "relative/models", "model_dir_absolute_path"),
+        ("model_dir", str(ROOT), "model_in_source"),
+        ("engine", "other", "invalid_engine"),
+    ):
+        check_result = await post("riven_ocr_check", **{**settings, field: value})
+        assert check_result["ok"] is True and check_result["check_ok"] is False
+        assert check_result["check_persisted"] is False
+        assert check_result["finding_receipts"][0]["code"] == "ocr." + code
+        checks[code] = check_result
+    assert checks["invalid_engine"]["finding_receipts"][0]["params"] == {"engine": "rapidocr"}
+
+    checked = {"ok": True, "message": "本地 OCR 检查通过", "code": "ocr.checked", "params": {}}
+    with patch.object(local, "_check_settings", AsyncMock(return_value=checked)):
+        checks["passed"] = await post("riven_ocr_check", **settings)
+    assert checks["passed"]["check_ok"] is True and checks["passed"]["check_persisted"] is True
+    await local.enable(True, local.status()["revision"])
+    local_routes = await post("conntest", target="vision_routes")
+    assert local_routes["riven_effective_mode"]["mode"] == "local"
+
+    service = panel.p.damage_engine = engine.EngineService(root)
+    service.root.mkdir()
+    (service.root / "portable-runtime.zip").touch()
+    try:
+        with (
+            patch.object(engine, "unpack", return_value=({}, 0)),
+            patch.object(
+                service, "_run", AsyncMock(return_value=b'{"ok": true, "buildLabel": "old"}')
+            ),
+        ):
+            await post("damage_engine_action", action="install", confirmed=True)
+            await service.task
+        install = await panel.damage_engine_status()
+    finally:
+        await service.close()
+    assert install["install_error"] == {
+        "code": "engine.install.portable",
+        "params": {},
+        "detail_code": "probe_version_mismatch",
+        "detail_params": {
+            "fingerprint": engine.PORTABLE_FINGERPRINT,
+            "build": engine.PORTABLE_DATA,
+        },
+        "diagnostic": "",
+    }
+
+    (root / "de").mkdir(exist_ok=True)
+    (root / "de/wiki_disp.json").write_text("{}")
+    (root / "weapons_stats.json").write_text("[1]")
+    ledger = {
+        row["detail_code"]: row
+        for row in W.ledger_rows(root)
+        if row["file"] in ("de/wiki_disp.json", "weapons_stats.json")
+    }
+    assert set(ledger) == {"empty_content", "root_type_mismatch"}
+    for row in ledger.values():
+        assert (row["verdict"], row["active"], row["action_code"]) == (
+            "run_bad",
+            "run",
+            "check_runtime_copy",
+        )
+    return {
+        "vision": vision,
+        "ocr": checks,
+        "routes": local_routes,
+        "engine": install,
+        "ledger": ledger,
+    }
+
+
+_community_url_receipts = asyncio.run(_community_url_save_checks())
+
+
+async def _web_baseline_payload(root, directory):
+    from asset_pack_cases import import_pack
+    from core.asset_packs import AssetPackManager
+    from core.i18n import LocaleProvider
+
+    panel = _panel()
+    config = {"default_language": "tc", "panel_language": "tc", "asset_auto_download": False}
+    panel.p.cfg = config.copy()
+    panel.p._config = _Conf(config)
+    saved = _Conf.saved
+    panel.p.asset_packs = manager = AssetPackManager(root, settings=lambda: panel.p.cfg)
+    panel.p.locales = LocaleProvider(manager)
+    panel._query = lambda _key, default="": default
+
+    async def invalid():
+        return {
+            "changes": {
+                "render_mode": "invalid",
+                "asset_auto_download": "invalid",
+                "http_timeout": "invalid",
+            }
+        }
+
+    async def disable_core_command():
+        return {"revision": commands["revision"], "changes": {"help": True}}
+
+    panel._body = invalid
+    try:
+        panel.p.cfg.update(panel_language="en", default_language="cn")
+        empty_prefs = await panel.panel_language()
+        empty_settings = await panel.settings()
+        empty_commands = await panel.commands_config()
+        assert empty_prefs["language"] == "en" and empty_prefs["card_language"] == "zh"
+        assert empty_prefs["dictionaries"] == {} and empty_commands["catalogs"] == {}
+        assert set(empty_settings["field_catalog"]) == WEB_SCHEMA_FIELDS
+        standalone_page = await _english_page_payload(panel, root, empty_prefs)
+        panel.p.cfg = config.copy()
+        await import_pack(manager, directory, "locale-tc")
+        prefs = await panel.panel_language()
+        settings = await panel.settings()
+        commands = await panel.commands_config()
+        vision = await panel.vision_prompts()
+        for panel_lang, chat_lang in (("en", "tc"), ("tc", "en"), ("cn", "tc")):
+            panel.p.cfg.update(panel_language=panel_lang, default_language=chat_lang)
+            mixed = await panel.panel_language()
+            assert mixed["language"] == panel_lang and mixed["card_language"] == chat_lang
+        panel.p.cfg = config.copy()
+        errors = await panel.settings_save()
+        panel._body = disable_core_command
+        stopped = await panel.commands_config_save()
+        assert _Conf.saved == saved and panel.p.cfg == panel.p._config == config
+        stamp = json.loads((ROOT / "tests/fixtures/de_worldstate.json").read_bytes())["Time"]
+        return {
+            "settings": settings,
+            "commands": commands,
+            "vision": vision,
+            "standalone_settings": empty_settings,
+            "standalone_commands": empty_commands,
+            "standalone_page": standalone_page,
+            "bridge_routes": await _s4_bridge_routes(),
+            "regressions": await _s4_regression_receipts(root),
+            "url_receipts": _community_url_receipts,
+            "dictionary": prefs["dictionaries"]["tc"],
+            "descriptiveOptions": WEB_DESCRIPTIVE_OPTIONS,
+            "visionTasks": WEB_VISION_TASKS,
+            "freshness": W.freshness(datetime.fromtimestamp(stamp, timezone.utc), run_dir=root),
+            "errors": errors,
+            "stopped": stopped,
+        }
+    finally:
+        await manager.close()
+
+
+async def _english_page_payload(panel, root, preferences):
+    from types import SimpleNamespace
+
+    from core.damage_engine import EngineService
+    from core.local_ocr import LocalRivenOCR
+    from core.local_ocr_install import LocalOCRInstaller
+    from core.render import ImageRenderer
+    from core.vision_prompts import TASKS, VisionPromptStore
+
+    host = panel.p
+    host.context = SimpleNamespace(get_all_providers=host._vision_providers)
+    host.renderer = ImageRenderer(root / "cards", asset_packs=host.asset_packs)
+    host.local_ocr = LocalRivenOCR(root, ROOT)
+    host.local_ocr_installer = LocalOCRInstaller(root, ROOT)
+    host.damage_engine = EngineService(root)
+    host.vision_prompts = VisionPromptStore(root / "prompts.json")
+    host.subs._s = [Subscription("fixture", "pc", "裂隙", windows={"start": 22, "end": 8})]
+    responses = {"panel_language": preferences, "settings": await panel.settings()}
+    for route in (
+        "overview",
+        "resources",
+        "about",
+        "asset_packs_status",
+        "command_stats",
+        "theme",
+        "damage_engine_status",
+        "riven_ocr_status",
+        "riven_ocr_install_status",
+        "vision_prompts",
+        "vision_prompt_presets",
+        "vision_migration_status",
+    ):
+        responses[route] = await getattr(panel, route)()
+    catalog = responses["vision_prompts"]
+    provider = catalog["providers"][0]
+    try:
+        for task in TASKS:
+            query = {"provider_id": provider, "task": task}
+            panel._query = lambda key, default="", values=query: values.get(key, default)
+            responses["vision_prompts:" + task] = await panel.vision_prompts()
+            for preset in responses["vision_prompt_presets"]["presets"]:
+                query = {"preset_id": preset["id"], "task": task}
+                panel._query = lambda key, default="", values=query: values.get(key, default)
+                responses[
+                    f"vision_prompt_presets:{preset['id']}:{task}"
+                ] = await panel.vision_prompt_presets()
+    finally:
+        panel._query = lambda _key, default="": default
+    route_panel = _route_panel(host.cfg.copy(), {p.pid: p for p in host._vision_providers()})
+    route_panel.p.local_ocr = host.local_ocr
+    responses["vision_routes"] = route_panel._test_vision_routes()
+    responses["theme_preview"] = await panel.theme_preview()
+    return responses
+
+
+def _web_baseline_dom(node, payload):
+    """把接口结果送进生产 HTML 的控件及本地化函数，保留绘制出来的标签。"""
+    import subprocess
+
+    source = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
+
+    def section(start, end):
+        offset = source.index(start)
+        return source[offset : source.index(end, offset)]
+
+    javascript = "\n".join(
+        (
+            section("  const copy = {", "  function localeAttributes("),
+            section("  function el(", "  let displayClock"),
+            section(
+                "  const STATUS = ",
+                "\n",
+            ),
+            section("  function renderCommandGroups(", "  async function loadCommandSwitches("),
+            section("  function renderFresh(", "  // —— 推送与订阅"),
+            section("  const OPT_LABEL = ", "  // 视觉渠道"),
+            section("  const curVal = ", "  // 聊天平台："),
+            section("  const VP = ", "  // 启用 / 恢复"),
+            section("  function vpRenderPick(", "  // 概览只显示存档元数据"),
+        )
+    )
+    program = r"""
+const assert = require("node:assert/strict");
+const [source, payload] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+class Node {
+  constructor(tag, data) { Object.assign(this, {tag, data, attrs: {}, children: []}); }
+  append(child) { this.children.push(child); }
+  replaceChildren(...children) { this.children = children; }
+  setAttribute(key, value) { this.attrs[key] = value; }
+  addEventListener() {}
+  contains() { return false; }
+}
+const document = {createElement: tag => new Node(tag), createTextNode: data => new Node(null, data)};
+const elements = new Map(), $ = id => {
+  if (!elements.has(id)) elements.set(id, new Node("fixture-root"));
+  return elements.get(id);
+};
+const fields = payload.settings.groups.flatMap(group => group.fields);
+const state = {settings: payload.settings, edits: {}, orig: Object.fromEntries(fields.map(f => [f.key, f.value]))};
+const commandSwitches = {config: payload.commands};
+const filterCommandGroups = () => {}, unchanged = () => false, fmtTime = value => value;
+const byConfig = () => undefined, vEmpty = () => "";
+function all(node, predicate) {
+  return [...(predicate(node) ? [node] : []), ...node.children.flatMap(child => all(child, predicate))];
+}
+function one(node, predicate) {
+  const matches = all(node, predicate);
+  assert.equal(matches.length, 1);
+  return matches[0];
+}
+const results = eval(source + `
+function rendered(node, raw = false, productOnly = false) {
+  raw ||= Object.hasOwn(node.attrs, "data-raw");
+  if (raw && productOnly) return "";
+  if (node.tag === null) {
+    if (!raw) localeTextNode(node);
+    return node.data;
+  }
+  return node.children.map(child => rendered(child, raw, productOnly)).join("");
+}
+function sample(lang) {
+  locale = lang;
+  dictionaries = lang === "tc" ? {tc: payload.dictionary} : {};
+  const settings = {};
+  for (const [key, values] of Object.entries(payload.descriptiveOptions)) {
+    const field = fields.find(f => f.key === key);
+    const row = fieldRow(field);
+    for (const value of values) {
+      const option = one(row, n => n.tag === "option" && n.value === value);
+      settings[key + "." + value] = rendered(option);
+    }
+  }
+  const saleField = fieldRow(fields.find(f => f.key === "riven_sale_sheet_url"));
+  const sale = ["lab", "fh"].map(cls => rendered(one(saleField, n => n.className === cls)));
+  $("commandGroups").replaceChildren();
+  renderCommandGroups();
+  const groups = all($("commandGroups"), n => n.tag === "h3").map(n => rendered(n));
+  const commands = all($("commandGroups"), n => n.className === "fh").map(n => rendered(n));
+  renderFresh(payload.freshness);
+  const freshness = $("fresh").children.map(row => ({
+    status: rendered(row.children[1]),
+    detail: rendered(row.children[4]),
+  }));
+  VP.cat = payload.vision;
+  VP.pid = VP.cat.providers[0] || "";
+  const vision = {};
+  for (const task of ["riven_json", "scan_main"]) {
+    VP.task = task;
+    vpRenderPick();
+    for (const row of $("vpTasks").children) {
+      const contract = one(row, n => n.className === "vpContract");
+      vision[row.attrs["data-task"]] = rendered(contract);
+    }
+  }
+  return {settings, sale, groups, commands, freshness, vision};
+}
+function standalone() {
+  locale = "en";
+  dictionaries = {};
+  state.settings = payload.standalone_settings;
+  const fields = state.settings.groups.flatMap(group => group.fields);
+  state.orig = Object.fromEntries(fields.map(f => [f.key, f.value]));
+  for (const field of fields) {
+    const text = rendered(fieldRow(field), false, true);
+    assert.doesNotMatch(text, /[\u3400-\u9fff]/, field.key + ": " + text);
+  }
+  for (const [key, field] of Object.entries(state.settings.field_catalog)) {
+    assert.ok(message(field.label_key, {}, "en"), key);
+    assert.doesNotMatch(message(field.label_key, {}, "en"), /[\u3400-\u9fff]/, key);
+  }
+  for (const [phase, rows] of Object.entries(payload.bridge_routes)) {
+    assert.equal(Object.keys(rows).length, 55);
+    for (const [name, row] of Object.entries(rows)) {
+      if (phase === "ok") assert.deepEqual(row, {status: "ok", route: name});
+      else if (phase === "empty") assert.deepEqual(row, {});
+      else {
+        assert.equal(row.status, "error", name);
+        assert.equal(row.code, phase === "exception" ? "panel.request_failed" : "panel.closed");
+        assert.doesNotMatch(panelReply(row).message, /[\u3400-\u9fff]/, name);
+        assert.ok(receiptText(row), name);
+        if (phase === "exception") assert.match(row.diagnostic, /fixture failed/);
+      }
+    }
+  }
+  for (const row of payload.errors.errors) assert.doesNotMatch(receiptText(row), /[\u3400-\u9fff]/);
+  for (const state of ["not_installed", "snapshot_invalid", "coverage"]) {
+    const notice = message("font_state." + state);
+    assert.ok(notice);
+    assert.doesNotMatch(notice, /[\u3400-\u9fff]/);
+    assert.match(message("font_state." + state, {}, "zh"), /繁体/);
+  }
+  commandSwitches.config = payload.standalone_commands;
+  $("commandGroups").replaceChildren();
+  renderCommandGroups();
+  assert.doesNotMatch(rendered($("commandGroups"), false, true), /[\u3400-\u9fff]/, "commands");
+  return {fields: Object.keys(state.settings.field_catalog).length, routes: Object.keys(payload.bridge_routes.ok).length};
+}
+({en: sample("en"), tc: sample("tc"), zh: sample("zh"), standalone: standalone()});
+`);
+console.log(JSON.stringify(results));
+"""
+    proc = subprocess.run(
+        [node, "-e", program],
+        input=json.dumps([javascript, payload], ensure_ascii=False),
+        text=True,
+        capture_output=True,
+        timeout=15,
+        check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+def _english_page_dom(node, payload):
+    """以无外部字典的宿主回执运行完整生产脚本，扫描实际生成的节点。"""
+    import subprocess
+    from html.parser import HTMLParser
+
+    class BodyParser(HTMLParser):
+        void = set("area base br col embed hr img input link meta param source track wbr".split())
+
+        def __init__(self):
+            super().__init__()
+            self.body = ["body", {}, []]
+            self.stack = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "body":
+                self.stack.append(self.body)
+            elif self.stack:
+                item = [tag, dict(attrs), []]
+                self.stack[-1][2].append(item)
+                if tag not in self.void:
+                    self.stack.append(item)
+
+        def handle_endtag(self, tag):
+            if self.stack and tag not in self.void:
+                assert self.stack.pop()[0] == tag, tag
+
+        def handle_data(self, data):
+            if self.stack and self.stack[-1][0] != "script":
+                self.stack[-1][2].append(data)
+
+    source = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
+    parser = BodyParser()
+    parser.feed(source)
+    assert not parser.stack
+    script = source.split('<script type="module">', 1)[1].split("</script>", 1)[0]
+    program = r"""
+const assert = require("node:assert/strict");
+const [body, source, replies] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const attrPattern = /\[([\w-]+)(?:="?([^"\]]*)"?)?\]/g;
+const noop = () => {};
+class Node {
+  static ELEMENT_NODE = 1;
+  static TEXT_NODE = 3;
+  constructor(tag, attrs = {}, data = "") {
+    Object.assign(this, {tag, attrs: {}, data, childNodes: [], parentElement: null, dataset: {}, style: {}});
+    this.nodeType = tag ? Node.ELEMENT_NODE : Node.TEXT_NODE;
+    for (const [key, value] of Object.entries(attrs)) this.setAttribute(key, value ?? "");
+    this.value = this.getAttribute("value") ?? "";
+    this.checked = this.getAttribute("checked") !== null;
+    this.style.display = this.getAttribute("style")?.match(/(?:^|;)\s*display:\s*([^;]+)/)?.[1];
+  }
+  get id() { return this.getAttribute("id") || ""; }
+  get className() { return this.getAttribute("class") || ""; }
+  set className(value) { this.setAttribute("class", value); }
+  get classList() {
+    const names = () => new Set(this.className.split(/\s+/).filter(Boolean));
+    const change = (items, enabled) => {
+      const current = names();
+      for (const name of items) enabled ? current.add(name) : current.delete(name);
+      this.className = [...current].join(" ");
+    };
+    return {contains: name => names().has(name), add: (...items) => change(items, true),
+      remove: (...items) => change(items, false),
+      toggle: (name, enabled = !names().has(name)) => change([name], enabled)};
+  }
+  get hidden() { return this.getAttribute("hidden") !== null; }
+  set hidden(value) { value ? this.setAttribute("hidden", "") : this.removeAttribute("hidden"); }
+  get open() { return this.getAttribute("open") !== null; }
+  set open(value) { value ? this.setAttribute("open", "") : this.removeAttribute("open"); }
+  get children() { return this.childNodes.filter(node => node.tag); }
+  get firstChild() { return this.childNodes[0] ?? null; }
+  get textContent() { return this.tag ? this.childNodes.map(n => n.textContent).join("") : this.data; }
+  set textContent(value) { this.replaceChildren(String(value)); }
+  get isConnected() { return this === document.documentElement || !!this.parentElement?.isConnected; }
+  getAttribute(key) { return this.attrs[key] ?? null; }
+  hasAttribute(key) { return Object.hasOwn(this.attrs, key); }
+  removeAttribute(key) { delete this.attrs[key]; }
+  setAttribute(key, value) {
+    this.attrs[key] = String(value);
+    if (key.startsWith("data-")) {
+      this.dataset[key.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = String(value);
+    }
+  }
+  append(...items) {
+    for (const item of items) {
+      const node = item instanceof Node ? item : document.createTextNode(String(item));
+      node.remove();
+      node.parentElement = this;
+      this.childNodes.push(node);
+    }
+  }
+  replaceChildren(...items) {
+    for (const child of this.childNodes) child.parentElement = null;
+    this.childNodes = [];
+    this.append(...items);
+  }
+  replaceWith(node) {
+    const parent = this.parentElement, index = parent.childNodes.indexOf(this);
+    node.remove();
+    parent.childNodes[index] = node;
+    node.parentElement = parent;
+    this.parentElement = null;
+  }
+  remove() {
+    if (!this.parentElement) return;
+    this.parentElement.childNodes.splice(this.parentElement.childNodes.indexOf(this), 1);
+    this.parentElement = null;
+  }
+  matches(selector) {
+    const simple = (node, term) => {
+      if (!node?.tag) return false;
+      for (const [, key, value] of term.matchAll(attrPattern)) {
+        const actual = node.getAttribute(key);
+        if (actual === null || value !== undefined && value !== actual) return false;
+      }
+      const name = term.replace(attrPattern, "");
+      assert.match(name, /^(?:[\w-]+)?(?:[.#:][\w-]+)*$/, term);
+      const tag = name.match(/^[\w-]+/)?.[0];
+      if (tag && tag !== node.tag) return false;
+      return [...name.matchAll(/([.#:])([\w-]+)/g)].every(([, type, value]) => {
+        if (type === ".") return node.classList.contains(value);
+        if (type === "#") return node.id === value;
+        if (value === "checked") return node.checked;
+        assert.equal(value, "invalid", term);
+        return false;
+      });
+    };
+    const chain = (node, parts, index) => {
+      if (!simple(node, parts[index])) return false;
+      if (!index) return true;
+      if (parts[index - 1] === ">") return chain(node.parentElement, parts, index - 2);
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (chain(parent, parts, index - 1)) return true;
+      }
+      return false;
+    };
+    return selector.split(",").some(part => {
+      const parts = part.trim().split(/\s+/);
+      return chain(this, parts, parts.length - 1);
+    });
+  }
+  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
+  querySelectorAll(selector) {
+    return this.children.flatMap(node => [...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector)]);
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+  contains(node) {
+    for (let current = node; current; current = current.parentElement) if (this === current) return true;
+    return false;
+  }
+  focus() { document.activeElement = this; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  addEventListener(event, fn) { this["on" + event] = fn; }
+}
+const html = new Node("html");
+const document = {
+  documentElement: html, visibilityState: "visible", activeElement: null,
+  createElement: tag => new Node(tag), createTextNode: data => new Node(null, {}, data),
+  getElementById: id => html.querySelector("#" + id),
+  querySelector: selector => html.querySelector(selector), querySelectorAll: selector => html.querySelectorAll(selector),
+  addEventListener: noop,
+};
+function build(item) {
+  if (typeof item === "string") return document.createTextNode(item);
+  const [tag, attrs, children] = item;
+  const node = new Node(tag, attrs);
+  node.append(...children.map(build));
+  return node;
+}
+html.append(build(body));
+const missed = new Set();
+const reply = (name, query = {}) => {
+  const key = name === "vision_prompts" && query.task ? name + ":" + query.task
+    : name === "vision_prompt_presets" && query.preset_id ? [name, query.preset_id, query.task].join(":")
+    : name === "conntest" ? query.target : name;
+  if (!Object.hasOwn(replies, key)) {
+    missed.add(key);
+    throw new Error("Missing fixture for " + key);
+  }
+  return structuredClone(replies[key]);
+};
+const location = {hash: "#/overview"};
+const window = {
+  AstrBotPluginPage: {ready: async () => {}, apiGet: async (...args) => reply(...args),
+    apiPost: async (...args) => reply(...args)},
+  addEventListener: noop,
+};
+Object.assign(globalThis, {window, document, Node, location, CSS: {escape: String},
+  MutationObserver: class { observe() {} }, Image: class { async decode() {} }});
+const timer = globalThis.setTimeout;
+globalThis.setInterval = () => 0;
+globalThis.setTimeout = (fn, ms) => ms === 0 ? timer(fn, 0) : 0;
+async function settle() {
+  await new Promise(resolve => timer(resolve, 15));
+}
+const leaks = new Set();
+const nativeNames = new Map([...replies.panel_language.available_locales, ...replies.panel_language.installable_locales]
+  .map(item => [item.id, item.native_name]));
+function scan(node, cardLanguage, path = "") {
+  if (node.tag) {
+    if (node.hidden || node.style.display === "none" || node.id !== "panelLocale" && node.hasAttribute("data-raw")
+      || node.matches("script, style, template") || node.tag === "dialog" && !node.open
+      || node.matches("[data-view], .savebar") && !node.matches(".on")) return;
+    path += "/" + (node.id ? "#" + node.id : node.tag);
+    for (const name of ["title", "placeholder", "aria-label", "alt", "label"]) {
+      audit(node.getAttribute(name), path + "@" + name);
+    }
+    audit(node.dataset.label, path + "@data-label");
+    if (node.matches('textarea, input[type=text], input[type=url], input[type=search]')) {
+      audit(node.value, path + ".value");
+    }
+    if ((cardLanguage === "zh" || cardLanguage === "tc") && node.id === "pvText") return;
+    for (const child of node.childNodes) scan(child, cardLanguage, path);
+  } else {
+    const parent = node.parentElement, value = node.data.trim();
+    const native = parent.matches("#panelLocale option[data-locale-id]")
+      ? nativeNames.get(parent.dataset.localeId) : undefined;
+    audit(native ? value.replace(native, "") : value, path);
+  }
+}
+function audit(value, label) {
+  if (value && /\p{Script=Han}/u.test(value)) leaks.add(label + ": " + value);
+}
+const probe = `
+  assert.equal(document.documentElement.lang, "en");
+  assert.equal(locale, "en");
+  assert.deepEqual(dictionaries, {});
+  const views = document.querySelectorAll("[data-view]").map(section => section.dataset.view);
+  assert.deepEqual(views.slice().sort(), VIEWS.slice().sort());
+  const expected = {
+    overview: ["todo"], push: ["subs"], stats: ["statsStatus"], commands: ["commandGroups"],
+    settings: ["settingsForm"], engine: ["engineFields", "engineInstallState", "vScanPresets"],
+    vision: ["vpTasks", "vOcr", "vMigBody", "visionSaved"], appearance: ["presets", "slotsBase", "fontLib", "pvInfo"],
+    data: ["fresh", "reg"], maint: ["deps"], about: ["aboutInfo", "aboutData", "aboutSources"],
+  };
+  function capture() {
+    // 模拟生产 MutationObserver 对异步生成节点执行的本地化，并展开所有可展开设置。
+    const shell = document.querySelector(".shell");
+    localize(shell);
+    labelize();
+    for (const detail of shell.querySelectorAll("details")) detail.open = true;
+    audit(document.title, "document.title");
+    scan(shell, panelPreference.card_language);
+  }
+  for (const view of views) {
+    location.hash = "#/" + view;
+    route();
+    if (view === "vision") setAdv(true);
+    await settle();
+    assert.equal(curView, view);
+    assert.equal($("err").hidden, true, view + ": " + $("err").textContent);
+    for (const id of expected[view]) assert.ok($(id)?.textContent.trim(), view + " #" + id);
+    capture();
+    if (view === "settings") {
+      showAllPlat = true;
+      renderSettings();
+      capture();
+    } else if (view === "vision") {
+      vpPick(VP.pid, "scan_main");
+      await settle();
+      assert.equal(VP.view?.task, "scan_main");
+      assert.equal($("vpTasks").children.length, 6);
+      capture();
+    }
+  }
+  const keys = new Set(document.querySelectorAll(".field[data-key]").map(row => row.dataset.key));
+  // riven_single_ocr 由识图页的三张模式卡操作。
+  assert.equal(document.querySelectorAll("#vMode [data-mode]").length, 3);
+  keys.add("riven_single_ocr");
+  assert.deepEqual(keys, new Set(replies.settings.groups.flatMap(group => group.fields.map(field => field.key))));
+  assert.equal($("fresh").children.length, replies.overview.freshness.length);
+  assert.equal($("commandGroups").children.length, replies.commands_config.groups.length);
+  assert.ok(!$("pvImg").hidden && $("pvImg").src.startsWith("data:image/png;base64,"));
+  assert.deepEqual([...missed], []);
+  assert.equal(leaks.size, 0, [...leaks].join("\\n"));
+
+  const {regressions: fix, url_receipts: urls} = replies;
+  const expectedCopy = {
+    en: [/No multimodal channel/, /Check failed.*interpreter path must be absolute/, /result was not saved/,
+      /Unsaved: cloud mode set to Single model/, /local OCR priority/,
+      /incompatible version/, /contains no data/, /root type differs/, /moving it aside/,
+      /valid HTTP/, /public addresses/],
+    zh: [/没有可用的多模态渠道/, /检查没通过：解释器必须是绝对路径/, /不能据此启用/,
+      /未保存：云端方式改为「单模型」/, /本地 OCR 优先/,
+      /运行包探针的版本不符/, /内容为空/, /顶层类型与随包种子不同/, /移走该副本/,
+      /有效的 HTTP/, /内网/],
+    tc: [/沒有可用的多模態通道/, /檢查未通過：直譯器必須使用絕對路徑/, /啟用前請檢查/,
+      /尚未儲存：雲端模式已改為「單一模型」/, /本機 OCR 優先/,
+      /探測版本不符/, /內容為空/, /頂層型別與隨附資料不同/, /確認副本來源後再移走/,
+      /有效的 HTTP/, /內網/],
+  };
+  location.hash = "#/vision"; route(); await settle();
+  replies.riven_ocr_check = fix.ocr.python_absolute_path;
+  OCR.form = {engine: "rapidocr", python: "relative/bin/python", model_dir: "/models"};
+  renderOcrBar();
+  assert.ok(!$("ocrBtn-check").hasAttribute("disabled"));
+  await $("ocrBtn-check").onclick();
+  assert.equal(OCR.check.check_ok, false);
+  state.vr = {d: fix.routes};
+  rmSet(true);
+  renderRivenMode();
+  const conn = el("div");
+  renderConn(conn, fix.vision);
+  const empty = ledgerDetail(fix.ledger.empty_content);
+  const mismatch = ledgerDetail(fix.ledger.root_type_mismatch);
+  const engine = engineInstallFeedback(fix.engine);
+  const nodes = [conn, $("ocrMsg"), $("ocrMsg"), $("vModeDraft"), $("vModeDraft"),
+    engine, empty, mismatch, empty];
+  for (const lang of ["en", "zh", "tc"]) {
+    locale = lang;
+    dictionaries = lang === "tc" ? {tc: replies.reviewed} : {};
+    const feedback = nodes.map(node => { localize(node); return node.textContent; });
+    for (const key of ["missing_scheme", "private_dns"]) feedback.push(fieldRejectionText(urls[key].errors[0]));
+    for (const [i, value] of feedback.entries()) {
+      assert.match(value, expectedCopy[lang][i], lang + " receipt " + i + ": " + value);
+      if (lang === "en") assert.doesNotMatch(value, /\\p{Script=Han}/u);
+    }
+    const passed = el("div", {}, ...ocrCheckFeedback(fix.ocr.passed));
+    localize(passed);
+    assert.match(passed.textContent, {en: /Check passed/, zh: /检查通过/, tc: /檢查通過/}[lang]);
+    assert.doesNotMatch(passed.textContent, /not saved|不能据此启用|啟用前請檢查/);
+    for (const [key, result] of Object.entries(fix.ocr)) {
+      if (key === "passed") continue;
+      const rejected = el("div", {}, ...ocrCheckFeedback(result));
+      localize(rejected);
+      if (lang === "en") {
+        assert.doesNotMatch(rejected.textContent, /\\p{Script=Han}/u);
+        assert.match(rejected.textContent, {python_absolute_path: /interpreter path must be absolute/,
+          python_unavailable: /interpreter is missing/, model_dir_absolute_path: /model directory path must be absolute/,
+          model_in_source: /outside the plugin source directory/, invalid_engine: /requires rapidocr/}[key]);
+      }
+    }
+  }
+
+  locale = "en"; dictionaries = {};
+  location.hash = "#/settings"; route(); await settle();
+  const key = "community_data_url", input = () => document.querySelector('[aria-labelledby="setting-label-' + key + '"]');
+  const baseGet = hostBridge.apiGet, basePost = hostBridge.apiPost;
+  const enter = value => { input().value = value; input().oninput({target: input()}); };
+  const postCases = new Map([["HTTPS://mirror.example/data/", urls.upper],
+    ["mirror.example/data", urls.missing_scheme], ["", urls.clear]]);
+  hostBridge.apiGet = async (name, ...args) => {
+    if (name === "settings") throw new Error("fixture read-back failed");
+    return baseGet(name, ...args);
+  };
+  let editDuringSave;
+  hostBridge.apiPost = async (name, body) => {
+    if (name !== "settings_save") return basePost(name, body);
+    assert.deepEqual(Object.keys(body.changes), [key]);
+    const receipt = postCases.get(body.changes[key]);
+    assert.ok(receipt);
+    if (editDuringSave) enter(editDuringSave);
+    return receipt;
+  };
+  enter("HTTPS://mirror.example/data/");
+  await saveScope("settings", $("saveResult"));
+  const base = "https://mirror.example/data";
+  assert.equal(state.orig[key], base);
+  assert.equal(input().value, base);
+  assert.ok(!Object.hasOwn(state.edits, key));
+  enter("mirror.example/data");
+  await saveScope("settings", $("saveResult"));
+  assert.equal(state.orig[key], base);
+  assert.equal(state.edits[key], "mirror.example/data");
+  assert.equal(input().value, "mirror.example/data");
+  assert.match(document.querySelector('[data-key="' + key + '"] .ferr').textContent, /valid HTTP/);
+  enter("HTTPS://mirror.example/data/");
+  editDuringSave = "https://pending.example/draft";
+  await saveScope("settings", $("saveResult"));
+  assert.equal(state.orig[key], base);
+  assert.equal(state.edits[key], editDuringSave);
+  assert.equal(input().value, editDuringSave);
+  editDuringSave = null;
+  enter("");
+  await saveScope("settings", $("saveResult"));
+  assert.equal(state.orig[key], "");
+  assert.equal(input().value, "");
+  assert.ok(!Object.hasOwn(state.edits, key));
+  assert.deepEqual([...missed], []);
+`;
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+new AsyncFunction("assert", "audit", "scan", "settle", "missed", "leaks", "replies", source + probe)(
+  assert, audit, scan, settle, missed, leaks, replies
+).catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    replies = {
+        **payload["standalone_page"],
+        "commands_config": payload["standalone_commands"],
+        "regressions": payload["regressions"],
+        "url_receipts": payload["url_receipts"],
+        "reviewed": payload["dictionary"],
+    }
+    proc = subprocess.run(
+        [node, "-e", program],
+        input=json.dumps([parser.body, script, replies], ensure_ascii=False),
+        text=True,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    check("S4 英文无外部语言包：全部面板可见节点零汉字裸露", proc.returncode == 0, proc.stderr)
+
+
+def _web_baseline_observations(payload, rendered):
+    en, tc = rendered["en"], rendered["tc"]
+
+    def translated(value, english, meaning):
+        return bool(
+            isinstance(value, str)
+            and value.strip() != english.strip()
+            and re.search(r"[\u3400-\u9fff]", value)
+            and not WEB_SC_FALLBACK.search(value)
+            and re.search(meaning, value.strip(), re.IGNORECASE)
+        )
+
+    def copy_issues(values, english, meanings):
+        if values.keys() != english.keys() or values.keys() != meanings.keys():
+            return sorted((values.keys() ^ meanings.keys()) | (english.keys() ^ meanings.keys()))
+        normalized = [" ".join(value.casefold().split()) for value in values.values()]
+        return [
+            key
+            for key, value in values.items()
+            if not translated(value, english[key], meanings[key])
+            or normalized.count(" ".join(value.casefold().split())) != 1
+        ]
+
+    def setting_labels(sample):
+        return {
+            key: value.removesuffix(f" ({key.rsplit('.', 1)[-1]})")
+            for key, value in sample["settings"].items()
+        }
+
+    def list_issues(section, keys, meanings):
+        if len(tc[section]) != len(en[section]) or len(tc[section]) != len(keys):
+            return ["項數不符"]
+        return copy_issues(dict(zip(keys, tc[section])), dict(zip(keys, en[section])), meanings)
+
+    settings = copy_issues(setting_labels(tc), setting_labels(en), WEB_TC_SETTING_MEANINGS)
+    command_groups = payload["commands"]["groups"]
+    groups = list_issues(
+        "groups", [row["name_en"] for row in command_groups], WEB_TC_GROUP_MEANINGS
+    )
+    commands = list_issues(
+        "commands",
+        [command["key"] for row in command_groups for command in row["commands"]],
+        WEB_TC_COMMAND_MEANINGS,
+    )
+    fresh_rows = payload["freshness"]
+    assert (
+        len(tc["freshness"])
+        == len(en["freshness"])
+        == len(fresh_rows)
+        == len(WEB_TC_FRESHNESS_MEANINGS)
+    )
+    freshness = [
+        source["item"]
+        for source, row, english in zip(fresh_rows, tc["freshness"], en["freshness"], strict=True)
+        if not translated(
+            row["status"], english["status"], WEB_TC_FRESHNESS_STATUS[source["status"]]
+        )
+        or not translated(
+            row["detail"], english["detail"], WEB_TC_FRESHNESS_MEANINGS[source["item"]]
+        )
+    ]
+    # 信條、終幕共用效價窗口說明，其他業務列的說明須能互相區分。
+    detail_meanings = {}
+    for source, row in zip(fresh_rows, tc["freshness"], strict=True):
+        detail = " ".join(row["detail"].split())
+        detail_meanings.setdefault(detail, set()).add(WEB_TC_FRESHNESS_MEANINGS[source["item"]])
+        if len(detail_meanings[detail]) > 1:
+            freshness.append(source["item"])
+    sale = list_issues("sale", list(WEB_TC_SALE_MEANINGS), WEB_TC_SALE_MEANINGS)
+    tc_format_label = re.compile(r"^輸出格式[：:]\s*")
+    vision = copy_issues(
+        {task: tc_format_label.sub("", value) for task, value in tc["vision"].items()},
+        {task: value.removeprefix("Output format: ") for task, value in en["vision"].items()},
+        WEB_TC_VISION_MEANINGS,
+    )
+    vision.extend(task for task, value in tc["vision"].items() if not tc_format_label.match(value))
+    errors, stopped = payload["errors"], payload["stopped"]
+
+    fields = errors.get("errors")
+    fields = fields if isinstance(fields, list) else []
+    coded = {
+        row["field"]: row["code"]
+        for row in fields
+        if isinstance(row, dict)
+        and isinstance(row.get("field"), str)
+        and isinstance(row.get("code"), str)
+        and isinstance(row.get("params"), dict)
+    }
+    code = stopped.get("code")
+    params = stopped.get("params")
+    disabled_command = code in WEB_PROTECTED_COMMAND_CODES and (
+        stopped.get("command") == "help"
+        or (isinstance(params, dict) and params.get("command") == "help")
+    )
+    return {
+        "tc-setting-options": (not settings, {"count": len(tc["settings"]), "invalid": settings}),
+        "tc-command-switches": (
+            not groups and not commands,
+            {
+                "groups": len(tc["groups"]),
+                "commands": len(tc["commands"]),
+                "invalid_groups": groups,
+                "invalid_descriptions": commands,
+            },
+        ),
+        "tc-freshness": (
+            not freshness,
+            {"count": len(tc["freshness"]), "invalid": sorted(set(freshness))},
+        ),
+        "tc-riven-sale-reference": (not sale, {"label": tc["sale"][0], "hint": tc["sale"][1]}),
+        "tc-vision-output-formats": (
+            not vision,
+            {"count": len(tc["vision"]), "invalid": sorted(set(vision))},
+        ),
+        "structured-error-codes": (
+            errors.get("status") == stopped.get("status") == "error"
+            and errors.get("code") in WEB_SETTINGS_VALIDATION_CODES
+            and len(fields) == len(coded) == len(WEB_FIELD_ERROR_CODES)
+            and all(coded.get(field) in allowed for field, allowed in WEB_FIELD_ERROR_CODES.items())
+            and len(set(coded.values())) == len(coded)
+            and disabled_command
+            and code not in coded.values(),
+            {
+                "invalid_settings": errors,
+                "disabled_command": stopped,
+                "coded_fields": sorted(coded),
+            },
+        ),
+    }
+
+
+def _check_web_baseline_probes():
+    import shutil
+    from subprocess import CalledProcessError
+
+    from asset_pack_cases import offline
+
+    stage = os.environ.get("SDJK_ENFORCE_WEB_STAGE")
+    if stage not in (None, "", "S4"):
+        check("Web 阶段门槛", False, f"未知 SDJK_ENFORCE_WEB_STAGE={stage}")
+        return
+    directory, node = os.environ.get("SDJK_AUDIT_PACKS"), shutil.which("node")
+    if not directory or not node:
+        detail = "S4 面板探针需要 SDJK_AUDIT_PACKS 和 Node.js"
+        if stage == "S4":
+            check("Web S4 阶段门槛", False, detail)
+        else:
+            print(f"[SKIP] {detail}")
+        return
+    with tempfile.TemporaryDirectory(prefix="sdjk-web-s4-") as temp, offline():
+        payload = asyncio.run(_web_baseline_payload(Path(temp), Path(directory)))
+    _english_page_dom(node, payload)
+    try:
+        rendered = _web_baseline_dom(node, payload)
+    except CalledProcessError as exc:
+        check("Web S4 生产 JS 探针", False, exc.stderr)
+        return
+    check(
+        "S4 英文无外部字典：55 路由边界与 46 个设置键",
+        rendered["standalone"] == {"fields": 46, "routes": 55},
+    )
+    zh = rendered["zh"]
+    check(
+        "S4 简中新鲜度与指令文案保留业务原文",
+        zh["commands"]
+        == [
+            command["description"]
+            for group in payload["commands"]["groups"]
+            for command in group["commands"]
+        ]
+        and [row["detail"] for row in zh["freshness"]]
+        == [row["detail"] for row in payload["freshness"]]
+        and all(
+            zh["vision"][row["id"]].endswith(row["contract"]) for row in payload["vision"]["tasks"]
+        ),
+    )
+    observed = _web_baseline_observations(payload, rendered)
+    assert observed.keys() == WEB_BASELINE_PROBES.keys()
+    for name, (green, value) in observed.items():
+        target = WEB_BASELINE_PROBES[name]
+        print(
+            json.dumps(
+                {
+                    "probe": name,
+                    "target_stage": target,
+                    "status": "GREEN" if green else f"KNOWN_DEFECT(target={target})",
+                    "observed": value,
+                },
+                ensure_ascii=False,
+            )
+        )
+        if stage == target:
+            check(f"Web {target} {name}", green)
+
+
+_check_web_baseline_probes()
+
+
+async def _check_protocol3_panel():
+    from test_asset_packs import BASE, BASE_BYTES, chunks, french_locale, pack
+    from core.asset_packs import AssetPackManager, MANIFEST
+    from core.i18n import LocaleProvider
+    from core.render import ImageRenderer
+
+    class Config(dict):
+        def save_config(self):
+            pass
+
+    with tempfile.TemporaryDirectory(prefix="sdjk-s5-panel-") as tmp:
+        root = Path(tmp)
+        package = root / "package"
+        runtime = root / "runtime"
+        package.mkdir()
+        runtime.mkdir()
+        (package / BASE).write_bytes(BASE_BYTES)
+        font, _, _ = pack(
+            "1.0.0",
+            kind="font",
+            pack_id="fonts-fr",
+            members={"font-profile.txt": b"{}"},
+        )
+        language, raw, _ = french_locale(font="fonts-fr")
+        (package / MANIFEST).write_text(
+            json.dumps({"schema": 1, "packs": [language, font]}), encoding="utf-8"
+        )
+        panel = _panel()
+        panel.p.cfg = panel.p._config = Config(default_language="cn", asset_auto_download=False)
+        manager = AssetPackManager(runtime, package_data=package, settings=lambda: panel.p.cfg)
+        panel.p.asset_packs = manager
+        panel.p.locales = LocaleProvider(manager)
+        panel.p.renderer = ImageRenderer(runtime / "cards", asset_packs=manager)
+        body = {}
+
+        async def request_body():
+            return body
+
+        panel._body = request_body
+        try:
+            initial = await panel.panel_language()
+            check(
+                "S5 独立语言包从受信清单进入首次安装选项",
+                initial["language"] == ""
+                and initial["effective_language"] == "zh"
+                and initial["installable_locales"][0]["config_value"] == "francais"
+                and initial["installable_locales"][0]["font_pack_id"] == "fonts-fr",
+            )
+            await manager.import_local_archive("locale-fr", chunks(raw))
+            body = {"initial_language": "francais"}
+            saved = await panel.settings_save()
+            active = await panel.panel_language()
+            body = {}
+            preview = await panel.theme_preview()
+            check(
+                "S5 首装同步卡片语言，缺独立字体包时在原语言降级",
+                saved["panel_language"] == "francais"
+                and active["dictionaries"]["fr"]["document.title"] == "Panneau SDJK"
+                and not active["installable_locales"]
+                and active["card_language_status"]
+                == {
+                    "saved_language": "francais",
+                    "effective_language": "fr",
+                    "reason": "font_unavailable",
+                    "recovery_action": "restore_font_pack",
+                }
+                and preview["language"] == "fr"
+                and preview["reason"] == "font_unavailable"
+                and "français" in preview["font_notice"],
+                repr(preview.get("code")),
+            )
+            body = {"changes": {"default_language": "en"}}
+            await panel.settings_save()
+            switched = await panel.panel_language()
+            check(
+                "S5 面板语言与卡片语言独立保存",
+                switched["effective_language"] == "fr" and switched["card_language"] == "en",
+            )
+            body = {"changes": {"default_language": "francais", "panel_language": "en"}}
+            await panel.settings_save()
+            switched = await panel.panel_language()
+            check(
+                "S5 外部卡片语言可独立切换，命令目录按语言枚举",
+                switched["effective_language"] == "en"
+                and switched["card_language"] == "fr"
+                and (await panel.commands_config())["catalogs"]["fr"]["help"]["label"] == "aide",
+            )
+            await manager.uninstall_pack("locale-fr")
+            missing = await panel.panel_language()
+            check(
+                "S5 卸载后保留卡片语言设置与恢复动作",
+                missing["card_language_status"]
+                == {
+                    "saved_language": "francais",
+                    "effective_language": "zh",
+                    "reason": "pack_unavailable",
+                    "recovery_action": "restore_language_pack",
+                }
+                and panel.p.cfg["default_language"] == "francais",
+            )
+        finally:
+            await manager.close()
+
+
+asyncio.run(_check_protocol3_panel())
+
+
+async def _browser_tc_production(root, directory):
+    from core.asset_packs import AssetPackManager
+    from core.i18n import LocaleProvider
+    from core.render import ImageRenderer
+    from asset_pack_cases import import_pack
+
+    root.mkdir()
+    panel = _panel()
+    panel.p.cfg = {"default_language": "cn", "asset_auto_download": False}
+    panel.p.asset_packs = manager = AssetPackManager(root, settings=lambda: panel.p.cfg)
+    panel.p.locales = LocaleProvider(manager)
+    panel.p.renderer = ImageRenderer(root / "cards", asset_packs=manager)
+
+    async def body():
+        return {}
+
+    panel._body = body
+    try:
+        absent = await panel.asset_packs_status()
+        initial_pref = await panel.panel_language()
+        (locale_pack,) = initial_pref["installable_locales"]
+        descriptor = manager._descriptor("locale-tc")
+        assert descriptor.version == "1.1.0"
+        assert descriptor.download_urls[0].endswith("/assets-v1.2.0/locale-tc-1.1.0.zip")
+        assert locale_pack == {
+            "id": "tc",
+            "config_value": "tc",
+            "html_lang": "zh-TW",
+            "native_name": "繁體中文",
+            "pack_id": "locale-tc",
+            "font_pack_id": "fonts-tc",
+            "archive_bytes": descriptor.archive_max_bytes,
+            "font_archive_bytes": manager._descriptor("fonts-tc").archive_max_bytes,
+            "download_hint": "需下載語言包 · 約 {size}",
+        }
+        preview_sc = await panel.theme_preview()
+        assert preview_sc["language"] == "zh" and preview_sc["png"].startswith(
+            "data:image/png;base64,"
+        )
+        await import_pack(manager, directory, "locale-tc")
+        pref = await panel.panel_language()
+        assert pref["language_packs"] == [locale_pack] and not pref["installable_locales"]
+        settings = await panel.settings()
+        panel.p.cfg["default_language"] = "tc"
+        partial = await panel.asset_packs_status()
+        partial_font = next(row for row in partial["packs"] if row["pack_id"] == "fonts-tc")
+        partial_font.update(state="failed", last_error="network_error")
+        preview_text = await panel.theme_preview()
+        assert preview_text.get("text") and preview_text["font_state"] == "not_installed"
+        await import_pack(manager, directory, "fonts-tc")
+        verified = await panel.asset_packs_status()
+        preview_png = await panel.theme_preview()
+        assert preview_png["language"] == "tc" and preview_png["png"].startswith(
+            "data:image/png;base64,"
+        )
+        return {
+            "initialPref": initial_pref,
+            "pref": pref,
+            "settings": settings,
+            "status": [absent, partial, verified],
+            "previews": [preview_text, preview_png],
+            "previewSC": preview_sc,
+            "theme": await panel.theme(),
+        }
+    finally:
+        await manager.close()
+
+
+def _language_dialog_chrome():
+    import os
+    import shutil
+    import subprocess
+
+    name = "真实 Chrome 首次语言对话框、布局、保存及字典切换"
+    forced = os.environ.get("SDJK_PANEL_BROWSER")
+    browsers = (
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+        "chrome",
+    )
+    found = (
+        shutil.which(forced)
+        if forced
+        else next((path for candidate in browsers if (path := shutil.which(candidate))), None)
+    )
+    if found is None:
+        detail = "真实布局测试未发现 Chrome/Chromium"
+        if forced or os.environ.get("SDJK_ENFORCE_WEB_STAGE") == "S4":
+            check(name, False, detail)
+        else:
+            print(f"[SKIP] {detail}，也未设置 SDJK_PANEL_BROWSER")
+        return
+    with tempfile.TemporaryDirectory(prefix="sdjk-language-chrome-") as temp:
+        root = Path(temp)
+        preferences, settings, overview, resources = asyncio.run(
+            _browser_language_preferences(root)
+        )
+        node = shutil.which("node")
+        if node is None:
+            check(name, False, "Chrome 实时 DevTools 夹具需要 Node.js")
+            return
+        asset_dir = os.environ.get("SDJK_AUDIT_PACKS")
+        real = (
+            asyncio.run(_browser_tc_production(root / "tc", Path(asset_dir))) if asset_dir else None
+        )
+        if real is None:
+            print("[SKIP] Chrome 繁中真包矩阵需要 SDJK_AUDIT_PACKS")
+        production = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
+        fixture = r"""
+const parameter = PARAMETER;
+let persisted = null, card = "cn", initialized = false;
+const posts = [], failures = [];
+let settingsReads = 0;
+let getFailure = parameter.scenario === "recovery";
+let tcStage = 0;
+let tcReadFailure = Boolean(parameter.real);
+let tcReadFailures = 0, previewFailure = false, rejectPreview, finishEngineStatus;
+let releaseInstall, rejectedLocale = false;
+const installs = [];
+const response = () => ({ ...(tcStage > 0 ? parameter.real.pref : parameter.real?.initialPref || parameter.preference), language: persisted || "",
+  card_language: card === "cn" ? "zh" : card, sync_card_language: !initialized });
+window.AstrBotPluginPage = {
+  ready: async () => {},
+  apiGet: async (route) => {
+    if (route === "panel_language") {
+      if (getFailure) { getFailure = false; throw new Error("read fails"); }
+      if (tcStage > 0 && tcReadFailure) {
+        tcReadFailure = false; tcReadFailures++;
+        throw new Error("post-install panel_language temporarily unavailable");
+      }
+      return response();
+    }
+    if (route === "overview") return parameter.real ? {...parameter.overview, subs: {
+      total: 1, events: {"裂隙": 1}, event_names_en: {"裂隙": "Void Fissures"},
+      sessions: [{key: "fixture", umo: "fixture", push: null, subs: [{event: "裂隙", until: -1}]}],
+    }} : parameter.overview;
+    if (route === "about" && parameter.real) return {data_versions: {registry_total: 2, registry_status: {ok: 2}}};
+    if (route === "damage_engine_status" && parameter.real)
+      return new Promise(resolve => { finishEngineStatus = () => resolve({
+        ok: true, backend: "portable", source_url: "https://example.invalid/engine",
+      }); });
+    if (route === "resources") return parameter.resources;
+    if (route === "asset_packs_status" && parameter.real) {
+      const status = parameter.real.status[tcStage];
+      return rejectedLocale && tcStage === 0 ? {packs: status.packs.map(row =>
+        row.pack_id === "locale-tc" ? {...row, state: "failed", last_error: "network_error"} : row)} : status;
+    }
+    if (route === "theme" && parameter.real) return parameter.real.theme;
+    if (route === "settings") {
+      settingsReads++;
+      const snapshot = JSON.parse(JSON.stringify(tcStage > 0 ? parameter.real.settings : parameter.settings));
+      snapshot.groups.flatMap(group => group.fields).find(f => f.key === "default_language").value = card;
+      return snapshot;
+    }
+    return {};
+  },
+  apiPost: async (route, body) => {
+    if (route === "asset_pack_install" && parameter.real) {
+      installs.push(body);
+      if (parameter.width === 320 && body.pack_id === "locale-tc" && !rejectedLocale) {
+        await new Promise(resolve => { releaseInstall = resolve; });
+        rejectedLocale = true;
+        return {state: "failed"};
+      }
+      if (body.pack_id === "locale-tc") tcStage = parameter.width === 960 ? 1 : 2;
+      if (body.pack_id === "fonts-tc" && body.retry) tcStage = 2;
+      return {state: tcStage === 2 || body.pack_id === "locale-tc" ? "installed" : "failed"};
+    }
+    if (route === "theme_preview" && parameter.real) {
+      if (previewFailure) {
+        previewFailure = false;
+        return new Promise((_, reject) => { rejectPreview = () => reject(new Error("preview fixture failure")); });
+      }
+      return card === "cn" ? parameter.real.previewSC : parameter.real.previews[tcStage === 2 ? 1 : 0];
+    }
+    if (route === "conntest" && body.target === "vision_routes") {
+      return { routes: [{ route: "riven", available: false, source_mode: "unknown" }] };
+    }
+    if (route !== "settings_save") return {};
+    posts.push(body);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const error = failures.shift();
+    if (error === "throw") throw new Error("connection interrupted");
+    if (error === "bad") return { saved: [], panel_language: "unknown" };
+    if (error) return { status: "error", code: error };
+    if (body.initial_language && persisted) {
+      return { saved: [], need_reload: [], panel_language: persisted };
+    }
+    if (body.changes && Object.hasOwn(body.changes, "default_language")) {
+      const requested = body.changes.default_language;
+      if (!response().available_locales.some(item => item.config_value === requested))
+        return { status: "error", code: "invalid_language" };
+      card = requested; initialized = true;
+      return { saved: ["default_language"], need_reload: [] };
+    }
+    const requested = body.initial_language || body.changes.panel_language;
+    if (!response().available_locales.some((item) => item.config_value === requested))
+      return { status: "error", code: "invalid_language" };
+    const saved = ["panel_language"];
+    if (!initialized) { card = requested; initialized = true; saved.unshift("default_language"); }
+    persisted = requested;
+    return { saved, need_reload: [], panel_language: persisted };
+  },
+};
+window.addEventListener("error", (e) => { window.fixtureError = e.message; });
+const diagnostics = window.fixtureDiagnostics = {
+  scenario: parameter.scenario, width: parameter.width, events: [],
+};
+for (const type of ["cancel", "close", "focusin", "focusout"]) {
+  document.addEventListener(type, event => {
+    const dialog = document.getElementById("languageDialog");
+    const target = event.target;
+    if (target !== dialog && !dialog?.contains(target) && target.id !== "panelLocale") return;
+    const entry = {type, target: target.id || target.dataset.panelLocale || target.tagName,
+      active: document.activeElement?.id || document.activeElement?.tagName, open: dialog.open};
+    diagnostics.events.push(entry);
+    queueMicrotask(() => { entry.prevented = event.defaultPrevented; });
+  }, true);
+}
+window.fixtureRun = async () => {
+  const $ = (id) => document.getElementById(id);
+  const dialog = $("languageDialog"), select = $("panelLocale");
+  const opts = () => [...select.options];
+  const buttons = () => [...$("languageChoices").children];
+  const button = (id) => buttons().find((btn) => btn.dataset.panelLocale === id);
+  const assert = (ok, info) => { if (!ok) throw new Error(info); };
+  async function until(predicate, label) {
+    const deadline = performance.now() + 4000;
+    while (performance.now() < deadline) {
+      if (predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    }
+    throw new Error(label + " " + (window.fixtureError || ""));
+  }
+  const choose = (value) => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); };
+  if (parameter.scenario === "recovery") {
+    await until(() => !$("err").hidden, "read failure shown");
+    assert(select.disabled, "blocked before first confirmed read");
+    $("reload").click();
+  }
+  await until(() => dialog.open && !select.disabled, "initial dialog opens");
+  const box = dialog.getBoundingClientRect();
+  const dimensions = buttons().map((b) => {
+    const { x, y, width, height } = b.getBoundingClientRect();
+    return { x, y, width, height, fits: b.scrollWidth <= b.clientWidth && height >= 44 };
+  });
+  diagnostics.layout = { viewport: innerWidth, dialog: [box.x, box.width, box.height], buttons: dimensions };
+  assert(dimensions.every(d => d.fits), "button fits");
+  assert(opts().map((opt) => opt.dataset.localeId).join() === buttons().map((b) => b.dataset.panelLocale).join(), "same order");
+  assert(opts().map((opt) => opt.value).join() === ["cn", "en",
+    ...(parameter.real || parameter.preference.available_locales.length === 3 ? ["tc"] : [])].join(), "config values");
+  assert(document.documentElement.scrollWidth <= innerWidth && box.x >= 0 && box.right <= innerWidth, "no horizontal scroll");
+  assert(dimensions.every((v) => Math.abs(v.width - dimensions[0].width) < 1), "equal width");
+  assert(parameter.width === innerWidth, "real viewport width");
+  if (innerWidth <= 430) assert(new Set(dimensions.map((v) => v.y)).size === dimensions.length &&
+    dimensions.every(d => Math.abs(d.width - $("languageChoices").clientWidth) < 1), "stacked full width");
+  else assert(new Set(dimensions.map((v) => v.y)).size === 1, "single row");
+  const bar = document.querySelector(".languagebar");
+  assert([...bar.children].map(el => el.id).join() === "panelLocale,reload", "two top-bar controls");
+  assert(Math.abs(select.getBoundingClientRect().y - $("reload").getBoundingClientRect().y) <= 4 &&
+    bar.scrollWidth <= bar.clientWidth, "top bar stays on one row");
+  for (const block of dialog.querySelectorAll("#languageHeading span, #languageSyncHint span"))
+    assert(block.lang && block.scrollWidth <= block.clientWidth, "native block fits");
+  if (parameter.real) {
+    const group = () => select.querySelector("optgroup");
+    const install = $("languageInstallDialog");
+    assert(group()?.label === "可安装语言包" && group().children.length === 1, "installable select group");
+    assert(button("tc").textContent.includes("需下載語言包 · 約 2 MB"), "native first-install subtitle");
+    assert(!$("tcInitialInstall") && !$("tcLanguageInstall"), "no separate install buttons");
+    if (parameter.width === 1280) {
+      button("en").click();
+      await until(() => persisted === "en" && !dialog.open, "save English first");
+      assert(group().label === "Installable language packs", "English optgroup");
+      assert(group().firstElementChild.textContent === "繁體中文 (install language pack)", "native name plus localized action");
+      choose("tc");
+      await until(() => install.open, "confirm from select");
+      assert($("languageInstallInfo").textContent.includes("2 MB") &&
+        $("languageInstallFont").textContent.includes("33 MB"), "download sizes");
+      $("languageInstallCancel").click();
+      await until(() => !install.open && select.value === "en" && document.activeElement === select, "cancel restores select");
+      choose("tc");
+      await until(() => install.open && document.hasFocus(), "confirm shown for Escape");
+      parent.fixtureEscapeReady = "install";
+      await until(() => !install.open && select.value === "en" && document.activeElement === select, "Escape restores select");
+      assert(installs.length === 0 && posts.length === 1, "cancel and Escape perform no writes");
+      location.hash = "#/settings";
+      const cardSelect = () => document.querySelector('#settingsForm [data-key="default_language"] select');
+      await until(() => cardSelect() && !cardSelect().querySelector('option[value="tc"]'), "settings start without TC");
+      choose("tc");
+      $("languageInstallConfirm").click();
+      await until(() => !install.open && persisted === "tc" && !select.disabled, "confirmed install switched panel");
+      assert(!group() && select.value === "tc" && document.documentElement.lang === "zh-TW", "installed option in main list");
+      assert(posts[1].changes.panel_language === "tc" && card === "en", "switch preserves card language");
+      await until(() => cardSelect()?.querySelector('option[value="tc"]'), "settings refreshed after install");
+      assert(cardSelect().value === "en" && installs.length === 2 && tcReadFailures === 1, "font and locale installed once");
+      return { ...diagnostics, installs, posts, settingsReads, tcReadFailures, confirmed: persisted, card, tc: true };
+    }
+    button("tc").click();
+    button("tc").click();
+    if (parameter.width === 320) {
+      await until(() => releaseInstall && $("languageInitialStatus").textContent === "安装中", "installation progress shown");
+      assert(dialog.open && button("tc").disabled && installs.length === 2, "duplicate install suppressed");
+      releaseInstall();
+      await until(() => $("languageInitialStatus").textContent.includes("请重试") && !button("tc").disabled, "retry feedback");
+      assert(persisted === null && posts.length === 0, "failed locale never activated");
+      button("tc").click();
+    }
+    await until(() => !dialog.open && persisted === "tc" && !select.disabled, "same-page TC activation");
+    assert(tcReadFailures === 1 && posts.length === 1, "transient panel_language recovered and saved once");
+    assert(document.documentElement.lang === "zh-TW" && card === "tc", "first save uses TC in both places");
+    assert(posts[0].initial_language === "tc", "verified then saved");
+    assert(installs.slice(0, 2).map(p => p.pack_id).join() === "locale-tc,fonts-tc", "language and font requested");
+    assert(installs.length === (parameter.width === 320 ? 4 : 2), "install attempts follow retry path");
+    if (parameter.width === 320) assert(installs[2].pack_id === "locale-tc" && installs[2].retry, "failed locale requested with retry");
+    location.hash = "#/appearance";
+    if (parameter.width === 960) {
+      await until(() => !$("pvText").hidden && $("pvText").textContent.includes("外觀預覽"), "TC text preview");
+      assert(!$("pvImg").hasAttribute("src"), "old image cleared");
+      location.hash = "#/maint";
+      const retry = () => $("languageAssetsList").querySelector('button[data-language-pack="tc"]');
+      await until(() => retry()?.textContent.includes("重試") && !retry().disabled, "partial failure is retryable");
+      assert($("languageAssetsList").textContent.includes("語言包：已驗證") &&
+        $("languageAssetsList").textContent.includes("字型包：安裝尚未完成"), "separate pack statuses");
+      retry().click();
+      await until(() => installs.some(p => p.retry), "retry submitted");
+      assert(installs.length === 3 && installs[2].pack_id === "fonts-tc", "retry only failed font");
+    }
+    await until(() => !$("pvImg").hidden && $("pvImg").hasAttribute("src") && $("pvText").hidden, "verified preview hot switched");
+    await until(() => $("subs").querySelector("tbody td")?.textContent === "虛空裂縫", "TC subscription detail");
+    location.hash = "#/about";
+    await until(() => $("aboutData").textContent.includes("2 份（正常 2）"), "TC About registry count");
+    location.hash = "#/engine";
+    const engineHint = "支援 Linux x86_64 / arm64 與 macOS arm64，無需特定 Python 版本。";
+    await until(() => finishEngineStatus && $("engineDownloadHint").textContent === engineHint, "TC initial engine hint");
+    finishEngineStatus();
+    await until(() => !$("engineSource").hidden, "engine data rendered");
+    assert($("engineDownloadHint").textContent === engineHint, "TC loaded engine hint");
+    choose("en");
+    await until(() => persisted === "en" && document.documentElement.lang === "en" && !select.disabled, "English panel");
+    choose("cn");
+    await until(() => persisted === "cn" && document.documentElement.lang === "zh-CN" && !select.disabled, "SC panel");
+    assert(card === "tc", "panel choices independent");
+    location.hash = "#/settings";
+    const cardSelect = () => document.querySelector('#settingsForm [data-key="default_language"] select');
+    await until(() => cardSelect()?.querySelector('option[value="tc"]') && settingsReads > 0, "card language settings refreshed");
+    const chooseCard = value => {
+      cardSelect().value = value;
+      cardSelect().dispatchEvent(new Event("change", { bubbles: true }));
+      $("save").click();
+    };
+    chooseCard("cn");
+    await until(() => card === "cn" && !$('pvImg').hidden && $('pvImg').getAttribute("src") === parameter.real.previewSC.png,
+      "successful SC card rendered through production preview");
+    const panelSwitch = posts.length;
+    previewFailure = true;
+    choose("tc");
+    await until(() => persisted === "tc" && document.documentElement.lang === "zh-TW" && !select.disabled, "TC panel");
+    await until(() => Boolean(rejectPreview), "TC preview requested on language switch");
+    assert($("pvImg").hidden && !$("pvImg").hasAttribute("src"), "old SC image cleared before response");
+    rejectPreview();
+    await until(() => !$("pvRetry").hidden, "preview failure shown");
+    assert($("pvImg").hidden && !$("pvImg").hasAttribute("src"), "old SC image stays cleared after failure");
+    assert(card === "cn" && posts.slice(panelSwitch).every(p => !Object.hasOwn(p.changes, "default_language")), "TC panel choice independent");
+    chooseCard("tc");
+    await until(() => card === "tc" && !$('pvImg').hidden && $('pvImg').getAttribute("src") === parameter.real.previews[1].png,
+      "restore TC card through card settings");
+    return { ...diagnostics, installs, posts, settingsReads, tcReadFailures, confirmed: persisted, card, tc: true };
+  }
+  if (parameter.scenario === "two") {
+    button("en").click(); button("en").click();
+    await until(() => !dialog.open && !select.disabled, "first save");
+    assert(posts.length === 1 && posts[0].initial_language === "en" && card === "en", "first write both once");
+    choose("cn");
+    await until(() => persisted === "cn" && !select.disabled, "subsequent save");
+    assert(posts[1].changes.panel_language === "cn" && card === "en", "subsequent panel only");
+  } else if (parameter.scenario === "esc") {
+    initialized = true; card = "en";
+    await until(() => document.hasFocus() && dialog.contains(document.activeElement), "foreground modal");
+    const start = diagnostics.events.length;
+    parent.fixtureEscapeReady = "initial";
+    const restored = () => !dialog.open && !select.disabled && document.activeElement === select;
+    await until(() => restored() && diagnostics.events.slice(start).some(e => e.type === "close"),
+      "Escape closes and restores focus");
+    const events = diagnostics.events.slice(start);
+    assert(events[0]?.type === "cancel" && events.some(e => e.type === "focusout") &&
+      events.some(e => e.type === "focusin" && e.target === "panelLocale") &&
+      events.at(-1)?.type === "close", "Escape lifecycle order");
+    assert(posts.length === 0, "Escape does not save");
+    choose("cn");
+    await until(() => dialog.open, "reopened for direct close");
+    const direct = diagnostics.events.length;
+    dialog.close();
+    await until(() => restored() && diagnostics.events.slice(direct).some(e => e.type === "close"),
+      "direct close restores focus");
+    choose("cn");
+    await until(() => dialog.open && document.activeElement === button("zh"), "dropdown reopens");
+    button("zh").click();
+    await until(() => persisted === "cn" && !select.disabled, "dropdown first save");
+    assert(posts[0].initial_language === "cn" && card === "en", "manual card setting preserved");
+  } else if (parameter.scenario === "recovery") {
+    for (const reason of ["throw", "bad", "save_failed", "invalid_language"]) {
+      failures.push(reason);
+      button("tc").click();
+      if (reason === "throw" && dialog.requestClose) {
+        dialog.requestClose();
+        assert(dialog.open && select.disabled, "cancel blocked during save");
+      }
+      await until(() => !$("languageError").hidden && !select.disabled, reason);
+      assert(dialog.open && $("languageError").lang === "zh-Hant" && document.activeElement === button("tc"), "initial focus and language");
+      assert(persisted === null && card === "cn" && !initialized, "failure preserves disk fixture");
+    }
+    button("tc").click();
+    await until(() => persisted === "tc" && !dialog.open && !select.disabled, "retry success");
+    assert(document.documentElement.lang === "zh-Hant" && select.value === "tc" && card === "tc", "all selected");
+  } else {
+    // Another window completes initial selection first.
+    persisted = "tc"; card = "en"; initialized = true;
+    button("en").click();
+    await until(() => !dialog.open && !select.disabled, "late initial receipt");
+    assert(document.documentElement.lang === "zh-Hant" && select.value === "tc" && card === "en", "accept persisted choice");
+    assert(document.title === "SDJKBOT TEST PANEL", "document dictionary");
+    await until(() => document.querySelector("#subsSummary").textContent.includes("TEST SUBSCRIPTIONS / 1"),
+      "subscription dictionary");
+    await until(() => document.body.textContent.includes("TEST STALE / Fixture / TEST SNAPSHOT"),
+      "community dictionary");
+    location.hash = "#/vision";
+    await until(() => $("visionSaved").querySelector('[data-route="riven"]'), "saved vision routes");
+    $("vlRoute").value = "riven";
+    $("vlRoute").dispatchEvent(new Event("change", { bubbles: true }));
+    await until(() => $("visionSaved").textContent.includes("TEST SOURCE") &&
+      $("vlInfo").textContent.includes("TEST SOURCE"), "vision dictionary from saved routes");
+    const content = document.querySelector(".content");
+    const group = document.createElement("details");
+    group.className = "grp";
+    const summary = document.createElement("summary");
+    summary.textContent = "重新加载";
+    summary.title = "关闭";
+    const input = document.createElement("input");
+    input.value = "保留编辑";
+    const raw = document.createElement("pre");
+    raw.textContent = "重新加载 https://example.test/";
+    group.append(summary, input, raw);
+    content.append(group);
+    const use = document.createElement("td");
+    use.className = "used";
+    const row = document.createElement("tr");
+    row.append(use);
+    document.querySelector("#freshTable tbody").append(row);
+    await until(() => summary.textContent === "TEST RELOAD" && use.dataset.usedBy === "TEST USED ", "async dictionary");
+    assert(summary.title === "TEST CLOSE" && summary.dataset.expand === "▸ TEST OPEN" &&
+      summary.dataset.collapse === "▾ TEST CLOSE", "attrs and group dictionary");
+    assert(raw.textContent === "重新加载 https://example.test/" && input.value === "保留编辑", "unchanged raw data");
+    choose("en");
+    await until(() => persisted === "en" && !select.disabled, "English");
+    choose("cn");
+    await until(() => persisted === "cn" && !select.disabled, "Chinese");
+    choose("tc");
+    await until(() => persisted === "tc" && !select.disabled, "third language restored");
+    assert(summary.textContent === "TEST RELOAD" && input.value === "保留编辑", "round trip");
+  }
+  location.hash = "#/settings";
+  const field = key => document.querySelector('#settingsForm [data-key="' + key + '"]');
+  const settingsReady = () => {
+    assert(!$("errText").textContent, "settings error: " + $("errText").textContent);
+    return ["page_size", "default_language", "push_interval", "http_timeout"].every(field);
+  };
+  await until(settingsReady, "complete settings");
+  const groupCount = $("settingsForm").querySelectorAll("details[data-group]").length;
+  assert(groupCount > 2, "later groups");
+  diagnostics.settingsFields = ["page_size", "default_language", "push_interval", "http_timeout"]
+    .filter(field);
+  diagnostics.settingsGroups = groupCount;
+  const input = () => field("default_language").querySelector("select");
+  if (parameter.preference.available_locales.length === 3) {
+    assert(field("default_language").textContent.includes("TEST CARD HELP"), "localized settings");
+    // The narrow scenario exercised initial sync. Make the shared config mirror a prior manual setting.
+    if (parameter.scenario === "recovery") {
+      card = "en";
+      $("reload").click();
+      await until(() => input()?.value === "en", "manual English card on readback");
+    }
+    assert(input().value === "en", "English card before editing");
+    input().value = "tc";
+    input().dispatchEvent(new Event("change", { bubbles: true }));
+    $("save").click();
+    await until(() => posts.some(p => p.changes?.default_language === "tc") &&
+      card === "tc" && $("save").disabled, "card saved");
+    $("reload").click();
+    await until(() => !$("reload").disabled && settingsReady() && input().value === "tc", "saved card readback");
+  }
+  return { ...diagnostics, posts, confirmed: persisted, card, settingsReads,
+    settingsError: $("errText").textContent };
+};
+"""
+        page_paths = []
+        matrix = [(0, 960, "two"), (0, 320, "esc"), (1, 960, "three"), (1, 320, "recovery")]
+        if real:
+            matrix.extend((0, width, "production") for width in (320, 430, 960, 1280))
+        for choice, width, scenario in matrix:
+            params = json.dumps(
+                {
+                    "preference": preferences[choice],
+                    "width": width,
+                    "scenario": scenario,
+                    "settings": settings[choice],
+                    "overview": overview,
+                    "resources": resources,
+                    "real": real if scenario == "production" else None,
+                },
+                ensure_ascii=False,
+            ).replace("<", r"\u003c")
+            boot = "<script>" + fixture.replace("PARAMETER", params) + "</script>"
+            source = production.replace("</head>", boot + "</head>", 1)
+            page_paths.append({"width": width, "source": source})
+        serialized = json.dumps(page_paths, ensure_ascii=False).replace("<", r"\u003c")
+        runner = root / "language.html"
+        runner.write_text(
+            "<!doctype html><meta charset=utf-8><body><script>\n"
+            + "const pages = "
+            + serialized
+            + ";\n"
+            + """
+(async () => {
+  const results = window.fixtureResults = [];
+  for (const {width, source} of pages) {
+    const frame = document.createElement("iframe");
+    frame.width = width; frame.height = 980; frame.style.border = 0;
+    frame.srcdoc = source;
+    const loaded = new Promise((resolve) => { frame.onload = resolve; });
+    document.body.append(frame);
+    await loaded;
+    frame.contentWindow.focus();
+    try { results.push(await frame.contentWindow.fixtureRun()); }
+    catch (error) {
+      const diagnostics = frame.contentWindow.fixtureDiagnostics;
+      const doc = frame.contentDocument;
+      results.push({ ...diagnostics, width, failure: String(error),
+        active: doc.activeElement?.id || doc.activeElement?.tagName,
+        settingsError: doc.getElementById("errText")?.textContent });
+    }
+    if (results.length < pages.length) frame.remove();
+  }
+  window.fixtureDone = true;
+})().catch(error => { window.fixtureFailure = String(error); });
+</script>""",
+            encoding="utf-8",
+        )
+        command = [
+            found,
+            "--headless",
+            "--no-first-run",
+            "--disable-background-networking",
+            "--disable-extensions",
+            "--enable-logging=stderr",
+            "--force-device-scale-factor=1",
+            "--window-size=1050,1100",
+            f"--user-data-dir={root / 'profile'}",
+            "--remote-debugging-pipe",
+            "about:blank",
+        ]
+        # DevTools 管道使用真实时间，取消和 close 可以经过正常的 Blink 帧调度。
+        driver = r"""
+const {spawn} = require("node:child_process");
+const {setTimeout: delay} = require("node:timers/promises");
+const {url, command, screenshot} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const browser = spawn(command[0], command.slice(1), {stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"]});
+const [input, output] = [browser.stdio[3], browser.stdio[4]];
+const pending = new Map();
+let next = 0, buffer = "", stderr = "", rows = [], failure;
+function disconnected(error) {
+  failure = error;
+  for (const {reject} of pending.values()) reject(error);
+  pending.clear();
+}
+browser.stderr.setEncoding("utf8").on("data", chunk => { stderr = (stderr + chunk).slice(-12000); });
+browser.on("error", disconnected);
+browser.on("close", (code, signal) => {
+  disconnected(new Error(`Chrome exited: returncode=${code ?? (signal === "SIGABRT" ? -6 : "null")} signal=${signal}`));
+});
+input.on("error", () => {});  // 由 Chrome 退出事件携带信号和日志。
+output.setEncoding("utf8").on("data", chunk => {
+  const messages = (buffer + chunk).split("\0");
+  buffer = messages.pop();
+  for (const raw of messages) {
+    if (!raw) continue;
+    const {id, result, error} = JSON.parse(raw);
+    const call = pending.get(id);
+    if (!call) continue;
+    pending.delete(id);
+    if (error) call.reject(new Error(JSON.stringify(error)));
+    else call.resolve(result);
+  }
+});
+function request(method, params = {}, sessionId) {
+  if (failure) return Promise.reject(failure);
+  const id = ++next;
+  return new Promise((resolve, reject) => {
+    pending.set(id, {resolve, reject});
+    input.write(JSON.stringify({id, method, params, sessionId}) + "\0");
+  });
+}
+const timeout = setTimeout(() => disconnected(new Error("Chrome fixture timed out")), 55000);
+(async () => {
+  try {
+    const {product} = await request("Browser.getVersion");
+    const {targetInfos} = await request("Target.getTargets");
+    const {targetId} = targetInfos.find(t => t.type === "page");
+    const {sessionId} = await request("Target.attachToTarget", {targetId, flatten: true});
+    const send = (method, params) => request(method, params, sessionId);
+    await request("Target.activateTarget", {targetId});
+    await send("Page.bringToFront");
+    const navigation = await send("Page.navigate", {url});
+    if (navigation.errorText) throw new Error(navigation.errorText);
+    const escaped = new Set();
+    while (true) {
+      const {result} = await send("Runtime.evaluate", {expression:
+        "({ready:window.fixtureEscapeReady, done:!!window.fixtureDone, " +
+        "rows:window.fixtureResults || [], failure:window.fixtureFailure})", returnByValue: true});
+      const status = result.value;
+      if (status) {
+        rows = status.rows;
+        if (status.failure) throw new Error(status.failure);
+        if (status.done) break;
+        if (status.ready && !escaped.has(status.ready)) {
+          escaped.add(status.ready);
+          const escape = {key: "Escape", code: "Escape", windowsVirtualKeyCode: 27};
+          await send("Input.dispatchKeyEvent", {...escape, type: "rawKeyDown"});
+          await send("Input.dispatchKeyEvent", {...escape, type: "keyUp"});
+        }
+      }
+      await delay(20);
+    }
+    if (screenshot) {
+      const {data} = await send("Page.captureScreenshot", {format:"png"});
+      require("node:fs").writeFileSync(screenshot, data, "base64");
+    }
+    console.log(JSON.stringify({product, rows}));
+  } catch (error) {
+    console.error(JSON.stringify({failure: String(error), stderr, rows}));
+    process.exitCode = 1;
+  } finally {
+    clearTimeout(timeout);
+    if (!browser.killed) browser.kill();
+  }
+})();
+"""
+        try:
+            proc = subprocess.run(
+                [node, "-e", driver],
+                input=json.dumps(
+                    {
+                        "url": runner.as_uri(),
+                        "command": command,
+                        "screenshot": os.environ.get("SDJK_PANEL_SCREENSHOT"),
+                    }
+                ),
+                capture_output=True,
+                text=True,
+                timeout=65,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            check(name, False, f"{found!r} {type(error).__name__}: {error}")
+            return
+        if proc.returncode:
+            check(name, False, f"{found!r} {proc.stderr.strip()} {proc.stdout.strip()}")
+            return
+        result = json.loads(proc.stdout)
+        rows = result["rows"]
+        fields = ["page_size", "default_language", "push_interval", "http_timeout"]
+        check(
+            name,
+            [row.get("scenario") for row in rows] == [scenario for _, _, scenario in matrix]
+            and all(
+                "failure" not in row
+                and row.get("layout")
+                and row.get("settingsReads", 0) > 0
+                and (
+                    row.get("tc")
+                    if row["scenario"] == "production"
+                    else row.get("settingsFields") == fields
+                    and row.get("settingsGroups", 0) > 2
+                    and row.get("settingsError") == ""
+                )
+                for row in rows
+            ),
+            f"{result['product']} {rows!r}",
+        )
+        print(
+            json.dumps({"browser": result["product"], "language_layouts": rows}, ensure_ascii=False)
+        )
+
+
+_language_dialog_chrome()
 
 
 if fails:

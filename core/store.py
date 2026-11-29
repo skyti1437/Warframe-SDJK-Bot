@@ -16,12 +16,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from . import i18n
 from .logging_compat import logger
 from .parser import TimeWindow
 
 
-async def finish_write(write) -> None:
-    """写盘期间收到取消仍等到原子替换收尾，再向上层传播取消。"""
+async def finish_write(write, *, report_write_failure=False) -> None:
+    """等待原子写盘收尾，按调用方策略传播取消或写入异常。"""
     writer = asyncio.create_task(write)
     cancelled = False
     while not writer.done():
@@ -32,14 +33,14 @@ async def finish_write(write) -> None:
             cancelled = True
         except Exception:
             break  # 下方统一提取线程异常，避免后台异常无人读取。
+    try:
+        writer.result()
+    except Exception as exc:
+        if cancelled and not report_write_failure:
+            raise asyncio.CancelledError from exc
+        raise
     if cancelled:
-        # 取消优先向调用方传播；线程即使写失败，也已完成临时文件清理。
-        try:
-            writer.result()
-        except Exception:
-            pass
         raise asyncio.CancelledError
-    writer.result()
 
 
 def write_json_atomic(
@@ -122,7 +123,7 @@ class JsonStore:
             snapshot = copy.deepcopy(self._data)
             await self._write_locked(snapshot)
 
-    async def _write_locked(self, snapshot, *, publish=False) -> None:
+    async def _write_locked(self, snapshot, *, publish=False, report_write_failure=False) -> None:
         """持锁写入独立快照；需要时在原子替换成功后同时发布内存版本。"""
 
         async def write():
@@ -130,7 +131,7 @@ class JsonStore:
             if publish:
                 self._data = snapshot
 
-        await finish_write(write())
+        await finish_write(write(), report_write_failure=report_write_failure)
 
     def _write_atomic(self, snapshot: Any) -> None:
         write_json_atomic(self.path, snapshot, indent=1)
@@ -155,7 +156,6 @@ class GroupStore(JsonStore):
                 self._quarantine(f"顶层应为对象，实为 {type(self._data).__name__}")
             self._data = {}
         self._default_platform = default_platform
-        self._option_lock = asyncio.Lock()
 
     def get(self, umo: str) -> dict:
         rec = dict(self.DEFAULTS)
@@ -178,30 +178,22 @@ class GroupStore(JsonStore):
     def lang(self, umo: str) -> Optional[str]:
         """本会话显式设置的显示语言；没设置或存档值非法返回 None（跟随全局默认）。"""
         value = self.get(umo).get("lang")
-        return value if value in ("zh", "en") else None
+        return i18n.normalize_lang(value)
 
     async def set_lang(self, umo: str, lang: Optional[str]) -> None:
         """设置本会话语言；传 None 清除设置，恢复跟随全局默认。"""
         await self.edit_option(umo, "lang", lambda old: lang)
 
     async def _update_record(self, umo: str, edit: Callable[[dict], Any]) -> Any:
-        """串行修改当前会话，写盘失败时恢复原记录。"""
-        async with self._option_lock:
-            existed = umo in self._data
+        """持锁准备并写入快照，原子替换成功后发布。"""
+        async with self._lock:
             previous = self._data.get(umo)
             rec = copy.deepcopy(previous) if isinstance(previous, dict) else {}
             result = edit(rec)
             if rec == previous:
                 return result
-            self._data[umo] = rec
-            try:
-                await self.save()
-            except Exception:
-                if existed:
-                    self._data[umo] = previous
-                else:
-                    self._data.pop(umo, None)
-                raise
+            snapshot = copy.deepcopy({**self._data, umo: rec})
+            await self._write_locked(snapshot, publish=True, report_write_failure=True)
             return result
 
     async def edit_option(self, umo: str, key: str, edit: Callable[[Any], Any]) -> Any:
@@ -466,9 +458,29 @@ class Subscription:
     # 「国际服 + 中文」解释 —— 这里写死常量，不读当前配置，避免改默认值后旧订阅换语言。
     lang: str = "zh"
     region: str = "intl"
+    rule_spec: dict | None = None
+
+    @property
+    def event_id(self):
+        from .push import event_code
+
+        return event_code(self.event)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        result = asdict(self)
+        if self.rule_spec is None:
+            result.pop("rule_spec")
+        else:
+            result["event_id"] = self.event_id
+        if (preference := getattr(self, "_saved_lang", None)) and self.lang == "zh":
+            result["lang"] = preference
+        return result
+
+    def stored_lang(self) -> str:
+        return getattr(self, "_saved_lang", None) or self.lang
+
+    def preferred_lang(self) -> str:
+        return i18n.coerce_lang(self.stored_lang())
 
     @classmethod
     def from_dict(cls, d: dict) -> "Subscription":
@@ -479,8 +491,10 @@ class Subscription:
         for name in ("umo", "platform", "event", "sid"):
             if not isinstance(getattr(sub, name), str) or not getattr(sub, name):
                 raise ValueError(f"{name} 应为非空字符串")
-        if sub.lang not in ("zh", "en"):
-            sub.lang = "zh"
+        requested = i18n.normalize_lang(sub.lang)
+        if not requested:
+            sub._saved_lang = i18n.saved_lang(sub.lang)
+        sub.lang = requested or i18n.DEFAULT_LANG
         if sub.region != "intl":
             sub.region = "intl"
         for name in ("rule", "created_by"):

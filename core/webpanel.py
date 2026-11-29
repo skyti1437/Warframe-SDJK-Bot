@@ -25,6 +25,7 @@ QQ 官方机器人下是群 / 成员 OpenID）—— 默认打码，``reveal=1``
 from __future__ import annotations
 
 import asyncio
+import inspect
 import copy
 import hashlib
 import json
@@ -37,25 +38,33 @@ import threading
 import time
 import uuid
 from contextlib import nullcontext
-from functools import partial
+from dataclasses import asdict
+from functools import lru_cache, partial, wraps
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
+from .asset_packs import BLOCK as ASSET_BLOCK
+from .asset_packs import AssetPackError, normalize_mirror_base
 from . import baro, damage_engine, data_registry, display_time, i18n, paths, riven_sale
+from .game_terms import term
+from .ui_messages import ui
 from .api_client import (
     ACRITHIS_WEEK_NAME,
     RANKS_NAME,
     RIVEN_RT_NAME,
     RIVEN_WEEKLY_NAME,
     WarframeAPIError,
+    RIVEN_RT_MANUAL_COOLDOWN,
     WarframeClient,
     font_url_transport,
+    normalize_community_base,
     parse_de_worldstate_urls,
     private_url_reason,
     public_error_text,
     redact_error_text,
+    refresh_receipt,
 )
 from .commands.base import validate_numeric_setting
 from .commands.dun import _EV_EN
@@ -120,18 +129,6 @@ _RIVEN_SWITCH_ROUTES = (
     "vision_provider_id",
 )
 
-# Operations panel labels for the built-in output contracts. Prompt text stays as authored.
-_VISION_CONTRACTS_EN = {
-    "riven_json": "Return one JSON object with the card’s weapon name in weapon and the complete stat lines in stat_lines. Preserve signs, decimals, units, multipliers, and unknown slots.",
-    "riven_lines": "Transcribe each stat line exactly, preserving signs, values, and units. Omit numbering and explanations.",
-    "scan_main": "Return one JSON object with weapon, capacity, mods, panel, and arcanes. Each mod includes name, drain, color, and polarity. Keep the panel units, thousands separators, and both values around arrows. List damage by row in damage_rows.",
-    "scan_title": "Return only the text after the slash in the top-left title bar. Use one nonempty line of up to 40 characters.",
-    "scan_panel": "Return panel labels and values line by line, or JSON with panel or rows. Preserve all values, units, and both sides of arrows on the same line.",
-    "scan_mods": "Return one line per equipped mod as name | drain. Include the stance and omit empty slots and inventory mods. List equipped Arcanes on separate lines if needed.",
-    "scan_tiles": "Return JSON with slots. Each entry includes tile, state, name, drain, and mark. Transcribe each slot’s card and drain and use visible markers to confirm empty or locked slots.",
-    "scan_arcanes": "Transcribe each equipped Arcane name on its own line. Preserve Primary, Secondary, and Melee prefixes and separators.",
-}
-
 
 class _VisionRouteProbe:
     """在只读代理上执行真实 selector，并记录实际查找分支，不改宿主方法。
@@ -185,14 +182,16 @@ def _age_text(d: Optional[datetime], now: datetime) -> str:
     return f"{sec / 86400:.0f} 天前"
 
 
-def _load_snapshot(name: str, run_dir: Path | None = None) -> tuple[Any, str]:
+def _load_snapshot(name: str, run_dir: Path | None = None) -> tuple[Any, tuple[str, str, dict]]:
     """来源标签与数据共用一次路径选择，含坏 JSON 回退到种子的情况。"""
     try:
         path = paths.read_path(name, root=run_dir)
         origin = "用的是随包种子" if path == paths.PKG_DATA / name else "用的是更新过的快照"
-        return paths.load_json(path), origin
+        return paths.load_json(path), (
+            ("seed", origin, {}) if path == paths.PKG_DATA / name else ("snapshot", origin, {})
+        )
     except Exception:  # noqa: BLE001
-        return {}, "来源无法判定"
+        return {}, ("origin_unknown", "来源无法判定", {})
 
 
 def _load(name: str, run_dir: Path | None = None) -> Any:
@@ -213,12 +212,47 @@ FRESH_USED = {
 }
 
 
-def _row(item: str, status: str, snapshot: str, detail: str) -> dict:
+_FRESH_ITEMS = dict(
+    zip(
+        FRESH_USED,
+        (
+            "tenet",
+            "coda",
+            "acrithis",
+            "riven_weekly",
+            "riven_rt",
+            "wm_ranks",
+            "baro",
+            "arbitration",
+            "drops",
+        ),
+        strict=True,
+    )
+)
+
+
+def _fresh_part(code, text, **params):
+    return code, text, params
+
+
+def _row(item: str, status: str, snapshot: str, parts: list[tuple[str, str, dict]]) -> dict:
+    key = _FRESH_ITEMS.get(item, "overview")
     return {
         "item": item,
         "status": status,
         "snapshot": snapshot,
-        "detail": detail,
+        "detail": "；".join(text for _, text, _ in parts),
+        "details": [{"reason_code": code, "params": params} for code, _, params in parts],
+        "reason_code": parts[0][0],
+        "params": parts[0][2],
+        "action_code": "view_ledger"
+        if key == "overview"
+        else "review"
+        if status in (WARN, STALE)
+        else "none",
+        "observed_at": snapshot or None,
+        "label_key": f"freshness.item.{key}",
+        "used_key": f"freshness.used.{key}",
         "used": FRESH_USED.get(item, ""),
     }
 
@@ -234,7 +268,21 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
         if section and isinstance(data, dict):
             data = data.get(section, {})
         if not isinstance(data, dict):
-            rows.append(_row(label, WARN, "", f"{name} 的 {path} 结构异常，应为对象"))
+            rows.append(
+                _row(
+                    label,
+                    WARN,
+                    "",
+                    [
+                        _fresh_part(
+                            "invalid_object",
+                            f"{name} 的 {path} 结构异常，应为对象",
+                            file=name,
+                            section=section,
+                        ),
+                    ],
+                )
+            )
             return
         bad = [key for key, types in fields.items() if key in data and type(data[key]) not in types]
         if not bad:
@@ -245,25 +293,40 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
                 # 例如类型正确但超过日期范围的时间戳。只报告字段名，不回显运行数据。
                 bad = list(fields)
         names = "、".join(f"{section}.{key}" if section else key for key in bad)
-        rows.append(_row(label, WARN, "", f"{name} 的 {names} 结构异常"))
+        rows.append(
+            _row(
+                label,
+                WARN,
+                "",
+                [
+                    _fresh_part(
+                        "invalid_fields",
+                        f"{name} 的 {names} 结构异常",
+                        file=name,
+                        fields=names.split("、"),
+                    )
+                ],
+            )
+        )
 
     def valence(d):
         snap = d.get("valence_snapshot") or ""
         stale = not d.get("epoch") or WarframeClient.valence_is_stale(d, now)
         same = not stale and WarframeClient.valence_values_stale(d, now)
         src = d.get("valence_source") or ""
-        return (
-            STALE if stale or same else OK,
-            snap,
-            (
-                "已过本轮窗口，卡面会提示过期；"
-                if stale
-                else "已换轮但数值疑似仍是上一轮（wiki 未完整更新）；"
-                if same
-                else "在本轮窗口内；"
-            )
-            + (f"来源 {src}" if src else "来源未记录"),
+        window = (
+            _fresh_part("valence_expired", "已过本轮窗口，卡面会提示过期")
+            if stale
+            else _fresh_part("valence_previous", "已换轮但数值疑似仍是上一轮（wiki 未完整更新）")
+            if same
+            else _fresh_part("valence_current", "在本轮窗口内")
         )
+        source = (
+            _fresh_part("source", f"来源 {src}", source=src)
+            if src
+            else _fresh_part("source_unknown", "来源未记录")
+        )
+        return STALE if stale or same else OK, snap, [window, source]
 
     rot = _load("rotations.json", run_dir)
     for sec, label in (("tenet", "信条元素加成"), ("coda", "终幕元素加成")):
@@ -287,12 +350,16 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
 
     def acrithis(acw):
         exp = _parse_iso(acw.get("expiry"))
-        return (
-            OK if exp and exp > now else STALE,
-            str(acw.get("expiry") or ""),
-            (f"观测于 {acw.get('observed')}；" if acw.get("observed") else "")
-            + ("未到轮换时间" if exp and exp > now else "已过轮换时间，卡面不再展示本周货单"),
+        current = exp and exp > now
+        parts = []
+        if observed := acw.get("observed"):
+            parts.append(_fresh_part("observed", f"观测于 {observed}", time=observed))
+        parts.append(
+            _fresh_part("acrichis_current", "未到轮换时间")
+            if current
+            else _fresh_part("acrichis_expired", "已过轮换时间，卡面不再展示本周货单")
         )
+        return OK if current else STALE, str(acw.get("expiry") or ""), parts
 
     add(
         "言录使本周货单",
@@ -308,7 +375,12 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
         return (
             INFO,
             at.isoformat(timespec="seconds") if at else "",
-            (f"{_age_text(at, now)}；" if at else "还没查询过；") + "超过 6 小时下次查询时自动刷新",
+            [
+                _fresh_part("age", _age_text(at, now), time=at.isoformat(), now=now.timestamp())
+                if at
+                else _fresh_part("weekly_new", "还没查询过"),
+                _fresh_part("weekly_refresh", "超过 6 小时下次查询时自动刷新"),
+            ],
         )
 
     add(
@@ -324,39 +396,75 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
         at = _parse_iso(ts)
         cov = f"{float(data['coverage']):.0%}" if data.get("coverage") is not None else ""
         retry = len(data.get("retry", []))
-        retry_note = f"待补 {retry} 项（下次先补）；" if retry else ""
+        retry_note = (
+            [_fresh_part("rank_retry", f"待补 {retry} 项（下次先补）", count=retry)]
+            if retry
+            else []
+        )
+        age = [_fresh_part("age", _age_text(at, now), time=ts, now=now.timestamp())] if at else []
+        total = data.get("total", "?")
         if riven:
             n = len(data.get("rows", {}))
+            count = (
+                _fresh_part("riven_progress", f"已收录 {n}/{total} 把", done=n, total=total)
+                if at
+                else (_fresh_part("riven_incomplete", f"还没拉完过一整轮（已收录 {n} 把）", done=n))
+            )
+            coverage = (
+                [
+                    _fresh_part(
+                        "riven_coverage", f"上轮覆盖率 {cov}（< 80% 不刷新时间戳）", coverage=cov
+                    )
+                ]
+                if cov
+                else []
+            )
             return (
                 INFO,
                 ts,
-                (
-                    f"{_age_text(at, now)}；已收录 {n}/{data.get('total', '?')} 把；"
-                    if at
-                    else f"还没拉完过一整轮（已收录 {n} 把）；"
-                )
-                + (f"上轮覆盖率 {cov}（< 80% 不刷新时间戳）；" if cov else "")
-                + retry_note
-                + "不自动抓：大更后由管理员「紫卡排行 刷新」或点上方按钮手动拉；重抓保护 10 分钟，耗时看进度",
+                [
+                    *age,
+                    count,
+                    *coverage,
+                    *retry_note,
+                    _fresh_part(
+                        "riven_refresh",
+                        "不自动抓：大更后由管理员「紫卡排行 刷新」或点上方按钮手动拉；重抓保护 10 分钟，耗时看进度",
+                    ),
+                ],
             )
         low = data.get("low_coverage")
+        coverage = (
+            [
+                _fresh_part(
+                    "rank_low_coverage",
+                    f"上轮覆盖率不足（{cov} < 80%），时间未刷新，旧行照常展示",
+                    coverage=cov,
+                )
+            ]
+            if low
+            else [_fresh_part("rank_coverage", f"上轮覆盖率 {cov}", coverage=cov)]
+            if cov
+            else []
+        )
+        done = data.get("done", "?")
+        progress = (
+            _fresh_part("rank_progress", f"进度 {done}/{total}", done=done, total=total)
+            if at
+            else _fresh_part("rank_incomplete", "还没跑完过一整轮")
+        )
         return (
             WARN if low or (at and now - at > timedelta(hours=60)) else OK if at else INFO,
             ts,
-            (
-                f"上轮覆盖率不足（{cov} < 80%），时间未刷新，旧行照常展示；"
-                if low
-                else f"上轮覆盖率 {cov}；"
-                if cov
-                else ""
-            )
-            + retry_note
-            + (
-                f"{_age_text(at, now)}；进度 {data.get('done', '?')}/{data.get('total', '?')}；"
-                if at
-                else "还没跑完过一整轮；"
-            )
-            + "约每两天在凌晨 2–7 点空闲时段重爬（也可点上方按钮立即抓）",
+            [
+                *coverage,
+                *retry_note,
+                *age,
+                progress,
+                _fresh_part(
+                    "rank_refresh", "约每两天在凌晨 2–7 点空闲时段重爬（也可点上方按钮立即抓）"
+                ),
+            ],
         )
 
     rank_fields = {
@@ -386,17 +494,22 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
     def baro_history(history):
         missed = baro.missed_visits(now, grace_hours=baro.STALE_GRACE_HOURS, history=history)
         if missed is None:
-            detail = "末次到访日期缺失或无效，无法判定漏访次数"
+            detail = _fresh_part("baro_unknown", "末次到访日期缺失或无效，无法判定漏访次数")
         elif missed:
-            detail = f"快照后已有 {missed} 次到访超过 3 天仍未收录"
+            detail = _fresh_part(
+                "baro_missed", f"快照后已有 {missed} 次到访超过 3 天仍未收录", count=missed
+            )
         elif baro.missed_visits(now, history=history):
-            detail = "本次到访进行中或刚结束，wiki 通常 1–3 天内收录，过 3 天仍未收录再提示"
+            detail = _fresh_part(
+                "baro_recent",
+                "本次到访进行中或刚结束，wiki 通常 1–3 天内收录，过 3 天仍未收录再提示",
+            )
         else:
-            detail = "已含最近一次到访"
+            detail = _fresh_part("baro_current", "已含最近一次到访")
         return (
             INFO if missed == 0 else WARN,
             str(history.get("fetched") or ""),
-            detail + f"；{baro_origin}；每 3 小时检查社区快照",
+            [detail, baro_origin, _fresh_part("community_refresh", "每 3 小时检查社区快照")],
         )
 
     add(
@@ -415,7 +528,7 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
         lambda d: (
             INFO,
             d.get("_updated", ""),
-            f"{ratings_origin}；每 3 小时检查社区快照",
+            [ratings_origin, _fresh_part("community_refresh", "每 3 小时检查社区快照")],
         ),
     )
     add(
@@ -423,9 +536,19 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
         "drops.json",
         _load("drops.json", run_dir),
         {"updated": (str,)},
-        lambda d: (INFO, d.get("updated", ""), "官方掉落表快照，随版本更新"),
+        lambda d: (
+            INFO,
+            d.get("updated", ""),
+            [_fresh_part("drops_release", "官方掉落表快照，随版本更新")],
+        ),
     )
     return rows
+
+
+def _data_check_error(check, exc):
+    reason = type(exc).__name__
+    logger.warning("[sdjk] %s 检查失败（%s）", check, reason)
+    return {"code": "check_failed", "reason": reason}
 
 
 def registry_rows(run_dir: Path | None = None) -> list[dict]:
@@ -437,8 +560,20 @@ def registry_rows(run_dir: Path | None = None) -> list[dict]:
         return data_registry.evaluate(
             tracked_files=(), resolve=partial(paths.read_path, root=run_dir)
         )
-    except Exception:  # noqa: BLE001
-        return []
+    except Exception as exc:  # noqa: BLE001
+        error = _data_check_error("data_registry.evaluate", exc)
+        return [
+            {
+                "file": "data_registry.evaluate",
+                "group": "—",
+                "policy": "—",
+                "risk": "high",
+                "status": "invalid",
+                "reason_code": "row_unavailable",
+                "diagnostic": error["reason"],
+                "check_error": error,
+            }
+        ]
 
 
 _LOADED_AT = time.time()  # 插件（本模块）加载时刻：「关于」页的运行时长
@@ -548,8 +683,11 @@ def about_info(now: Optional[float] = None) -> dict:
     except Exception:  # noqa: BLE001
         n_cmd = 0
     reg = registry_rows()
+    registry_error = next((r["check_error"] for r in reg if "check_error" in r), None)
     counts: dict[str, int] = {}
     for r in reg:
+        if "check_error" in r:
+            continue
         st = str(r.get("status") or "")
         counts[st] = counts.get(st, 0) + 1
     up = max(0, int(now - _LOADED_AT))
@@ -575,11 +713,30 @@ def about_info(now: Optional[float] = None) -> dict:
             "damage_wiki_snapshot": _meta_of("weapon_attacks.json", "_meta.wiki_snapshot"),
             "riven_pools_generated": _meta_of("de/riven_pools.json", "_generated_at"),
             "riven_survey_date": _meta_of("de/riven_pools_survey.json", "_surveyed"),
-            "registry_total": len(reg),
+            "registry_total": len(reg) if registry_error is None else None,
             "registry_status": counts,
+            "registry_error": registry_error,
         },
         "sources": [
-            {"item": a, "source": b, "license": c, "links": list(u)} for a, b, c, u in ABOUT_SOURCES
+            {"id": source_id, "item": a, "source": b, "license": c, "links": list(u)}
+            for source_id, (a, b, c, u) in zip(
+                (
+                    "worldstate",
+                    "translations",
+                    "riven_rules",
+                    "weapon_mechanics",
+                    "drops",
+                    "mod_ranks",
+                    "extra_weapons",
+                    "market",
+                    "mod_rules",
+                    "enemies",
+                    "font",
+                    "icon",
+                ),
+                ABOUT_SOURCES,
+                strict=True,
+            )
         ],
     }
 
@@ -591,8 +748,20 @@ def ledger_rows(run_dir: Path | None = None) -> list[dict]:
     不删除 / 不写任何数据文件）。运行目录未注入（== 包内目录）时 ``ledger()`` 返回 ``[]``。"""
     try:
         return data_registry.ledger(run_dir=run_dir)
-    except Exception:  # noqa: BLE001
-        return []
+    except Exception as exc:  # noqa: BLE001
+        error = _data_check_error("data_registry.ledger", exc)
+        return [
+            {
+                "file": "data_registry.ledger",
+                "tracked": True,
+                "active": "none",
+                "verdict": "none",
+                "reason_code": "row_unavailable",
+                "action_code": "check_logs",
+                "run": {"exists": False, "diagnostic": error["reason"]},
+                "check_error": error,
+            }
+        ]
 
 
 def session_key(umo: str) -> str:
@@ -621,6 +790,8 @@ def pause_info(groups, umo: str) -> Optional[dict]:
         "since": info.get("since"),
         "next_try": info.get("next_try"),
         "reason": reason,
+        "reason_code": "delivery_failed",
+        "diagnostic": reason,
         "fails": info.get("fails"),
     }
 
@@ -633,7 +804,14 @@ def subscriptions(store, groups=None, reveal: bool = False, now: Optional[float]
     try:
         subs = list(store.all())
     except Exception as exc:  # noqa: BLE001
-        return {"error": f"读取订阅失败：{exc}", "total": 0, "sessions": []}
+        return {
+            "error": f"读取订阅失败：{exc}",
+            "code": "subscriptions.read_failed",
+            "params": {},
+            "diagnostic": public_error_text(exc),
+            "total": 0,
+            "sessions": [],
+        }
 
     def _group(umo: str) -> dict:
         # ★ 走 GroupStore.get：会补默认值（push 默认关）并归一化历史脏键；直接读 all() 会把「没记录」当成开
@@ -661,6 +839,12 @@ def subscriptions(store, groups=None, reveal: bool = False, now: Optional[float]
                     "platform": s.platform,
                     "until": s.until,
                     "window": {"zh": window.describe(), "en": window.describe("en")},
+                    "window_spec": {
+                        "start": window.start,
+                        "end": window.end,
+                        "days": sorted(window.days or ()),
+                        "at_hour": window.at_hour,
+                    },
                     "once": s.once,
                     "hits_left": s.hits_left,
                     "created_at": s.created_at,
@@ -745,20 +929,8 @@ def push_state(push) -> dict:
 # ---------------------------------------------------------------------------
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 REQUIREMENTS = PLUGIN_ROOT / "requirements.txt"
-# 完整中文字库（Noto Sans CJK，Regular + Bold ≈ 40 MB；市场包 16 MB 上限放不下，只随包带 GB2312 子集）。
-# 源与 scripts/fetch_font.py 一致（scripts/ 不进市场包，市场用户跑不到那个脚本 ⇒ 面板里给按钮）。
-FULL_FONTS = {
-    "NotoSansCJK-Regular.ttc": [
-        "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/OTC/NotoSansCJK-Regular.ttc",
-        "https://fastly.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/OTC/NotoSansCJK-Regular.ttc",
-        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTC/NotoSansCJK-Regular.ttc",
-    ],
-    "NotoSansCJK-Bold.ttc": [
-        "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/OTC/NotoSansCJK-Bold.ttc",
-        "https://fastly.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/OTC/NotoSansCJK-Bold.ttc",
-        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTC/NotoSansCJK-Bold.ttc",
-    ],
-}
+# 兼容资源接口中的旧用户字体文件状态。增强包由资产管理器安装。
+FULL_FONTS = ("NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc")
 _MIN_FONT_BYTES = 8 * 1024 * 1024  # 完整字库每个约 19–20 MB；小于 8 MB 一定是错误页 / 截断
 # 用户导入字体（URL / 上传）：小于 64 KB 不可能含中文；大于 64 MB 拒收（防误传）
 _IMPORT_MIN_BYTES = 64 * 1024
@@ -798,11 +970,10 @@ def render_font_sample(path) -> str:
         (24, 74),
         # 后三个生僻字随包子集没有：样张就是要让人看到缺字。写成转义，因为
         # tests/test_render_overflow.py 把 core/*.py 的字符当卡片语料、要求子集全覆盖
-        "生僻字：犽 罅 魇 \u5f67 \u9f98 \U00020bb7　数字 0123456789 ABCxyz",
+        "犽 罅 魇 \u5f67 \u9f98 \U00020bb7　0123456789 ABCxyz □",
         font=small,
         fill=(236, 232, 222),
     )
-    d.text((24, 110), "缺字会显示成方块 □", font=small, fill=(168, 176, 190))
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
@@ -893,6 +1064,162 @@ PREVIEW_EN = (
     ],
     "Platform: PC · Source: Appearance Preview",
 )
+
+
+def panel_catalog(page):
+    from .api_client import COMMUNITY_FILES, COMMUNITY_RESULTS
+    from .commands.dun import _EV_EN
+    from .i18n import _unique_object
+    from .ui_messages import _MESSAGES
+
+    text = page.read_text(encoding="utf-8")
+    copy = text.split("  const copy = {", 1)[1].split("  const escapeRegExp", 1)[0]
+    catalog = {category: {} for category in ("words", "formats", "fields", "manual", "dynamic")}
+    seen = set()
+
+    def add(category, key, zh, en):
+        if key in seen:
+            raise ValueError(f"Duplicate panel message ID: {key}")
+        seen.add(key)
+        catalog[category][key] = zh, en
+
+    schema = json.loads(
+        (page.parents[2] / "_conf_schema.json").read_bytes(), object_pairs_hook=_unique_object
+    )
+    target = None
+    for line in copy.splitlines():
+        row = line.strip().removesuffix(",")
+        if row in {'"words": [', '"formats": [', '"fields": {'}:
+            target = row.split('"')[1]
+        elif target in {"words", "formats"} and row.startswith("["):
+            key, zh, en = json.loads(row)
+            if target == "formats":
+                zh = re.sub(r"\{(\d+)\}", r"{arg\1}", zh)
+                en = re.sub(r"\{(\d+)\}", r"{arg\1}", en)
+            add(target, key, zh, en)
+        elif target == "fields" and row.startswith('"'):
+            ((key, (label, *hints)),) = json.loads("{" + row + "}").items()
+            spec = schema[key]
+            add("fields", f"field.{key}.label", spec["description"], label)
+            if hints and hints[0]:
+                (hint,) = hints
+                add("fields", f"field.{key}.hint", spec.get("hint", ""), hint)
+
+    hand = text.split("  for (const [id, zh, en] of [", 1)[1].split("]) catalog.set", 1)[0]
+    for row in hand.splitlines():
+        if row.strip().startswith("["):
+            key, zh, en = json.loads(row.strip().removesuffix(","))
+            add("manual", key, zh, en)
+    for key in ("heading", "sync_hint", "save_error"):
+        add("manual", key, *_MESSAGES[f"panel.{key}"])
+
+    english = {zh: en for zh, en in catalog["words"].values()}
+    for name, zh in COMMUNITY_FILES:
+        add("dynamic", f"community.label.{name}", zh, english.get(zh, zh))
+    for event, (_, en, _) in _EV_EN.items():
+        add("dynamic", f"subscriptions.event.{event}", event, en)
+
+    # 这三个对象是生产面板用于动态 ID 的实际显示表。
+    for variable, prefix in (
+        ("COMM", "community.status."),
+        ("VTASK", "vision.route."),
+        ("VSOURCE", "vision.source."),
+    ):
+        literal = text.split(f"  const {variable} = {{", 1)[1].split("};", 1)[0]
+        entries = re.findall(r'(\w+):\s*(?:\[\s*)?("(?:[^"\\]|\\.)*")', literal)
+        keys = {key for key, _ in entries}
+        if variable == "COMM" and keys != COMMUNITY_RESULTS.keys():
+            raise ValueError("Panel community states differ from backend states")
+        for key, value in entries:
+            zh = json.loads(value)
+            add("dynamic", prefix + key, zh, english.get(zh, zh))
+        if variable == "VTASK":
+            for key in _VISION_ROUTES.keys() - keys:
+                add("dynamic", prefix + key, key, key)
+    return catalog
+
+
+def panel_template_fields(template):
+    return frozenset(re.findall(r"\{(?:\d+|[a-zA-Z_]\w*)\}", template))
+
+
+@lru_cache(maxsize=1)
+def _panel_template_fields():
+    page = Path(__file__).resolve().parents[1] / "pages/sdjk/index.html"
+    return {
+        key: panel_template_fields(en)
+        for entries in panel_catalog(page).values()
+        for key, (_, en) in entries.items()
+    }
+
+
+def validate_panel_messages(rows):
+    expected = _panel_template_fields()
+    if not {"heading", "sync_hint", "save_error", "assets.download_hint"} <= rows.keys():
+        raise ValueError("panel.json: required messages")
+    for key, value in rows.items():
+        if key not in expected or panel_template_fields(value) != expected[key]:
+            raise ValueError(f"panel.json: {key}")
+
+
+def _panel_sample():
+    sample = PREVIEW_EN if i18n.is_en() else (PREVIEW_TITLE, PREVIEW_LINES, PREVIEW_FOOT)
+    if not i18n.locale_view():
+        return sample
+    title, lines, footer = sample
+    lines = list(lines)
+    lines[0] = ui("preview.arbitration")
+    lines[1] = ui(
+        "preview.node",
+        name=term("node:ClanNode11", "name").display(),
+        system=term("node:ClanNode11", "system").display(),
+        mission=term("MT_SURVIVAL", "name").display(),
+        faction=term("faction:FC_INFESTATION", "name").display(),
+    )
+    lines[2] = ui("preview.time", time="3h 12m")
+    lines[3] = ui("preview.relics")
+    if i18n.uses_tc_pack():
+
+        def relic(era, category):
+            tier = term(f"/Lotus/Language/Relics/Era_{era}", "text").display()
+            name = term(
+                "/Lotus/Language/Relics/VoidProjectionName",
+                "text",
+                parameters={"ERA": tier, "CATEGORY": category},
+            ).display()
+            return tier, name
+
+        rewards = (
+            ("LITH", "A1", "warframerecipes/gyreprimesystemscomponent", "g", 100),
+            ("MESO", "K10", "warframerecipes/proteaprimehelmetcomponent", "s", 45),
+            ("NEO", "V8", "weapons/weaponparts/akboltoprimebarrel", "b", 15),
+        )
+        currency = term("/Lotus/Language/Items/PrimeBucks", "text").display()
+        lines = lines[:4]
+        for era, category, asset, style, amount in rewards:
+            tier, name = relic(era, category)
+            reward = term("/lotus/types/recipes/" + asset, "name").display()
+            lines.append(
+                ui(
+                    "preview.reward",
+                    tier=tier,
+                    relic=name,
+                    reward=f"⟦{style}⟧{reward}⟦/{style}⟧",
+                    ducats=f"{amount} {currency}",
+                )
+            )
+        tier, name = relic("AXI", "A2")
+        lines.extend(
+            (
+                ui("preview.ranked", tier=tier, relic=name),
+                ui("preview.note"),
+                ui("preview.warning"),
+            )
+        )
+        footer = ui("preview.footer")
+    return ui("preview.title", page=1, pages=2), lines, footer
+
+
 _IMG_MAX_BYTES = 15 * 1024 * 1024
 _IMG_MAX_SIDE = {"bg": 2400, "logo": 512}
 _COMPARE_TTL = 600
@@ -973,6 +1300,8 @@ SETTINGS_GROUPS = [
             "flaresolverr_enabled",
             "flaresolverr_urls",
             "community_data_url",
+            "asset_auto_download",
+            "asset_mirror_base_url",
             "wfhelper_valence",
         ],
     ),
@@ -1071,7 +1400,7 @@ class _Command(NamedTuple):
 
 # 组名和说明用于控制台，触发词沿用解析器词表。依赖标签也标出可选能力。
 _COMMAND_GROUPS = {
-    ("核心入口", "Core"): (
+    ("core", "核心入口", "Core"): (
         _Command("help", "帮助", "Help", "查看可用指令与用法", "List available commands and usage"),
         _Command(
             "status",
@@ -1081,7 +1410,7 @@ _COMMAND_GROUPS = {
             "Check the version and subscriptions",
         ),
     ),
-    ("世界状态与周期", "World State and Cycles"): (
+    ("world", "世界状态与周期", "World State and Cycles"): (
         _Command("timers", "时效", "Timers", "汇总各周期剩余时间", "See time left in each cycle"),
         _Command(
             "cetus",
@@ -1126,7 +1455,7 @@ _COMMAND_GROUPS = {
         _Command("events", "活动", "Events", "查看限时活动", "See limited-time events"),
         _Command("conclave", "武形秘仪", "Conclave", "查看 PvP 挑战", "See PvP challenges"),
     ),
-    ("周常与轮换", "Weekly Activities and Rotations"): (
+    ("weekly", "周常与轮换", "Weekly Activities and Rotations"): (
         _Command(
             "deeparchimedea",
             "深层科研",
@@ -1199,7 +1528,7 @@ _COMMAND_GROUPS = {
             "See weekly clan research rewards",
         ),
     ),
-    ("商店与兑换", "Shops and Exchanges"): (
+    ("shops", "商店与兑换", "Shops and Exchanges"): (
         _Command(
             "voidtrader",
             "奸商",
@@ -1247,7 +1576,7 @@ _COMMAND_GROUPS = {
             "See limited-time Market bundles",
         ),
     ),
-    ("市场与查价", "Market and Prices"): (
+    ("market", "市场与查价", "Market and Prices"): (
         _Command(
             "wm",
             "市场查价",
@@ -1297,7 +1626,7 @@ _COMMAND_GROUPS = {
             ("WM",),
         ),
     ),
-    ("遗物与刷取", "Relics and Farming"): (
+    ("relics", "遗物与刷取", "Relics and Farming"): (
         _Command(
             "relic",
             "遗物",
@@ -1334,7 +1663,7 @@ _COMMAND_GROUPS = {
             "List Prime parts by Ducat value",
         ),
     ),
-    ("紫卡与伤害配卡", "Rivens, Damage, and Builds"): (
+    ("builds", "紫卡与伤害配卡", "Rivens, Damage, and Builds"): (
         _Command(
             "damage",
             "伤害",
@@ -1414,7 +1743,7 @@ _COMMAND_GROUPS = {
             "Calculate the resulting elemental bonus",
         ),
     ),
-    ("资料与推送", "Reference and Push"): (
+    ("reference", "资料与推送", "Reference and Push"): (
         _Command(
             "wiki", "维基", "Wiki", "按术语直达维基条目", "Find a matching Wiki page", ("Wiki",)
         ),
@@ -1484,43 +1813,80 @@ DEFAULT_DISABLED_COMMANDS = _disabled_command_keys(
 )
 
 
+class _FieldError(ValueError):
+    def __init__(self, code: str, message: str, **params):
+        super().__init__(message)
+        self.code = f"field.{code}"
+        self.params = params
+
+
+def _panel_error(
+    code: str,
+    message: str | None = None,
+    *,
+    params: dict | None = None,
+    status: str | None = "error",
+    message_key: str | None = None,
+    **extra,
+) -> dict:
+    return {
+        **({"status": status} if status is not None else {}),
+        "code": code,
+        "params": params or {},
+        **({"message": message} if message is not None else {}),
+        **({"message_key": message_key} if message_key else {}),
+        **extra,
+    }
+
+
+def _settings_errors(errors: dict[str, _FieldError]) -> dict:
+    return _panel_error(
+        "settings.invalid",
+        "；".join(f"{key}：{error}" for key, error in errors.items()),
+        errors=[
+            {"field": key, "code": error.code, "params": error.params, "message": str(error)}
+            for key, error in errors.items()
+        ],
+    )
+
+
 def coerce_setting(spec: dict, value: Any, *, key: str = "") -> Any:
     """按 schema 类型校验 / 转换一个值；不合法抛 ValueError（带中文原因）。"""
     t = spec.get("type", "string")
     if t == "bool":
         if isinstance(value, bool):
             return value
-        raise ValueError("应为开 / 关")
+        raise _FieldError("invalid_boolean", "应为开 / 关")
     if t == "int":
         if isinstance(value, bool):
-            raise ValueError("应为整数")
+            raise _FieldError("expected_integer", "应为整数")
         try:
             v = int(str(value).strip())
         except ValueError:
-            raise ValueError("应为整数") from None
+            raise _FieldError("expected_integer", "应为整数") from None
         if v < 0:
-            raise ValueError("不能为负数")
+            raise _FieldError("negative", "不能为负数")
         validate_numeric_setting(key, v)
         return v
     if t == "float":
         try:
             v = float(str(value).strip())
         except ValueError:
-            raise ValueError("应为数字") from None
+            raise _FieldError("expected_number", "应为数字") from None
         validate_numeric_setting(key, v)
         return v
     if t == "list":
         if isinstance(value, str):
             value = [x for x in re.split(r"[,，\s]+", value) if x]
         if not isinstance(value, list):
-            raise ValueError("应为列表")
+            raise _FieldError("expected_list", "应为列表")
         return [str(x).strip() for x in value if str(x).strip()]
     if key == "de_worldstate_url":
         # 面板复用逐行输入控件，宿主配置仍存字符串，兼容原来的单地址配置。
         if isinstance(value, list) and all(isinstance(item, str) for item in value):
             value = "\n".join(value)
         if not isinstance(value, str) or len(value) > 2000:
-            raise ValueError("请输入由逗号或换行分隔的 HTTP(S) 地址")
+            raise _FieldError("de_url_list", "请输入由逗号或换行分隔的 HTTP(S) 地址", limit=2000)
         urls = parse_de_worldstate_urls(value)
         for url in urls:
             try:
@@ -1534,22 +1900,49 @@ def coerce_setting(spec: dict, value: Any, *, key: str = "") -> Any:
                 ):
                     raise ValueError
             except ValueError:
-                raise ValueError("每个 DE 地址必须是合法的 HTTP(S) 地址，且不带账号密码") from None
+                raise _FieldError(
+                    "de_url", "每个 DE 地址必须是合法的 HTTP(S) 地址，且不带账号密码"
+                ) from None
         return ", ".join(urls)
+    if key == "community_data_url":
+        if value == "":
+            return ""
+        if (
+            isinstance(value, str)
+            and len(value) <= 2000
+            and (base := normalize_community_base(value))
+        ):
+            return base
+        raise _FieldError(
+            "community_url", "请输入有效的 HTTP(S) 社区数据地址，且不带凭据、查询串或片段"
+        )
+    if key == "asset_mirror_base_url":
+        try:
+            return normalize_mirror_base(value)
+        except AssetPackError:
+            raise _FieldError(
+                "mirror_url", "请输入不带凭据、查询串或片段的 HTTPS 镜像前缀"
+            ) from None
     v = "" if value is None else str(value)
     opts = spec.get("options")
     if opts and v not in opts:
-        raise ValueError(f"只能是 {' / '.join(map(str, opts))}")
+        raise _FieldError("invalid_choice", f"只能是 {' / '.join(map(str, opts))}", choices=opts)
     if len(v) > 2000:
-        raise ValueError("太长")
+        raise _FieldError("too_long", "太长", limit=2000)
     if key == "damage_engine_url":
-        return damage_engine.engine_url(v or damage_engine.DEFAULT_URL)
+        try:
+            return damage_engine.engine_url(v or damage_engine.DEFAULT_URL)
+        except ValueError as exc:
+            raise _FieldError("engine_url", str(exc)) from None
     if key == "riven_sale_sheet_url":
-        return riven_sale.source_url(v)
+        try:
+            return riven_sale.source_url(v)
+        except ValueError as exc:
+            raise _FieldError("sale_url", str(exc)) from None
     if key == "damage_engine_token" and (
         not v.isascii() or any(ord(c) <= 32 or ord(c) == 127 for c in v)
     ):
-        raise ValueError("令牌只接受可见 ASCII 字符")
+        raise _FieldError("token_ascii", "令牌只接受可见 ASCII 字符")
     return v
 
 
@@ -1612,6 +2005,30 @@ class WebPanel:
             (f"/{n}/conntest", self.conntest, ["POST"], "SDJKBOT 面板：连通性测试"),
             (f"/{n}/resources", self.resources, ["GET"], "SDJKBOT 面板：依赖与字库状态"),
             (f"/{n}/deps_install", self.deps_install, ["POST"], "SDJKBOT 面板：安装依赖"),
+            (
+                f"/{n}/asset_packs_status",
+                self.asset_packs_status,
+                ["GET"],
+                "SDJKBOT 面板：资产包状态",
+            ),
+            (
+                f"/{n}/asset_pack_install",
+                self.asset_pack_install,
+                ["POST"],
+                "SDJKBOT 面板：安装资产包",
+            ),
+            (
+                f"/{n}/asset_pack_rollback",
+                self.asset_pack_rollback,
+                ["POST"],
+                "SDJKBOT 面板：回退资产包",
+            ),
+            (
+                f"/{n}/asset_pack_import",
+                self.asset_pack_import,
+                ["POST"],
+                "SDJKBOT 面板：导入资产包",
+            ),
             (f"/{n}/font_download", self.font_download, ["POST"], "SDJKBOT 面板：下载完整字库"),
             (
                 f"/{n}/font_import_url",
@@ -1737,6 +2154,25 @@ class WebPanel:
             (f"/{n}/about", self.about, ["GET"], "SDJKBOT 面板：关于（版本 / 环境 / 数据来源）"),
         ]
 
+    @staticmethod
+    def _route_response(handler):
+        @wraps(handler)
+        async def respond():
+            try:
+                return await handler()
+            except Exception as exc:  # noqa: BLE001 - 单次面板请求失败不影响其他路由
+                logger.warning(
+                    "[sdjk] 面板接口 %s 执行失败（%s）", handler.__name__, type(exc).__name__
+                )
+                return _panel_error(
+                    "panel.request_failed",
+                    "面板请求失败，请稍后重试",
+                    params={"route": handler.__name__},
+                    diagnostic=public_error_text(exc),
+                )
+
+        return respond
+
     def register(self, context) -> bool:
         """注册路由；旧版 AstrBot 没有该能力或注册失败只记日志，不影响插件其余功能。"""
         reg = getattr(context, "register_web_api", None)
@@ -1745,7 +2181,7 @@ class WebPanel:
             return False
         try:
             for route, fn, methods, desc in self.routes():
-                reg(route, fn, methods, desc)
+                reg(route, self._route_response(fn), methods, desc)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[sdjk] 运维面板路由注册失败（不影响指令）：%s", exc)
             return False
@@ -1755,6 +2191,9 @@ class WebPanel:
         """立即停用路由并取消下载；返回任务供宿主有界等待清理，重复调用不打断清理。"""
         if not self.closed:
             self.closed = True
+            manager = getattr(self.p, "asset_packs", None)
+            if manager is not None:
+                manager.begin_close()
             self._data_test_cache.clear()
             self._migration_previews.clear()
             self._theme_drafts.clear()
@@ -1781,6 +2220,28 @@ class WebPanel:
             return str(request.args.get(key, default))
 
     @staticmethod
+    def _query_pairs():
+        try:
+            from astrbot.api.web import request
+        except ImportError:
+            from quart import request
+
+            params = request.args
+        else:
+            params = getattr(request, "query_params", None)
+            if params is None:
+                params = getattr(request, "query", None)
+            if params is None:
+                params = getattr(request, "args", None)
+        if hasattr(params, "multi_items"):
+            return params.multi_items()
+        if hasattr(params, "lists"):
+            return ((key, value) for key, values in params.lists() for value in values)
+        if hasattr(params, "getlist"):
+            return ((key, value) for key in params.keys() for value in params.getlist(key))
+        raise AssetPackError("invalid_request")
+
+    @staticmethod
     async def _body() -> dict:
         try:
             from astrbot.api.web import request
@@ -1794,7 +2255,7 @@ class WebPanel:
 
     def _gone(self) -> Optional[dict]:
         if self.closed:
-            return {"status": "error", "message": "插件已停用或正在重载，请刷新页面"}
+            return _panel_error("panel.closed", "插件已停用或正在重载，请刷新页面")
         return None
 
     # ---- 路由 ----
@@ -1805,12 +2266,14 @@ class WebPanel:
 
     @staticmethod
     def _ocr_unavailable():
-        return {
-            "ok": False,
-            "implemented": False,
-            "code": "unavailable",
-            "message": "本地 OCR 服务不可用或正在重载",
-        }
+        return _panel_error(
+            "unavailable",
+            "本地 OCR 服务不可用或正在重载",
+            status=None,
+            message_key="error.ocr.unavailable",
+            ok=False,
+            implemented=False,
+        )
 
     async def riven_ocr_status(self):
         service = self._ocr_service()
@@ -1836,12 +2299,30 @@ class WebPanel:
                     "ok": True,
                     "check_ok": result.get("ok") is True,
                     "findings": [str(result.get("message") or "检查完成")],
+                    "finding_receipts": [
+                        {
+                            "code": result.get("code", "ocr.checked"),
+                            "params": result.get("params", {}),
+                        }
+                    ],
                 }
             return await service.enable(body.get("enabled"), body.get("revision"))
         except OCRConflict as exc:
-            return {"ok": False, "code": "revision_conflict", "message": str(exc)}
+            return _panel_error(
+                "revision_conflict",
+                str(exc),
+                status=None,
+                message_key="error.ocr.revision_conflict",
+                ok=False,
+            )
         except (ValueError, OSError) as exc:
-            return {"ok": False, "code": "invalid_config", "message": str(exc)}
+            return _panel_error(
+                "invalid_config",
+                str(exc),
+                status=None,
+                message_key="error.ocr.invalid_config",
+                ok=False,
+            )
 
     async def riven_ocr_check(self):
         return await self._ocr_action("check")
@@ -1879,7 +2360,9 @@ class WebPanel:
 
     @staticmethod
     def _riven_switch_error(code, message):
-        return {"ok": False, "code": code, "message": message}
+        return _panel_error(
+            code, message, status=None, message_key=f"error.riven_mode.{code}", ok=False
+        )
 
     def _commit_riven_mode(self, mode, revision, local):
         error = self._riven_switch_error
@@ -1990,24 +2473,34 @@ class WebPanel:
             return self._ocr_unavailable()
         body = await self._body()
         if body.get("confirmed") is not True:
-            return {
-                "ok": False,
-                "code": "confirmation_required",
-                "message": "请确认执行一次本地识别",
-            }
+            return _panel_error(
+                "confirmation_required",
+                "请确认执行一次本地识别",
+                status=None,
+                message_key="error.ocr.confirmation_required",
+                ok=False,
+            )
         revision = body.get("revision")
         if type(revision) is not int or not 0 <= revision <= 2**53 - 1:
-            return {
-                "ok": False,
-                "code": "invalid_revision",
-                "message": "请重新读取本地 OCR 配置，并携带有效修订号确认试识别",
-            }
+            return _panel_error(
+                "invalid_revision",
+                "请重新读取本地 OCR 配置，并携带有效修订号确认试识别",
+                status=None,
+                message_key="error.ocr.invalid_revision",
+                ok=False,
+            )
         from .local_ocr import decode_image_data_url
 
         try:
             image = decode_image_data_url(body.get("image_data_url"))
         except ValueError as exc:
-            return {"ok": False, "code": "invalid_image", "message": str(exc)}
+            return _panel_error(
+                "invalid_image",
+                str(exc),
+                status=None,
+                message_key="error.ocr.invalid_image",
+                ok=False,
+            )
         return await service.recognize(image, expected_revision=revision)
 
     async def riven_ocr_install_status(self):
@@ -2030,7 +2523,7 @@ class WebPanel:
             return g
         service = getattr(self.p, "damage_engine", None)
         if service is None:
-            return {"ok": False}
+            return _panel_error("engine.unavailable", "伤害引擎管理器不可用", ok=False)
         cfg = self.p.cfg or {}
         status = service.status(cfg) if damage_engine.portable_port(cfg) else service.status()
         return {"ok": True, **status}
@@ -2043,15 +2536,23 @@ class WebPanel:
             return g
         service = getattr(self.p, "damage_engine", None)
         if service is None:
-            return {"ok": False, "message": "伤害引擎管理器不可用"}
+            return _panel_error("engine.unavailable", "伤害引擎管理器不可用", status=None, ok=False)
         if body.get("action") == "install" and body.get("confirmed") is True:
             return {"ok": True, **service.install(self.p.cfg or {})}
         if body.get("action") == "check":
             try:
                 return await service.check(dict(self.p.cfg or {}))
             except damage_engine.EngineError as exc:
-                return {"ok": False, "message": str(exc)}
-        return {"ok": False, "message": "请选择检查，或确认下载部署"}
+                return _panel_error(
+                    "engine.check_failed",
+                    str(exc),
+                    status=None,
+                    diagnostic=public_error_text(exc),
+                    ok=False,
+                )
+        return _panel_error(
+            "engine.invalid_action", "请选择检查，或确认下载部署", status=None, ok=False
+        )
 
     async def about(self):
         if (g := self._gone()) is not None:
@@ -2170,12 +2671,27 @@ class WebPanel:
             # 各文件通常由 freshness 逐行诊断；汇总自身出错时仍须读取独立账本。
             logger.warning("[sdjk] 总览新鲜度汇总失败（%s）", type(exc).__name__)
             fresh = [
-                _row("数据新鲜度", WARN, "", "overview.freshness 结构异常，请查看有效数据账本")
+                _row(
+                    "数据新鲜度",
+                    WARN,
+                    "",
+                    [
+                        _fresh_part(
+                            "overview_unavailable",
+                            "overview.freshness 结构异常，请查看有效数据账本",
+                        )
+                    ],
+                )
             ]
+        registry, ledger = registry_rows(run_dir), ledger_rows(run_dir)
         return {
             "freshness": fresh,
-            "registry": registry_rows(run_dir),
-            "ledger": ledger_rows(run_dir),
+            "registry": registry,
+            "registry_error": next(
+                (r["check_error"] for r in registry if "check_error" in r), None
+            ),
+            "ledger": ledger,
+            "ledger_error": next((r["check_error"] for r in ledger if "check_error" in r), None),
         }
 
     async def _overview_snapshot(self, reveal: bool):
@@ -2225,8 +2741,14 @@ class WebPanel:
         if (g := self._gone()) is not None:
             return g
         if self._refresh_lock.locked():
-            return {"ok": False, "code": "refresh_busy", "message": "上一次刷新还没结束"}
-        out = {}
+            return _panel_error(
+                "refresh_busy",
+                "上一次刷新还没结束",
+                status=None,
+                message_key="error.refresh.refresh_busy",
+                ok=False,
+            )
+        out, receipts = {}, {}
         async with self._refresh_lock:
             for key, fn in (
                 ("valence", self.p.client.refresh_valence),
@@ -2234,16 +2756,34 @@ class WebPanel:
             ):
                 try:
                     out[key] = str(await asyncio.wait_for(fn(community_only=True), 60))
+                    receipts[key] = refresh_receipt(out[key])
                 except Exception as exc:  # noqa: BLE001
                     out[key] = f"失败：{type(exc).__name__}: {exc}"[:200]
+                    receipts[key] = {
+                        "status": "failed",
+                        "code": "refresh.failed",
+                        "params": {},
+                        "diagnostic": public_error_text(exc),
+                    }
             static = getattr(self.p.client, "refresh_community_static", None)
             if static is not None:
                 try:
                     out["static"] = await asyncio.wait_for(static(), 90)
+                    receipts["static"] = {
+                        key: refresh_receipt(value) for key, value in out["static"].items()
+                    }
                 except Exception as exc:  # noqa: BLE001
                     out["static"] = {"*": f"失败：{type(exc).__name__}: {exc}"[:200]}
+                    receipts["static"] = {
+                        "*": {
+                            "status": "failed",
+                            "code": "refresh.failed",
+                            "params": {},
+                            "diagnostic": public_error_text(exc),
+                        }
+                    }
         logger.info("[sdjk] 面板手动刷新快照：%s", out)
-        return {"results": out, "freshness": freshness()}
+        return {"results": out, "receipts": receipts, "freshness": freshness()}
 
     async def pull(self):
         """从源头重抓（2026-10-18 维护者定：不能只靠定时）：不管本地新不新鲜，立即从 wiki 源页重抓
@@ -2252,9 +2792,15 @@ class WebPanel:
         if (g := self._gone()) is not None:
             return g
         if self._refresh_lock.locked():
-            return {"ok": False, "code": "refresh_busy", "message": "上一次刷新还没结束"}
+            return _panel_error(
+                "refresh_busy",
+                "上一次刷新还没结束",
+                status=None,
+                message_key="error.refresh.refresh_busy",
+                ok=False,
+            )
         c = self.p.client
-        out = {}
+        out, receipts = {}, {}
         async with self._refresh_lock:
             for key, fn in (
                 ("valence", lambda: c.refresh_valence(force=True)),
@@ -2262,10 +2808,17 @@ class WebPanel:
             ):
                 try:
                     out[key] = str(await asyncio.wait_for(fn(), 150))
+                    receipts[key] = refresh_receipt(out[key], pulled=True)
                 except Exception as exc:  # noqa: BLE001
                     out[key] = f"失败：{type(exc).__name__}: {exc}"[:200]
+                    receipts[key] = {
+                        "status": "failed",
+                        "code": "refresh.failed",
+                        "params": {},
+                        "diagnostic": public_error_text(exc),
+                    }
         logger.info("[sdjk] 面板从源头重抓：%s", out)
-        return {"results": out, "freshness": freshness()}
+        return {"results": out, "receipts": receipts, "freshness": freshness()}
 
     async def crawl(self):
         """立即抓排行（2026-10-24 维护者定：加面板按钮）：``target`` = ``riven_rt``（紫卡实时排行）/
@@ -2283,17 +2836,22 @@ class WebPanel:
             if target == "riven_rt":
                 state, done, total = c.start_riven_rt_crawl(force=False)
                 if state == "cooldown":
-                    return {
-                        "status": "error",
-                        "message": "紫卡 WM 现价抓取仍在保护冷却中，请稍后再试",
-                    }
+                    return _panel_error(
+                        "crawl.cooldown",
+                        "紫卡 WM 现价抓取仍在保护冷却中，请稍后再试",
+                        params={"seconds": RIVEN_RT_MANUAL_COOLDOWN},
+                    )
             elif target == "wm_ranks":
                 started, done, total = c.start_rank_crawl()
                 state = "started" if started else "running"
             else:
-                return {"status": "error", "message": f"未知排行：{target}"}
+                return _panel_error(
+                    "crawl.invalid_target", f"未知排行：{target}", params={"target": target}
+                )
         except WarframeAPIError as exc:
-            return {"status": "error", "message": public_error_text(exc)}
+            return _panel_error(
+                "crawl.failed", public_error_text(exc), diagnostic=public_error_text(exc)
+            )
         logger.info("[sdjk] 面板立即抓排行 %s：%s（%s/%s）", target, state, done, total)
         return {
             "target": target,
@@ -2320,20 +2878,22 @@ class WebPanel:
             "wiki",
             "market",
         ):
-            return {"status": "error", "message": f"未知测试项：{target}"}
+            return _panel_error(
+                "connection.invalid_target", f"未知测试项：{target}", params={"target": target}
+            )
         route = body.get("route")
         if route is None or route == "":
             route = "compat"
         if target == "vision_live" and (not isinstance(route, str) or route not in _VISION_ROUTES):
-            return {
-                "status": "error",
-                "route": None,
-                "message": "未知视觉任务：请选择 compat / riven / line / scan",
-                "attempted": 0,
+            return _panel_error(
+                "connection.invalid_route",
+                "未知视觉任务：请选择 compat / riven / line / scan",
+                route=None,
+                attempted=0,
+                sent=False,
+                not_sent_reason="invalid_route",
                 **_VISION_CALL_AUDIT,
-                "sent": False,
-                "not_sent_reason": "invalid_route",
-            }
+            )
         if target in ("vision", "vision_routes"):
             t0 = time.perf_counter()
             res = (
@@ -2343,7 +2903,7 @@ class WebPanel:
             )
             return {**res, "ms": int((time.perf_counter() - t0) * 1000), "target": target}
         if self._test_lock.locked():
-            result = {"status": "error", "message": "上一项测试还没结束"}
+            result = _panel_error("connection.busy", "上一项测试还没结束")
             if target == "vision_live":
                 result.update(
                     route=route,
@@ -2427,6 +2987,9 @@ class WebPanel:
         except Exception as exc:  # noqa: BLE001 - 原异常可能包含凭据与主机路径
             result = {
                 "ok": False,
+                "code": "connection.probe_failed",
+                "params": {},
+                "diagnostic": type(exc).__name__,
                 "detail": f"探测失败（{type(exc).__name__}），请稍后重试",
                 "attempts": [],
                 "skipped_reason": "",
@@ -2437,6 +3000,11 @@ class WebPanel:
             names = {"de": "DE 世界状态", "warframestat": "warframestat.us"}
             result = {
                 **result,
+                "reload_notice": {
+                    "code": "worldsource",
+                    "params": {"saved": saved_ws, "running": running_ws},
+                },
+                "probe_detail": result.get("detail"),
                 "detail": (
                     f"{result.get('detail') or ''}（按设置测的是 {names.get(saved_ws, saved_ws)}；"
                     f"该项需重载插件才生效，当前运行中仍是 {names.get(running_ws, running_ws)}）"
@@ -2445,6 +3013,8 @@ class WebPanel:
         elif pending_de_urls:
             result = {
                 **result,
+                "reload_notice": {"code": "de_urls", "params": {}},
+                "probe_detail": result.get("detail"),
                 "detail": f"{result.get('detail') or ''}（已按保存的 DE 地址探测，需重载插件后生效）",
             }
         result = {
@@ -2468,18 +3038,36 @@ class WebPanel:
         if not getattr(c, "flare_enabled", False):
             return {
                 "ok": False,
+                "code": "connection.flare_disabled",
+                "params": {},
                 "detail": "配置里已关闭 FlareSolverr（flaresolverr_enabled）",
                 "skipped_reason": "disabled",
             }
         try:
             ok = await c.flare_reachable(timeout=6.0)
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "detail": f"探测异常：{exc}"}
+            return {
+                "ok": False,
+                "code": "connection.probe_failed",
+                "params": {},
+                "detail": f"探测异常：{exc}",
+                "diagnostic": public_error_text(exc),
+            }
         url = getattr(c, "_flare_url", "") or ""
         if ok:
-            return {"ok": True, "detail": f"可连：{url}"}
+            return {
+                "ok": True,
+                "code": "connection.flare_connected",
+                "params": {"url": url},
+                "detail": f"可连：{url}",
+            }
         tried = "、".join(getattr(c, "_flare_urls", []) or [])
-        return {"ok": False, "detail": f"候选地址都连不上：{tried or '（无）'}"}
+        return {
+            "ok": False,
+            "code": "connection.flare_unreachable",
+            "params": {"urls": getattr(c, "_flare_urls", []) or []},
+            "detail": f"候选地址都连不上：{tried or '（无）'}",
+        }
 
     _pid = staticmethod(_prov_id)
 
@@ -2489,14 +3077,23 @@ class WebPanel:
             main = [self._pid(p) for p in self.p._vision_providers()]
             line = [self._pid(p) for p in self.p._line_vision_providers()]
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "detail": f"解析渠道异常：{self._vision_failure(exc)}"}
+            return {
+                "ok": False,
+                "code": "connection.vision_resolve_failed",
+                "params": {"error_type": type(exc).__name__},
+                "detail": f"解析渠道异常：{self._vision_failure(exc)}",
+            }
         if not main:
             return {
                 "ok": False,
+                "code": "connection.vision_unavailable",
+                "params": {"field": "vision_provider_id"},
                 "detail": "没有可用的多模态渠道：请在配置 vision_provider_id 填一个",
             }
         return {
             "ok": True,
+            "code": "connection.vision_resolved" if line else "connection.vision_inherited",
+            "params": {"main": main, "line": line},
             "detail": f"兼容主渠道（按优先级）：{'、'.join(main)}；紫卡窄读：{'、'.join(line) or '同主渠道'}",
         }
 
@@ -2924,6 +3521,27 @@ class WebPanel:
                         "bold": bold is not None and str(bold) == str(path),
                     }
                 )
+        if enhanced := getattr(fonts, "enhanced", None):
+            version, faces = enhanced
+            for slot, (name, data) in faces.items():
+                in_use = fonts.slot_info(slot).get("origin") == "enhanced"
+                out.append(
+                    {
+                        "id": f"enhanced:{version}:{name}",
+                        "file": name,
+                        "index": 0,
+                        "origin": "enhanced",
+                        "version": version,
+                        "family": "Noto Sans CJK SC",
+                        "style": slot.title(),
+                        "weight": 700 if slot == "bold" else 400,
+                        "size_mb": round(len(data) / 1048576, 1),
+                        "ok": True,
+                        "read_only": True,
+                        "regular": in_use and slot == "regular",
+                        "bold": in_use and slot == "bold",
+                    }
+                )
         return out
 
     def _font_path_of(self, r, fid: str) -> Optional[Path]:
@@ -2954,8 +3572,10 @@ class WebPanel:
             fonts = getattr(r, "fonts", None)
             # 字体文件可能被移走，当前字体缺失时重新选择。
             if fonts is not None and any(
-                p is not None and not Path(p).exists()
-                for p in (getattr(fonts, "regular", None), getattr(fonts, "bold", None))
+                (p := getattr(fonts, slot, None)) is not None
+                and getattr(fonts, "slot_info", lambda _: {})(slot).get("origin") != "enhanced"
+                and not Path(p).exists()
+                for slot in ("regular", "bold")
             ):
                 r.reload_fonts()
         fonts = getattr(r, "fonts", None)
@@ -2979,24 +3599,39 @@ class WebPanel:
             "auto": {"regular": not app.get("font_regular"), "bold": not app.get("font_bold")},
         }
 
+    @staticmethod
+    def _asset_receipt(result, pack_id):
+        if code := result.get("error"):
+            return {**result, "code": f"assets.{code}", "params": {"pack_id": pack_id}}
+        return result
+
     async def resources(self):
         if (g := self._gone()) is not None:
             return g
-        return {"deps": deps_status(), "fonts": self._fonts_state()}
+        renderer = getattr(self.p, "renderer", None)
+        if refresh := getattr(renderer, "refresh_asset_fonts", None):
+            await asyncio.to_thread(refresh)
+        manager = getattr(self.p, "asset_packs", None)
+        assets = (
+            await asyncio.to_thread(data_registry.asset_pack_status, manager)
+            if manager is not None
+            else None
+        )
+        return {"deps": deps_status(), "fonts": self._fonts_state(), "assets": assets}
 
     async def deps_install(self):
         """按 requirements.txt 安装 / 升级（走 AstrBot 自己的 pip_installer：同一镜像、同一核心版本约束）。"""
         if (g := self._gone()) is not None:
             return g
         if self._deps_lock.locked():
-            return {"status": "error", "message": "上一次安装还没结束"}
+            return _panel_error("dependencies.busy", "上一次安装还没结束")
         try:
             from astrbot.core import pip_installer
         except Exception:  # noqa: BLE001 - 旧版 / 非 AstrBot 环境
-            return {
-                "status": "error",
-                "message": "当前 AstrBot 版本没有提供依赖安装接口，请在后台手动安装",
-            }
+            return _panel_error(
+                "dependencies.manual_install",
+                "当前 AstrBot 版本没有提供依赖安装接口，请在后台手动安装",
+            )
         async with self._deps_lock:
             t0 = time.perf_counter()
             try:
@@ -3004,23 +3639,34 @@ class WebPanel:
                     pip_installer.install(requirements_path=str(REQUIREMENTS)), 900
                 )
                 msg, ok = "安装完成；已加载的模块要**重载插件**后才换成新版本", True
+                diagnostic = None
             except Exception as exc:  # noqa: BLE001
                 msg, ok = f"安装失败：{type(exc).__name__}: {str(exc)[:300]}", False
+                diagnostic = public_error_text(exc)
             logger.info("[sdjk] 面板安装依赖：%s", msg)
             return {
                 "ok": ok,
                 "detail": msg,
+                "code": "dependencies.installed" if ok else "dependencies.install_failed",
+                "params": {},
+                "diagnostic": diagnostic,
                 "ms": int((time.perf_counter() - t0) * 1000),
                 "deps": deps_status(),
             }
 
     async def font_download(self):
-        """后台下载完整字库到 plugin_data/<插件>/fonts/；页面轮询 resources 看进度。"""
+        """安装冻结的增强 SC 字体包，页面轮询 resources 查看任务。"""
         if (g := self._gone()) is not None:
             return g
         r = getattr(self.p, "renderer", None)
         if r is None or not hasattr(r, "user_font_dir"):
-            return {"status": "error", "message": "渲染器不可用（Pillow 未安装？先安装依赖）"}
+            return _panel_error(
+                "appearance.renderer_unavailable", "渲染器不可用（Pillow 未安装？先安装依赖）"
+            )
+        if getattr(self.p, "asset_packs", None) is None:
+            return _panel_error(
+                "assets.manager_unavailable", "资产包管理器不可用", fonts=self._fonts_state()
+            )
         if self._font_task and not self._font_task.done():
             return {"started": False, "fonts": self._fonts_state()}
         self.font_job = {
@@ -3040,28 +3686,36 @@ class WebPanel:
             return g
         r = getattr(self.p, "renderer", None)
         if r is None or not hasattr(r, "user_font_dir"):
-            return {"status": "error", "message": "渲染器不可用（Pillow 未安装？先安装依赖）"}
+            return _panel_error(
+                "appearance.renderer_unavailable", "渲染器不可用（Pillow 未安装？先安装依赖）"
+            )
         body = await self._body()
         if (g := self._gone()) is not None:
             return g
         url = str(body.get("url") or "").strip()
         if not re.match(r"^https?://[^\s/]+/\S+$", url):
-            return {"status": "error", "message": "请填 http(s) 开头的字体文件直链"}
+            return _panel_error("fonts.invalid_url", "请填 http(s) 开头的字体文件直链")
         # 字体直链默认拒绝本机和内网地址，可在配置中显式放行。
         if not bool((getattr(self.p, "cfg", {}) or {}).get("allow_private_urls", False)):
             why = await private_url_reason(url)
             if why:
-                return {"status": "error", "message": f"字体地址不可用：{why}"}
+                return _panel_error(
+                    "fonts.address_unavailable", f"字体地址不可用：{why}", diagnostic=why
+                )
         # 读取请求体 / 校验地址会让出事件循环，期间插件可能已停用。
         if (g := self._gone()) is not None:
             return g
         name = safe_font_name(url)
         if not name:
-            return {"status": "error", "message": "链接要以 .ttf / .otf / .ttc 结尾"}
+            return _panel_error("fonts.invalid_extension", "链接要以 .ttf / .otf / .ttc 结尾")
         if (r.user_font_dir / name).exists():
-            return {"status": "error", "message": f"已有同名字体 {name}，先删掉再导入"}
+            return _panel_error(
+                "fonts.duplicate_import",
+                f"已有同名字体 {name}，先删掉再导入",
+                params={"name": name},
+            )
         if self._font_task and not self._font_task.done():
-            return {"status": "error", "message": "已有字体下载在进行"}
+            return _panel_error("fonts.download_busy", "已有字体下载在进行")
         self.font_job = {
             "state": "running",
             "kind": "import",
@@ -3118,11 +3772,16 @@ class WebPanel:
                 job["log"].append(f"{name} ✓ 已导入；在下面的字体列表里设为正文 / 粗体")
             logger.info("[sdjk] 面板从 URL 导入字体 %s：%s", name, job["log"][-1:])
         except asyncio.CancelledError:
-            job["state"] = "failed"
+            job.update(state="failed", code="fonts.cancelled", params={})
             job["log"].append("已取消（插件停用 / 重载）")
             raise
         except Exception as exc:  # noqa: BLE001
-            job["state"] = "failed"
+            job.update(
+                state="failed",
+                code="fonts.fetch_failed",
+                params={"file": name},
+                diagnostic=redact_error_text(str(exc))[:200],
+            )
             job["log"].append(f"失败：{type(exc).__name__}: {redact_error_text(str(exc))[:200]}")
 
     @staticmethod
@@ -3137,24 +3796,175 @@ class WebPanel:
             files = await request.files
         return files.get("file") if files else None
 
+    async def asset_packs_status(self):
+        if (g := self._gone()) is not None:
+            return g
+        manager = getattr(self.p, "asset_packs", None)
+        if manager is None:
+            return _panel_error(
+                "assets.asset_manager_unavailable",
+                message_key="error.assets.failure",
+                error="asset_manager_unavailable",
+            )
+        from .render import locale_fonts
+
+        locales = await self._locale_registry()
+        result = data_registry.asset_pack_status(manager)
+        font_packs = {row.font_pack_id for row in locales.catalog.values() if row.font_pack_id} | {
+            view.spec.font_profile
+            for view in locales.views.values()
+            if view.spec.font_fallback == "text"
+        }
+        fonts = await asyncio.gather(
+            *(asyncio.to_thread(locale_fonts, manager, pack_id) for pack_id in font_packs)
+        )
+        if (g := self._gone()) is not None:
+            return g
+        font_state = dict(zip(font_packs, fonts, strict=True))
+        for row in result["packs"]:
+            pack_id = row["pack_id"]
+            if row["kind"] == "locale":
+                if any(view.pack_id == pack_id for view in locales.views.values()):
+                    row["consumer_state"] = "verified"
+                else:
+                    state = manager.snapshot_state(pack_id)
+                    row["consumer_state"] = (
+                        "snapshot_invalid"
+                        if row["active_version"] and state == "not_installed"
+                        else state
+                    )
+            elif pack_id in font_state:
+                row["consumer_state"] = (
+                    "verified" if font_state[pack_id] else manager.snapshot_state(pack_id)
+                )
+        return result
+
+    async def asset_pack_install(self):
+        if (g := self._gone()) is not None:
+            return g
+        return await self._asset_pack_change(install=True)
+
+    async def asset_pack_rollback(self):
+        if (g := self._gone()) is not None:
+            return g
+        return await self._asset_pack_change(install=False)
+
+    async def _asset_pack_change(self, *, install):
+        body = await self._body()
+        if (g := self._gone()) is not None:
+            return g
+        permitted = {"pack_id", "retry"} if install else {"pack_id"}
+        if body.keys() - permitted or not isinstance(body.get("pack_id"), str):
+            return _panel_error(
+                "assets.invalid_request",
+                message_key="error.assets.failure",
+                error="invalid_request",
+            )
+        manager = getattr(self.p, "asset_packs", None)
+        if manager is None:
+            return _panel_error(
+                "assets.asset_manager_unavailable",
+                message_key="error.assets.failure",
+                error="asset_manager_unavailable",
+            )
+        try:
+            if install:
+                result = await manager.install_pack(
+                    body["pack_id"], retry=body.get("retry", False), wait=False
+                )
+            else:
+                result = await manager.rollback_pack(body["pack_id"])
+            return self._gone() or self._asset_receipt(result, body["pack_id"])
+        except AssetPackError as exc:
+            return self._gone() or _panel_error(
+                "assets." + exc.code, message_key="error.assets.failure", error=exc.code
+            )
+
+    async def asset_pack_import(self):
+        if (g := self._gone()) is not None:
+            return g
+        try:
+            params = {}
+            for key, value in self._query_pairs():
+                if key not in ("pack_id", "validate_only") or key in params:
+                    raise AssetPackError("invalid_request")
+                params[key] = value
+            pack_id = params.get("pack_id")
+            validate_only = "validate_only" in params
+            if not pack_id or (validate_only and params["validate_only"] != "1"):
+                raise AssetPackError("invalid_request")
+            manager = getattr(self.p, "asset_packs", None)
+            if manager is None:
+                return _panel_error(
+                    "assets.asset_manager_unavailable",
+                    message_key="error.assets.failure",
+                    error="asset_manager_unavailable",
+                )
+            desc = manager.check_local_import(pack_id)
+            up = await self._upload_file()
+            if (g := self._gone()) is not None:
+                return g
+            if up is None:
+                return _panel_error(
+                    "assets.missing_file", message_key="error.assets.failure", error="missing_file"
+                )
+            read = up.read
+            async_read = inspect.iscoroutinefunction(read)
+
+            async def chunks():
+                while True:
+                    if self._gone() is not None:
+                        raise AssetPackError("closed")
+                    chunk = (
+                        read(ASSET_BLOCK)
+                        if async_read
+                        else await asyncio.to_thread(read, ASSET_BLOCK)
+                    )
+                    if inspect.isawaitable(chunk):
+                        chunk = await chunk
+                    if chunk == b"":
+                        return
+                    yield chunk
+
+            result = await manager.import_local_archive(
+                pack_id, chunks(), version=desc.version, validate_only=validate_only
+            )
+            return self._gone() or result
+        except AssetPackError as exc:
+            return self._gone() or _panel_error(
+                "assets." + exc.code, message_key="error.assets.failure", error=exc.code
+            )
+        except asyncio.CancelledError:
+            if (g := self._gone()) is not None:
+                return g
+            raise
+
     async def font_upload(self):
         """上传字体文件（bridge.upload，字段名 file）；校验含中文后放进用户字体目录。"""
         if (g := self._gone()) is not None:
             return g
         r = getattr(self.p, "renderer", None)
         if r is None or not hasattr(r, "user_font_dir"):
-            return {"status": "error", "message": "渲染器不可用（Pillow 未安装？先安装依赖）"}
+            return _panel_error(
+                "appearance.renderer_unavailable", "渲染器不可用（Pillow 未安装？先安装依赖）"
+            )
         up = await self._upload_file()
         if (g := self._gone()) is not None:
             return g
         if up is None:
-            return {"status": "error", "message": "没有收到文件"}
+            return _panel_error("upload.missing_file", "没有收到文件")
         name = safe_font_name(getattr(up, "filename", "") or "")
         if not name:
-            return {"status": "error", "message": "只接受 .ttf / .otf / .ttc 字体文件"}
+            return _panel_error(
+                "fonts.invalid_file_extension", "只接受 .ttf / .otf / .ttc 字体文件"
+            )
         dst = r.user_font_dir / name
         if dst.exists():
-            return {"status": "error", "message": f"已有同名字体 {name}，先删掉再上传"}
+            return _panel_error(
+                "fonts.duplicate_upload",
+                f"已有同名字体 {name}，先删掉再上传",
+                params={"name": name},
+            )
         r.user_font_dir.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(f".{dst.name}.{uuid.uuid4().hex}.part")
         try:
@@ -3162,17 +3972,21 @@ class WebPanel:
             if (g := self._gone()) is not None:
                 return g
             if len(data) > _IMPORT_MAX_BYTES:
-                return {"status": "error", "message": "文件超过 64 MB"}
+                return _panel_error("fonts.file_too_large", "文件超过 64 MB")
             if len(data) < _IMPORT_MIN_BYTES:
-                return {"status": "error", "message": "文件太小，不像是含中文的字体"}
+                return _panel_error("fonts.file_too_small", "文件太小，不像是含中文的字体")
             tmp.write_bytes(data)
             err = self._check_cjk_font(tmp)
             if err:
-                return {"status": "error", "message": err}
+                return _panel_error("fonts.invalid_font", err)
             try:
                 os.link(tmp, dst)  # 独占发布：其它上传 / 导入先完成时，保留其成果。
             except FileExistsError:
-                return {"status": "error", "message": f"已有同名字体 {name}，先删掉再上传"}
+                return _panel_error(
+                    "fonts.duplicate_upload",
+                    f"已有同名字体 {name}，先删掉再上传",
+                    params={"name": name},
+                )
         finally:
             tmp.unlink(missing_ok=True)
         logger.info("[sdjk] 面板上传字体 %s（%.1f MB）", name, dst.stat().st_size / 1048576)
@@ -3197,22 +4011,22 @@ class WebPanel:
             return g
         r = getattr(self.p, "renderer", None)
         if r is None or not hasattr(r, "appearance_path"):
-            return {"status": "error", "message": "渲染器不可用"}
+            return _panel_error("appearance.renderer_unavailable_short", "渲染器不可用")
         body = await self._body()
         if (g := self._gone()) is not None:
             return g
         slot, fid = str(body.get("slot") or ""), str(body.get("id") or "")
         if slot not in ("regular", "bold", "both"):
-            return {"status": "error", "message": "slot 只能是 regular / bold / both"}
+            return _panel_error("fonts.invalid_slot", "slot 只能是 regular / bold / both")
         if fid == "auto":
             path = None
         else:
             path = self._font_path_of(r, fid)
             if path is None:
-                return {"status": "error", "message": "找不到这个字体"}
+                return _panel_error("fonts.not_found", "找不到这个字体")
             err = self._check_cjk_font(path)
             if err:
-                return {"status": "error", "message": err}
+                return _panel_error("fonts.invalid_font", err)
         slots = ("regular", "bold") if slot == "both" else (slot,)
         self._save_appearance(r, {f"font_{s_}": (str(path) if path else None) for s_ in slots})
         r.reload_fonts()
@@ -3223,14 +4037,16 @@ class WebPanel:
             return g
         r = getattr(self.p, "renderer", None)
         if r is None or not hasattr(r, "user_font_dir"):
-            return {"status": "error", "message": "渲染器不可用"}
+            return _panel_error("appearance.renderer_unavailable_short", "渲染器不可用")
         body = await self._body()
         if (g := self._gone()) is not None:
             return g
         fid = str(body.get("id") or "")
         path = self._font_path_of(r, fid)
         if path is None or path.parent.resolve() != r.user_font_dir.resolve():
-            return {"status": "error", "message": "只能删除自己导入 / 下载到插件数据目录的字体"}
+            return _panel_error(
+                "fonts.delete_forbidden", "只能删除自己导入 / 下载到插件数据目录的字体"
+            )
         with self._appearance_lock:
             app = r.load_appearance()
             previous = {k: app[k] for k in ("font_regular", "font_bold") if app.get(k) == str(path)}
@@ -3257,49 +4073,27 @@ class WebPanel:
         r = getattr(self.p, "renderer", None)
         path = self._font_path_of(r, self._query("id", "")) if r is not None else None
         if path is None:
-            return {"status": "error", "message": "找不到这个字体"}
+            return _panel_error("fonts.not_found", "找不到这个字体")
         return {"png": await asyncio.to_thread(render_font_sample, path)}
 
     async def _font_worker(self, renderer) -> None:
-        import httpx
-
         job = self.font_job
-        fdir: Path = renderer.user_font_dir
+        job["file"] = "fonts-sc-enhanced-1.0.0.zip"
         try:
-            fdir.mkdir(parents=True, exist_ok=True)
-            proxy = str((getattr(self.p, "cfg", {}) or {}).get("proxy") or "") or None
-            timeout = httpx.Timeout(30.0, read=90.0)
-            factory = self._http_factory or httpx.AsyncClient
-            async with factory(timeout=timeout, follow_redirects=True, proxy=proxy) as http:
-                for name, urls in FULL_FONTS.items():
-                    dst = fdir / name
-                    job["file"], job["got"], job["total"] = name, 0, 0
-                    if dst.exists() and dst.stat().st_size >= _MIN_FONT_BYTES:
-                        job["log"].append(f"{name} 已存在，跳过")
-                        continue
-                    repair_identity = self._font_identity(dst)
-                    for url in urls:
-                        if await self._fetch_font(
-                            http, url, dst, job, _repair_identity=repair_identity
-                        ):
-                            job["log"].append(f"{name} ✓ {dst.stat().st_size / 1048576:.1f} MB")
-                            break
-                    else:
-                        raise RuntimeError(f"{name} 所有下载源都失败")
-            renderer.reload_fonts()
-            bad = [n for n in FULL_FONTS if self._check_cjk_font(fdir / n)]
-            job["state"] = "failed" if bad else "done"
-            if bad:
-                job["log"].append(f"下载完成但字体校验未通过：{'、'.join(bad)}")
-            logger.info("[sdjk] 面板下载完整字库：%s", job["log"])
+            result = await self.p.asset_packs.install_pack("fonts-sc-enhanced")
+            if result.get("error"):
+                job.update(state="failed", code="assets." + result["error"], params={})
+                job["log"].append(result["error"])
+            else:
+                await asyncio.to_thread(renderer.refresh_asset_fonts)
+                job["state"] = "done"
         except asyncio.CancelledError:
-            job["state"] = "failed"
+            job.update(state="failed", code="fonts.cancelled", params={})
             job["log"].append("已取消（插件停用 / 重载）")
             raise
-        except Exception as exc:  # noqa: BLE001
-            job["state"] = "failed"
-            job["log"].append(f"失败：{type(exc).__name__}: {redact_error_text(str(exc))[:200]}")
-            logger.warning("[sdjk] 面板下载完整字库失败：%s", exc)
+        except AssetPackError as exc:
+            job.update(state="failed", code="assets." + exc.code, params={})
+            job["log"].append(exc.code)
 
     @staticmethod
     def _font_identity(path: Path):
@@ -3368,6 +4162,11 @@ class WebPanel:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
+            job.update(
+                code="fonts.fetch_failed",
+                params={"file": dst.name, "host": host},
+                diagnostic=redact_error_text(str(exc))[:200],
+            )
             job["log"].append(
                 redact_error_text(f"{dst.name} ← {host} 失败：{type(exc).__name__}: {exc}")[:300]
             )
@@ -3392,13 +4191,17 @@ class WebPanel:
         try:
             return {"ok": True, **preset_detail(preset_id, task)}
         except ValueError:
-            return {"ok": False, "message": "请选择有效方案与任务"}
+            return _panel_error(
+                "vision.invalid_preset", "请选择有效方案与任务", status=None, ok=False
+            )
 
     @staticmethod
     def _compare_error(code, message, *, entered=False, **extra):
         return {
             "ok": False,
             "code": code,
+            "message_key": f"error.comparison.{code}",
+            "params": {},
             "message": message,
             "attempted": None if entered else 0,
             "sent": None if entered else False,
@@ -3524,13 +4327,20 @@ class WebPanel:
             )
         task, pid = body.get("task"), body.get("provider_id")
         if not isinstance(task, str) or task not in TASKS or not isinstance(pid, str):
-            return {"ok": False, "message": "请选择识别任务和已加载渠道"}
+            return _panel_error(
+                "comparison.invalid_selection", "请选择识别任务和已加载渠道", status=None, ok=False
+            )
         try:
             provs = [p for p in self.p.context.get_all_providers() if self._pid(p) == pid]
         except Exception:
             provs = []
         if len(provs) != 1 or pid == "?":
-            return {"ok": False, "message": "渠道未加载或 ID 不唯一，请刷新"}
+            return _panel_error(
+                "comparison.provider_unavailable",
+                "渠道未加载或 ID 不唯一，请刷新",
+                status=None,
+                ok=False,
+            )
         source = body.get("candidate_source", "draft")
         try:
             revision = None
@@ -3539,25 +4349,44 @@ class WebPanel:
                 view = self.p.vision_prompts.view(pid, task)
                 revision = body.get("revision")
                 if type(revision) is not int or revision != view["revision"]:
-                    return {
-                        "ok": False,
-                        "code": "revision_conflict",
-                        "message": "草稿版本已变化，请重新读取",
-                    }
+                    return _panel_error(
+                        "revision_conflict",
+                        "草稿版本已变化，请重新读取",
+                        status=None,
+                        message_key="error.comparison.revision_conflict",
+                        ok=False,
+                    )
                 candidate = view["draft"]
                 if not candidate:
-                    return {"ok": False, "message": "请先保存非空草稿"}
+                    return _panel_error(
+                        "comparison.empty_draft", "请先保存非空草稿", status=None, ok=False
+                    )
             elif source == "preset":
                 preset_id = body.get("preset_id")
                 candidate = preset_detail(preset_id, task)["prompt"]
             else:
-                return {"ok": False, "message": "候选来源应为 draft 或 preset"}
+                return _panel_error(
+                    "comparison.invalid_source",
+                    "候选来源应为 draft 或 preset",
+                    status=None,
+                    ok=False,
+                )
             original = original_vision_prompt(task)
             if original == candidate:
-                return {"ok": False, "message": "两侧提示词相同，请修改草稿或选择有覆盖的方案"}
+                return _panel_error(
+                    "comparison.identical_prompts",
+                    "两侧提示词相同，请修改草稿或选择有覆盖的方案",
+                    status=None,
+                    ok=False,
+                )
             prepared = await asyncio.to_thread(prepare_image, body.get("image"), task)
         except (ValueError, OSError):
-            return {"ok": False, "message": "草稿、固定方案或图片无效，请检查格式和大小"}
+            return _panel_error(
+                "comparison.invalid_input",
+                "草稿、固定方案或图片无效，请检查格式和大小",
+                status=None,
+                ok=False,
+            )
         if (g := self._gone()) is not None:
             return {**g, "ok": False, "attempted": 0, "actual_http_requests": 0}
         self._compare_prune()
@@ -3699,22 +4528,21 @@ class WebPanel:
             return {
                 "status": "ok",
                 "providers": providers,
-                "tasks": [
-                    {"id": key, **info, "contract_en": _VISION_CONTRACTS_EN[key]}
-                    for key, info in TASKS.items()
-                ],
+                "tasks": [{"id": key, **info} for key, info in TASKS.items()],
                 "max_prompt_length": MAX_PROMPT_LENGTH,
                 "customized": customized,
                 "customized_error": customized_error,
             }
         if task not in TASKS or not provider_id:
-            return {"status": "error", "message": "请选择渠道和识别任务"}
+            return _panel_error("vision.invalid_prompt_selection", "请选择渠道和识别任务")
         try:
             view = self.p.vision_prompts.view(provider_id, task)
         except ValueError as exc:
-            return {"status": "error", "message": str(exc)}
+            return _panel_error(
+                "vision.invalid_prompt_config", str(exc), diagnostic=public_error_text(exc)
+            )
         except OSError:
-            return {"status": "error", "message": "提示词文件读取失败，请检查运行目录"}
+            return _panel_error("vision.prompt_read_failed", "提示词文件读取失败，请检查运行目录")
         return {
             "status": "ok",
             "provider_id": provider_id,
@@ -3733,20 +4561,34 @@ class WebPanel:
             return g
         provider_id, task, action = body.get("provider_id"), body.get("task"), body.get("action")
         if not isinstance(task, str) or task not in TASKS:
-            return {"status": "error", "message": "请选择有效的识别任务"}
+            return _panel_error("vision.invalid_task", "请选择有效的识别任务")
         if action in ("save", "activate") and provider_id not in self._provider_ids():
-            return {"status": "error", "message": "渠道未加载，请刷新渠道列表"}
+            return _panel_error("vision.provider_unloaded", "渠道未加载，请刷新渠道列表")
         try:
             view = self.p.vision_prompts.apply(
                 provider_id, task, action, body.get("revision"), text=body.get("text")
             )
         except PromptConflict as exc:
-            return {"status": "error", "code": "revision_conflict", "message": str(exc)}
+            return _panel_error(
+                "revision_conflict", str(exc), message_key="error.vision.revision_conflict"
+            )
         except ValueError as exc:
-            return {"status": "error", "message": str(exc)}
+            return _panel_error(
+                "vision.invalid_prompt_update", str(exc), diagnostic=public_error_text(exc)
+            )
         except OSError:
-            return {"status": "error", "message": "提示词文件保存失败，请检查运行目录"}
+            return _panel_error("vision.prompt_write_failed", "提示词文件保存失败，请检查运行目录")
         return {"status": "ok", "provider_id": provider_id, "task": task, **view}
+
+    @staticmethod
+    def _command_catalogs(locales):
+        return {
+            lang: {
+                key: {"label": row.label, "summary": row.summary, "aliases": row.aliases}
+                for key, row in view.commands.items()
+            }
+            for lang, view in locales.views.items()
+        }
 
     async def command_stats(self):
         if (gone := self._gone()) is not None:
@@ -3764,6 +4606,7 @@ class WebPanel:
                         **row,
                         "name_zh": command.name if command else key,
                         "name_en": command.name_en if command else key,
+                        "label_key": f"command.{key}.label",
                     }
                 )
             return rows
@@ -3773,6 +4616,7 @@ class WebPanel:
             "timezone": "UTC",
             "latency_scope": "handler",
             "latency_unit": "ms",
+            "catalogs": self._command_catalogs(await self._locale_registry()),
             "last_7_days": named_rows(7),
             "last_30_days": named_rows(30),
         }
@@ -3804,7 +4648,7 @@ class WebPanel:
                 self._legacy_ambiguous_keys.update(self._legacy_command_form[1] ^ disabled)
             self._legacy_command_form = revision, disabled
         groups = []
-        for (name, name_en), commands in _COMMAND_GROUPS.items():
+        for (group_id, name, name_en), commands in _COMMAND_GROUPS.items():
             rows = []
             for command in commands:
                 key = command.key
@@ -3816,17 +4660,29 @@ class WebPanel:
                     {
                         **command._asdict(),
                         "group": name,
+                        "group_id": group_id,
+                        "label_key": f"command.{key}.label",
+                        "summary_key": f"command.{key}.summary",
                         "aliases": sorted(aliases - {command.name, key}),
                         "aliases_en": sorted(aliases_en - {key}),
                         "enabled": key not in disabled,
                         "locked": key in GLOBAL_PROTECTED_COMMANDS,
                     }
                 )
-            groups.append({"name": name, "name_en": name_en, "commands": rows})
+            groups.append(
+                {
+                    "id": group_id,
+                    "label_key": f"commands.group.{group_id}",
+                    "name": name,
+                    "name_en": name_en,
+                    "commands": rows,
+                }
+            )
         total = len(COMMAND_ALIASES)
         return {
             "revision": revision,
             "groups": groups,
+            "catalogs": self._command_catalogs(await self._locale_registry()),
             "disabled": sorted(disabled),
             "default_disabled": sorted(DEFAULT_DISABLED_COMMANDS),
             "counts": {
@@ -3858,43 +4714,53 @@ class WebPanel:
                         for key, value in edits.items()
                     )
                 ):
-                    return {"status": "error", "message": "请提交配置修订号与改动键的禁用状态"}
+                    return _panel_error(
+                        "commands.invalid_delta", "请提交配置修订号与改动键的禁用状态"
+                    )
             else:
                 values = body.get("disabled")
                 if not isinstance(values, list) or any(
                     not isinstance(key, str) or key not in COMMAND_ALIASES for key in values
                 ):
-                    return {"status": "error", "message": "请提交只含有效主指令键的禁用列表"}
-                if GLOBAL_PROTECTED_COMMANDS.intersection(values):
-                    return {"status": "error", "message": "核心必留指令无法关闭"}
+                    return _panel_error("commands.invalid_list", "请提交只含有效主指令键的禁用列表")
+                if protected := sorted(GLOBAL_PROTECTED_COMMANDS.intersection(values)):
+                    return _panel_error(
+                        "commands.protected",
+                        "核心必留指令无法关闭",
+                        params={"command": protected[0]},
+                    )
                 if "revision" not in body:
                     source = self._legacy_command_form[0] if self._legacy_command_form else revision
                     if (
                         source not in self._command_history
                         or self._legacy_ambiguous_keys.intersection(current ^ set(values))
                     ):
-                        return {
-                            "status": "error",
-                            "code": "legacy_revision_required",
-                            "revision": revision,
-                            "disabled": sorted(current),
-                            "message": "旧版整表没有修订号，无法区分其他窗口的改动。请用新版指令开关面板重新提交。",
-                        }
+                        return _panel_error(
+                            "legacy_revision_required",
+                            "旧版整表没有修订号，无法区分其他窗口的改动。请用新版指令开关面板重新提交。",
+                            message_key="error.commands.legacy_revision_required",
+                            revision=revision,
+                            disabled=sorted(current),
+                        )
 
             if not isinstance(source, str) or source not in self._command_history:
-                return {
-                    "status": "error",
-                    "code": "revision_unavailable",
-                    "revision": revision,
-                    "disabled": sorted(current),
-                    "message": "无法确认表单基线，请核对最新配置",
-                }
+                return _panel_error(
+                    "revision_unavailable",
+                    "无法确认表单基线，请核对最新配置",
+                    message_key="error.commands.revision_unavailable",
+                    revision=revision,
+                    disabled=sorted(current),
+                )
             base = self._command_history[source]
             if edits is None:
                 target = frozenset(values)
                 edits = {key: key in target for key in base ^ target}
-            if any(key in GLOBAL_PROTECTED_COMMANDS and value for key, value in edits.items()):
-                return {"status": "error", "message": "核心必留指令无法关闭"}
+            if protected := sorted(
+                key for key, value in edits.items() if value and key in GLOBAL_PROTECTED_COMMANDS
+            ):
+                return _panel_error(
+                    "commands.protected", "核心必留指令无法关闭", params={"command": protected[0]}
+                )
 
             # 已经达到相同目标的重复提交幂等。也识别期间被改动后又改回的键。
             newer = list(self._command_history)
@@ -3903,36 +4769,54 @@ class WebPanel:
             )
             clashes = [key for key in edits if key in touched and edits[key] != (key in current)]
             if clashes:
-                return {
-                    "status": "conflict",
-                    "code": "revision_conflict",
-                    "revision": revision,
-                    "disabled": sorted(current),
-                    "conflicts": sorted(clashes),
-                    "message": "其他窗口已修改同一指令：" + "、".join(sorted(clashes)),
-                }
+                return _panel_error(
+                    "revision_conflict",
+                    "其他窗口已修改同一指令：" + "、".join(sorted(clashes)),
+                    status="conflict",
+                    message_key="error.commands.revision_conflict",
+                    params={"commands": sorted(clashes)},
+                    revision=revision,
+                    disabled=sorted(current),
+                    conflicts=sorted(clashes),
+                )
             disabled = sorted(
                 (current - edits.keys()) | {key for key, value in edits.items() if value}
             )
             conf = getattr(self.p, "_config", None)
             if conf is None or not callable(getattr(conf, "save_config", None)):
-                return {"status": "error", "message": "无法取得插件配置，指令开关未保存"}
+                return _panel_error(
+                    "commands.config_unavailable", "无法取得插件配置，指令开关未保存"
+                )
             changes = {"disabled_commands": disabled}
             try:
                 if conf.get("disabled_commands") != disabled:
                     _write_config_changes(conf, changes)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[sdjk] 指令开关保存失败（%s）", type(exc).__name__)
-                return {"status": "error", "message": "指令开关保存失败，请检查插件配置"}
+                return _panel_error("commands.save_failed", "指令开关保存失败，请检查插件配置")
             self._apply_live(changes)
             revision, _ = self._command_snapshot()
         logger.info("[sdjk] 面板保存指令开关：关闭 %d 条", len(disabled))
         return {"status": "ok", "disabled": disabled, "revision": revision}
 
+    async def _locale_registry(self):
+        provider = getattr(self.p, "locales", None)
+        return await provider.request() if provider else i18n.registry()
+
+    @staticmethod
+    def _effective_schema(locales):
+        schema = load_schema()
+        if "default_language" in schema:
+            schema["default_language"] = dict(
+                schema["default_language"], options=list(locales.configs)
+            )
+        return schema
+
     async def settings(self):
         if (g := self._gone()) is not None:
             return g
-        schema = load_schema()
+        locales = await self._locale_registry()
+        schema = self._effective_schema(locales)
         cfg = getattr(self.p, "cfg", {}) or {}
         seen: set[str] = set()
         groups = []
@@ -3957,7 +4841,26 @@ class WebPanel:
                         "type": kind,
                         "label": spec.get("description", k),
                         "hint": spec.get("hint", ""),
+                        "label_key": f"field.{k}.label",
+                        "hint_key": f"field.{k}.hint",
                         "options": spec.get("options"),
+                        "option_catalog": [
+                            {
+                                "value": value,
+                                "label_key": spec.get("option_message_keys", {}).get(value),
+                            }
+                            for value in spec.get("options", ())
+                        ],
+                        **(
+                            {
+                                "option_labels": {
+                                    spec.config_value: spec.native_name
+                                    for spec in locales.specs.values()
+                                }
+                            }
+                            if k == "default_language"
+                            else {}
+                        ),
                         "provider": spec.get("_special") == "select_provider",
                         "default": default,
                         "value": None if secret else value,
@@ -3971,6 +4874,10 @@ class WebPanel:
         choice = cfg.get("panel_platforms") or []
         return {
             "groups": groups,
+            "field_catalog": {
+                key: {"label_key": f"field.{key}.label", "hint_key": f"field.{key}.hint"}
+                for key in schema
+            },
             "disabled_commands": sorted(_global_disabled_commands(cfg)),
             "providers": self._provider_ids(),
             "platform_info": {
@@ -4073,22 +4980,42 @@ class WebPanel:
 
     async def vision_migration_status(self):
         if self.closed:
-            return {"ok": False, "code": "closed"}
+            return _panel_error(
+                "closed", status=None, message_key="error.migration.closed", ok=False
+            )
         try:
             return self._migration_plan()
         except (ValueError, OSError) as exc:
-            return {"ok": False, "code": "invalid_config", "message": str(exc)}
+            return _panel_error(
+                "invalid_config",
+                str(exc),
+                status=None,
+                message_key="error.migration.invalid_config",
+                diagnostic=public_error_text(exc),
+                ok=False,
+            )
 
     async def vision_migration_prepare(self):
         if self.closed:
-            return {"ok": False, "code": "closed"}
+            return _panel_error(
+                "closed", status=None, message_key="error.migration.closed", ok=False
+            )
         body = await self._body()
         if self.closed:
-            return {"ok": False, "code": "closed"}
+            return _panel_error(
+                "closed", status=None, message_key="error.migration.closed", ok=False
+            )
         try:
             plan = self._migration_plan(body.get("operation", "migrate"))
         except (ValueError, OSError) as exc:
-            return {"ok": False, "code": "invalid_config", "message": str(exc)}
+            return _panel_error(
+                "invalid_config",
+                str(exc),
+                status=None,
+                message_key="error.migration.invalid_config",
+                diagnostic=public_error_text(exc),
+                ok=False,
+            )
         if not plan["can_apply"]:
             return {
                 **plan,
@@ -4099,7 +5026,13 @@ class WebPanel:
             token: row for token, row in self._migration_previews.items() if row["expires"] > now
         }
         if len(self._migration_previews) >= 4:
-            return {"ok": False, "code": "busy", "message": "待确认迁移过多，请稍后重新预览"}
+            return _panel_error(
+                "busy",
+                "待确认迁移过多，请稍后重新预览",
+                status=None,
+                message_key="error.migration.limit",
+                ok=False,
+            )
         token = uuid.uuid4().hex
         self._migration_previews[token] = {"plan": plan, "expires": now + 180}
         return {**plan, "token": token, "expires_in": 180}
@@ -4107,59 +5040,103 @@ class WebPanel:
     async def vision_migration_release(self):
         """幂等释放指定预览；不读写配置，也不影响其它窗口。"""
         if self.closed:
-            return {"ok": False, "code": "closed"}
+            return _panel_error(
+                "closed", status=None, message_key="error.migration.closed", ok=False
+            )
         body = await self._body()
         if self.closed:
-            return {"ok": False, "code": "closed"}
+            return _panel_error(
+                "closed", status=None, message_key="error.migration.closed", ok=False
+            )
         token = body.get("token")
         if not isinstance(token, str):
-            return {"ok": False, "code": "token_unavailable"}
+            return _panel_error(
+                "token_unavailable",
+                status=None,
+                message_key="error.migration.token_unavailable",
+                ok=False,
+            )
         released = self._migration_previews.pop(token, None) is not None
         return {"ok": True, "released": released}
 
     async def vision_migration_apply(self):
         if self.closed:
-            return {"ok": False, "code": "closed"}
+            return _panel_error(
+                "closed", status=None, message_key="error.migration.closed", ok=False
+            )
         body = await self._body()
         if self.closed:
-            return {"ok": False, "code": "closed"}
+            return _panel_error(
+                "closed", status=None, message_key="error.migration.closed", ok=False
+            )
         if body.get("confirmed") is not True:
-            return {"ok": False, "code": "confirmation_required"}
+            return _panel_error(
+                "confirmation_required",
+                status=None,
+                message_key="error.migration.confirmation_required",
+                ok=False,
+            )
         token = body.get("token")
         if not isinstance(token, str):
-            return {"ok": False, "code": "token_unavailable"}
+            return _panel_error(
+                "token_unavailable",
+                status=None,
+                message_key="error.migration.token_unavailable",
+                ok=False,
+            )
         pending = self._migration_previews.get(token)
         if pending is None or pending["expires"] <= time.monotonic():
             self._migration_previews.pop(token, None)
-            return {"ok": False, "code": "token_unavailable"}
+            return _panel_error(
+                "token_unavailable",
+                status=None,
+                message_key="error.migration.token_unavailable",
+                ok=False,
+            )
         if (
             self._save_lock.locked()
             or self._test_lock.locked()
             or getattr(self.p, "_ocr_busy", None)
         ):
-            return {
-                "ok": False,
-                "code": "busy",
-                "message": "设置正在保存或识图正在进行，请结束后重新确认",
-            }
+            return _panel_error(
+                "busy",
+                "设置正在保存或识图正在进行，请结束后重新确认",
+                status=None,
+                message_key="error.migration.busy",
+                ok=False,
+            )
         async with self._save_lock:
             self._migration_previews.pop(token, None)
             expected = pending["plan"]
             try:
                 plan = self._migration_plan(expected["operation"])
             except (ValueError, OSError) as exc:
-                return {"ok": False, "code": "invalid_config", "message": str(exc)}
+                return _panel_error(
+                    "invalid_config",
+                    str(exc),
+                    status=None,
+                    message_key="error.migration.invalid_config",
+                    diagnostic=public_error_text(exc),
+                    ok=False,
+                )
             if (
                 plan["revision"] != expected["revision"]
                 or body.get("revision") != expected["revision"]
             ):
-                return {
-                    "ok": False,
-                    "code": "revision_conflict",
-                    "message": "配置或渠道可用性已变化，请重新预览",
-                }
+                return _panel_error(
+                    "revision_conflict",
+                    "配置或渠道可用性已变化，请重新预览",
+                    status=None,
+                    message_key="error.migration.revision_conflict",
+                    ok=False,
+                )
             if not plan["can_apply"]:
-                return {"ok": False, "code": "selection_required"}
+                return _panel_error(
+                    "selection_required",
+                    status=None,
+                    message_key="error.migration.selection_required",
+                    ok=False,
+                )
             conf = self.p._config
             clean = plan["changes"]
             previous = {key: conf[key] for key in clean if key in conf}
@@ -4172,11 +5149,13 @@ class WebPanel:
                         conf[key] = previous[key]
                     else:
                         conf.pop(key, None)
-                return {
-                    "ok": False,
-                    "code": "save_failed",
-                    "message": "配置保存失败，未改变运行状态；请检查持久配置后重新预览",
-                }
+                return _panel_error(
+                    "save_failed",
+                    "配置保存失败，未改变运行状态；请检查持久配置后重新预览",
+                    status=None,
+                    message_key="error.migration.save_failed",
+                    ok=False,
+                )
             self._apply_live(clean)
             self._migration_previews.clear()
             logger.info("[sdjk] 管理员确认视觉路由%s：%s", plan["operation"], sorted(clean))
@@ -4193,12 +5172,96 @@ class WebPanel:
     async def panel_language(self):
         if (g := self._gone()) is not None:
             return g
+        locales = await self._locale_registry()
+        manager = getattr(self.p, "asset_packs", None)
+        packs = []
+        catalog_error = None
+        if manager is not None:
+            try:
+                for descriptor in manager.locale_catalog():
+                    pack_id = descriptor.pack_id
+                    if descriptor.panel_locale:
+                        packs.append(
+                            {
+                                **{
+                                    key: value
+                                    for key, value in asdict(descriptor.panel_locale).items()
+                                    if key not in {"aliases", "suffixes"}
+                                },
+                                "pack_id": pack_id,
+                                "archive_bytes": descriptor.archive_max_bytes,
+                                "font_archive_bytes": (
+                                    manager._descriptor(
+                                        descriptor.panel_locale.font_pack_id
+                                    ).archive_max_bytes
+                                    if descriptor.panel_locale.font_pack_id
+                                    else 0
+                                ),
+                            }
+                        )
+            except AssetPackError as exc:
+                logger.warning("[sdjk] 面板语言包目录读取失败：%s", exc.code)
+                catalog_error = {
+                    "code": "assets.catalog_unavailable",
+                    "params": {"cause": exc.code},
+                }
         cfg = getattr(self.p, "cfg", None) or {}
         language = cfg.get(PANEL_LANGUAGE)
-        return {
-            "language": language if language in ("cn", "en") else "",
+        options = []
+        with i18n.use_registry(locales):
+            for spec in locales.specs.values():
+                view = locales.views.get(spec.id)
+                texts = {
+                    key: view.panel[key] if view else ui(f"panel.{key}", spec.id)
+                    for key in ("heading", "sync_hint", "save_error")
+                }
+                options.append(
+                    {
+                        "id": spec.id,
+                        "config_value": spec.config_value,
+                        "html_lang": spec.html_lang,
+                        "native_name": spec.native_name,
+                        **texts,
+                        **(
+                            {"layout": spec.formatting.layout, "pack_id": view.pack_id}
+                            if view
+                            else {}
+                        ),
+                    }
+                )
+        saved_card = cfg.get("default_language")
+        panel_status = i18n.language_status(language, locales)
+        card_status = await asyncio.to_thread(
+            i18n.language_status, saved_card, locales, manager=manager, cards=True
+        )
+        result = {
+            "language": (
+                locales.specs[panel_status["effective_language"]].config_value
+                if panel_status["saved_language"]
+                else ""
+            ),
+            **panel_status,
             "sync_card_language": cfg.get(PANEL_LANGUAGE_INITIALIZED) is not True,
+            "card_language": card_status["effective_language"],
+            "card_language_status": card_status,
+            "available_locales": options,
+            "installable_locales": [pack for pack in packs if pack["id"] not in locales.specs],
+            "language_packs": packs,
+            "dictionary_version": "1",
+            "catalog_error": catalog_error,
+            "dictionaries": {key: dict(view.panel) for key, view in locales.views.items()},
         }
+        if panel_status["reason"]:
+            result["panel_fallback"] = {
+                "code": "locale.pack_unavailable",
+                "params": {"language": language},
+            }
+        if card_status["reason"] == "pack_unavailable":
+            result["card_fallback"] = {
+                "code": "locale.card_pack_unavailable",
+                "params": {"language": saved_card},
+            }
+        return result
 
     async def settings_save(self):
         """校验后写回插件配置（AstrBotConfig.save_config）；能即时生效的同步到运行中的实例。"""
@@ -4207,59 +5270,108 @@ class WebPanel:
         body = await self._body()
         if (g := self._gone()) is not None:
             return g
+        locales = await self._locale_registry()
         initial = "initial_language" in body
         if initial:
             language = body["initial_language"]
-            if "changes" in body or language not in ("cn", "en"):
-                return {"status": "error", "message": "首次语言选择无效"}
+            if (
+                "changes" in body
+                or not isinstance(language, str)
+                or language not in locales.configs
+            ):
+                return _panel_error(
+                    "invalid_language",
+                    "首次语言选择无效",
+                    message_key="error.settings.initial_language_invalid",
+                )
             changes = {PANEL_LANGUAGE: language}
         else:
             changes = body.get("changes")
         if not isinstance(changes, dict) or not changes:
-            return {"status": "error", "message": "没有要保存的改动"}
-        schema = load_schema()
+            return _panel_error("settings.empty", "没有要保存的改动")
+        schema = self._effective_schema(locales)
         clean, errors = {}, {}
         for k, v in changes.items():
-            if k == PANEL_LANGUAGE and v not in ("cn", "en"):
-                errors[k] = "界面语言无效"
+            if k == PANEL_LANGUAGE and (not isinstance(v, str) or v not in locales.configs):
+                errors[k] = _FieldError(
+                    "invalid_choice", "界面语言无效", choices=list(locales.configs)
+                )
                 continue
             if k == PANEL_LANGUAGE_INITIALIZED:
-                errors[k] = "该项由首次语言选择管理"
+                errors[k] = _FieldError("initial_language_only", "该项由首次语言选择管理")
                 continue
             if k == "vision_routes_isolated":
-                errors[k] = "请通过迁移预览与确认操作更改隔离状态"
+                errors[k] = _FieldError("migration_only", "请通过迁移预览与确认操作更改隔离状态")
                 continue
             if k == "disabled_commands":
-                errors[k] = "请通过指令开关页面管理"
+                errors[k] = _FieldError("command_switch_only", "请通过指令开关页面管理")
                 continue
             if k not in schema:
-                errors[k] = "未知配置项"
+                errors[k] = _FieldError("unknown", "未知配置项")
                 continue
             try:
                 clean[k] = coerce_setting(schema[k], v, key=k)
+            except _FieldError as exc:
+                errors[k] = exc
             except ValueError as exc:
-                errors[k] = str(exc)
+                errors[k] = _FieldError("out_of_range", str(exc))
         if errors:
-            return {"status": "error", "message": "；".join(f"{k}：{v}" for k, v in errors.items())}
-        if self._save_lock.locked():
-            return {"status": "error", "message": "上一次保存还没结束"}
+            return _settings_errors(errors)
+        if self._save_lock.locked() and not initial:
+            return _panel_error(
+                "save_busy", "上一次保存还没结束", message_key="error.settings.save_busy"
+            )
         async with self._save_lock:
+            if {PANEL_LANGUAGE, "default_language"} & clean.keys():
+                locales = await self._locale_registry()
             conf = getattr(self.p, "_config", None)
             if conf is None or not hasattr(conf, "save_config"):
-                return {
-                    "status": "error",
-                    "message": "拿不到插件配置对象，请在 AstrBot 的插件配置页修改",
-                }
+                return _panel_error(
+                    "settings.config_unavailable",
+                    "拿不到插件配置对象，请在 AstrBot 的插件配置页修改",
+                )
             # 已开着的旧首选弹框只能读取先保存的偏好，不能覆盖另一窗口的新设置。
             prior_language = conf.get(PANEL_LANGUAGE)
-            if initial and prior_language in ("cn", "en"):
+            if initial and isinstance(prior_language, str) and prior_language in locales.configs:
                 return {"saved": [], "need_reload": [], PANEL_LANGUAGE: prior_language}
+            if any(
+                clean[key] not in locales.configs
+                for key in (PANEL_LANGUAGE, "default_language")
+                if key in clean
+            ):
+                return _panel_error(
+                    "invalid_language",
+                    "界面语言无效",
+                    message_key="error.settings.invalid_language",
+                )
             if (
                 PANEL_LANGUAGE in clean
-                and prior_language not in ("cn", "en")
+                and not prior_language
                 and conf.get(PANEL_LANGUAGE_INITIALIZED) is not True
             ):
                 clean.setdefault("default_language", clean[PANEL_LANGUAGE])
+            community_base = clean.get("community_data_url")
+            client = getattr(self.p, "client", None)
+            allow_private = clean.get(
+                "allow_private_urls",
+                conf.get("allow_private_urls", getattr(client, "allow_private_urls", False)),
+            )
+            if community_base and not allow_private:
+                try:
+                    why = await asyncio.wait_for(private_url_reason(community_base), timeout=5)
+                except asyncio.TimeoutError:
+                    why = "域名解析超时"
+                if (g := self._gone()) is not None:
+                    return g
+                if why:
+                    return _settings_errors(
+                        {
+                            "community_data_url": _FieldError(
+                                "community_url_not_public",
+                                why,
+                            )
+                        }
+                    )
             saved = sorted(clean)
             if "default_language" in clean:
                 clean[PANEL_LANGUAGE_INITIALIZED] = True
@@ -4268,7 +5380,12 @@ class WebPanel:
             try:
                 _write_config_changes(conf, clean)
             except Exception as exc:  # noqa: BLE001
-                return {"status": "error", "message": f"写配置失败：{exc}"}
+                return _panel_error(
+                    "save_failed",
+                    f"写配置失败：{exc}",
+                    message_key="error.settings.save_failed",
+                    diagnostic=public_error_text(exc),
+                )
             self._apply_live(clean)
             port = damage_engine.portable_port(getattr(self.p, "cfg", None))
             if port != previous_port and (service := getattr(self.p, "damage_engine", None)):
@@ -4278,6 +5395,8 @@ class WebPanel:
         result = {"saved": saved, "need_reload": need}
         if PANEL_LANGUAGE in clean:
             result[PANEL_LANGUAGE] = clean[PANEL_LANGUAGE]
+        if "community_data_url" in clean:
+            result["values"] = {"community_data_url": community_base}
         return result
 
     def _apply_live(self, clean: dict) -> None:
@@ -4303,8 +5422,6 @@ class WebPanel:
                 setattr(client, key, bool(clean[key]))
                 source_changed = True
         if "community_data_url" in clean:
-            from .api_client import normalize_community_base
-
             base = normalize_community_base(clean["community_data_url"])
             if base != getattr(client, "community_base", ""):
                 client.community_base = base
@@ -4336,11 +5453,11 @@ class WebPanel:
             return g
         sid = str(body.get("sid") or "")
         if not re.fullmatch(r"[0-9a-f]{4,32}", sid):
-            return {"status": "error", "message": "订阅 ID 不合法"}
+            return _panel_error("subscriptions.invalid_id", "订阅 ID 不合法")
         n = await self.p.subs.remove(lambda s: s.sid == sid)
         logger.info("[sdjk] 面板删除订阅 %s：%d 条", sid, n)
         if not n:
-            return {"status": "error", "message": "没找到这条订阅（可能已过期被清理）"}
+            return _panel_error("subscriptions.not_found", "没找到这条订阅（可能已过期被清理）")
         return {"removed": n}
 
     async def group_push(self):
@@ -4352,10 +5469,10 @@ class WebPanel:
         umo = self._umo_of(str(body.get("key") or ""))
         on = body.get("push")
         if umo is None or not isinstance(on, bool):
-            return {"status": "error", "message": "会话或开关值不合法"}
+            return _panel_error("subscriptions.invalid_session_toggle", "会话或开关值不合法")
         groups = getattr(self.p, "groups", None)
         if groups is None:
-            return {"status": "error", "message": "群设置不可用"}
+            return _panel_error("subscriptions.groups_unavailable", "群设置不可用")
         await groups.set_switch(umo, "push", on)
         logger.info("[sdjk] 面板%s群推送：%s", "开启" if on else "关闭", mask_umo(umo))
         return {"push": on}
@@ -4369,10 +5486,10 @@ class WebPanel:
             return g
         umo = self._umo_of(str(body.get("key") or ""))
         if umo is None:
-            return {"status": "error", "message": "会话不合法"}
+            return _panel_error("subscriptions.invalid_session", "会话不合法")
         groups = getattr(self.p, "groups", None)
         if groups is None:
-            return {"status": "error", "message": "群设置不可用"}
+            return _panel_error("subscriptions.groups_unavailable", "群设置不可用")
         await groups.set_pause(umo, None)
         push = getattr(self.p, "push", None)
         mem = getattr(push, "_pause", None)
@@ -4455,7 +5572,9 @@ class WebPanel:
 
         r = self._renderer()
         if r is None:
-            return {"status": "error", "message": "渲染器不可用（Pillow 未安装？先安装依赖）"}
+            return _panel_error(
+                "appearance.renderer_unavailable", "渲染器不可用（Pillow 未安装？先安装依赖）"
+            )
 
         def snapshot():
             with self._appearance_lock:
@@ -4513,7 +5632,7 @@ class WebPanel:
             return g
         tokens = body.get("tokens")
         if not isinstance(tokens, list) or not all(isinstance(t, str) for t in tokens):
-            return {"status": "error", "message": "图片草稿版本无效"}
+            return _panel_error("appearance.invalid_draft", "图片草稿版本无效")
         for token in tokens:
             self._theme_drafts.pop(token, None)
         return {"released": True}
@@ -4524,12 +5643,16 @@ class WebPanel:
             return g
         r = self._renderer()
         if r is None:
-            return {"status": "error", "message": "渲染器不可用（Pillow 未安装？先安装依赖）"}
+            return _panel_error(
+                "appearance.renderer_unavailable", "渲染器不可用（Pillow 未安装？先安装依赖）"
+            )
         body = await self._body()
         if (g := self._gone()) is not None:
             return g
         cand = self._theme_candidate(body)
         locate = body.get("locate")
+
+        locales = await self._locale_registry()
 
         def run():
             import base64
@@ -4549,27 +5672,26 @@ class WebPanel:
                 else:
                     options[key] = r.theme_image(kind) if cand[key] else None
             colors = options.pop("colors")
-            self._preview_r.fonts = r.fonts  # 预览跟正式出图用同一套字体
 
-            def render_sample(palette):
+            def render_sample(palette, sample, fonts=None):
                 R.apply_theme(palette, **options)
-                sample = (
-                    PREVIEW_EN if i18n.is_en() else (PREVIEW_TITLE, PREVIEW_LINES, PREVIEW_FOOT)
-                )
-                path = self._preview_r.render(*sample)
+                kwargs = {"fonts": fonts} if fonts is not None else {}
+                path = self._preview_r.render(*sample, **kwargs)
                 if not path:
-                    raise RuntimeError("渲染失败")
+                    return None
                 try:
                     return Path(path).read_bytes()
                 finally:
                     Path(path).unlink(missing_ok=True)
 
-            def locate_slot(data, slot, color):
+            def locate_slot(data, slot, color, sample, fonts):
                 from io import BytesIO
 
                 from PIL import Image, ImageChops
 
-                marked = render_sample({**colors, slot: color})
+                marked = render_sample({**colors, slot: color}, sample, fonts)
+                if not marked:
+                    return data, None
                 with Image.open(BytesIO(data)) as base, Image.open(BytesIO(marked)) as tinted:
                     changed = (
                         base.size != tinted.size
@@ -4583,8 +5705,42 @@ class WebPanel:
             cfg = getattr(self.p, "cfg", {}) or {}
             result = {}
             try:
-                with i18n.use_lang(cfg.get("default_language")):
-                    data = render_sample(colors)
+                with i18n.use_registry(locales), i18n.use_lang(cfg.get("default_language")):
+                    from .render import font_notice
+
+                    manager = getattr(r, "asset_packs", None)
+                    status = i18n.language_status(
+                        cfg.get("default_language"), locales, manager=manager, cards=True
+                    )
+                    result.update(status, language=i18n.current_lang())
+                    sample = _panel_sample()
+                    fonts = None
+                    font_pack = i18n.required_font_pack()
+                    if font_pack:
+                        fonts = r.locale_fonts()
+                    else:
+                        if refresh := getattr(r, "refresh_asset_fonts", None):
+                            refresh()
+                        self._preview_r.fonts = r.fonts
+                    data = render_sample(colors, sample, fonts) if fonts or not font_pack else None
+                    if not data:
+                        if not font_pack:
+                            raise RuntimeError("渲染失败")
+                        state = (
+                            "coverage"
+                            if fonts
+                            else manager.snapshot_state(font_pack)
+                            if manager
+                            else "not_installed"
+                        )
+                        return {
+                            **result,
+                            "text": R.text_card(*sample),
+                            "reason": "font_coverage" if fonts else "font_unavailable",
+                            "recovery_action": None if fonts else "restore_font_pack",
+                            "font_notice": font_notice(state),
+                            "font_state": state,
+                        }
                     if isinstance(locate, str) and locate in (defaults := R.theme_defaults()):
                         # 与同一份草稿的正常样卡对拍。色槽已是品红时改用亮青，仍可看出位置。
                         color = (
@@ -4592,7 +5748,7 @@ class WebPanel:
                             if colors.get(locate, defaults[locate]) == "#ff2bd6"
                             else "#ff2bd6"
                         )
-                        data, marker = locate_slot(data, locate, color)
+                        data, marker = locate_slot(data, locate, color, sample, fonts)
                         result["locator"] = {"slot": locate, "color": marker}
             finally:
                 R.apply_theme(**saved)
@@ -4605,7 +5761,9 @@ class WebPanel:
         except _PanelClosed:
             return self._gone()
         except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "message": f"预览失败：{exc}"}
+            return _panel_error(
+                "appearance.preview_failed", f"预览失败：{exc}", diagnostic=public_error_text(exc)
+            )
         return {**result, "ms": int((time.perf_counter() - t0) * 1000)}
 
     async def theme_save(self):
@@ -4614,7 +5772,7 @@ class WebPanel:
             return g
         r = self._renderer()
         if r is None:
-            return {"status": "error", "message": "渲染器不可用"}
+            return _panel_error("appearance.renderer_unavailable_short", "渲染器不可用")
         from .render import theme_defaults
 
         body = await self._body()
@@ -4670,7 +5828,9 @@ class WebPanel:
         except _PanelClosed:
             return self._gone()
         except (ValueError, OSError) as exc:
-            return {"status": "error", "message": f"主题保存失败：{exc}"}
+            return _panel_error(
+                "appearance.save_failed", f"主题保存失败：{exc}", diagnostic=public_error_text(exc)
+            )
         logger.info("[sdjk] 面板保存主题：%s", cand)
         return {"saved": cand}
 
@@ -4679,17 +5839,17 @@ class WebPanel:
             return g
         r = self._renderer()
         if r is None:
-            return {"status": "error", "message": "渲染器不可用"}
+            return _panel_error("appearance.renderer_unavailable_short", "渲染器不可用")
         up = await self._upload_file()
         if (g := self._gone()) is not None:
             return g
         if up is None:
-            return {"status": "error", "message": "没有收到文件"}
+            return _panel_error("upload.missing_file", "没有收到文件")
         data = await up.read(_IMG_MAX_BYTES + 1)
         if (g := self._gone()) is not None:
             return g
         if len(data) > _IMG_MAX_BYTES:
-            return {"status": "error", "message": "图片超过 15 MB"}
+            return _panel_error("appearance.image_too_large", "图片超过 15 MB")
 
         def run():
             import io
@@ -4714,7 +5874,11 @@ class WebPanel:
         try:
             size, png = await asyncio.to_thread(run)
         except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "message": f"不是能识别的图片：{exc}"}
+            return _panel_error(
+                "appearance.invalid_image",
+                f"不是能识别的图片：{exc}",
+                diagnostic=public_error_text(exc),
+            )
         if (g := self._gone()) is not None:
             return g
         token = uuid.uuid4().hex
@@ -4738,7 +5902,7 @@ class WebPanel:
             return g
         kind = str(body.get("kind") or "")
         if r is None or kind not in ("bg", "logo"):
-            return {"status": "error", "message": "kind 只能是 bg / logo"}
+            return _panel_error("appearance.invalid_image_kind", "kind 只能是 bg / logo")
 
         def commit():
             # 先提交配置；它失败时不动原图。unlink失败则回滚本次theme改动。

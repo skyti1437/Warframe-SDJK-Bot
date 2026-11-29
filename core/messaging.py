@@ -17,8 +17,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
-from .i18n import L
+from . import i18n
 from .logging_compat import logger
+from .ui_messages import ui
 
 if TYPE_CHECKING:
     from .commands.base import Action
@@ -403,9 +404,7 @@ class MessagingBridge:
                 return
             message, user = query.message, query.from_user
             if message is None or user is None:
-                await query.answer(
-                    L("这条按钮没有可识别的会话。", "This button has no recognizable chat.")
-                )
+                await query.answer(ui("buttons.unknown_chat"))
                 return
             thread = str(getattr(message, "message_thread_id", None) or "")
             if thread == "1":
@@ -418,14 +417,7 @@ class MessagingBridge:
                 user.id,
                 query.id,
             )
-            await query.answer(
-                None
-                if ticket
-                else L(
-                    "按钮已过期、重复提交或不属于当前会话/用户。",
-                    "This button has expired, was already used, or does not belong to this chat/user.",
-                )
-            )
+            await query.answer(None if ticket else ui("buttons.invalid_or_expired"))
             if ticket:
                 self._dispatch(adapter, ticket, user.id, user.full_name, query.id, update)
 
@@ -728,15 +720,9 @@ class MessagingBridge:
     @staticmethod
     def _qq_button_hint(event):
         return (
-            L(
-                "指令按钮填入输入框后发送；密语填入后请复制到游戏聊天。",
-                "Command buttons fill the input box before sending; whispers are filled in, then copy them into the game chat.",
-            )
+            ui("buttons.qq_group")
             if getattr(event.message_obj, "group_id", "")
-            else L(
-                "执行按钮直接发送；密语填入后请复制到游戏聊天。",
-                "Run buttons send directly; whispers are filled in, then copy them into the game chat.",
-            )
+            else ui("buttons.qq_direct")
         )
 
     def _qq_keyboard(self, event, actions):
@@ -748,11 +734,13 @@ class MessagingBridge:
                 if action.owner_only
                 else {"type": 2}
             )
-            label = (
-                action.label.replace("复制", "填入").replace("Copy", "Fill")
-                if action.mode == "copy"
-                else action.label
-            )
+            label = action.label
+            if action.mode == "copy":
+                if i18n.uses_tc_pack():
+                    label = label.replace(ui("buttons.copy_word"), ui("buttons.fill_word"))
+                else:
+                    label = label.replace("复制", "填入").replace("Copy", "Fill")
+
             button = {
                 "id": secrets.token_hex(8),
                 "render_data": {"label": label, "visited_label": label, "style": 1},
@@ -761,7 +749,7 @@ class MessagingBridge:
                     "permission": permission,
                     "data": action.send,
                     "enter": not group and action.mode == "run",
-                    "unsupport_tips": L("请手动输入指令", "Please type the command manually"),
+                    "unsupport_tips": ui("buttons.unsupported"),
                 },
             }
             rows.setdefault(action.row, []).append(button)
@@ -794,7 +782,7 @@ class MessagingBridge:
         self._attempted.set(True)
         await event.client.send_message(
             chat_id=route.target,
-            text=L("请选择操作：", "Choose an action:"),
+            text=ui("buttons.choose"),
             parse_mode=None,
             reply_markup=tg.InlineKeyboardMarkup([rows[row] for row in sorted(rows)]),
             **kwargs,
@@ -826,10 +814,7 @@ class MessagingBridge:
                     await self._discord_notice(
                         dc,
                         interaction,
-                        L(
-                            "按钮已过期、重复提交或不属于当前会话/用户。",
-                            "This button has expired, was already used, or does not belong to this chat/user.",
-                        ),
+                        ui("buttons.invalid_or_expired"),
                     )
                     return
                 await self._discord_defer(dc, interaction)
@@ -850,13 +835,13 @@ class MessagingBridge:
         followup = getattr(event, "interaction_followup_webhook", None)
         if followup:
             self._attempted.set(True)
-            await followup.send(content=L("请选择操作：", "Choose an action:"), view=view)
+            await followup.send(content=ui("buttons.choose"), view=view)
         else:
             channel = event.client.get_channel(int(route.target))
             if channel is None:
                 channel = await event.client.fetch_channel(int(route.target))
             self._attempted.set(True)
-            await channel.send(content=L("请选择操作：", "Choose an action:"), view=view)
+            await channel.send(content=ui("buttons.choose"), view=view)
 
     # AstrBot 4.29.4 起，宿主的 Discord 客户端会对**所有**按钮点击抢先 defer（discord/client.py
     # on_interaction），与本插件 View 回调并发；同一交互只能应答一次。被宿主抢先应答属于正常情况：
@@ -948,7 +933,7 @@ class MessagingBridge:
         self._attempted.set(True)
         await event.web_client.chat_postMessage(
             channel=route.target,
-            text=L("请选择操作：", "Choose an action:"),
+            text=ui("buttons.choose"),
             mrkdwn=False,
             blocks=[{"type": "actions", "elements": rows[row]} for row in sorted(rows)],
             **kwargs,

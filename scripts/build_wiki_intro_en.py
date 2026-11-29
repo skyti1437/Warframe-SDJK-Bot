@@ -18,7 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "core" / "data"
-OUT = DATA / "wiki_intro_en.json"
+SOURCE = ROOT / "kb_src/asset-packs/wiki-intro"
+OUT = SOURCE / "wiki_intro_en.json"
 sys.path.insert(0, str(ROOT))
 from build_drops import parse_any, place_label, strip_tags, translate_label  # noqa: E402
 from build_wiki_intro import build_source_names, translate_source  # noqa: E402
@@ -230,9 +231,9 @@ def passive_line(title: str, value: str, key: str, en: dict) -> str:
     return ""
 
 
-def inventory() -> dict[str, set[str]]:
+def inventory(chinese: dict) -> dict[str, set[str]]:
     rows: dict[str, set[str]] = defaultdict(set)
-    for title, raw_lines in wiki._table()[0]:
+    for title, raw_lines in wiki.parse_table(chinese)[0]:
         for line in wiki._intro_lines(raw_lines):
             rendered = wiki._en_line(line)
             if _CJK.search(rendered):
@@ -373,13 +374,13 @@ def ability_line(value: str, shown: str, keys: str, en: dict, le: dict, zh: dict
 
 
 def build(
-    audit: dict, upgrades: dict, drops: list, recipe_data: dict, tables: dict
+    audit: dict, upgrades: dict, drops: list, recipe_data: dict, tables: dict, chinese: dict
 ) -> tuple[dict, Counter]:
     le, lz, en, zh = (tables[k] for k in ("languages_en", "languages_zh", "name_en", "name_zh"))
     mods = {m["uniqueName"]: m for m in upgrades["ExportUpgrades"]}
     locations = drop_index(drops, build_source_names({**en, **le}, {**zh, **lz}))
     recipes = recipes_by_name(recipe_data, en, zh)
-    existing = inventory()
+    existing = inventory(chinese)
     result: dict = {
         "schema": 1,
         "lines": {},
@@ -455,15 +456,18 @@ def main() -> int:
         default=DATA / "de",
         help="原文核对表绑定的 4 份词表所在目录",
     )
-    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--source", type=Path, default=SOURCE)
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     audit, audit_sha = read(args.audit)
     upgrades, upgrade_sha = read(args.upgrades)
     drops, drop_sha = read(args.drops)
     recipes, recipe_sha = read(args.recipes)
+    chinese, chinese_sha = read(args.source / "wiki_intro.json")
+    out = args.out or args.source / OUT.name
     hashes = {
-        "wiki_intro.json": hashlib.sha256((DATA / "wiki_intro.json").read_bytes()).hexdigest(),
+        "wiki_intro.json": chinese_sha,
         "ExportUpgrades_en.json": upgrade_sha,
         "scripts/build_drops.py": hashlib.sha256(
             (ROOT / "scripts/build_drops.py").read_bytes()
@@ -479,7 +483,7 @@ def main() -> int:
             + "、".join(k for k in hashes if hashes[k] != expected.get(k))
         )
     with i18n.use_lang("en"):
-        result, counts = build(audit, upgrades, drops, recipes, tables)
+        result, counts = build(audit, upgrades, drops, recipes, tables, chinese)
     result["source_sha256"] = {
         **hashes,
         "audit": audit_sha,
@@ -495,8 +499,9 @@ def main() -> int:
     )
     print(f"输出 UTF-8 {len(payload.encode('utf-8'))} 字节")
     if args.check:
-        return 0 if args.out.read_text(encoding="utf-8") == payload else 1
-    args.out.write_text(payload, encoding="utf-8")
+        return 0 if out.read_text(encoding="utf-8") == payload else 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(payload, encoding="utf-8")
     return 0
 
 

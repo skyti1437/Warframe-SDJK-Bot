@@ -945,6 +945,68 @@ async def group_store_failure_checks() -> None:
             )
 
 
+async def group_store_cancelled_write_checks() -> None:
+    from threading import Event
+
+    loop = asyncio.get_running_loop()
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "groups.json"
+        umo = "group://write"
+        store = GroupStore(path)
+        await store.set_switch(umo, "push", False)
+        writer = store._write_atomic
+        before = path.read_bytes()
+        for fail in (True, False):
+            started, release = asyncio.Event(), Event()
+
+            def blocked_write(snapshot):
+                loop.call_soon_threadsafe(started.set)
+                if not release.wait(5):
+                    raise AssertionError("测试未解除写盘阻塞")
+                if fail:
+                    raise OSError("写盘失败")
+                writer(snapshot)
+
+            with patch.object(store, "_write_atomic", side_effect=blocked_write):
+                task = asyncio.create_task(store.set_switch(umo, "push", True))
+                try:
+                    await asyncio.wait_for(started.wait(), timeout=5)
+                    task.cancel()
+                    await asyncio.sleep(0)
+                    check(
+                        "取消中的原子写盘尚未完成，读者仍见旧值",
+                        not task.done()
+                        and not store.get(umo)["push"]
+                        and path.read_bytes() == before,
+                    )
+                finally:
+                    release.set()
+                result = (await asyncio.gather(task, return_exceptions=True))[0]
+            if fail:
+                check(
+                    "取消叠加写盘失败时传播线程异常并保留原快照",
+                    isinstance(result, OSError)
+                    and not store.get(umo)["push"]
+                    and path.read_bytes() == before,
+                )
+                with patch.object(store, "_write_atomic", wraps=writer) as retry:
+                    await store.set_switch(umo, "push", True)
+                check(
+                    "失败后再次提交同值确实落盘",
+                    retry.call_count == 1
+                    and store.get(umo)["push"]
+                    and GroupStore(path).get(umo)["push"],
+                )
+                await store.set_switch(umo, "push", False)
+            else:
+                check(
+                    "取消期间写盘成功时发布新快照并向调用者传播取消",
+                    isinstance(result, asyncio.CancelledError)
+                    and store.get(umo)["push"]
+                    and GroupStore(path).get(umo)["push"],
+                )
+
+
 async def command_stats_checks() -> None:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "command_stats.json"
@@ -1027,8 +1089,51 @@ async def command_stats_checks() -> None:
             )
 
 
+async def s2_default_platform_names():
+    from core import i18n
+
+    with tempfile.TemporaryDirectory() as folder, i18n.use_lang("en"):
+        host = _make_plugin(Path(folder))
+        event = _AdminEvent()
+        for code, name in (
+            ("pc", "PC"),
+            ("ps", "PlayStation"),
+            ("xb", "Xbox"),
+            ("sw", "Nintendo Switch"),
+        ):
+            updated = await host._handle_admin(event, f".defaultplatform {code}")
+            current = await host._handle_admin(event, ".defaultplatform")
+            assert host.groups.platform(event.unified_msg_origin) == code
+            check(
+                f"S2 默认平台英文 {code}",
+                name in updated.raw_text
+                and name in current.raw_text
+                and not any(
+                    "\u3400" <= ch <= "\u9fff" for ch in updated.raw_text + current.raw_text
+                ),
+            )
+        menu = await host._handle_admin(event, ".menu")
+        check(
+            "S2 英文管理菜单命令及说明",
+            "Void fissures" in menu.raw_text
+            and not any("\u3400" <= ch <= "\u9fff" for ch in menu.raw_text),
+        )
+        install = await host._handle_admin(event, ".language tc")
+        check(
+            "S2 英文管理命令语言包安装提示",
+            "Traditional Chinese (install language pack)" in install.raw_text
+            and "admin panel" in install.raw_text
+            and not any("\u3400" <= ch <= "\u9fff" for ch in install.raw_text),
+            repr(install.raw_text),
+        )
+    with tempfile.TemporaryDirectory() as folder, i18n.use_lang("zh"):
+        current = await _make_plugin(Path(folder))._handle_admin(_AdminEvent(), ".默认平台")
+        check("S2 默认平台简中沿用国际服", current.raw_text == "当前默认平台：国际服")
+
+
 if __name__ == "__main__":
     asyncio.run(main())
+    asyncio.run(s2_default_platform_names())
     asyncio.run(terminate_checks())
     asyncio.run(dot_status_dispatch_checks())
     asyncio.run(legacy_switch_precedence_checks())
@@ -1036,6 +1141,7 @@ if __name__ == "__main__":
     asyncio.run(group_policy_checks())
     asyncio.run(digest_checks())
     asyncio.run(group_store_failure_checks())
+    asyncio.run(group_store_cancelled_write_checks())
     asyncio.run(command_stats_checks())
     print()
     if FAILED:

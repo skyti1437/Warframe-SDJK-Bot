@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import Optional
 
 from . import i18n
+from .game_terms import term
+from .ui_messages import ui
 
 DATA_DIR = Path(__file__).resolve().parent / "data" / "de"
 
@@ -110,6 +112,8 @@ def _job_names() -> dict:
 
 
 def _chain_name(path: str) -> str:
+    if i18n.uses_tc_pack():
+        return term(f"bounty:{path}", "name").display()
     tail = path.rstrip("/").rsplit("/", 1)[-1]
     return _job_names().get(path.lower(), {}).get("name") or tail
 
@@ -164,6 +168,16 @@ def region_locations(
         for loc in _manifest(cfg["manifest"]).get("LocationSpecificJobs") or []:
             s, picked = _pick(s, loc.get("Jobs") or [], int(loc.get("NumJobsToShow") or 0))
             rows.append((loc.get("LocationTag") or "", [cfg["prefix"] + p for p in picked]))
+    if i18n.uses_tc_pack():
+        return [
+            (
+                ui("bounty.camp", letter=tag[-1])
+                if region == "Ostrons" and tag in labels
+                else ui("term.missing"),
+                [_chain_name(path) for path in entries],
+            )
+            for tag, entries in rows
+        ]
     labels_en = (cfg.get("labels_en") or {}) if i18n.is_en() else {}
     return [
         (labels_en.get(tag) or labels.get(tag, tag), [_chain_name(path) for path in paths])

@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import damage_calc, damage_engine, formatters, matching, riven_analysis
-from .i18n import L, is_en
+from .game_terms import game_label, language_term, tc_name_matches, tc_query_english, term
+from .i18n import is_en, uses_tc_pack
+from .ui_messages import ui
 
 _DATA = Path(__file__).resolve().parent / "data"
 _TRAIT_MODELED = 1
@@ -78,15 +80,55 @@ MODES = {
     }.items()
     for alias in aliases
 }
-MODE_LABELS = {
-    "base": ("常态", "Base"),
-    "alternate": ("副射", "Alternate fire"),
-    "heavy": ("重击", "Heavy attack"),
-    "slam": ("重击震地", "Heavy slam"),
-    "cycle": ("灵化循环", "Incarnon cycle"),
-    "incarnon": ("灵化形态", "Incarnon form"),
+_MODE_MESSAGES = {
+    "base": "riven.mode.base",
+    "melee_base": "riven.mode.melee_base",
+    "alternate": "riven.mode.alternate",
+    "heavy": "riven.mode.heavy",
+    "slam": "riven.mode.slam",
+    "cycle": "riven.mode.cycle",
+    "incarnon": "riven.mode.incarnon",
 }
-MELEE_BASE_LABEL = ("平砍", "Base")
+MODE_LABELS = tuple(key for key in _MODE_MESSAGES if key != "melee_base")
+_MODE_TERMS = {
+    "base": "/Lotus/Language/Labels/WEAPON_PRIMARY_FIRE",
+    "melee_base": "/Lotus/Language/Menu/Input_FIGHTER_SWING",
+    "alternate": "/Lotus/Language/Labels/WEAPON_ALT_FIRE",
+    "heavy": "/Lotus/Language/Labels/AVATAR_HEAVY_ATTACK",
+    "slam": "/Lotus/Language/Labels/AVATAR_HEAVY_SLAM_ATTACK",
+    "incarnon": "/Lotus/Language/Mods/ZarimanRifleAltFireUnlockEvo",
+}
+
+
+def tc_mode(token):
+    for mode, key in _MODE_TERMS.items():
+        word = language_term(key, "tc")
+        if word.resolved_locale == "tc" and token.casefold() == word.text.casefold():
+            return "base" if mode == "melee_base" else mode
+    incarnon = language_term("/Lotus/Language/Zariman/EvolutionTitle", "tc")
+    if incarnon.resolved_locale == "tc" and token in {
+        incarnon.text,
+        ui("riven.mode.incarnon_cycle", "tc", incarnon=incarnon.text),
+    }:
+        return "cycle"
+    return None
+
+
+def incarnon_name(zh="灵化"):
+    return game_label("/Lotus/Language/Zariman/EvolutionTitle", zh, "Incarnon")
+
+
+def mode_label(mode, *, melee=False):
+    if mode == "base" and melee:
+        mode = "melee_base"
+    if uses_tc_pack():
+        if key := _MODE_TERMS.get(mode):
+            return language_term(key).text
+        if mode == "cycle":
+            return ui("riven.mode.incarnon_cycle", incarnon=incarnon_name())
+    return ui(_MODE_MESSAGES[mode])
+
+
 POLARITIES = {
     "madurai": "madurai",
     "v": "madurai",
@@ -144,20 +186,20 @@ def incarnon_cycle_label(weapon, scenario, headshot_chance):
         and weapon.get("chargeOn") not in {"direct_hits", "kills"}
         and weapon.get("path") != "/Lotus/Weapons/ClanTech/Bio/BioWeapon"
     ):
-        return L("灵化循环（攒条全弱点）", "Incarnon Cycle (weakpoint charge)")
-    return L(*MODE_LABELS["cycle"])
+        return ui("riven.traits.incarnon_cycle_weakpoint_charge")
+    return mode_label("cycle")
 
 
 def melee_scenario_mode_label(scenario):
     route = melee_route(scenario)
     if route == "glaive":
-        return L("重击投掷", "Glaive throw")
+        return game_label("/Lotus/Language/Labels/AVATAR_THROW_ATTACK", "重击投掷", "Glaive throw")
     if route in {"slam", "slamBullet", "slamContinuous"}:
-        return L(*MODE_LABELS["slam"])
+        return mode_label("slam")
     if scenario.get("heavyAttack"):
-        return L(*MODE_LABELS["heavy"])
+        return mode_label("heavy")
     if route == "combo":
-        return L(*MELEE_BASE_LABEL)
+        return mode_label("base", melee=True)
     return None
 
 
@@ -196,6 +238,7 @@ def _weapon_names() -> dict:
 
 
 def match_weapon(query: str) -> tuple[dict, ...]:
+    query = tc_query_english(query)
     names = _weapon_names()
     for key in dict.fromkeys((matching.normalize(query), *matching.expand_variants(query))):
         if key in names:
@@ -205,6 +248,7 @@ def match_weapon(query: str) -> tuple[dict, ...]:
 
 
 def match_portable_weapon(query, catalog):
+    query = tc_query_english(query)
     key = matching.normalize(query)
     if not key:
         return ()
@@ -284,20 +328,43 @@ def rank_context(weapon):
 
 
 def weapon_label(weapon: dict) -> str:
-    return L(*weapon.get("label", (weapon.get("zh") or weapon["name"], weapon["name"])))
+    name = weapon.get("name") or weapon.get("en") or weapon.get("nameEn") or ""
+    if uses_tc_pack():
+        ref = weapon.get("game_ref") or weapon.get("path") or weapon.get("uniqueName")
+        engine_id = weapon.get("engine_id", "")
+        if not ref and engine_id.casefold().startswith("/lotus/"):
+            ref = engine_id
+        if not ref:
+            ref = (damage_calc.find_weapon_exact(name) or {}).get("uniqueName")
+        if ref:
+            result = term(ref, "name")
+            if result.resolved_locale:
+                return result.text
+        matches = tc_name_matches(name)
+        names = {
+            tc
+            for path, tc, en in matches
+            if en.casefold() == name.casefold() and path.startswith("/lotus/weapons/")
+        }
+        if len(names) == 1:
+            return next(iter(names))
+        return ui("term.missing")
+    if "label" in weapon:
+        return weapon["label"][is_en()]
+    return name if is_en() else weapon.get("zh") or name
 
 
 def stat_label(sid: str, melee: bool = False, *, full: bool = False) -> str:
     plugin = _ENGINE_STAT.get(sid, sid)
-    if melee and plugin in {"fire_rate", "attack_speed"}:
-        return damage_calc.attack_rate_label(melee)
+    cls = "melee" if melee else "rifle"
     if sid == "damage":
         plugin = "melee_damage"
     elif sid.startswith("damage_to_"):
         plugin = sid.replace("damage_to_", "damage_vs_", 1)
-    if full and not is_en():
+    if uses_tc_pack():
+        return formatters._stat_name(plugin, cls)
+    if full and not is_en() and plugin not in {"melee_damage", "fire_rate", "attack_speed"}:
         names = {
-            "melee_damage": "近战伤害" if melee else "基础伤害",
             "crit_damage": "暴击伤害",
             "status_duration": "触发持续时间",
             "projectile_speed": "投射物速度",
@@ -307,7 +374,7 @@ def stat_label(sid: str, melee: bool = False, *, full: bool = False) -> str:
         full_name = names.get(plugin) or formatters._splice_full(plugin)
         if full_name:
             return full_name
-    return formatters._stat_name(plugin, "melee" if melee else "rifle")
+    return formatters._stat_name(plugin, cls)
 
 
 def _trait_amount(stat: str, value: float, unit: str) -> str:
@@ -324,10 +391,8 @@ def _trait_amount(stat: str, value: float, unit: str) -> str:
         }.get(stat, "")
     if unit in {"m", "s"}:
         unit = " " + unit
-    if unit == " m" and not is_en():
-        unit = " 米"
-    elif unit == " s" and not is_en():
-        unit = " 秒"
+    if unit in {" m", " s"}:
+        unit = ui("riven.traits.metres" if unit == " m" else "riven.traits.seconds")
     return f"{value:+.1f}{unit}"
 
 
@@ -343,20 +408,28 @@ class _TraitResult(NamedTuple):
     elem_build: str | None = None
 
 
+def _element_label(kind, built_in):
+    if uses_tc_pack():
+        from .portable_riven import damage_type_label
+
+        return ui("riven.traits.element_build", element=damage_type_label(kind))
+    return built_in[is_en()]
+
+
 def _contextual_trait(stat, change, *, positive, scene):
     cycle = scene.get("incarnon_cycle")
     if not cycle and scene.get("incarnon_form") and stat in _INCARNON_AMMO_STATS:
-        return L("灵化无效", "Incarnon N/A"), "n"
+        return ui("riven.traits.incarnon_n_a"), "n"
     if change is not None and abs(change) >= 0.05:
         return None
     if stat in {"recoil", "weapon_recoil"}:
-        return L("看手感", "Handling"), "v"
+        return ui("riven.traits.handling"), "v"
     if stat == "projectile_speed":
-        return L("看弹道/衰减", "Ballistics"), "v"
+        return ui("riven.traits.ballistics"), "v"
     if stat in _RESERVE_AMMO_STATS:
         if not positive and scene.get("low_ammo"):
-            return L("影响续航", "Low ammo"), "m"
-        return (L("仅充能期", "Charge only") if cycle else L("看续航", "Reserve")), "v"
+            return ui("riven.traits.low_ammo"), "m"
+        return (ui("riven.traits.charge_only") if cycle else ui("riven.traits.reserve")), "v"
     return None
 
 
@@ -370,7 +443,7 @@ def trait_matrix(
     labels = {}
     rows: dict[tuple[bool, str], dict[str, tuple[_TraitResult, bool]]] = {}
     for mode, (label, scene) in complete.items():
-        labels[mode] = L(*MODE_LABELS["cycle"]) if scene.get("incarnon_cycle") else label
+        labels[mode] = mode_label("cycle") if scene.get("incarnon_cycle") else label
         for positive, direction in ((True, "positive"), (False, "negative")):
             for values in scene[direction]:
                 trait = _TraitResult(*values)
@@ -400,7 +473,7 @@ def trait_matrix(
             for mode, (trait, _) in measurements.items()
         }
         same_amount = len(set(amounts.values())) == 1
-        value = next(iter(amounts.values())) if same_amount else L("见各模式", "See modes")
+        value = next(iter(amounts.values())) if same_amount else ui("riven.traits.see_modes")
         if uncertain:
             name = ("+ " if positive else "− ") + name
         columns = [f"⟦w⟧{name}⟦/w⟧", f"⟦n⟧{value}⟦/n⟧"]
@@ -415,15 +488,15 @@ def trait_matrix(
             note, note_color = "", "n"
             effect = "⟦n⟧—⟦/n⟧"
             if flag:
-                note = L("资格待确认", "Unconfirmed")
+                note = ui("riven.traits.unconfirmed")
             elif not bundled_roll and stat.startswith("damage_to_"):
-                note = L("按派系", "Faction")
+                note = ui("riven.traits.faction")
             elif trait.flags & _TRAIT_REPLAY_REQUIRED:
-                note = L("待复算", "Recalculation pending")
+                note = ui("riven.traits.recalculation_pending")
             elif contextual := _contextual_trait(stat, change, positive=positive, scene=scene):
                 note, note_color = contextual
             elif change is None or stat == "reload_while_holstered":
-                note = L("未模拟", "Unmodeled")
+                note = ui("riven.traits.unmodeled")
             else:
                 low = change if trait.low is None else trait.low
                 element_note = (
@@ -441,19 +514,19 @@ def trait_matrix(
                         else f"⟦{color}⟧{change:+.1f}%⟦/{color}⟧"
                     )
                 if element_note:
-                    note, note_color = L(*element_note), "v"
+                    note, note_color = _element_label(trait.elem_build, element_note), "v"
                 elif stat.startswith("damage_to_"):
-                    note = L("按派系", "Faction")
+                    note = ui("riven.traits.faction")
                 elif trait.flags & _TRAIT_WEAKPOINT:
-                    note, note_color = L("弱点命中", "Weakpoint"), "v"
+                    note, note_color = ui("riven.traits.weakpoint"), "v"
                 elif trait.flags & _TRAIT_REOPTIMIZED or elemental or fusion:
-                    note, note_color = L("看组合", "Build-specific"), "v"
+                    note, note_color = ui("riven.traits.build_specific"), "v"
                 elif not positive and high <= -25:
-                    note, note_color = L("高风险", "High risk"), "m"
+                    note, note_color = ui("riven.traits.high_risk"), "m"
                 elif not positive and (trait.flags & _TRAIT_NEUTRAL or low > -3 and high < 3):
-                    note = L("低影响", "Low impact")
+                    note = ui("riven.traits.low_impact")
                 elif not positive:
-                    note = L("需权衡", "Trade-off")
+                    note = ui("riven.traits.trade_off")
             if (
                 scene.get("incarnon_cycle")
                 and stat in _INCARNON_AMMO_STATS
@@ -462,9 +535,9 @@ def trait_matrix(
                 and not trait.flags & _TRAIT_REPLAY_REQUIRED
             ):
                 note, note_color = (
-                    (L("高风险", "High risk"), "m")
+                    (ui("riven.traits.high_risk"), "m")
                     if not positive and high is not None and high <= -25
-                    else (L("仅充能期", "Charge only"), "v")
+                    else (ui("riven.traits.charge_only"), "v")
                 )
             if not same_amount:
                 effect += f" ⟦n⟧({amounts[mode]})⟦/n⟧"
@@ -475,71 +548,64 @@ def trait_matrix(
                 columns.extend((effect, annotation or "⟦n⟧—⟦/n⟧"))
         sections[group].append("· " + "　".join(columns))
 
-    headings = [L("词条", "Trait"), L("牌面中位值", "Median roll")]
+    headings = [ui("riven.traits.trait"), ui("riven.traits.median_roll")]
     metric = "KPM" if bundled_roll else "DPS"
     if multiple:
         headings.extend(f"{label} {metric}" for label in labels.values())
     else:
-        headings.extend((L(f"{metric} 变化", f"{metric} change"), L("备注", "Notes")))
+        headings.extend((ui("riven.traits.change", metric=metric), ui("riven.traits.notes")))
     if bundled_roll:
         roll = bundled_roll.replace("-", "−")
-        hint = L(
-            f"※ 按满级 {roll} 中位值试算；「XX套」为对应元素配装同套对照。",
-            f"※ Median max-rank {roll} rolls; named element tags use a matching no-Riven build.",
-        )
+        hint = ui("riven.traits.median_max_rank_rolls_named_element_tags", roll=roll)
         if bundled_variant == "overguard":
             hint += (
-                L("可加「2+1-」「护盾」，", ' Add "2+1-" or "shield".')
+                ui("riven.traits.add_2_1_or_shield")
                 if bundled_roll == "3+1-"
-                else L("默认看 3+1−，", " The default is 3+1−.")
-            ) + L("去「超宏」看默认。", ' Omit "overguard" for the default target.')
+                else ui("riven.traits.the_default_is_3_1")
+            ) + ui("riven.traits.omit_overguard_for_the_default_target")
         elif bundled_variant == "shield":
             hint += (
-                L("可加「2+1-」「超宏」，", ' Add "2+1-" or "overguard".')
+                ui("riven.traits.add_2_1_or_overguard")
                 if bundled_roll == "3+1-"
-                else L("默认看 3+1−，", " The default is 3+1−.")
-            ) + L("去「护盾」看默认。", ' Omit "shield" for the default target.')
+                else ui("riven.traits.the_default_is_3_1")
+            ) + ui("riven.traits.omit_shield_for_the_default_target")
         else:
             hint += (
-                L("可加「2+1-」「超宏」「护盾」。", ' Add "2+1-", "overguard", or "shield".')
+                ui("riven.traits.add_2_1_overguard_or_shield")
                 if bundled_roll == "3+1-"
-                else L(
-                    "默认看 3+1−，可加「超宏」「护盾」。",
-                    ' The default is 3+1−. Add "overguard" or "shield".',
-                )
+                else ui("riven.traits.the_default_is_3_1_add_overguard")
             )
         lines = [
-            L("◆ 实时参考配装 · 全词条", "◆ Live reference builds · All traits")
+            ui("riven.traits.live_reference_builds_all_traits")
             if live
-            else L("◆ 随包参考配装 · 全词条", "◆ Bundled reference builds · All traits"),
+            else ui("riven.traits.bundled_reference_builds_all_traits"),
             hint,
         ]
         if has_weakpoint:
             lines.append(
-                L(
-                    "※ 弱点边界：仅「弱点伤害/弱点暴击几率」按同套配装 100% 弱点命中单独试算，"
-                    "代表满弱点上限，不与躯干词条直比；不含弱点专属换卡/赋能，无弱点攻击（如范围爆炸）不生效。",
-                    "※ Weakpoint scope: only Weak Point Damage/Critical Chance use 100% weakpoint hits "
-                    "on the same build (upper bound; not directly comparable to body-hit traits); "
-                    "excludes weakpoint mod/arcane swaps, and hits without weakpoints (e.g., AoE blasts) gain 0%.",
+                ui(
+                    "riven.traits.weakpoint_scope_only_use_100_weakpoint_hits",
+                    weakpoint_damage=formatters._game_stat_text(
+                        "弱点伤害", "Weak Point Damage", "weakpoint_damage"
+                    ),
+                    weakpoint_critical=formatters._game_stat_text(
+                        "弱点暴击几率", "Critical Chance", "weakpoint_crit_chance"
+                    ),
                 )
             )
-        lines.append(L("※ KPM 为每分钟击杀数。", "※ KPM means kills per minute."))
+        lines.append(ui("riven.traits.kpm_means_kills_per_minute"))
     else:
         lines = [
-            L("◆ 全词条对照", "◆ All traits"),
-            L(
-                "※ 固定配装，按满级三正一负中位值试算。",
-                "※ Fixed build with median max-rank 3+/1− rolls.",
-            ),
+            ui("riven.traits.all_traits"),
+            ui("riven.traits.fixed_build_with_median_max_rank_3"),
         ]
     lines.extend(_melee_incarnon_tier1_notes(weapon))
     for (heading, color), group in zip(
         (
-            (L("正词条", "Bonuses"), "y"),
-            (L("负词条", "Maluses"), "m"),
-            (L("融合词条", "Fusion traits"), "v"),
-            (L("可洗资格待确认", "Roll eligibility unconfirmed"), "n"),
+            (ui("riven.traits.bonuses"), "y"),
+            (ui("riven.traits.maluses"), "m"),
+            (ui("riven.traits.fusion_traits"), "v"),
+            (ui("riven.traits.roll_eligibility_unconfirmed"), "n"),
         ),
         sections,
     ):
@@ -552,9 +618,7 @@ def trait_matrix(
 
 def typed_card(weapon, positive, negative, rank, polarity, *, faction_magnitudes=False):
     if len(positive) not in {2, 3} or len(negative) > 1:
-        raise damage_engine.EngineError(
-            L("请填完整的 2 或 3 条正面和至多 1 条负面", "Enter 2 or 3 bonuses and at most 1 malus")
-        )
+        raise damage_engine.EngineError(ui("riven.traits.enter_2_or_3_bonuses_and_at"))
 
     def line(sid, magnitude, penalty):
         sign = -1 if penalty != riven_analysis.is_inverted(sid) else 1

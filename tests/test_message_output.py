@@ -163,7 +163,7 @@ def new_plugin():
         else None
     )
     obj._render_card = AsyncMock(
-        side_effect=lambda title, lines, footer: "IMAGE:" + "|".join(lines)
+        side_effect=lambda title, lines, footer, **_kw: "IMAGE:" + "|".join(lines)
     )
     obj.cleanups = []
     obj._schedule_card_cleanup = lambda path, delay=120.0: obj.cleanups.append((path, delay))
@@ -526,8 +526,9 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
     async def test_buttons_preserve_platform_and_page_query(self):
         obj, event = new_plugin(), Event()
         reply = Reply(
-            title="查询（第2/3页）",
+            title="查询",
             lines=["BODY"],
+            page_position=(2, 3),
             actions=[
                 Action("趋势", "趋势 绝路"),
                 Action("补充", "伤害 绝路 对 ", "fill"),
@@ -547,9 +548,10 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
 
     def test_button_rows_wrap_whispers_then_shortcuts_then_paging(self):
         reply = Reply(
-            title="查询（第2/3页）",
+            title="查询",
             lines=["BODY"],
             whisper=[f"/w P{i} hi" for i in range(1, 7)],
+            page_position=(2, 3),
         )
         acts = plugin.WarframeSDJK._reply_actions(reply, parse("wm 绝路 -2"))
         rows = {}
@@ -834,21 +836,21 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
             clock = stamp(12, 0)
             obj.client.fissures.return_value = [fissure("start")]
             await obj.push.tick()
-            self.assertEqual(len(attempts), 2)
+            self.assertEqual(len(attempts), 1)
             self.assertEqual(len(obj.push._pending), 1)
             clock = stamp(12, 1)
             await obj.push.tick()
-            self.assertEqual(len(attempts), 3)
+            self.assertEqual(len(attempts), 2)
             self.assertEqual(obj.push._pending, [])
 
             clock = stamp(21, 59)
             obj.client.fissures.return_value = [fissure("last-minute")]
             await obj.push.tick()
-            self.assertEqual(len(attempts), 5)
+            self.assertEqual(len(attempts), 3)
             clock = stamp(22, 0)
             obj.client.fissures.return_value = [fissure("closed")]
             await obj.push.tick()
-            self.assertEqual(len(attempts), 5)
+            self.assertEqual(len(attempts), 3)
             legacy = next(s for s in SubscriptionStore(path).all() if s.sid == "legacy")
             self.assertEqual(legacy.windows, {"days": [5], "start": 22, "end": 8})
             self.assertEqual(legacy.until, stamp(16, 0, 14))

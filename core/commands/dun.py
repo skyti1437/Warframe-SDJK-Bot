@@ -13,7 +13,7 @@ import time
 
 from .. import arbi as _arbi
 from .. import display_time, i18n
-from ..i18n import L
+from ..game_terms import language_term
 from ..parser import (
     FISSURE_MODIFIER_WORDS,
     PLATFORM_DISPLAY,
@@ -22,16 +22,23 @@ from ..parser import (
     parse_hit_count,
     parse_fissure_filter,
     parse_time_window,
+    tc_filter,
+    command_word,
 )
 from ..push import parse_bounty_rule
 from ..push import (
     PUSH_EVENTS,
     Subscription,
     build_cancel_selector,
+    canonical_rule,
+    compatible_rule,
+    decoded_rule,
+    event_code,
+    event_route,
     subscription_event,
     subscription_rule,
 )
-from .arbitration import _ARB_TYPES_STR_EN, _arb_en_toks
+from ..ui_messages import ui
 from .base import Reply, err_card
 
 # ---------------------------------------------------------------------------
@@ -138,143 +145,19 @@ _EV_EN_EXTRA = {
 }
 _EV_BY_EN = {v[0]: k for k, v in _EV_EN.items()}
 _EV_BY_EN.update(_EV_EN_EXTRA)
-
-_EN_WORDS = {
-    "cancel": "取消",
-    "help": "帮助",
-    "forever": "永久",
-    "permanent": "永久",
-    "permanently": "永久",
-    "unlimited": "永久",
+_TC_CYCLE_KEYS = {
+    "vallis": "/Lotus/Language/Locations/VenusLandscape",
+    "cambion": "/Lotus/Language/InfestedMicroplanet/SolarMapDeimosLandscapeName",
+    "earth": "/Lotus/Language/Locations/Earth",
+    "duviri": "/Lotus/Language/Locations/Duviri",
 }
-# 裂隙筛选的英文写法 -> 中文筛选词（空格 = 且、逗号 = 或的规则不变）
-_FISSURE_EN = {
-    "sp": "钢铁",
-    "steel": "钢铁",
-    "steelpath": "钢铁",
-    "hard": "钢铁",
-    "normal": "普通",
-    "storm": "九重天",
-    "storms": "九重天",
-    "voidstorm": "九重天",
-    "voidstorms": "九重天",
-    "railjack": "九重天",
-    "void": "虚空",
-    "lith": "古纪",
-    "meso": "前纪",
-    "neo": "中纪",
-    "axi": "后纪",
-    "requiem": "安魂",
-    "omnia": "全能",
-    "capture": "捕获",
-    "exterminate": "歼灭",
-    "extermination": "歼灭",
-    "survival": "生存",
-    "defense": "防御",
-    "interception": "拦截",
-    "defection": "叛逃",
-    "excavation": "挖掘",
-    "disruption": "中断",
-    "rescue": "救援",
-    "sabotage": "破坏",
-    "spy": "间谍",
-    "alchemy": "元素转换",
-    "skirmish": "前哨战",
-}
-_FISSURE_PHRASES = {
-    "steel path": "钢铁",
-    "void storm": "九重天",
-    "void storms": "九重天",
-    "mobile defense": "移动防御",
-    "void flood": "虚空洪流",
-    "void cascade": "虚空覆涌",
-    "void armageddon": "虚空决战",
-}
-_BOUNTY_EN = {
-    "zariman": "扎里曼",
-    "laboratories": "实验室",
-    "laboratory": "实验室",
-    "lab": "实验室",
-    "sanctum": "圣所",
-    "efficient": "高效",
-    "exterminate": "歼灭",
-    "survival": "生存",
-    "defense": "防御",
-    "capture": "捕获",
-    "excavation": "挖掘",
-    "disruption": "中断",
-    "sabotage": "破坏",
-    "rescue": "救援",
-    "spy": "间谍",
-}
-_DAY_EN = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 7}
-_DAYS_RE = re.compile(r"(mon|tue|wed|thu|fri|sat|sun)(?:/(?:mon|tue|wed|thu|fri|sat|sun))*", re.I)
-_EN_HITS_RE = re.compile(r"(\d{1,3})\s*(?:x|hits?|times)", re.I)
-_EN_RANGE_RE = re.compile(r"(\d{1,2})\s*[-–]\s*(\d{1,2})")
 
 
-def _en_arg_toks(toks: list) -> list:
-    """英文参数词并入中文内部写法（事件类型 / 取消 / 帮助 / 永久 / 次数 / 时间窗）；
-    中文词与不认识的词原样保留。"""
-    out: list = []
-    toks = [str(t) for t in toks]
-    i = 0
-    while i < len(toks):
-        t = toks[i]
-        low = t.lower()
-        nxt = toks[i + 1].lower() if i + 1 < len(toks) else ""
-        if low == "daily" and re.fullmatch(r"\d{1,2}", nxt):
-            out.append(f"每天{nxt}点")
-            i += 1
-        elif low in _EN_WORDS:
-            out.append(_EN_WORDS[low])
-        elif low in _EV_BY_EN:
-            out.append(_EV_BY_EN[low])
-        elif re.fullmatch(r"\d{1,3}", low) and nxt in ("x", "hit", "hits", "time", "times"):
-            out.append(f"{low}次")
-            i += 1
-        elif _EN_HITS_RE.fullmatch(low):
-            out.append(_EN_HITS_RE.fullmatch(low).group(1) + "次")
-        elif _DAYS_RE.fullmatch(low) and (
-            re.fullmatch(r"\d{1,2}", nxt) or _EN_RANGE_RE.fullmatch(nxt or "-")
-        ):
-            days = "/".join(str(_DAY_EN[d]) for d in low.split("/"))
-            m = _EN_RANGE_RE.fullmatch(nxt)
-            out.append(f"周{days} " + (f"{m.group(1)}到{m.group(2)}" if m else f"{nxt}点"))
-            i += 1
-        elif _EN_RANGE_RE.fullmatch(low):
-            m = _EN_RANGE_RE.fullmatch(low)
-            out.append(f"{m.group(1)}到{m.group(2)}")
-        else:
-            out.append(t)
-        i += 1
-    return out
-
-
-def _en_rule_toks(event_type: str, toks: list) -> list:
-    """各类型筛选词的英文写法并入中文内部键。"""
-    if event_type == "仲裁":
-        return _arb_en_toks(toks)
-    if event_type == "裂隙":
-        branches = []
-        for branch in re.split(r"[,，]", " ".join(toks)):
-            words = branch.split()
-            translated = []
-            i = 0
-            while i < len(words):
-                phrase = " ".join(words[i : i + 2]).lower()
-                if phrase in _FISSURE_PHRASES:
-                    translated.append(_FISSURE_PHRASES[phrase])
-                    i += 2
-                else:
-                    translated.append(_FISSURE_EN.get(words[i].lower(), words[i]))
-                    i += 1
-            if translated:
-                branches.append(" ".join(translated))
-        return ",".join(branches).split()
-    if event_type == "赏金":
-        return [_BOUNTY_EN.get(t.lower(), t) for t in toks]
-    return list(toks)
+def _en_rule_toks(event_type: str, tokens: list[str]) -> list[str]:
+    """旧调用读取兼容字段时仍使用 canonical 规则。"""
+    event_id = event_code(event_type)
+    raw = subscription_rule(event_type, tokens)
+    return compatible_rule(event_id, canonical_rule(event_id, raw), raw).split()
 
 
 # 中文筛选词 -> 英文展示（订阅回执里回显筛选条件用）
@@ -328,12 +211,49 @@ def _arb_zh_en() -> dict:
 
 def _ev_name(ev: str) -> str:
     """事件类型的展示名：中文原键；英文模式给英文名。"""
-    return L(ev, _EV_EN[ev][1] if ev in _EV_EN else ev)
+    if i18n.uses_tc_pack():
+        route = event_route(ev)
+        if key := _TC_CYCLE_KEYS.get(event_code(ev)):
+            return language_term(key).text
+        command = i18n.tc_commands().get(route)
+        return command.label if command else ui("subscription.unknown_event")
+    return (_EV_EN[ev][1] if ev in _EV_EN else ev) if i18n.is_en() else ev
 
 
 def _ev_cmd(ev: str) -> str:
     """事件类型作为指令词的写法（卡片里的示例）。"""
-    return L(ev, _EV_EN[ev][0] if ev in _EV_EN else ev)
+    if i18n.uses_tc_pack():
+        return _ev_name(ev)
+    return (_EV_EN[ev][0] if ev in _EV_EN else ev) if i18n.is_en() else ev
+
+
+def _subscription_aliases():
+    reviewed = i18n.tc_commands()
+    aliases = _EV_BY_EN | {
+        command_word(alias): event
+        for event in PUSH_EVENTS
+        if (command := reviewed.get(event_route(event)))
+        and (event_route(event) != "cetus" or event_code(event) == "plains")
+        for alias in command.aliases
+    }
+    if reviewed:
+        for event in PUSH_EVENTS:
+            if (key := _TC_CYCLE_KEYS.get(event_code(event))) and (
+                name := language_term(key, "tc")
+            ).resolved_locale == "tc":
+                aliases[command_word(name.text)] = event
+    return aliases
+
+
+def subscription_rule_display(sub):
+    if not sub.rule:
+        return ""
+    if sub.event_id == "fissures":
+        from ..push import _fissure_spec
+
+        rule = _fissure_spec(decoded_rule(sub)) or parse_fissure_filter(sub.rule)
+        return rule.describe()
+    return sub.rule
 
 
 class DunCommands:
@@ -341,104 +261,74 @@ class DunCommands:
 
     async def _h_dun(self, parsed, event, platform) -> Reply:
         umo = event.unified_msg_origin
-        toks = _en_arg_toks(list(parsed.content or []))
+        toks = [str(t) for t in parsed.content or ()]
+        operations = {"帮助": "help", "help": "help", "取消": "cancel", "cancel": "cancel"}
+        ops = [
+            tc_filter("dun", "operation", token) or operations.get(token.casefold())
+            for token in toks
+        ]
 
-        if not toks or toks == ["帮助"]:
+        if not toks or ops == ["help"]:
             zone = display_time.current_zone_label()
-            lines = [
-                L(
-                    f"◆ 可蹲类型（共 {len(PUSH_EVENTS)} 项，发「蹲 类型」订阅）",
-                    f'◆ Watchable types ({len(PUSH_EVENTS)} total; send "subscribe <type>" to subscribe)',
-                )
-            ]
+            lines = [ui("subscription.types_header", count=len(PUSH_EVENTS))]
             for ev, (desc, wired) in PUSH_EVENTS.items():
+                code = event_code(ev)
+                ev_disp = _ev_cmd(ev) if i18n.is_en() else ev
+                ev_desc = ui(f"subscription.event_desc.{code}")
                 lines.append(
-                    L(
-                        f"· {ev}　{desc}" + ("" if wired else "（未接线）"),
-                        f"· {_ev_cmd(ev)}　{_EV_EN[ev][2] if ev in _EV_EN else desc}"
-                        + ("" if wired else " (not wired)"),
-                    )
+                    f"· {ev_disp}　{ev_desc}" + ("" if wired else ui("subscription.not_wired_tag"))
                 )
-            lines += L(
-                [
-                    "◆ 写法（蹲 类型 筛选 时长 次数 时间）",
-                    "· 时长　永久/7天/两周/N小时…（时长和次数都不写=命中一次后取消）",
-                    "· 次数　2次 / 两次…：命中 N 次后取消；和时长一起写时先到为准，如 蹲 裂隙 钢铁生存 7天 3次",
-                    f"· 时间　按显示时区 {zone} 填写。22到8（22:00–次日8:00，8 点整结束）/ 0到24（全天）/ 每天19点（19:00–19:59）"
-                    " / 周1/3/5 23点 / 周5 22到8（含周六凌晨）",
-                    "· 切换时区后，已有订阅的小时和星期按新时区执行",
-                    "· 筛选　空格分开 = 同时满足（钢铁 古纪 = 钢铁的古纪裂隙）；逗号分开 = 任一满足（钢铁,古纪）",
-                    "· 档位　T1–T6 = 古纪/前纪/中纪/后纪/安魂/全能（档位词自动按裂隙订阅），"
-                    "如 蹲 钢铁t5歼灭",
-                    "· 赏金　可筛 地区+任务（如 蹲 赏金 扎里曼 高效歼灭）；覆盖 扎里曼/实验室/1999",
-                    "· 取消　蹲 取消（自己发起的全部；群管理员可删全群）/ 蹲 取消 裂隙 捕获（只删匹配项）",
-                    "※ 筛选：空格 = 且、逗号 = 或 ——「钢铁 古纪」只蹲钢铁古纪，「钢铁,古纪」钢铁或古纪都推",
-                ],
-                [
-                    "◆ Syntax (subscribe <type> <filter> <duration> <hits> <time>)",
-                    "· Duration　permanent / 7d / 2w / 12h ... (omit both duration and hits = cancel after the first hit)",
-                    "· Hits　2x / 3 hits: cancel after N hits; with a duration, whichever comes first, e.g. subscribe fissures steel survival 7d 3x",
-                    f"· Time　Use the display time zone ({zone}). 22-8 (22:00-08:00 next day, ends at 8:00 sharp) / 0-24 (all day) / daily 19 (19:00-19:59)"
-                    " / mon/wed/fri 23 / fri 22-8 (includes early Saturday)",
-                    "· Changing the display time zone applies the new zone to existing hours and weekdays",
-                    "· Filter　space = AND (steel lith = Steel Path Lith fissures); comma = OR (steel,lith)",
-                    "· Tier　T1-T6 = Lith/Meso/Neo/Axi/Requiem/Omnia (a tier word subscribes to fissures automatically), "
-                    "e.g. subscribe steel t5 exterminate",
-                    "· Bounties　filter by region + task (e.g. subscribe bounties zariman efficient exterminate); covers zariman/laboratories/1999",
-                    "· Cancel　subscribe cancel (all of your own; group admins can remove the whole group) / subscribe cancel fissures capture (matching ones only)",
-                    '※ Filter: space = AND, comma = OR. "steel lith" only watches Steel Path Lith, "steel,lith" pushes Steel Path or Lith',
-                ],
-            )
+            lines += [
+                ui("subscription.help_syntax"),
+                ui("subscription.help_duration"),
+                ui("subscription.help_hits"),
+                ui("subscription.help_time", zone=zone),
+                ui("subscription.help_tz_note"),
+                ui("subscription.help_filter"),
+                ui("subscription.help_tier"),
+                ui("subscription.help_bounty"),
+                ui("subscription.help_cancel"),
+                ui("subscription.help_filter_tip"),
+            ]
             # 2026-09-21 修：裸「蹲」应出卡片图（与其它指令一致）。
             # 原 text_only=True 是 v0.5 接手时的祖传写法，全插件唯一一处强制纯文本；
             # 渲染失败时 _build_results 本就会自动降级文字，无需在此抢降级。
-            return Reply(L("可蹲类型", "Watch Types"), lines)
+            return Reply(ui("subscription.types_title"), lines)
 
         # 取消：「取消」位置无关——「蹲 取消」「蹲 裂隙 取消」「蹲 取消 裂隙 捕获」
         # 都合法；其余词构成筛选条件（2026-09-14 修：旧版见「取消」就删全群）。
         # 权限（2026-10-10 安全审查）：管理员可删本群任意订阅；普通成员只能删
         # **自己发起的**（created_by == 自己）—— 旧版任何群成员一句「蹲 取消」
         # 就能清空全群订阅。created_by 为空的旧订阅只有管理员能删。
-        if "取消" in toks:
-            heads = [t for t in toks if t != "取消"]
+        if "cancel" in ops:
+            heads = [t for t, op in zip(toks, ops) if op != "cancel"]
             _admin = self._is_admin(event)
             _me = str(event.get_sender_id() or "").strip()
 
             def _mine(s) -> bool:
                 return _admin or (bool(_me) and s.created_by == _me)
 
-            _scope = L("本群" if _admin else "你在本群发起的", "this group's" if _admin else "your")
             if not heads:
                 removed = await self.subs.remove(lambda s: s.umo == umo and _mine(s))
                 if removed:
                     return Reply(
-                        L("蹲 订阅", "Watch Subscription"),
+                        ui("subscription.title"),
                         [
-                            L(
-                                f"◆ 结果：已取消{_scope}全部 {removed} 条蹲订阅",
-                                f"◆ Result: cancelled all {removed} of {_scope} watch subscriptions",
+                            ui(
+                                "subscription.cancel_all_group"
+                                if _admin
+                                else "subscription.cancel_all_own",
+                                count=removed,
                             )
                         ],
                     )
                 return err_card(
-                    L(
-                        f"{_scope}蹲订阅为空"
-                        + ("" if _admin else "（他人发起的订阅需群管理员取消）"),
-                        f"{_scope.capitalize()} watch subscriptions are empty"
-                        + (
-                            ""
-                            if _admin
-                            else " (subscriptions made by others need a group admin to cancel)"
-                        ),
-                    ),
-                    L(
-                        "无需取消；要订阅请发「蹲 类型」，发送「蹲 帮助」查看说明",
-                        'Nothing to cancel; to subscribe send "subscribe <type>", or "subscribe help" for details',
-                    ),
-                    title=L("蹲 订阅", "Watch Subscription"),
+                    ui("subscription.empty_group" if _admin else "subscription.empty_own"),
+                    ui("subscription.empty_fix"),
+                    title=ui("subscription.title"),
                 )
             _, rest, _exact, _fuzzy, _label = build_cancel_selector(
-                umo, heads, normalize_rules=_en_rule_toks
+                umo, heads, event_aliases=_subscription_aliases()
             )
             if i18n.is_en():  # 标签回显玩家写的英文原词，而不是并入后的中文内部键
                 _label = " ".join(
@@ -451,15 +341,27 @@ class DunCommands:
             if not matches and rest:
                 matches = [s for s in scoped if _fuzzy(s)]
                 candidates = sorted({(s.event, s.rule) for s in matches})
-                if candidates and (
-                    len(candidates) > 1 or not all(t in candidates[0][1] for t in rest)
-                ):
+                if candidates:
+                    cancel_prefix = (
+                        ui(
+                            "subscription.cancel_command",
+                            command=i18n.tc_commands()["dun"].aliases[0],
+                        )
+                        if i18n.uses_tc_pack()
+                        else ("subscribe cancel" if i18n.is_en() else "蹲 取消")
+                    )
                     return Reply(
-                        L("请选择要取消的订阅", "Choose a subscription to cancel"),
+                        ui("subscription.cancel_choose_title"),
                         [
-                            L(
-                                f"· 蹲 取消 {ev} {rule}",
-                                f"· subscribe cancel {_ev_cmd(ev)} {_rule_en(rule, ev, command=True)}",
+                            ui(
+                                "subscription.cancel_choose_row",
+                                command=cancel_prefix,
+                                event=_ev_cmd(ev) if i18n.is_en() else ev,
+                                rule=(
+                                    _rule_en(rule, ev, command=True)
+                                    if i18n.is_en() and not i18n.uses_tc_pack()
+                                    else rule
+                                ),
                             )
                             for ev, rule in candidates
                         ],
@@ -470,105 +372,89 @@ class DunCommands:
             )
             if removed:
                 return Reply(
-                    L("蹲 订阅", "Watch Subscription"),
-                    [
-                        L(
-                            f"◆ 结果：已取消「{_label}」相关订阅 {removed} 条",
-                            f'◆ Result: cancelled {removed} subscriptions matching "{_label}"',
-                        )
-                    ],
+                    ui("subscription.title"),
+                    [ui("subscription.cancel_matched", label=_label, count=removed)],
                 )
             return err_card(
-                L(
-                    f"{_scope}没有「{_label}」相关订阅",
-                    f'{_scope.capitalize()} subscriptions include none matching "{_label}"',
+                ui(
+                    "subscription.cancel_none_group" if _admin else "subscription.cancel_none_own",
+                    label=_label,
                 ),
-                L(
-                    "检查类型 / 筛选词写法；「蹲 取消」可清空自己发起的全部订阅",
-                    'Check the type / filter spelling; "subscribe cancel" clears all of your own',
-                ),
-                title=L("蹲 订阅", "Watch Subscription"),
+                ui("subscription.cancel_none_fix"),
+                title=ui("subscription.title"),
             )
 
-        event_type, rest = subscription_event(toks)
-        if len(toks) >= 2 and toks[1] == "帮助" and event_type:
-            desc, _ = PUSH_EVENTS[event_type]
+        # daily followed by an hour is a window, distinct from the Daily Deal alias.
+        event_tokens = list(toks)
+        for i, tok in enumerate(event_tokens[:-1]):
+            if tok.casefold() == "daily" and event_tokens[i + 1].isdecimal():
+                event_tokens[i : i + 2] = [tok + " " + event_tokens[i + 1], ""]
+        event_type, rest = subscription_event(
+            [token for token in event_tokens if token], event_aliases=_subscription_aliases()
+        )
+        if len(toks) >= 2 and ops[1] == "help" and event_type:
+            code = event_code(event_type)
+            ev_disp = _ev_name(event_type) if i18n.is_en() else event_type
+            ev_example = (
+                ui(
+                    "subscription.event_help_fissures_example",
+                    event=_ev_cmd(event_type) if i18n.is_en() else event_type,
+                )
+                if event_type == "裂隙"
+                else ""
+            )
             return Reply(
-                raw_text=L(
-                    f"【蹲 {event_type}】{desc}"
-                    + (
-                        "；示例：蹲 " + event_type + " 普通捕获,钢铁虚空生存 永久"
-                        if event_type == "裂隙"
-                        else ""
-                    ),
-                    f"[Watch {_ev_name(event_type)}] "
-                    + (_EV_EN[event_type][2] if event_type in _EV_EN else desc)
-                    + (
-                        "; example: subscribe fissures capture,steel void survival forever"
-                        if event_type == "裂隙"
-                        else ""
-                    ),
+                raw_text=ui(
+                    "subscription.event_help",
+                    event=ev_disp,
+                    desc=ui(f"subscription.event_desc.{code}"),
+                    example=ev_example,
                 )
             )
         # 没有识别出事件类型，且第一项不是「帮助/取消」时，**不要**静默降级
         # 为「裂隙 + 筛选=...」——这正是玩家反馈「蹲功能不生效」的根因：地点词
         # 被错当成裂隙筛选加入订阅，而该地点根本不刷裂隙，所以永远不会触发。
         if event_type is None:
-            # 可蹲清单从 PUSH_EVENTS 现算（只列已接线的），别手抄——
-            # 手抄版把不可订阅的「警报」也列了进去，还漏了山谷/魔胎等类型。
-            wired = " / ".join(ev for ev, (_, ok) in PUSH_EVENTS.items() if ok)
             # ★ 2026-10-03（线上实证）：用户写「蹲 钢铁t5歼灭」漏了类型词，
             #   收到「未识别」一头雾水。**只提示不改语义**（不做静默推断，
             #   2026-09-14 的教训）——像裂隙筛选词的补一句正确写法。
             _fis_like = next(
                 (t for t in toks if any(w in t.lower() for w in FISSURE_MODIFIER_WORDS)), ""
             )
-            _sug = (
-                L(
-                    f"※ 「{_fis_like}」像是裂隙筛选词——正确写法要先写类型：蹲 裂隙 {_fis_like}",
-                    f'※ "{_fis_like}" looks like a fissure filter word - write the type first: subscribe fissures {_fis_like}',
-                )
-                if _fis_like
-                else ""
+            _sug = ui("subscription.fissure_word_hint", word=_fis_like) if _fis_like else ""
+            _first = (
+                str(parsed.content[0])
+                if i18n.is_en() and parsed.content
+                else (toks[0] if toks else "")
             )
-            _first = str(parsed.content[0]) if i18n.is_en() and parsed.content else ""
             return err_card(
-                L(
-                    "未识别为可蹲类型「" + (toks[0] if toks else "") + "」",
-                    'Not recognised as a watchable type: "' + _first + '"',
-                ),
-                L(
-                    "从可蹲类型里选一个重发；发送「蹲 帮助」查看完整说明",
-                    'Pick one of the watchable types and resend; send "subscribe help" for the full guide',
-                ),
+                ui("subscription.unknown_type", word=_first),
+                ui("subscription.unknown_type_fix"),
                 (
-                    L("可蹲类型", "Watchable types"),
+                    ui("subscription.watchable_types_label"),
                     " / ".join(_ev_cmd(ev) for ev, (_, ok) in PUSH_EVENTS.items() if ok),
                 ),
                 _sug,
-                title=L("蹲 订阅", "Watch Subscription"),
+                title=ui("subscription.title"),
             )
         # 「蹲 类型」正常订阅路径：此处 event_type 已确定，必须先取 desc/wired，
         # 否则下面 `if not wired` 会在未赋值分支触发 NameError（「蹲 类型」直接失效的根因）。
         desc, wired = PUSH_EVENTS[event_type]
         if not wired:
             return err_card(
-                L(
-                    f"「{event_type}」当前无法订阅：{desc}",
-                    f'"{_ev_name(event_type)}" cannot be subscribed to right now: '
-                    + (_EV_EN[event_type][2] if event_type in _EV_EN else desc),
+                ui(
+                    "subscription.not_wired_reason",
+                    event=_ev_name(event_type) if i18n.is_en() else event_type,
+                    desc=ui(f"subscription.event_desc.{event_code(event_type)}"),
                 ),
-                L(
-                    "换一个可蹲类型；发送「蹲 帮助」查看完整说明",
-                    'Pick another watchable type; send "subscribe help" for the full guide',
-                ),
-                title=L("蹲 订阅", "Watch Subscription"),
+                ui("subscription.not_wired_fix"),
+                title=ui("subscription.title"),
             )
         if not self.groups.get(umo)["push"]:
             return err_card(
-                L("本群推送功能未开启", "Push is not enabled in this group"),
-                L("请管理员发送 .开启 推送 后再蹲", "Ask a group admin to send .enable push first"),
-                title=L("蹲 订阅", "Watch Subscription"),
+                ui("subscription.push_disabled"),
+                ui("subscription.push_disabled_fix"),
+                title=ui("subscription.title"),
             )
 
         duration = None
@@ -578,30 +464,39 @@ class DunCommands:
         i = 0
         while i < len(rest):
             tok = rest[i]
-            # ★ 2026-10-17：「2次」= 命中次数（原先落进筛选词 ⇒ 订阅永远不命中且不提示）
-            if hits is None and parse_hit_count(tok) is not None:
-                hits = parse_hit_count(tok)
-                i += 1
-                continue
-            if duration is None and parse_duration(tok) is not None:
-                duration = parse_duration(tok)
+            pair = tok + " " + rest[i + 1] if i + 1 < len(rest) else ""
+            if hits is None:
+                single_hits, pair_hits = parse_hit_count(tok), parse_hit_count(pair)
+                if single_hits is not None or pair_hits is not None:
+                    hits = single_hits if single_hits is not None else pair_hits
+                    i += 1 if single_hits is not None else 2
+                    continue
+            if duration is None and (seconds := parse_duration(tok)) is not None:
+                duration = seconds
                 i += 1
                 continue
             if window is None:
-                w = parse_time_window(tok)
-                if w is None and i + 1 < len(rest) and tok.startswith("周"):
-                    w = parse_time_window(tok + " " + rest[i + 1])
-                    if w is not None:
-                        i += 1
-                if w is not None:
-                    window = w
-                    i += 1
+                single, pair_window = parse_time_window(tok), parse_time_window(pair)
+                if single is not None or pair_window is not None:
+                    window = single if single is not None else pair_window
+                    i += 1 if single is not None else 2
                     continue
             rule_parts.append(tok)
             i += 1
 
         now = time.time()
-        rule_parts = _en_rule_toks(event_type, rule_parts)
+        event_id = event_code(event_type)
+        raw_rule = subscription_rule(event_type, rule_parts)
+        canonical = canonical_rule(event_id, raw_rule)
+        if (
+            event_id == "arbitration"
+            and canonical["unknown"]
+            and not (canonical["tasks"] or canonical["ratings"])
+        ):
+            return err_card(
+                ui("subscription.arbi_no_filter"),
+                ui("subscription.arbi_no_filter_fix"),
+            )
         sub = Subscription(
             umo=umo,
             platform=platform,
@@ -610,7 +505,8 @@ class DunCommands:
             # ★ 2026-10-16：裂隙筛选里**逗号 = 或、空格 = 且**（parse_fissure_filter，与「裂隙」查询同口径）。
             #   旧实现一律用逗号拼 ⇒「蹲 钢铁裂隙 古纪」落成「钢铁,古纪」= 钢铁 或 古纪（推来安魂钢铁）。
             #   用户自己敲的逗号仍在 token 内，「蹲 裂隙 生存,防御」照旧是或。其他事件的规则解析不变。
-            rule=subscription_rule(event_type, rule_parts),
+            rule=compatible_rule(event_id, canonical, raw_rule),
+            rule_spec=canonical,
             windows={}
             if window is None or window.is_always
             else {
@@ -633,87 +529,106 @@ class DunCommands:
         MAX_SUBS_PER_UMO = 30
         if not await self.subs.add_with_limit(sub, MAX_SUBS_PER_UMO):
             return err_card(
-                L(
-                    f"本群蹲订阅已达上限（{MAX_SUBS_PER_UMO} 条）",
-                    f"This group has reached the watch subscription limit ({MAX_SUBS_PER_UMO})",
+                ui("subscription.limit_reached", limit=MAX_SUBS_PER_UMO),
+                ui(
+                    "subscription.limit_fix",
+                    event=_ev_cmd(event_type) if i18n.is_en() else event_type,
                 ),
-                L(
-                    f"请先「蹲 取消」或「蹲 {event_type} 取消」清理后再试",
-                    f'Clean up first with "subscribe cancel" or "subscribe {_ev_cmd(event_type)} cancel", then retry',
-                ),
-                title=L("蹲 订阅", "Watch Subscription"),
+                title=ui("subscription.title"),
             )
-        if hits is not None:
+        hours = duration / 3600 if duration else 0
+        duration_en = f"{hours:g} {'hour' if hours == 1 else 'hours'}"
+        hits_en = f"{hits} {'hit' if hits == 1 else 'hits'}"
+        if i18n.uses_tc_pack():
+            if hits is not None and duration and duration > 0:
+                dur_text = ui("subscription.duration.first_limit", hours=f"{hours:g}", hits=hits)
+            elif hits is not None and duration == -1:
+                dur_text = ui("subscription.duration.hits_unlimited", hits=hits)
+            elif hits is not None:
+                dur_text = ui("subscription.duration.hits", hits=hits)
+            elif duration == -1:
+                dur_text = ui("subscription.duration.forever")
+            elif duration:
+                dur_text = ui("subscription.duration.hours", hours=f"{hours:g}")
+            else:
+                dur_text = ui("subscription.duration.once")
+        elif hits is not None:
             # 规则（维护者 10-17）：只写时长 ⇒ 不限次数；只写次数 ⇒ 命中 N 次取消；两者一起写 ⇒ 都生效、先到为准
             if duration and duration != -1:
-                dur_text = L(
-                    f"{duration // 3600} 小时内命中 {hits} 次即取消（先到为准）",
-                    f"cancels after {hits} hits within {duration // 3600} hours (whichever comes first)",
+                dur_text = (
+                    f"cancels after {hits_en} within {duration_en} (whichever comes first)"
+                    if i18n.is_en()
+                    else f"{duration // 3600} 小时内命中 {hits} 次即取消（先到为准）"
                 )
             else:
                 dur_text = (
-                    L(
-                        f"命中 {hits} 次后取消（不限时）",
-                        f"cancels after {hits} hits (no time limit)",
+                    (
+                        f"cancels after {hits_en} (no time limit)"
+                        if i18n.is_en()
+                        else f"命中 {hits} 次后取消（不限时）"
                     )
                     if duration == -1
-                    else L(f"命中 {hits} 次后取消", f"cancels after {hits} hits")
+                    else (f"cancels after {hits_en}" if i18n.is_en() else f"命中 {hits} 次后取消")
                 )
         else:
             dur_text = (
-                L("永久", "Permanent")
+                ("Permanent" if i18n.is_en() else "永久")
                 if duration == -1
                 else (
-                    L(f"{duration // 3600} 小时", f"{duration // 3600} hours")
+                    (duration_en if i18n.is_en() else f"{duration // 3600} 小时")
                     if duration
-                    else L("命中一次即取消", "Cancels after the first hit")
+                    else ("Cancels after the first hit" if i18n.is_en() else "命中一次即取消")
                 )
             )
         win_text = sub.time_window().describe(i18n.current_lang())
         zone = display_time.current_zone_label()
-        rule_text = sub.rule or L("无", "None")
-        if event_type == "裂隙" and sub.rule:
+        rule_text = sub.rule or ui("subscription.none")
+        if sub.event_id == "fissures" and sub.rule:
             rule_text += f"（{parse_fissure_filter(sub.rule).describe()}）"
         _rule_show = sub.rule
-        if i18n.is_en():
+        if i18n.uses_tc_pack():
+            rule_text = subscription_rule_display(sub) or ui("subscription.none")
+            _rule_show = rule_text
+        elif i18n.is_en():
             _rule_show = _rule_en(sub.rule, event_type)
             rule_text = _rule_show or "None"
         _ev_show = _ev_name(event_type)
-        _plat = L(
-            PLATFORM_DISPLAY.get(platform, platform),
-            "International" if platform in PLATFORM_DISPLAY else str(platform).upper(),
+        _plat = (
+            ui("platform.international")
+            if platform in PLATFORM_DISPLAY
+            else (str(platform).upper() if i18n.is_en() else platform)
         )
+        if i18n.uses_tc_pack():
+            command = i18n.tc_commands()["dun"].aliases[0]
+            cancel = ui("subscription.cancel_command", command=command)
+            cancel_event = ui(
+                "subscription.cancel_event_command", command=command, event=_ev_cmd(event_type)
+            )
+        else:
+            cancel, cancel_event = (
+                ("subscribe cancel", f"subscribe {_ev_cmd(event_type)} cancel")
+                if i18n.is_en()
+                else ("蹲 取消", f"蹲 {event_type} 取消")
+            )
         lines = [
-            L(
-                f"◆ 订阅成功：#{sub.sid}｜{event_type}｜{dur_text}",
-                f"◆ Subscribed: #{sub.sid}｜{_ev_show}｜{dur_text}",
-            ),
-            L(
-                f"◆ 取消方式：蹲 取消 · 蹲 {event_type} 取消",
-                f"◆ To cancel: subscribe cancel · subscribe {_ev_cmd(event_type)} cancel",
-            ),
-            L("◆ 订阅内容", "◆ Subscription"),
-            L(f"· 类型　{event_type}（{_plat}）", f"· Type　{_ev_show} ({_plat})"),
-            L(f"· 筛选　{rule_text}", f"· Filter　{rule_text}"),
-            L(f"· 时长　{dur_text}", f"· Duration　{dur_text}"),
-            L(f"· 时间　{win_text}（{zone}）", f"· Time　{win_text} ({zone})"),
-            L(
-                f"※ 订阅 #{sub.sid} 已加入本群推送队列",
-                f"※ Subscription #{sub.sid} has been added to this group's push queue",
-            ),
+            ui("subscription.created", sid=sub.sid, event=_ev_show, duration=dur_text),
+            ui("subscription.cancel", cancel=cancel, cancel_event=cancel_event),
+            ui("subscription.heading"),
+            ui("subscription.type", event=_ev_show, platform=_plat),
+            ui("subscription.filter", rule=rule_text),
+            ui("subscription.duration", duration=dur_text),
+            ui("subscription.time", window=win_text, zone=zone),
+            ui("subscription.queued", sid=sub.sid),
         ]
         # ★ 筛选词「写错/用在不支持的类型上」必须当场说清（铁律 A：不能静默失效）。
         #   2026-09-19 玩家反馈「蹲 仲裁 高效 永久」没生效 —— 一半原因就是
         #   仲裁的筛选词当时被整体忽略，用户看不到任何提示。
         if sub.rule and not _arbi.rule_supported(event_type):
             lines.append(
-                L(
-                    f"※ ⚠ 注意：「{event_type}」不支持筛选，"
-                    f"上面的「{sub.rule}」不会生效"
-                    f"（目前只有 裂隙 / 仲裁 支持筛选）",
-                    f'※ ⚠ Note: "{_ev_show}" does not support filters, '
-                    f'so "{_rule_show}" above will have no effect '
-                    f"(only fissures / arbitration support filters)",
+                ui(
+                    "subscription.filter_unsupported",
+                    event=_ev_show if i18n.is_en() else event_type,
+                    rule=_rule_show if i18n.is_en() else sub.rule,
                 )
             )
         elif event_type == "裂隙":
@@ -723,57 +638,36 @@ class DunCommands:
             ]
             if _sub_names:
                 lines.append(
-                    L(
-                        f"※ 「{'、'.join(_sub_names)}」按节点 / 星球名匹配，名字写错会一直收不到推送",
-                        f'※ "{", ".join(_sub_names)}" is matched against node / planet names; '
-                        "a misspelled name will never push",
+                    ui(
+                        "subscription.fissure_substr_warn",
+                        names=ui("common.list_separator").join(_sub_names),
                     )
                 )
         elif event_type == "仲裁":
             _types, _ratings, _unknown = _arbi.parse_rule(sub.rule)
             if _unknown:
+                from .arbitration import _arb_types_display
+
                 lines.append(
-                    L(
-                        f"※ ⚠ 未识别的筛选词：{'、'.join(_unknown)}"
-                        f"（可用：高效 / 传奇 / {_arbi.TYPES_STR}）",
-                        f"※ ⚠ Unrecognised filter words: {', '.join(_unknown)} "
-                        f"(available: efficient / legendary / {_ARB_TYPES_STR_EN})",
+                    ui(
+                        "subscription.arbi_unknown_words",
+                        words=ui("common.list_separator").join(_unknown),
+                        types=_arb_types_display(_arbi.TYPES_STR),
                     )
                 )
             if _ratings:
-                lines.append(
-                    L(
-                        f"※ 只在评级 {'/'.join(_ratings)} 的场次推送（想全都收就别写「高效/传奇」）",
-                        f"※ Only slots rated {'/'.join(_ratings)} are pushed "
-                        '(to receive all, leave out "efficient / legendary")',
-                    )
-                )
+                lines.append(ui("subscription.arbi_ratings_note", ratings="/".join(_ratings)))
         if event_type == "裂隙":
             # 2026-09-26 的「空格陷阱」提示（多词 = 取或，请连写）已随 10-16 语义统一（空格 = 且）删除。
             # ★ 2026-10-03：档位写法越界（T0/T7/T9、孤立的 t、T5x…）当场提示，
             #   不静默（铁律 A）；合法 T1–T6 返回空串。
             _t_hint = fissure_tier_hint(rule_parts)
             if _t_hint:
-                lines.append(
-                    L(
-                        "※ ⚠ " + _t_hint.removeprefix("※ "),
-                        "※ ⚠ Fissure tiers only support T1-T6 "
-                        "(T1=Lith, T2=Meso, T3=Neo, T4=Axi, T5=Requiem, T6=Omnia)",
-                    )
-                )
+                lines.append(ui("subscription.tier_range_warn"))
         if event_type == "赏金" and rule_parts:
             # ★ C2（2026-10-03）：赏金筛选建议带地区词（否则任何地区命中都推）。
             #   只提示、不改语义（rule 原样落库）。
             _tags = parse_bounty_rule(" ".join(rule_parts))["tags"]
             if not _tags:
-                lines.append(
-                    L(
-                        "※ 提示：赏金筛选建议带地区（扎里曼/实验室/圣所/"
-                        "1999），否则各地区命中都会推；例：蹲 赏金 "
-                        "扎里曼 高效歼灭",
-                        "※ Tip: add a region to bounty filters (zariman / laboratories / sanctum / "
-                        "1999), otherwise hits in every region are pushed; "
-                        "e.g. subscribe bounties zariman efficient exterminate",
-                    )
-                )
-        return Reply(L("订阅成功（蹲）", "Subscribed (Watch)"), lines)
+                lines.append(ui("subscription.bounty_region_tip"))
+        return Reply(ui("subscription.created_title"), lines)

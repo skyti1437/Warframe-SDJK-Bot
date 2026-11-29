@@ -79,8 +79,35 @@ def build_languages(dict_zh: dict, oracle: dict) -> dict:
 
 
 def supplement_worldstate_en(lang: dict, full: dict) -> dict:
-    """从客户端词表补充 Public Export 缺少的日历覆写和 Tau 活动原文。"""
-    tau_keys = {
+    """从客户端词表补充 Public Export 缺少的活动、日历、沉沦目标及紫卡属性原文。"""
+    client_keys = {
+        "/Lotus/Language/CircleOfHell/CoHChallengeEximusVeryToxic",
+        "/Lotus/Language/CircleOfHell/CoHChallengeGrenadesOnly",
+        "/Lotus/Language/CircleOfHell/CoHSlipAndSlideDesc",
+        "/Lotus/Language/CircleOfHell/CoHChallengeRangedArcadiaOnly",
+        "/Lotus/Language/CircleOfHell/CoHCreaturesLoot",
+        "/Lotus/Language/CircleOfHell/CoHChallengeSunlight",
+        "/Lotus/Language/CircleOfHell/CoHChallengeWeakpointsOnly",
+        "/Lotus/Language/CircleOfHell/CoHChallengeGlassMaker",
+        "/Lotus/Language/CircleOfHell/CoHChallengeManicsOnly",
+        "/Lotus/Language/CircleOfHell/CoHGamemodeRace",
+        "/Lotus/Language/CircleOfHell/CoHChallengeEximusFreezeInShoot",
+        "/Lotus/Language/CircleOfHell/CoHSecuritySpinDesc",
+        "/Lotus/Language/CircleOfHell/CoHGamemodeDestroyTargets",
+        "/Lotus/Language/CircleOfHell/CoHChallengeSpicyKnife",
+        "/Lotus/Language/CircleOfHell/CoHChallengeJumpsmash",
+        "/Lotus/Language/CircleOfHell/CoHChallengeHeavyWeaponsOnly",
+        "/Lotus/Language/CircleOfHell/CoHGamemodeCollectionBasic",
+        "/Lotus/Language/Omega/VerboseTrait_WeaponFactionDamageOrokin",
+        "/Lotus/Language/Omega/VerboseTrait_WeaponFactionDamageScaldra",
+        "/Lotus/Language/Omega/VerboseTrait_WeaponFactionDamageTechrot",
+        "/Lotus/Language/Omega/VerboseTrait_WeaponMagazineReloadHolstered",
+        "/Lotus/Language/Omega/VerboseTrait_WeaponMeleeHeavyAttackChargeMod",
+        "/Lotus/Language/Omega/VerboseTrait_WeaponMeleeHeavyAttackDamageMod",
+        "/Lotus/Language/Omega/VerboseTrait_WeaponMeleeSlamDamageMod",
+        "/Lotus/Language/Omega/VerboseTrait_WeaponWeakpointCriticalChance",
+        "/Lotus/Language/Upgrades/WeaponHolsteredAutoReloadRate",
+        "/Lotus/Language/Upgrades/WeaponWeakpointCriticalChance",
         "/Lotus/Language/TauPrologue/RoadToTauEventResourceName",
         "/Lotus/Language/TauPrologue/RoadToTauEventName",
         "/Lotus/Language/TauPrologue/RoadToTauShortEventDesc",
@@ -88,7 +115,7 @@ def supplement_worldstate_en(lang: dict, full: dict) -> dict:
     return lang | {
         k: v
         for k, v in full.items()
-        if (k.startswith("/Lotus/Language/1999/") or k in tau_keys)
+        if (k.startswith("/Lotus/Language/1999/") or k in client_keys)
         and k not in lang
         and isinstance(v, str)
         and v

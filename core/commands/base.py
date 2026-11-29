@@ -8,12 +8,15 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from ..i18n import L
 from ..logging_compat import logger
+from ..ui_messages import ui
+
+if TYPE_CHECKING:
+    from ..render import CardPage, CardSemantics
 
 # 插件根目录（= main.py 所在目录）。commands 域方法体逐字迁自 main.py，其中
 # `PLUGIN_DIR / "core" / "data" / ...` 等引用名保持不变；本常量与
@@ -50,6 +53,21 @@ class Reply:
     actions: list[Action] = field(default_factory=list)
     markdown: Optional[str] = None  # 显式 QQ Markdown 正文；仅文字分支使用，lines 保留降级正文
     riven_splice: Optional[dict] = None  # 紫卡融合预测契约；展示层按 schema_version 读取
+    semantic: CardSemantics | None = None
+    page_position: tuple[int, int] | None = None  # 指令翻页（从 1 开始）
+
+    def card_page(self, index: int = 0) -> CardPage | None:
+        page = self.semantic.at(index) if self.semantic else None
+        position = (index + 1, len(self.pages)) if self.pages else self.page_position
+        if position is None:
+            return page
+        if page is None:
+            from ..render import CardPage
+
+            return CardPage("", "", "", page_position=position)
+        if page.page_position != position:
+            return replace(page, page_position=position)
+        return page
 
 
 def err_card(reason: str, fix: str, *kv, title: str | None = None) -> Reply:
@@ -60,14 +78,14 @@ def err_card(reason: str, fix: str, *kv, title: str | None = None) -> Reply:
     原因与怎么改都在。限流 / 并发 / 权限这类高频系统提示不要用它（保持纯文本）。
     """
     if title is None:
-        title = L("提示", "Notice")
-    lines = [L(f"◆ 原因：{reason}", f"◆ Reason: {reason}")]
+        title = ui("notice.title")
+    lines = [ui("notice.reason", reason=reason)]
     for item in kv:
         if isinstance(item, (tuple, list)):
-            lines.append(L(f"◆ {item[0]}：{item[1]}", f"◆ {item[0]}: {item[1]}"))
+            lines.append(ui("notice.kv", label=item[0], value=item[1]))
         elif item:
             lines.append(str(item))
-    lines.append(L(f"※ ⚠ 怎么改：{fix}", f"※ ⚠ How to fix: {fix}"))
+    lines.append(ui("notice.fix", fix=fix))
     return Reply(title, lines)
 
 

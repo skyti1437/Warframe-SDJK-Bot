@@ -26,10 +26,12 @@ from hashlib import sha256
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Optional
 
+from .. import i18n
+from ..ui_messages import ui
 from .. import loadout_ocr as lo
 from .. import paths as core_paths
 from .. import pips as pips_engine
-from ..i18n import L
+
 from ..logging_compat import logger
 from ..request_queue import RequestQueue
 from .base import Reply, _num
@@ -171,25 +173,22 @@ async def _cancel_vision_tasks(tasks: list, *, hold_until_done=False) -> None:
 
 
 class _ImageRejected(ValueError):
-    """已转换为玩家可见提示的输入拒绝原因。"""
+    """内部传递图片拒绝原因码，由命令出口按请求语种显示。"""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+    def player_message(self) -> str:
+        return ui(_IMAGE_REJECTION_MESSAGES[self.code])
 
 
-_IMAGE_DOWNLOAD_ERROR = (
-    "⚠️ 图片下载失败，请重发一次截图",
-    "⚠️ Image download failed, please resend the screenshot",
-)
-_IMAGE_FORMAT_ERROR = (
-    "⚠️ 图片格式无效，请换成 PNG 或 JPEG 后重发",
-    "⚠️ Invalid image. Resend as PNG or JPEG.",
-)
-_IMAGE_BYTES_ERROR = (
-    "⚠️ 图片体积过大，请压缩或缩图后重发",
-    "⚠️ Image file too large. Compress or resize it and resend.",
-)
-_IMAGE_PIXELS_ERROR = (
-    "⚠️ 图片像素或长边超限，请缩图后重发",
-    "⚠️ Image dimensions exceed the limit. Resize and resend.",
-)
+_IMAGE_REJECTION_MESSAGES = {
+    "download": "riven.ocr.image_download",
+    "format": "riven.ocr.image_format",
+    "bytes": "riven.ocr.image_bytes",
+    "pixels": "riven.ocr.image_pixels",
+}
 
 
 def _prov_id(prov) -> str:
@@ -302,11 +301,10 @@ class VisionCommands:
             if _last and _left > 0:
                 return (
                     Reply(
-                        raw_text=L(
-                            f"⏳ {what}太频繁了，请 {_left:.0f} 秒后再试\n"
-                            "（面板「识卡冷却秒数」可调，设 0 关闭限制）",
-                            f"⏳ {what} is on cooldown, please retry in {_left:.0f} s\n"
-                            '(adjustable via "Scan cooldown seconds" in the panel; 0 disables the limit)',
+                        raw_text=ui(
+                            "vision.vision_gate.is_on_cooldown_please_retry_in",
+                            what=what,
+                            left=f"{_left:.0f}",
                         )
                     ),
                     _sender,
@@ -322,11 +320,7 @@ class VisionCommands:
         if check_budget and _cap > 0 and len(self._ocr_busy) + reserved >= _cap:
             return (
                 Reply(
-                    raw_text=L(
-                        f"⏳ 机器人正在处理其它识图请求（机器共享资源预算，并发上限 {_cap}），请稍后再试",
-                        f"⏳ The bot is handling other image requests (shared resource budget, "
-                        f"concurrency limit {_cap}), please try again shortly",
-                    )
+                    raw_text=ui("vision.vision_gate.bot_is_handling_other_image_requests", cap=_cap)
                 ),
                 _sender,
             )
@@ -581,10 +575,10 @@ class VisionCommands:
                                 raise ValueError("图片压缩传输不支持")
                             declared = resp.headers.get("content-length")
                             if declared is not None and int(declared) > limit:
-                                raise _ImageRejected(L(*_IMAGE_BYTES_ERROR))
+                                raise _ImageRejected("bytes")
                             async for chunk in resp.aiter_raw(chunk_size=64 * 1024):
                                 if len(data) + len(chunk) > limit:
-                                    raise _ImageRejected(L(*_IMAGE_BYTES_ERROR))
+                                    raise _ImageRejected("bytes")
                                 data.extend(chunk)
                             return base64.b64encode(data).decode("ascii")
                 raise ValueError("图片重定向失败")
@@ -595,7 +589,7 @@ class VisionCommands:
         elif ref.startswith("data:"):
             header, separator, payload = ref.partition(",")
             if not separator or not header.lower().endswith(";base64"):
-                raise _ImageRejected(L(*_IMAGE_FORMAT_ERROR))
+                raise _ImageRejected("format")
         else:
             path = ref
             if ref.startswith("file:"):
@@ -624,20 +618,20 @@ class VisionCommands:
                     finally:
                         os.close(fd)
                     if len(data) > limit:
-                        raise _ImageRejected(L(*_IMAGE_BYTES_ERROR))
+                        raise _ImageRejected("bytes")
                     return base64.b64encode(data).decode("ascii")
 
                 return await _vision_thread(read_local)
             payload = ref  # MediaRefStr 的旧版裸 base64
         if len(payload) >= 14 * 1024 * 1024:
-            raise _ImageRejected(L(*_IMAGE_BYTES_ERROR))
+            raise _ImageRejected("bytes")
         payload = "".join(payload.split())
         try:
             raw = base64.b64decode(payload + "=" * (-len(payload) % 4), validate=True)
         except ValueError:
-            raise _ImageRejected(L(*_IMAGE_FORMAT_ERROR)) from None
+            raise _ImageRejected("format") from None
         if len(raw) > limit:
-            raise _ImageRejected(L(*_IMAGE_BYTES_ERROR))
+            raise _ImageRejected("bytes")
         return base64.b64encode(raw).decode("ascii")
 
     async def _image_data_urls(self, event) -> list[str]:
@@ -647,7 +641,7 @@ class VisionCommands:
         return await self._first_valid_image(event)
 
     async def _first_valid_image(self, event):
-        error = L(*_IMAGE_DOWNLOAD_ERROR)
+        error = "download"
         chain = getattr(getattr(event, "message_obj", None), "message", None) or []
         for c in chain:
             if type(c).__name__ != "Image":
@@ -658,9 +652,9 @@ class VisionCommands:
                 mime = await _vision_thread(self._check_image_pixels, b64)
                 return [f"data:{mime};base64," + b64]
             except _ImageRejected as exc:
-                error = str(exc)
+                error = exc.code
             except Exception:  # noqa: BLE001 - 下载异常不回显地址或凭据
-                error = L(*_IMAGE_DOWNLOAD_ERROR)
+                error = "download"
         raise _ImageRejected(error)
 
     # 识图截图像素上限：8K 截图约 3300 万像素，留余量取 3600 万。
@@ -681,7 +675,7 @@ class VisionCommands:
             formats = ("PNG", "JPEG", "WEBP")
             with Image.open(io.BytesIO(data), formats=formats) as img:
                 if _scan_fit_size(*img.size, source_limit=cls.MAX_SCAN_PIXELS) is None:
-                    raise _ImageRejected(L(*_IMAGE_PIXELS_ERROR))
+                    raise _ImageRejected("pixels")
                 mime = Image.MIME[img.format]
                 img.verify()
             # verify() 不解码 JPEG；Pillow 要求在 verify() 后重新打开才能 load()。
@@ -691,9 +685,9 @@ class VisionCommands:
         except _ImageRejected:
             raise
         except Image.DecompressionBombError:
-            raise _ImageRejected(L(*_IMAGE_PIXELS_ERROR)) from None
+            raise _ImageRejected("pixels") from None
         except (OSError, ValueError, SyntaxError):
-            raise _ImageRejected(L(*_IMAGE_FORMAT_ERROR)) from None
+            raise _ImageRejected("format") from None
 
     @classmethod
     def _image_pixels_ok(cls, b64: str) -> bool:
@@ -873,9 +867,9 @@ class VisionCommands:
     @classmethod
     def riven_json_prompt(cls) -> str:
         """紫卡主读的内置提示词：英文会话用英文版，其余用中文版（面板「原版」仍显示中文版）。"""
-        from ..i18n import is_en
-
-        return cls._RIVEN_JSON_PROMPT_EN if is_en() else cls._RIVEN_JSON_PROMPT
+        if i18n.current_lang() == "zh":
+            return cls._RIVEN_JSON_PROMPT
+        return cls._RIVEN_JSON_PROMPT_EN
 
     _RIVEN_LINE_PROMPT = "Read all the text in the image. Return each text line as cx,cy,width,height,angle,text. The first five values describe a rotated rectangle: center x, center y, side width, side height, and rotation angle in degrees. Normalize the center and side lengths to 0-1000; angle is in [-90,90]. Preserve the recognized text after the coordinates. Include visible words and Arabic numerals, even faint text. Do not transcribe icons, borders, rank pips or decorative marks as characters. Keep text from each separate region on separate lines. Do not calculate or infer missing text."
 
@@ -1019,18 +1013,10 @@ class VisionCommands:
         prompt = VisionCommands.riven_json_prompt()
         properties_prompt = {}
         if read_properties:
-            properties_prompt["prompt_suffix"] = L(
-                "\n同一个 JSON 额外转录以下独立字段，勿放入 stat_lines。rank 是卡底部八颗强化点"
-                "中已点亮的颗数。drain 是右上角印出的容量数字，drain_color 是该数字颜色"
-                "（绿、红、白、未知）。mastery_rank 是明确标注的段位要求数字。polarity 是"
-                "右上角容量旁的极性图标（madurai、vazarin、naramon）。各字段独立读取，"
-                "不要以容量、段位或极性代替强化等级。看不清的字段填 null。",
-                "\nTranscribe these separate JSON fields outside stat_lines. rank counts the lit upgrade "
-                "pips out of eight at the card bottom. drain is the printed top-right capacity number. "
-                "drain_color is that number's color (green, red, white, unknown). mastery_rank is "
-                "the labeled Mastery Rank requirement number. polarity is the symbol next to drain "
-                "(madurai, vazarin or naramon). Read each field independently. Never substitute drain, "
-                "Mastery Rank or polarity for upgrade rank. Use null for any unreadable field.",
+            properties_prompt["prompt_suffix"] = (
+                "\n同一个 JSON 额外转录以下独立字段，勿放入 stat_lines。rank 是卡底部八颗强化点中已点亮的颗数。drain 是右上角印出的容量数字，drain_color 是该数字颜色（绿、红、白、未知）。mastery_rank 是明确标注的段位要求数字。polarity 是右上角容量旁的极性图标（madurai、vazarin、naramon）。各字段独立读取，不要以容量、段位或极性代替强化等级。看不清的字段填 null。"
+                if i18n.current_lang() == "zh"
+                else "\nTranscribe these separate JSON fields outside stat_lines. rank counts the lit upgrade pips out of eight at the card bottom. drain is the printed top-right capacity number. drain_color is that number's color (green, red, white, unknown). mastery_rank is the labeled Mastery Rank requirement number. polarity is the symbol next to drain (madurai, vazarin or naramon). Read each field independently. Never substitute drain, Mastery Rank or polarity for upgrade rank. Use null for any unreadable field."
             )
         # ★ 2026-10-07（维护者裁定）：紫卡这一路**不竞速**（单渠道，`k=2` 退化为单发）。
         #   起因：`zhipu/glm-4v-flash` 把「冰凇」**稳定**读成「冰松」（5/5 全错）且它最快

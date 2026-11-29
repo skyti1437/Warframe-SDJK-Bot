@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import os
@@ -127,6 +128,7 @@ def _seed_problems(files: dict[str, bytes]) -> list[str]:
     """校验已读取的投影字节，与归档共享同一份快照。"""
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
+    from core.asset_packs import MANIFEST, parse_manifest
     from core.data_registry import acrithis_seed_problems, valence_seed_problems
 
     problems = []
@@ -138,6 +140,10 @@ def _seed_problems(files: dict[str, bytes]) -> list[str]:
             problems.extend(check(json.loads(files[name])))
         except (KeyError, OSError, ValueError) as exc:
             problems.append(f"{name} 不可读/损坏：{exc}")
+    try:
+        parse_manifest(files[f"core/data/{MANIFEST}"])
+    except (KeyError, ValueError) as exc:
+        problems.append(f"{MANIFEST} 不可读/损坏：{exc}")
     return problems
 
 
@@ -195,7 +201,9 @@ MARKET_SKIP_FILES = {
 # 2026-11-20 同工况离线紫卡对照 161 → 162（core/data/riven_reroll_comparisons.json）。
 # 2026-11-21 完整模拟双语显示表使市场运行文件 162 → 163。
 # 2026-11-21 随包配装复算数据使市场运行文件 163 → 164。
-EXPECTED_MARKET_ENTRIES = 169
+# Phase 0A 169 → 171：资产包管理器与发布清单。
+# Phase 0B-1 Wiki 中英文、旧 Bold 和遗物反查移出运行包。
+EXPECTED_MARKET_ENTRIES = 170
 # 2026-10-23 紫卡词条池补抽样批：118 → 119（+core/data/de/riven_pools_survey.json；
 #   scripts/ 不进市场件）
 # 2026-10-23 紫卡词条范围批：116 → 118（+core/riven_pools.py、+core/data/de/riven_pools.json；
@@ -230,7 +238,10 @@ def _zip_datetime() -> tuple:
 # 2026-10-08 审核实证：本脚本原先只查「stage 存在」+「种子新鲜」，**不查 stage 是否追平 HEAD**
 # ⇒ 若绕开重建直接打包，会把旧 stage（当时 239 文件、不含本批任何修复）打出去。这里加数量闸门兜住；
 # 数量相同但内容不同的情形，仍靠流程约束（打包前必重跑 dist/package_release.py --opensource）。
-EXPECTED_STAGE_FILES = 361  # 与 dist/package_release.py::EXPECTED_OSS_STAGE_FILES 同步
+# 四进：build_asset_packs.py、font_tier1_3500.txt、asset_pack_cases.py、wiki_pack_cases.json。
+# 四出：wiki_intro.json、wiki_intro_en.json、NotoSansCJKsc-Subset-Bold.otf、relic_inverse.json。
+# 新增 tests/test_damage_engine_receipts.py 与 tests/test_webpanel_registry.py，tests/ 不进市场件。
+EXPECTED_STAGE_FILES = 373
 # 2026-10-23 紫卡词条池补抽样批：278 → 280（+scripts/survey_riven_pools.py、+core/data/de/riven_pools_survey.json）
 # 2026-10-23 紫卡词条范围批：274 → 278（+core/riven_pools.py、+core/data/de/riven_pools.json、
 #   +scripts/build_riven_pools.py、+tests/test_riven_ranges.py）
@@ -296,12 +307,112 @@ def make_flat_archive(expected: dict[str, bytes], out: Path) -> None:
         archive.replace(out)
 
 
-def make_github_archive(files: dict[str, bytes], out: Path) -> None:
-    """由完整开源投影构建 Git 归档，对拍通过后原子写出，不访问远端。"""
+def _git_environment() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1")
+    return env
+
+
+def _git(repo: Path, *args: str, env=None, stdin=None) -> bytes:
+    return subprocess.run(
+        ["git", "-c", f"core.attributesFile={os.devnull}", *args],
+        cwd=repo,
+        env=env if env is not None else _git_environment(),
+        input=stdin,
+        check=True,
+        capture_output=True,
+    ).stdout
+
+
+def _public_tree(root: Path) -> tuple[str, dict[str, bytes]]:
+    if any(
+        (root / "dist" / name).exists() for name in ("package_release.py", "sync_opensource.py")
+    ):
+        raise ValueError("私有构建树须使用原有同步闸门")
+    top = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel").rstrip(b"\n")))
+    if top.resolve() != root.resolve():
+        raise ValueError("公开 checkout 的 Git 顶层必须与脚本仓库一致")
+    commit = _git(root, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    tree = {}
+    for entry in _git(root, "ls-tree", "-r", "-z", commit).split(b"\0"):
+        if entry:
+            meta, name = entry.split(b"\t", 1)
+            mode, kind, digest = meta.split()
+            if kind != b"blob" or mode not in (b"100644", b"100755"):
+                raise ValueError("公开投影包含非常规 Git 文件")
+            tree[name.decode("utf-8")] = digest
+    if any(name.startswith("dist/") for name in tree) or ".gitattributes" not in tree:
+        raise ValueError("提交不是公开投影")
+    if len(tree) != EXPECTED_STAGE_FILES:
+        raise ValueError(f"公开提交文件数 {len(tree)} != 基线 {EXPECTED_STAGE_FILES}")
+    response = io.BytesIO(
+        _git(root, "cat-file", "--batch", stdin=b"\n".join(tree.values()) + b"\n")
+    )
+    files = {}
+    for name, digest in tree.items():
+        actual, kind, size = response.readline().split()
+        if actual != digest or kind != b"blob":
+            raise ValueError("Git blob 与公开提交不一致")
+        length = int(size)
+        files[name] = response.read(length)
+        if len(files[name]) != length or response.read(1) != b"\n":
+            raise ValueError("Git blob 读取不完整")
+    return commit, files
+
+
+def _publish_github(
+    repo, commit, files, out, *, candidate=None, budget=None, enforce=False, top=20
+):
     expected = market_files(files)
+    prefix = f"Warframe-SDJK-Bot-{commit}/"
     out = out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    with tempfile.TemporaryDirectory(prefix=".market-", dir=out.parent) as tmp:
+        archive = Path(tmp) / "archive.zip"
+        _git(repo, "archive", "--format=zip", f"--prefix={prefix}", f"--output={archive}", commit)
+        with zipfile.ZipFile(archive) as z:
+            entries = [i for i in z.infolist() if not i.is_dir()]
+            actual = {
+                i.filename.removeprefix(prefix): z.read(i)
+                for i in entries
+                if i.filename.startswith(prefix)
+            }
+        if len(entries) != len(actual) or actual != expected:
+            missing = sorted(expected.keys() - actual.keys())
+            extra = sorted(actual.keys() - expected.keys())
+            changed = sorted(k for k in actual.keys() & expected.keys() if actual[k] != expected[k])
+            raise ValueError(
+                f"Git 归档与运行文件清单不一致：缺失={missing}，多出={extra}，内容变化={changed}"
+            )
+        size = archive.stat().st_size
+        ledger = sorted(
+            (i.filename.removeprefix(prefix), i.file_size, i.compress_size) for i in entries
+        )
+        ledger.sort(key=lambda row: -row[2])
+        print(
+            f"候选 SHA {candidate or commit} | stage {len(files)} | 市场 {len(entries)} | ZIP {size} B"
+        )
+        print("路径\t原始字节\t压缩字节")
+        for name, raw, compressed in ledger if top == 0 else ledger[:top]:
+            print(f"{name}\t{raw}\t{compressed}")
+        if budget is not None:
+            delta = size - budget
+            print(f"工程预算 {budget} B | ZIP - 预算 {delta:+d} B")
+            if delta > 0:
+                print(f"⚠ 工程预算超出 {delta} B")
+        if size > MAX_MARKET_BYTES:
+            raise ValueError(f"Git 归档超过 {MAX_MARKET_BYTES} 字节上限")
+        if enforce and size > budget:
+            raise ValueError("Git 归档超过严格工程预算")
+        archive.replace(out)
+
+
+def make_github_archive(files: dict[str, bytes], out: Path, **options) -> None:
+    """由完整开源投影构建 Git 归档，对拍通过后原子写出，不访问远端。"""
+    market_files(files)
+    out = out.resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    env = _git_environment()
     env.update(
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
@@ -317,9 +428,7 @@ def make_github_archive(files: dict[str, bytes], out: Path) -> None:
         repo.mkdir()
 
         def git(*args: str) -> bytes:
-            return subprocess.run(
-                ["git", *args], cwd=repo, env=env, check=True, capture_output=True
-            ).stdout
+            return _git(repo, *args, env=env)
 
         git("init", "--quiet", "--template=", "--object-format=sha1", "-b", "archive-preview")
         for name, content in files.items():
@@ -344,35 +453,52 @@ def make_github_archive(files: dict[str, bytes], out: Path) -> None:
             raise ValueError("临时 Git 提交与开源投影字节不一致（检查换行或过滤器）")
         git("commit", "--quiet", "-m", "归档预检")
         commit = git("rev-parse", "HEAD").decode().strip()
-        prefix = f"Warframe-SDJK-Bot-{commit}/"
-        archive = Path(tmp) / "archive.zip"
-        git("archive", "--format=zip", f"--prefix={prefix}", f"--output={archive}", "HEAD")
-        with zipfile.ZipFile(archive) as z:
-            entries = [i for i in z.infolist() if not i.is_dir()]
-            actual = {i.filename.removeprefix(prefix): z.read(i) for i in entries}
-        if len(entries) != len(actual) or actual != expected:
-            missing = sorted(expected.keys() - actual.keys())
-            extra = sorted(actual.keys() - expected.keys())
-            changed = sorted(k for k in actual.keys() & expected.keys() if actual[k] != expected[k])
-            raise ValueError(
-                f"Git 归档与运行文件清单不一致：缺失={missing}，多出={extra}，内容变化={changed}"
-            )
-        if archive.stat().st_size > MAX_MARKET_BYTES:
-            raise ValueError(f"Git 归档超过 {MAX_MARKET_BYTES} 字节上限")
-        archive.replace(out)
+        _publish_github(repo, commit, files, out, **options)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", nargs="?", type=Path)
+    parser.add_argument("--out", type=Path, help="指定归档路径")
     parser.add_argument("--github-archive", action="store_true", help="预检市场自动导入归档")
+    parser.add_argument(
+        "--public-checkout", action="store_true", help="从公开 checkout 的固定提交归档"
+    )
+    parser.add_argument("--budget-bytes", type=int, help="工程预算，默认只告警")
+    parser.add_argument("--enforce-budget", action="store_true", help="工程预算超限时失败")
+    parser.add_argument("--top", type=int, default=20, help="账本行数，0 输出全表")
     args = parser.parse_args()
-    if not OSS_DIR.is_dir():
+    if args.output is not None and args.out is not None:
+        parser.error("输出路径只能指定一次")
+    args.output = args.out or args.output
+    if not args.github_archive and (
+        args.public_checkout
+        or args.budget_bytes is not None
+        or args.enforce_budget
+        or args.top != 20
+    ):
+        parser.error("市场预算与公开 checkout 选项需要 --github-archive")
+    if args.public_checkout and args.output is None:
+        parser.error("公开 checkout 必须指定仓库外的归档路径")
+    if args.budget_bytes is not None and args.budget_bytes < 1:
+        parser.error("--budget-bytes 必须是正整数")
+    if args.enforce_budget and args.budget_bytes is None:
+        parser.error("--enforce-budget 需要 --budget-bytes")
+    if args.top < 0:
+        parser.error("--top 不能为负数")
+    if not args.public_checkout and not OSS_DIR.is_dir():
         print(f"✗ 找不到开源目录 {OSS_DIR}\n  先跑：python dist/package_release.py --opensource")
         return 2
 
     try:
-        if args.github_archive:
+        if args.public_checkout:
+            commit, files = _public_tree(ROOT)
+            info_attrs = Path(
+                os.fsdecode(_git(ROOT, "rev-parse", "--git-path", "info/attributes").rstrip(b"\n"))
+            )
+            if (ROOT / info_attrs).is_file() and (ROOT / info_attrs).stat().st_size:
+                raise ValueError("公开 checkout 存在 Git 本地归档属性覆盖")
+        elif args.github_archive:
             if pr is None:
                 print("✗ GitHub 归档预检需要私有构建树的 dist/ 同步闸门")
                 return 2
@@ -392,7 +518,7 @@ def main() -> int:
                 and p.suffix != ".pyc"
                 and p.is_file()
             }
-    except (OSError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"✗ 读取开源投影失败：{exc}")
         return 1
 
@@ -428,11 +554,15 @@ def main() -> int:
         out = (
             args.output
             or ROOT / "dist" / f"astrbot_plugin_warframe_sdjkbot-{version[1]}-{suffix}.zip"
-        )
-        if out.resolve().is_relative_to(OSS_DIR.resolve()):
-            raise ValueError("归档输出须位于开源 stage 之外")
-        if args.github_archive:
-            make_github_archive(files, out)
+        ).resolve()
+        bound = ROOT if args.public_checkout else OSS_DIR
+        if out.is_relative_to(bound.resolve()):
+            raise ValueError("归档输出须位于公开 checkout / 开源 stage 之外")
+        options = dict(budget=args.budget_bytes, enforce=args.enforce_budget, top=args.top)
+        if args.public_checkout:
+            _publish_github(ROOT, commit, files, out, **options)
+        elif args.github_archive:
+            make_github_archive(files, out, candidate=commit, **options)
         else:
             make_flat_archive(expected, out)
     except (

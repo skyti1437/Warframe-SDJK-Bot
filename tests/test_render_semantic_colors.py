@@ -19,15 +19,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from core import formatters as fmt  # noqa: E402
+from core import asset_packs, i18n  # noqa: E402
 from core import render as R  # noqa: E402
+from asset_pack_cases import import_pack, offline  # noqa: E402
 
 FAILED: list[str] = []
 
@@ -183,6 +188,161 @@ for _row in (
         not (len(_cells) == 2 and R._PAIR_RE.match(_cells[1])),
         str(_cells),
     )
+
+
+async def check_tc_semantics(pack_dir):
+    with tempfile.TemporaryDirectory(prefix="sdjk-tc-render-") as temporary, offline():
+        manager = asset_packs.AssetPackManager(Path(temporary))
+        try:
+            await import_pack(manager, Path(pack_dir), "locale-tc")
+            await import_pack(manager, Path(pack_dir), "fonts-tc")
+            registry = await i18n.LocaleProvider(manager).request()
+            await check_help_colors(manager, registry, Path(temporary))
+        finally:
+            await manager.close()
+        with i18n.use_registry(registry), i18n.use_lang("tc"):
+            tint = {
+                R.GREEN: ("遊戲內上線", "上線", "已抵達"),
+                R.BLUE: ("網頁上線",),
+                R.INK_FAINT: ("離線", "未評級"),
+                (168, 148, 112): ("信譽 42",),
+                R.GOLD_BRIGHT: ("滿級", "零級", "300 杜卡德", "★鋼鐵纖維"),
+                R.AMBER: ("剩餘 不到 1 分鐘", "剩餘 1 天 2 小時 3 分鐘", "已結束", "3 小時 後抵達"),
+                R.VIOLET: ("夜晚", "夜間", "沃姆", "Vome"),
+                (232, 150, 96): ("白天", "白晝", "溫暖", "法斯", "Fass"),
+                R.CYAN: (
+                    "寒冷",
+                    "虛空風暴",
+                    "10.5萬現金",
+                    "120000 現金",
+                    "12 萬現金",
+                    *R._MISSION_TYPE_WORDS_TC,
+                ),
+                (140, 190, 240): ("3日4時",),
+                R.RED: ("鋼韌之道", "鋼韌", "執政官"),
+                R.RARITY_GOLD: ("100 杜卡德", "100 Orokin 杜卡德金幣"),
+                R.RARITY_SILVER: ("45 杜卡德", "65 杜卡德"),
+                R.RARITY_BRONZE: ("15 杜卡德", "25 杜卡德"),
+                R.ELEMENT_COLOR: tuple(word for word in R._ELEMENT_WORDS_TC if word != "虛空"),
+                R.FACTION_COLOR: R._FACTION_WORDS_TC,
+                R.BLUEPRINT: ("▣Gara 機體 藍圖",),
+            }
+            for color, words in tint.items():
+                for word in words:
+                    check(
+                        f"繁中語義標記 {word}",
+                        toks(word) == [word] and R._token_style(word)[3] == color,
+                    )
+            check("繁中文字邊界", not toks("致命衝擊｜電磁力場裝置｜無盡巡迴裝置"))
+            check(
+                "繁中虛空僅在面板元素高亮，星圖小節頭不誤染",
+                not toks("◆ 虛空（第 657 週）")
+                and [m.group(0) for m in R._find_card_tokens("虛空 ×1.5", panel_elements=True)]
+                == ["虛空"]
+                and R._token_style("虛空")[3] == R.VIOLET,
+            )
+            check(
+                "繁中賞金拆類型", R._split_leading_type("移動防禦：挑戰") == ("移動防禦：", "挑戰")
+            )
+            for zh, tc in (
+                ("古纪", "古紀"),
+                ("前纪", "前紀"),
+                ("中纪", "中紀"),
+                ("后纪", "後紀"),
+                ("安魂", "鎮魂"),
+                ("全能", "全紀"),
+                ("先锋", "先鋒"),
+                ("常见", "常見"),
+                ("罕见", "罕見"),
+                ("稀有", "稀有"),
+            ):
+                with i18n.use_lang("zh"):
+                    expected = R._token_style(f"[{zh}]")
+                check(f"繁中括號芯片 [{tc}]", expected[1] and R._token_style(f"[{tc}]") == expected)
+            check(
+                "繁中裂縫標記芯片",
+                R._mark_chip_colors()["鋼韌之道"] == R.RED
+                and R._mark_chip_colors()["虛空風暴"] == R.CYAN,
+            )
+            check(
+                "繁中計時欄",
+                R._TIMER_RE.fullmatch("剩餘 2 小時 5 分鐘") is not None
+                and R._TIMER_ALT_RE.fullmatch("1 分鐘 後開始") is not None,
+            )
+            check(
+                "繁中平台徽章",
+                R.ImageRenderer._parse_footer("平台：國際服 · warframe.market")
+                == ("國際服", ["warframe.market"]),
+            )
+            check(
+                "繁中遺物機率表頭",
+                bool(
+                    R._card_table_blocks(
+                        ["　稀有度　獎勵　杜卡德　白金　杜／白金　機率"], limited=False
+                    )[1]
+                ),
+            )
+            for title in (
+                "仲裁時間表",
+                "仲裁排程",
+                "指令一覽",
+                "可訂閱類型",
+                "鋼韌之道侵襲",
+                "價格排行",
+                "裂罅熱度",
+                "遺物入庫",
+                "遺物出庫",
+                "遺物列表",
+                "部件出處",
+                "虛空商人",
+                "風暴任務",
+                "掃描目標",
+                "詞條範圍",
+                "裂罅融合",
+                "配卡推薦 · 梵魔",
+            ):
+                check(f"繁中表格標題 {title}", R.is_table_title(title))
+            for title in ("指令一覽", "可訂閱類型", "訂閱", "訂閱幫助", "幫助"):
+                check(f"繁中雙欄說明 {title}", R._is_plain_body_title(title))
+        with i18n.use_lang("zh"):
+            check("簡中杜卡德原配色", R._token_style("100 杜卡德")[3] == R.GOLD_BRIGHT)
+
+
+async def check_help_colors(manager, registry, root):
+    from types import SimpleNamespace
+
+    from test_card_locale_audit import AuditRenderer, validate_page, verify_help_columns
+    from test_message_output import plugin
+
+    host = SimpleNamespace(cfg={"disabled_commands": []})
+    with i18n.use_registry(registry):
+        for locale in ("zh", "en", "tc"):
+            with i18n.use_lang(locale):
+                renderer = AuditRenderer(root / locale, required=False)
+                renderer.asset_packs = manager
+                fonts = renderer.tc_fonts() if locale == "tc" else None
+                assert locale != "tc" or fonts is not None
+                reply = await plugin.WarframeSDJK._h_help(host, None, None, "pc")
+                path = renderer.render(
+                    "Guide",
+                    reply.lines,
+                    reply.footer,
+                    semantic=reply.card_page(),
+                    fonts=fonts,
+                )
+                assert path and renderer._table_mode is True, locale
+                (trace,) = renderer.pages
+                assert trace["kicker"] == "COMMAND CODEX", locale
+                validate_page(trace, locale, "help")
+                with R.Image.open(path) as image:
+                    verify_help_columns(image, trace)
+                print(f"[PASS] {locale} 全量帮助双列与指令区四色像素")
+
+
+if pack_dir := os.environ.get("SDJK_AUDIT_PACKS"):
+    asyncio.run(check_tc_semantics(pack_dir))
+else:
+    print("[SKIP] 繁中語義配色需要 SDJK_AUDIT_PACKS 指向離線真包")
 
 print()
 if FAILED:

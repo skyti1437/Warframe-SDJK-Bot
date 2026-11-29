@@ -6,9 +6,9 @@
 1. **派系必须显示**：``de_worldstate`` 的 fissure 带 ``enemy``（Grineer / Corpus /
    Infested / Sentient / Orokin / The Murmur），显示层要用它 —— 国际服官方简中
    不翻译派系名（Grineer / Corpus / Infested / Sentient 保留英文），只有
-   奥罗金 / 低语者 官方有中文；Tenno / Crossfire / Duviri 不是敌对派系，不显示。
+   奥罗金 / 低语者 官方有中文；Crossfire 显示多方交战；Tenno / Duviri 不显示。
 2. **「速刷」标记在行尾**：旧实现把「速刷」放在行首，紧贴纪元芯片看着像压字。
-3. **移动防御不算速刷**：``_h_openrelic`` 的 QUICK 集合不得包含 移动防御 /
+3. **移动防御不算速刷**：开核桃速刷判定排除移动防御 /
    防御 / 生存 / 拦截（维护者明确反馈「移动防御算不上速刷」）。
 """
 
@@ -113,6 +113,7 @@ _install_astrbot_stub()
 
 import main as plugin  # noqa: E402
 from core import formatters as fmt  # noqa: E402
+from core.commands.relic import _fissure_quick  # noqa: E402
 from core.parser import parse  # noqa: E402
 
 FAILED: list[str] = []
@@ -136,7 +137,7 @@ check("Sentient 保留英文", fmt._fissure_faction({"enemy": "Sentient"}) == "S
 check("Orokin 用官方中文", fmt._fissure_faction({"enemy": "Orokin"}) == "奥罗金")
 check("The Murmur 用官方中文", fmt._fissure_faction({"enemy": "The Murmur"}) == "低语者")
 check("Tenno 不显示", fmt._fissure_faction({"enemy": "Tenno"}) == "")
-check("Crossfire 不显示", fmt._fissure_faction({"enemy": "Crossfire"}) == "")
+check("Crossfire 显示多方交战", fmt._fissure_faction({"enemy": "Crossfire"}) == "多方交战")
 check("空值安全", fmt._fissure_faction({}) == "" and fmt._fissure_faction({"enemy": ""}) == "")
 
 # ---------------------------------------------------------------------------
@@ -380,12 +381,11 @@ async def _main() -> None:
         _FS[:] = _saved
 
     # 移动防御 / 站桩类不参与速刷（2026-09-29 D5：_h_openrelic 迁 relic.py）
-    src = (ROOT / "core" / "commands" / "relic.py").read_text(encoding="utf-8")
-    _q = src[src.find("QUICK = {") : src.find("}", src.find("QUICK = {")) + 1]
-    for _bad in ("移动防御", "防御", "生存", "拦截", "挖掘", "劫持"):
-        check(f"QUICK 不含 {_bad}", _bad not in _q, _q)
-    for _good in ("捕获", "歼灭", "破坏"):
-        check(f"QUICK 含 {_good}", _good in _q, _q)
+    for mission in ("移动防御", "防御", "生存", "拦截", "挖掘", "劫持"):
+        check(f"旧行 {mission} 不判为速刷", not _fissure_quick({"missionType": mission}))
+    for key, name in (("Capture", "捕获"), ("Exterminate", "歼灭"), ("Sabotage", "破坏")):
+        check(f"{key} 判为速刷", _fissure_quick({"missionKey": key, "missionType": name}))
+        check(f"旧行 {name} 判为速刷", _fissure_quick({"missionType": name}))
 
 
 async def availability_filters():
@@ -452,6 +452,58 @@ async def availability_filters():
             )
 
 
+async def s1_partial_varzia_stock():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.commands.relic import RelicCommands, _relic_state
+
+    host = RelicCommands()
+    client = AsyncMock(return_value={"items": []})
+    host.client = SimpleNamespace(prime_vault=client)
+    stock = await host._varzia_relic_keys("pc")
+    assert stock == set() and _relic_state("Lith K5", set(), stock) == "vaulted"
+    client.return_value = {}
+    assert await host._varzia_relic_keys("pc") is None
+    client.return_value = {
+        "items": [
+            {"kind": "relic", "relic_key": "lith k5", "name": "無關文字"},
+            {"kind": "relic", "relic_key": None, "name": "古紀 M7 遺物"},
+            {"kind": "relic", "name": "後紀 A12 遺物"},
+        ],
+    }
+    stock = await host._varzia_relic_keys("pc")
+    assert stock == {"lith k5", "axi a12"}
+    assert _relic_state("Lith K5", set(), stock) == "varzia"
+    assert _relic_state("Lith M7", set(), stock) == "unknown"
+    assert _relic_state("Lith M7", {"lith m7"}, stock) == "drop"
+    print("[PASS] 阿耶空库存、源不可用与单品身份未知分别处理")
+
+
+asyncio.run(s1_partial_varzia_stock())
+
+
+def s1_isolation_vault_sources():
+    from core import drops
+
+    key = "meso d8 relic"
+    legacy = "火卫二 · 魔胎之境 · Level 30 - 40 隔离库"
+    places = [place for place in drops.relic_source_places(key) if place.legacy == legacy]
+    assert [(place.mission, place.rotations) for place in places] == [
+        ("Level 30 - 40 Arcana Isolation Vault", ("A",)),
+        ("Level 30 - 40 Isolation Vault", ("A",)),
+    ]
+    assert [drops.place_en(place) for place in places] == [
+        "Deimos · Cambion Drift · Level 30 - 40 Arcana Isolation Vault (Rotation A)",
+        "Deimos · Cambion Drift · Level 30 - 40 Isolation Vault (Rotation A)",
+    ]
+    assert [line for line in drops.relic_source_lines(key) if line.startswith(legacy)] == [
+        legacy + "（A轮）"
+    ]
+    print("[PASS] Meso D8 的两种隔离库来源各自保留，简中旧行保持原样")
+
+
+s1_isolation_vault_sources()
 asyncio.run(availability_filters())
 asyncio.run(_main())
 

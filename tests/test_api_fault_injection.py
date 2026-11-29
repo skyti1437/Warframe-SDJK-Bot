@@ -2572,7 +2572,8 @@ async def t_de_community_fallback():
                     and 0 < storms[0]["_msLeft"] < storms[1]["_msLeft"]
                     and storms[0]["nodeCn"] == "Larunda 中继站（水星）"
                     and storms[0]["tier"] == "Lith"
-                    and storms[0]["missionType"] == "Skirmish",
+                    and storms[0]["missionType"] == "前哨战"
+                    and storms[0]["missionKey"] == "Skirmish",
                 )
                 handler = DailyCommands()
                 handler.client = c

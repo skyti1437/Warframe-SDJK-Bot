@@ -15,8 +15,10 @@ import httpx
 from . import damage_calc as dc
 from . import damage_engine, paths, riven_analysis, riven_rating
 from .damage_calc import _load_evo_data, _weapon_family_key, find_enemy_exact, find_weapon_exact
-from .formatters import dps_removal_columns
-from .i18n import L, is_en
+from .formatters import _stat_name, dps_removal_columns
+from .game_terms import game_label, language_term, tc_mod_name, term
+from .i18n import is_en, uses_tc_pack
+from .ui_messages import ui
 from .logging_compat import logger
 from .parser import _STAT_LOOKUP
 from .paths import atomic_write_text
@@ -208,7 +210,7 @@ async def recommendation_weapons(host, port, query, choices):
     service = getattr(host, "damage_engine", None)
     if service is None:
         raise damage_engine.EngineUnreachable(
-            L("独立引擎未运行或无法连接", "The standalone engine is offline or unreachable")
+            ui("riven.build.the_standalone_engine_is_offline_or_unreachable")
         )
     await service.ensure_portable(port)
     catalog, _ = await damage_engine.portable_catalog(service, port, include_unavailable=True)
@@ -234,13 +236,7 @@ def _has_unmodeled_melee_incarnon_tier1(weapon_meta):
 def _melee_incarnon_tier1_notes(weapon):
     if not _has_unmodeled_melee_incarnon_tier1(weapon):
         return []
-    return [
-        L(
-            "※ 灵化近战提示：已计入进化 2–4，进化 1 灵化变身期间的临时加成上游尚未建模，未计入当前数值。",
-            "※ Incarnon Melee note: Tier 2–4 evolutions are modeled; "
-            "temporary Tier 1 Incarnon form bonuses are not yet modeled upstream.",
-        )
-    ]
+    return [ui("riven.build.incarnon_melee_note_tier_2_4_evolutions")]
 
 
 def _mode_kind(row):
@@ -299,12 +295,7 @@ def recommendation_mode(weapon, catalog_weapon, mode, *, require_analysis=True, 
     if not catalog_weapon or any(
         catalog_weapon.get(key) is False for key in ("available", capability)
     ):
-        raise CoverageUnavailable(
-            L(
-                "独立引擎暂不支持这把武器",
-                "The standalone engine does not support this weapon yet",
-            )
-        )
+        raise CoverageUnavailable(ui("riven.build.the_standalone_engine_does_not_support_this"))
     modes = weapon_modes(
         weapon["engine_id"], catalog_weapon, None, require_analysis=require_analysis
     )
@@ -345,16 +336,13 @@ def recommendation_mode(weapon, catalog_weapon, mode, *, require_analysis=True, 
     else:
         modes = [entry for entry in modes if entry[0] == selected]
     if not modes:
-        labels = L("、", ", ").join(
-            L(*(riven_rating.MELEE_BASE_LABEL if melee and kind == "base" else names))
-            for kind, names in riven_rating.MODE_LABELS.items()
+        labels = ui("common.list_separator").join(
+            riven_rating.mode_label(kind, melee=melee)
+            for kind in riven_rating.MODE_LABELS
             if kind in available
-        ) or L("无", "None")
+        ) or ui("subscription.none")
         raise CoverageUnavailable(
-            L(
-                f"该武器不支持所选模式。可用模式：{labels}",
-                f"This weapon does not support the selected mode. Available modes: {labels}",
-            )
+            ui("riven.build.this_weapon_does_not_support_the_selected", labels=labels)
         )
     label, scope = modes[0]
     if label == "base" and not scenario and melee:
@@ -374,6 +362,12 @@ def _fire_mode(weapon, index):
     return {"index": index, "isIncarnonForm": incarnon}
 
 
+def _attack_mode_name(row):
+    if is_en():
+        return row.get("nameEn") or row.get("name")
+    return row.get("nameZh") or row.get("name") or row.get("nameEn")
+
+
 def _mode_label(weapon, index, *, melee=False):
     row = _fire_mode(weapon, index)
     if (
@@ -381,12 +375,14 @@ def _mode_label(weapon, index, *, melee=False):
         and damage_engine._scan_mode_matches(row, "base")
         and not any(row.get(key) for key in ("nameZh", "nameEn", "name"))
     ):
-        return L(*riven_rating.MELEE_BASE_LABEL)
+        return riven_rating.mode_label("base", melee=True)
+    if uses_tc_pack():
+        kind = _mode_kind(row)
+        if kind == "other":
+            return ui("riven.mode.index", index=row["index"] + 1)
+        return riven_rating.mode_label(kind, melee=melee)
     label = damage_engine._scan_mode_label(row)
-    name = L(
-        row.get("nameZh") or row.get("name") or row.get("nameEn"),
-        row.get("nameEn") or row.get("name"),
-    )
+    name = _attack_mode_name(row)
     return f"{label}（{name}）" if name and name.casefold() != label.casefold() else label
 
 
@@ -571,16 +567,19 @@ def _bundled_mode_hint(modes, *, melee=False, default_cycle=False):
             "cycle": ("灵化", "cycle"),
         }
     )
-    zh = "".join(f"「{aliases[mode][0]}」" for mode in modes)
-    en = ", ".join(f'"{aliases[mode][1]}"' for mode in modes)
-    if melee:
-        return L(f"※ 可加{zh}切换路线。", f"※ Add {en} to switch routes.")
-    if default_cycle:
-        return L(
-            f"※ 默认展示灵化循环，可加{zh}切换。",
-            f"※ Showing Incarnon cycle by default. Add {en} to switch modes.",
+    if uses_tc_pack():
+        mode_names = ui("common.list_separator").join(
+            f"「{riven_rating.mode_label(mode, melee=melee)}」" for mode in modes
         )
-    return L(f"※ 可加{zh}切换模式。", f"※ Add {en} to switch modes.")
+    elif is_en():
+        mode_names = ", ".join(f'"{aliases[mode][1]}"' for mode in modes)
+    else:
+        mode_names = "".join(f"「{aliases[mode][0]}」" for mode in modes)
+    if melee:
+        return ui("riven.build.add_to_switch_routes", modes=mode_names)
+    if default_cycle:
+        return ui("riven.build.showing_incarnon_cycle_by_default_add_to", modes=mode_names)
+    return ui("riven.build.add_to_switch_modes", modes=mode_names)
 
 
 def live_cycle_hint(weapon, catalog, *, require_analysis=True):
@@ -837,27 +836,24 @@ def _bundled_trait_summary(result, scene, rows, roll, *, melee):
     )
     dps, kpm = scene["baseline_dps"], scene["baseline_kpm"]
     lines = [
-        L(f"◆ 单词条模拟推荐 · {roll}", f"◆ Single-trait simulation · {roll}"),
+        ui("riven.build.single_trait_simulation", roll=roll),
         "· " + scenario_line(result).removeprefix("◆ "),
-        L(
-            f"· 参考 DPS {dps:,.0f} · KPM {kpm:,.2f}",
-            f"· Reference DPS {dps:,.0f} · KPM {kpm:,.2f}",
-        ),
+        ui("riven.build.reference_dps_kpm", dps=f"{dps:,.0f}", kpm=f"{kpm:,.2f}"),
     ]
-    weakpoint_note = L("⟦n⟧（100%弱点）⟦/n⟧", " ⟦n⟧(100% weakpoint)⟦/n⟧")
-    charge_note = L("⟦v⟧仅充能期⟦/v⟧", "⟦v⟧Charge only⟦/v⟧")
+    weakpoint_note = ui("riven.build.n_100_weakpoint_n")
+    charge_note = ui("riven.build.v_charge_only_v")
     for label, picks, color in (
         (
-            L("可洗正词条", "Rollable bonuses"),
+            ui("riven.build.rollable_bonuses"),
             [row for row in positive if not row.flags & riven_rating._TRAIT_SPLICED],
             "y",
         ),
         (
-            L("融合选项", "Fusion options"),
+            ui("riven.build.fusion_options"),
             [row for row in positive if row.flags & riven_rating._TRAIT_SPLICED],
             "v",
         ),
-        (L("低影响负词条", "Low-impact maluses"), negative, "n"),
+        (ui("riven.build.low_impact_maluses"), negative, "n"),
     ):
         values = []
         for row in picks[:3]:
@@ -871,13 +867,46 @@ def _bundled_trait_summary(result, scene, rows, roll, *, melee):
             lines.append(f"· ⟦w⟧{label}⟦/w⟧  " + " / ".join(values))
     if scene.get("incarnon_cycle") and not any(charge_note in line for line in lines):
         lines.append(
-            L(
-                "· 弹匣、装填、弹药效率及弹药上限 ",
-                "· Magazine, reload, ammo efficiency and reserve: ",
+            ui(
+                "riven.build.charge_ammo_stats",
+                stats=_ammo_labels(
+                    "弹匣、装填、弹药效率及弹药上限",
+                    "Magazine, reload, ammo efficiency and reserve",
+                ),
             )
             + charge_note
         )
     return lines
+
+
+def _combat_condition_lines(options):
+    if not uses_tc_pack():
+        return damage_engine.combat_condition_lines(options)
+    scenario = options.get("scenario") or {}
+    parts = []
+    if scenario.get("aiming"):
+        parts.append(ui("riven.build.aiming"))
+    if scenario.get("heavyAttack"):
+        parts.append(riven_rating.mode_label("heavy"))
+    if (tier := scenario.get("comboTier")) is not None:
+        parts.append(ui("riven.build.combo", multiplier=tier + 1))
+    for field, message in (
+        ("distance", "riven.build.combat_distance"),
+        ("nearestEnemyDistance", "riven.build.nearest_enemy_distance"),
+    ):
+        if (distance := scenario.get(field)) is not None:
+            parts.append(ui(message, distance=f"{distance:g}"))
+    if "modelSpread" in scenario:
+        parts.append(
+            ui("riven.build.spread_on" if scenario["modelSpread"] else "riven.build.spread_off")
+        )
+    for field, message in (
+        ("armourStrip", "riven.build.armour_strip"),
+        ("elementalArmourStrip", "riven.build.elemental_armour_strip"),
+    ):
+        if fraction := options.get(field):
+            parts.append(ui(message, fraction=f"{fraction:.0%}"))
+    return ["· " + " · ".join(parts)] if parts else []
 
 
 def _trait_condition_lines(result):
@@ -886,7 +915,7 @@ def _trait_condition_lines(result):
         scenario = dict(options.get("scenario") or {})
         scenario.pop("heavyAttack", None)
         options = {**options, "scenario": scenario}
-    return damage_engine.combat_condition_lines(options)
+    return _combat_condition_lines(options)
 
 
 def _trait_card_lines(weapon, entries, roll, *, live=False):
@@ -991,7 +1020,7 @@ def _reported_identity(reply, *, empty_is_missing=False):
         fields = {key: value for key, value in fields.items() if value not in (None, "")}
     if any(value != _ENGINE_IDENTITY[key] for key, value in fields.items()):
         raise damage_engine.EngineVersionMismatch(
-            L("独立引擎回执的版本不符", "The standalone engine reported a different version")
+            ui("riven.build.the_standalone_engine_reported_a_different_version")
         )
     return fields
 
@@ -1078,12 +1107,7 @@ def _reference_analysis_request(mode, catalog_weapon, options, roll):
     bases = catalog_weapon.get("referenceRivenBases") or {}
     codes = ("0", "1", "2")
     if not all(damage_engine._bounded_number(bases.get(code), low=1e-9) for code in codes):
-        raise CoverageUnavailable(
-            L(
-                "独立引擎缺少该武器的词条模型",
-                "The standalone engine has no trait model for this weapon",
-            )
-        )
+        raise CoverageUnavailable(ui("riven.build.the_standalone_engine_has_no_trait_model"))
     weapon, fire_mode, headshot = mode
     weights = (1.2375, 1.2375, -0.495) if roll == "2+1-" else (0.75,) * 3
     request = {
@@ -1121,23 +1145,20 @@ async def _trait_matrix_request(port, request):
         result = response.json()
     except (httpx.ConnectError, httpx.ConnectTimeout):
         raise damage_engine.EngineUnreachable(
-            L("独立引擎未运行或无法连接", "The standalone engine is offline or unreachable")
+            ui("riven.build.the_standalone_engine_is_offline_or_unreachable")
         ) from None
     except httpx.TimeoutException:
         raise damage_engine.EngineTimeout(
-            L("请求超时，请稍后重试。", "The request timed out. Try again shortly.")
+            ui("riven.build.the_request_timed_out_try_again_shortly")
         ) from None
     except (httpx.HTTPError, ValueError):
         raise damage_engine.EngineError(
-            L(
-                "独立引擎响应异常，请重试",
-                "The standalone engine returned an invalid response. Try again.",
-            )
+            ui("riven.build.the_standalone_engine_returned_an_invalid_response")
         ) from None
     if not response.is_success or not isinstance(result, dict):
         error = result.get("error") if isinstance(result, dict) else None
         detail = error.get("message") if isinstance(error, dict) else ""
-        message = L("暂时无法计算这组词条", "These traits could not be calculated")
+        message = ui("riven.build.these_traits_could_not_be_calculated")
         detail = " ".join(str(detail or "").split())[:120]
         raise damage_engine.EngineBuildError(f"{message} · {detail}" if detail else message)
     return result
@@ -1201,9 +1222,7 @@ def live_trait_lines(result, roll):
             *trait_lines(result),
         ]
         if result["searchWork"]["limited"]:
-            lines.append(
-                L("※ 旧版引擎搜索未完成。", "※ The older engine did not finish the search.")
-            )
+            lines.append(ui("riven.build.the_older_engine_did_not_finish_the"))
         lines.extend(_melee_incarnon_tier1_notes(result["weapon"]))
         return lines
     return _trait_card_lines(
@@ -1477,18 +1496,11 @@ def analysis_request(
         or not 0 <= card["rank"] <= 8
         or (polarity is not None and polarity not in POLARITIES)
     ):
-        raise damage_engine.EngineError(
-            L(
-                "请填写紫卡强化等级（0–8）和卡面极性",
-                "Enter the Riven upgrade rank (0–8) and polarity",
-            )
-        )
+        raise damage_engine.EngineError(ui("riven.build.enter_the_riven_upgrade_rank_0_8"))
     if source_disposition is not None and (
         not math.isfinite(source_disposition) or not 0 < source_disposition <= 2
     ):
-        raise damage_engine.EngineError(
-            L("请核对截图时的来源倾向", "Check the disposition when the card was captured")
-        )
+        raise damage_engine.EngineError(ui("riven.build.check_the_disposition_when_the_card_was"))
     stats = []
     card_weapon = card.get("weapon")
     melee = card_weapon and any(
@@ -1505,26 +1517,20 @@ def analysis_request(
             code = MELEE_CODES.get(stat) or GUN_CODES.get(stat)
             if code is None:
                 raise damage_engine.EngineError(
-                    L(
-                        f"这个词条暂不能参加计算（{stat}）",
-                        f"This stat cannot be used in the damage estimate ({stat})",
-                    )
+                    ui("riven.build.this_stat_cannot_be_used_in_the", stat=stat)
                 )
             if stat.startswith("damage_to_") and (value > 1) == negative:
                 raise damage_engine.EngineError(
-                    L(
-                        "请核对派系倍率与词条方向",
-                        "Check the faction multiplier and trait direction",
-                    )
+                    ui("riven.build.check_the_faction_multiplier_and_trait_direction")
                 )
             magnitude = (
                 round(abs(value - 1) * 100, 8) if stat.startswith("damage_to_") else abs(value)
             )
             if not math.isfinite(magnitude) or not magnitude > 0:
-                raise damage_engine.EngineError(L("请核对词条数值", "Check the trait values"))
+                raise damage_engine.EngineError(ui("riven.build.check_the_trait_values"))
             stats.append({"code": code, "value": magnitude, "negative": negative})
     if len({stat["code"] for stat in stats}) != len(stats):
-        raise damage_engine.EngineError(L("同一词条重复填写", "A trait is repeated"))
+        raise damage_engine.EngineError(ui("riven.build.a_trait_is_repeated"))
     request = {
         "weapon": weapon,
         "fireMode": fire_mode,
@@ -1578,12 +1584,7 @@ def check_result(result, request):
         )
         or type(result["searchWork"]["limited"]) is not int
     ):
-        raise damage_engine.EngineError(
-            L(
-                "本次计算没有匹配这张牌面或所选模式，请重试",
-                "The estimate did not match this card and mode. Try again.",
-            )
-        )
+        raise damage_engine.EngineError(ui("riven.build.the_estimate_did_not_match_this_card"))
     _placement(result["actual"], stance=result.get("stance"))
     if requested := request.get("exilus"):
         selected = result.get("exilus") or result["actual"].get("exilus")
@@ -1593,10 +1594,7 @@ def check_result(result, request):
             and any((selected or {}).get(key) != value for key, value in requested.items())
         ):
             raise damage_engine.EngineError(
-                L(
-                    "当前独立引擎未确认配卡扩展槽",
-                    "The standalone engine did not confirm the analysis Exilus slot",
-                )
+                ui("riven.build.the_standalone_engine_did_not_confirm_the")
             )
     if arcanes := request.get("arcanes"):
         active = {
@@ -1606,7 +1604,7 @@ def check_result(result, request):
         }
         if active != {(row["path"], row["rank"]) for row in arcanes}:
             raise damage_engine.EngineError(
-                L("配卡搜索采用的赋能与输入不符", "The build search used different Arcanes")
+                ui("riven.build.the_build_search_used_different_arcanes")
             )
     _check_scenario(result.get("evaluationScenario") or {}, request)
 
@@ -1617,12 +1615,7 @@ def _check_scenario(actual_scenario, request):
         if key == "combatState" and isinstance(actual, dict):
             actual = {name: actual.get(name) for name in value}
         if actual != value:
-            raise damage_engine.EngineError(
-                L(
-                    "独立引擎未按所选战斗条件搜索",
-                    "The standalone engine did not use the selected combat options",
-                )
-            )
+            raise damage_engine.EngineError(ui("riven.build.the_standalone_engine_did_not_use_the"))
 
 
 async def _solve_analysis(port, request, *, rank=None):
@@ -1651,16 +1644,10 @@ async def _solve_analysis(port, request, *, rank=None):
             )
         ):
             raise damage_engine.EngineBuildError(
-                L(
-                    "当前便携引擎只支持满级紫卡。请更新引擎后再搜索非满级配装。",
-                    "This portable engine only supports max-rank Rivens. Update it to search with a lower-rank card.",
-                )
+                ui("riven.build.this_portable_engine_only_supports_max_rank")
             ) from None
         if "Riven stat" in detail and "outside" in detail:
-            hint = L(
-                "词条数值与提交倾向的区间不符。旧卡可按已核实的来源倾向重试，例如「倾向1.3」，也可提供当前卡面。",
-                "Traits fall outside the entered disposition range. Provide the confirmed original disposition (e.g. d1.3) or the current card.",
-            )
+            hint = ui("riven.build.traits_fall_outside_the_entered_disposition_range")
             raise damage_engine.EngineBuildError(hint) from None
         raise
 
@@ -1850,7 +1837,13 @@ def _polarity_label(code):
     key = POLARITY_KEYS.get(code)
     if key is None:
         return None
-    name = L("通用", "Universal") if key == "universal" else key.capitalize()
+    if uses_tc_pack():
+        if key == "universal":
+            name = language_term("/Lotus/Language/Mobile/Universal").text
+        else:
+            name = language_term(f"/Lotus/Language/TennoWay/{key.capitalize()}").text
+    else:
+        name = ui("riven.build.universal") if key == "universal" else key.capitalize()
     return f"⟦pol:{key}⟧{name}"
 
 
@@ -1933,6 +1926,10 @@ def _fit_unspecified_riven_polarity(result):
 
 
 def enemy_label(path, english, fallback=""):
+    if uses_tc_pack():
+        if path:
+            return term(path, "name", official_en=english or "").display()
+        return ui("term.missing")
     if is_en():
         return english
     name = riven_rating.display_names().get("enemies", {}).get(path)
@@ -1961,46 +1958,67 @@ def scenario_line(result, *, show_defense=True):
     mode = _scenario_mode_label(result)
     weakpoint_chance = target["headshotChance"]
     hit = (
-        L(f"弱点 {weakpoint_chance:.0%}", f"Weak points {weakpoint_chance:.0%}")
+        ui("riven.build.weak_points", weakpoint_chance=f"{weakpoint_chance:.0%}")
         if weakpoint_chance
-        else L("躯干", "body")
+        else ui("riven.build.body")
     )
     if weakpoint_chance == 1.0 and (
         (result.get("weapon") or {}).get("path") in HEADSHOT_REQUIRED_WEAPONS
     ):
-        hit += L("（机制需爆头）", " (headshot-triggered)")
+        hit += ui("riven.build.headshot_triggered")
     english = target["enemyName"]
     name = enemy_label(target.get("enemyPath"), english)
     if (distance := target.get("distance")) is not None:
-        hit += L(f" · {distance:g} 米", f" · {distance:g} m")
+        hit += ui("riven.build.target_distance", distance=f"{distance:g}")
     difficulty = (
-        L("钢铁之路", "Steel Path") if target.get("steelPath", True) else L("普通", "Normal")
+        _steel_path_name()
+        if target.get("steelPath", True)
+        else game_label("/Lotus/Language/Labels/NormalModeShort", "普通", "Normal")
     )
     defense = " · " + _defense_line(target) if show_defense else ""
     if show_defense and (seconds := target.get("windowSeconds")) is not None:
-        defense += L(f" · {seconds:g} 秒", f" · {seconds:g} s")
-    return f"◆ {mode} · {difficulty} {name} Lv{target['level']} · {hit}{defense}"
+        defense += ui("riven.build.target_duration", seconds=f"{seconds:g}")
+    return ui(
+        "riven.build.target_scenario",
+        mode=mode,
+        difficulty=difficulty,
+        enemy=name,
+        level=target["level"],
+        hit=hit,
+        defense=defense,
+    )
 
 
 def _defense_line(target):
-    return " · ".join(
-        damage_engine.portable_defense_labels(
-            find_enemy_exact(target["enemyName"]), target.get("enemyEnhancements") or {}
-        )
+    enemy = find_enemy_exact(target["enemyName"])
+    enhancements = target.get("enemyEnhancements") or {}
+    if not uses_tc_pack():
+        return " · ".join(damage_engine.portable_defense_labels(enemy, enhancements))
+
+    guard = ui(
+        "riven.build.without_layer"
+        if enhancements.get("noOverguard", True)
+        else "riven.build.with_layer",
+        layer=_overguard_name(),
     )
+    shield = language_term("/Lotus/Language/Labels/HUD_COLOR_SHIELD").text
+    override = enhancements.get("shieldOverride")
+    if override:
+        shield = ui("riven.build.simulated_shield", shield=shield, base=f"{override:g}")
+    elif override == 0 or not (enemy or {}).get("base_shield"):
+        shield = ui("riven.build.without_layer", layer=shield)
+    else:
+        shield = ui("riven.build.native_shield", shield=shield)
+    return f"{guard} · {shield}"
 
 
 def _card_basis_line(result):
     target = result["disposition"]
     source = result.get("cardSourceDisposition")
     if source is None:
-        return L(
-            "· 按卡面数值计算 · 原卡倾向待核对",
-            "· Uses the card values shown · Original disposition unverified",
-        )
-    return L(
-        f"· 原卡倾向 {source:g} → 当前参考 {target:g}",
-        f"· Original disposition {source:g} → Reference {target:g}",
+        return ui("riven.build.uses_the_card_values_shown_original_disposition")
+    return ui(
+        "riven.build.original_disposition_reference", source=f"{source:g}", target=f"{target:g}"
     )
 
 
@@ -2024,7 +2042,7 @@ def evolution_lines(weapon, choices, *, reference=False):
     descriptions_zh = names.get("incarnonZh", {}).get(path, {})
     evo, _ = _load_evo_data()
     tiers = evo.get(_weapon_family_key({"name": weapon.get("nameEn")}), {}).get("tiers", {})
-    lines = [L("◆ 灵化进化", "◆ Incarnon evolutions"), *notes]
+    lines = [ui("riven.build.incarnon_evolutions"), *notes]
     for code in codes:
         option = options.get(code, {})
         en_label, en_effect = descriptions.get(code, ("", ""))
@@ -2035,7 +2053,26 @@ def evolution_lines(weapon, choices, *, reference=False):
             if position.isdecimal() and 1 <= int(position) <= len(fallback_options)
             else {}
         )
-        if is_en():
+        if uses_tc_pack():
+            identity = f"{path}/evolution/{code}" if path else None
+            label = (
+                _incarnon_form_name()
+                if code == "1-1"
+                else (
+                    term(
+                        identity, "name", official_en=en_label or option.get("labelEn") or ""
+                    ).display()
+                    if identity
+                    else ui("term.missing")
+                )
+            )
+            description = term(identity, "description") if identity else None
+            effect = (
+                description.text
+                if description and description.resolved_locale
+                else ui("riven.build.effect_unavailable")
+            )
+        elif is_en():
             label = (
                 en_label or option.get("labelEn") or option.get("label") or fallback.get("name", "")
             )
@@ -2054,8 +2091,14 @@ def evolution_lines(weapon, choices, *, reference=False):
                 or fallback.get("description", "")
             )
             effect = effect.replace("。；", "。").replace("；", "，").replace("。：", "，")
+            if "射速/攻速" in effect:
+                english = en_effect.casefold()
+                melee = "attack speed" in english or (
+                    "fire rate" not in english and _is_melee_weapon(weapon)
+                )
+                effect = effect.replace("射速/攻速", "攻速" if melee else "射速")
         if code == "1-1" and (not label or label == code):
-            label = L("灵化形态", "Incarnon Form")
+            label = _incarnon_form_name()
         name = f"{code} {label}" if label and label != code else code
         lines.append(f"· {name} · {effect}" if effect else f"· {name}")
     return lines
@@ -2177,9 +2220,7 @@ async def _mod_gains(
                 body = _fit_reference_slots(body, measurement[1])
                 measurement = await replay(body)
             if not measurement[1]["valid"]:
-                raise damage_engine.EngineBuildError(
-                    L("装配超过容量", "The build exceeds capacity")
-                )
+                raise damage_engine.EngineBuildError(ui("riven.build.the_build_exceeds_capacity"))
             return body, measurement
 
         async with service.replays.slot():
@@ -2630,24 +2671,27 @@ async def build_view(host, port, result, *, with_riven=False, options=None):
         pass
 
     if with_riven:
-        gain_line = L("· 暂未算出整卡收益", "· Overall Riven comparison pending")
+        gain_line = ui("riven.build.overall_riven_comparison_pending")
         if not limited and not customized:
             gain = result["actualGain"]
-            gain_line = L(
-                f"· 对比无紫卡配装（无超宏防护） · 预计输出 {gain:+.1f}%",
-                f"· Estimated output vs a no-Riven build (no Overguard) {gain:+.1f}%",
+            gain_line = ui(
+                "riven.build.estimated_output_vs_a_no_riven_build",
+                gain=f"{gain:+.1f}",
+                overguard=_overguard_name(),
             )
         elif not limited and (baseline := replay.get("baseline")) is not None and baseline > 0:
             gain = (replay["full"] / baseline - 1) * 100
-            gain_line = L(
-                f"· 同工况无紫卡配装 {baseline:,.0f} DPS · 带卡 {gain:+.1f}%",
-                f"· No-Riven build under the same conditions {baseline:,.0f} DPS · With Riven {gain:+.1f}%",
+            gain_line = ui(
+                "riven.build.no_riven_build_under_the_same_conditions",
+                baseline=f"{baseline:,.0f}",
+                gain=f"{gain:+.1f}",
             )
         elif not limited and (baseline := result.get("referenceDps", 0)) > 0 and "full" in replay:
             gain = (replay["full"] / baseline - 1) * 100
-            gain_line = L(
-                f"· 同工况随包无紫卡配装 {baseline:,.0f} DPS · 带卡 {gain:+.1f}%",
-                f"· Bundled no-Riven build under the same conditions {baseline:,.0f} DPS · With Riven {gain:+.1f}%",
+            gain_line = ui(
+                "riven.build.bundled_no_riven_build_under_the_same",
+                baseline=f"{baseline:,.0f}",
+                gain=f"{gain:+.1f}",
             )
         lines.insert(0, gain_line)
 
@@ -2658,7 +2702,7 @@ async def build_view(host, port, result, *, with_riven=False, options=None):
     lines[:0] = [
         scenario_line({**result, "weapon": weapon}, show_defense=False),
         "· " + _defense_line(target),
-        *damage_engine.combat_condition_lines({"scenario": shown_scenario}),
+        *_combat_condition_lines({"scenario": shown_scenario}),
     ]
     analysis_equipment = None
     if not replay:
@@ -2687,6 +2731,146 @@ async def build_view(host, port, result, *, with_riven=False, options=None):
     return lines + evolution_lines(weapon, route, reference=not with_riven)
 
 
+def _serration_name():
+    return game_label("/Lotus/Language/Items/RifleModDamageAmount", "膛线", "Serration")
+
+
+def _steel_path_name():
+    return game_label("/Lotus/Language/Labels/HardModeShort", "钢铁之路", "Steel Path")
+
+
+def _incarnon_form_name():
+    return game_label(
+        "/Lotus/Language/Mods/ZarimanRifleAltFireUnlockEvo", "灵化形态", "Incarnon Form"
+    )
+
+
+def _overguard_name():
+    return game_label("/Lotus/Language/Labels/HUD_COLOR_PROTECTED_HEALTH", "超宏防护", "Overguard")
+
+
+def _equipment_name(row, *, fallback_zh=False):
+    en = row.get("nameEn")
+    zh = row.get("nameZh")
+    if uses_tc_pack():
+        if path := row.get("path"):
+            return term(path, "name", official_en=en or "").display()
+        match = tc_mod_name(en or zh)
+        return match if match and match != (en or zh) else ui("term.missing")
+    if is_en():
+        return (en or zh) if fallback_zh else en
+    return zh or en
+
+
+def _ammo_labels(zh, en):
+    if uses_tc_pack():
+        return ui("common.list_separator").join(
+            _stat_name(sid)
+            for sid in ("magazine_capacity", "reload_speed", "ammo_efficiency", "ammo_max")
+        )
+    return en if is_en() else zh
+
+
+def _weapon_stat_text(zh, en, stat):
+    return _stat_name(stat) if uses_tc_pack() else en if is_en() else zh
+
+
+def damage_type_label(kind):
+    api_kind = {
+        "electricity": "ELECTRICITY",
+        "toxin": "POISON",
+        "blast": "EXPLOSION",
+        "heat": "FIRE",
+        "cold": "FREEZE",
+        "void": "RADIANT",
+        "tau": "SENTIENT",
+    }.get(kind, kind.upper())
+    return language_term(f"/Lotus/Language/Game/DT_{api_kind}_NoIcon").text
+
+
+def _tc_weapon_panel(stats, *, melee):
+    if not stats:
+        return []
+    values = [stats.get(key) for key in damage_engine.PANEL_FIELDS]
+    if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
+        return []
+    damage, crit, multiplier, status, rate, multishot = values
+    radial = stats.get("damageComponent") == "radial"
+    damage_label = _stat_name("damage")
+    if radial:
+        damage_label = ui("riven.build.panel_radial", damage=damage_label)
+    lines = [
+        ui("riven.build.weapon_stats"),
+        ui(
+            "riven.build.panel_damage",
+            damage_label=damage_label,
+            damage=f"{damage:,.1f}",
+            crit_label=_stat_name("crit_chance"),
+            crit=f"{crit:.1%}",
+            multiplier_label=language_term("/Lotus/Language/Labels/WEAPON_CRIT_MULTIPLIER").text,
+            multiplier=f"{multiplier:.2f}",
+        ),
+        ui(
+            "riven.build.panel_rate",
+            status_label=_stat_name("status_chance"),
+            status=f"{status:.1%}",
+            rate_label=_stat_name("attack_speed" if melee else "fire_rate"),
+            rate=f"{rate:.2f}",
+        ),
+    ]
+    if not melee:
+        lines[-1] += ui(
+            "riven.build.panel_multishot", label=_stat_name("multishot"), amount=f"{multishot:.2f}"
+        )
+
+    breakdown = stats.get("damageTypes")
+    if not isinstance(breakdown, dict) or damage <= 0:
+        return lines
+    # 面板总伤害已包含多重系数，分项沿用独立引擎的显示口径。
+    factor = 1.0 if radial else max(multishot, 1.0)
+    amounts = {}
+    for code, value in breakdown.items():
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            return lines
+        if value:
+            kind = code.removeprefix("DT_").lower()
+            kind = damage_engine._PANEL_TYPE_ALIASES.get(kind, kind)
+            kind = kind if kind in dc.TYPE_ZH else "other"
+            amounts[kind] = amounts.get(kind, 0) + value * factor
+    if not math.isclose(sum(amounts.values()), damage, rel_tol=1e-6):
+        return lines
+    physical = damage_engine._PANEL_PHYSICAL_TYPES
+    elemental = damage_engine._PANEL_ELEMENTAL_TYPES
+    special = set(amounts) - physical - elemental
+    for group, key in (
+        (physical, "riven.build.panel_physical"),
+        (elemental, "riven.build.panel_elemental"),
+        (special, "riven.build.panel_special"),
+    ):
+        parts = {
+            kind: amounts[kind]
+            for kind in (*dc.TYPE_ZH, "other")
+            if kind in group and kind in amounts
+        }
+        if not parts and group is special:
+            continue
+        share = sum(parts.values()) / damage
+        line = f"· {ui(key)} {share:.1%}"
+        if parts:
+            names = (
+                (
+                    ui("riven.build.other_damage") if kind == "other" else damage_type_label(kind),
+                    amount,
+                )
+                for kind, amount in parts.items()
+            )
+            line += " · " + " / ".join(
+                f"{name} {amount:,.1f} ({amount / damage:.1%})" for name, amount in names
+            )
+        lines.append(line)
+    return lines
+
+
 def _fixed_build_lines(
     target,
     slots,
@@ -2706,27 +2890,34 @@ def _fixed_build_lines(
     without = replay.get("without", {})
     if full is not None:
         secs = target["windowSeconds"]
-        defense = L("（含超宏防护）", " (with Overguard)") if replay["has_overguard"] else ""
+        defense = (
+            ui("riven.build.overguard_suffix", overguard=_overguard_name())
+            if replay["has_overguard"]
+            else ""
+        )
         source = (
-            L("随包参考", "Bundled reference") if bundled else L("独立引擎", "Standalone engine")
+            ui("riven.build.bundled_reference") if bundled else ui("riven.build.standalone_engine")
         )
         lines.append(
-            L(
-                f"· {source} · {secs:g} 秒平均 DPS {full:,.0f}{defense}",
-                f"· {source} · Average DPS over {secs:g} s {full:,.0f}{defense}",
+            ui(
+                "riven.build.average_dps_over_s",
+                source=source,
+                secs=f"{secs:g}",
+                full=f"{full:,.0f}",
+                defense=defense,
             )
         )
     else:
-        lines.append(L("· 独立引擎 · 暂缺 DPS", "· Standalone engine · DPS unavailable"))
-    lines.extend(
-        damage_engine.weapon_panel_lines(replay.get("stats"), show_empty_groups=True, melee=melee)
-        or [L("◆ 武器面板", "◆ Weapon stats"), L("· 暂缺面板数据", "· Panel unavailable")]
+        lines.append(ui("riven.build.standalone_engine_dps_unavailable"))
+    stats = replay.get("stats")
+    panel = (
+        _tc_weapon_panel(stats, melee=melee)
+        if uses_tc_pack()
+        else damage_engine.weapon_panel_lines(stats, show_empty_groups=True, melee=melee)
     )
+    lines.extend(panel or [ui("riven.build.weapon_stats"), ui("riven.build.panel_unavailable")])
     if replay.get("panel_includes_stacks"):
-        lines[1] += L(
-            " · 含预设赋能层数，零层面板未确认",
-            " · Includes assumed Arcane stacks, zero-stack panel unconfirmed",
-        )
+        lines[1] += ui("riven.build.includes_assumed_arcane_stacks_zero_stack_panel")
     validation = replay.get("capacity", {})
     if with_riven:
         changes = plan["slots"]
@@ -2747,13 +2938,13 @@ def _fixed_build_lines(
             if changed != original
         }
     heading = (
-        L("暂定配装 · 计算未完成", "Provisional build · Calculation incomplete")
+        ui("riven.build.provisional_build_calculation_incomplete")
         if limited
-        else L("推荐配装", "Recommended build")
+        else ui("riven.build.recommended_build")
         if with_riven
-        else L("无紫卡参考配装", "No-Riven reference build")
+        else ui("riven.build.no_riven_reference_build")
     )
-    capacity = L(f"容量 {used}/{limit}", f"Capacity {used}/{limit}") if used is not None else ""
+    capacity = ui("riven.build.capacity", used=used, limit=limit) if used is not None else ""
     forms = plan["total"] if with_riven else len(changes)
     equipment = replay.get("equipment") or {}
     exilus = equipment.get("exilus")
@@ -2763,26 +2954,21 @@ def _fixed_build_lines(
         forms += int(exilus["slotPolarity"] != innate)
     if bundled:
         forms = plan["total"]
-    forma = L(f"极化 {forms} 次", f"Forma ×{forms}") if with_riven or replay else ""
+    forma = ui("riven.build.forma", forms=forms) if with_riven or replay else ""
     lines.append("◆ " + " · ".join(part for part in (heading, capacity, forma) if part))
-    lines.append(
-        L(
-            "　槽位　MOD　等级　容量　极性　拆下后 DPS　变化",
-            "　Slot　MOD　Rank　Drain　Polarity　DPS without　Change",
-        )
-    )
+    lines.append(ui("riven.build.slot_mod_rank_drain_polarity_dps_without"))
     for index, mod in enumerate(slots):
         number = f"{index + 1:02d}"
         if mod is None:
-            lines.append(f"· {number}　{L('空槽', 'Empty')}　—　—　—　—　—")
+            lines.append(f"· {number}　{ui('riven.build.empty')}　—　—　—　—　—")
             continue
         riven = "path" not in mod
         if riven:
-            name = L("你的紫卡", "Your Riven")
+            name = ui("riven.build.your_riven")
         elif index == replay.get("serration_slot"):
-            name = L("膛线", "Serration")
+            name = _serration_name()
         else:
-            name = L(mod.get("nameZh") or mod["nameEn"], mod["nameEn"])
+            name = _equipment_name(mod)
         used_slot = str(drains.get(index, "—"))
         polarity = mod["slotPolarity"] if bundled else changes.get(str(index))
         if with_riven and "polarity" in plan["placement"][index]:
@@ -2790,7 +2976,7 @@ def _fixed_build_lines(
         elif not bundled and polarity is None and index < len(original_polarities):
             polarity = original_polarities[index]
         polarity = (
-            L("紫卡极性", "Riven polarity")
+            ui("riven.build.riven_polarity")
             if riven and unspecified_polarity
             else _polarity_label(polarity) or "—"
         )
@@ -2800,84 +2986,92 @@ def _fixed_build_lines(
     if stacked_panel := replay.get("stacked_panel"):
         buffs = []
         for arc in replay["panel_stack_assumptions"]:
-            name = L(arc.get("nameZh") or arc["nameEn"], arc["nameEn"])
+            name = _equipment_name(arc)
             stacks = arc["stacks"]
-            buffs.append(L(f"{name} {stacks:g} 层", f"{name} at {stacks:g} stacks"))
-        joined = L("、", ", ").join(buffs)
+            buffs.append(ui("riven.build.at_stacks", name=name, stacks=f"{stacks:g}"))
+        joined = ui("common.list_separator").join(buffs)
         values = []
         if (chance := stacked_panel.get("statusChance")) is not None:
-            values.append(L(f"触发几率 {chance:.1%}", f"status chance {chance:.1%}"))
+            values.append(
+                ui(
+                    "riven.build.stacks_status_chance",
+                    chance=f"{chance:.1%}",
+                    status_chance=_weapon_stat_text("触发几率", "status chance", "status_chance"),
+                )
+            )
         if (multishot := stacked_panel.get("multishot")) is not None:
-            values.append(L(f"多重射击 {multishot:.2f}", f"multishot {multishot:.2f}"))
-        effects = L("、", ", ").join(values)
+            values.append(
+                ui(
+                    "riven.build.stacks_multishot",
+                    multishot=f"{multishot:.2f}",
+                    multishot_name=_weapon_stat_text("多重射击", "multishot", "multishot"),
+                )
+            )
+        effects = ui("common.list_separator").join(values)
         detail = (
-            L(f"时，{effects}。", f" gives {effects}. ")
+            ui("riven.build.gives", effects=effects)
             if effects
-            else L("为模拟采用的层数。", " is the assumed Arcane state. ")
+            else ui("riven.build.is_the_assumed_arcane_state")
         )
         lines.append(
-            L(
-                f"※ {joined}{detail}武器面板显示叠层前数值。",
-                f"※ {joined}{detail}Weapon stats show values before stacking.",
-            )
+            ui("riven.build.weapon_stats_show_values_before_stacking", joined=joined, detail=detail)
         )
     if saving := replay.get("capacity_saved"):
         lines.append(
-            L(
-                f"※ 同槽换用膛线，模拟 DPS 相同，少占 {saving} 点容量。",
-                f"※ Serration in the same slot gives equal simulated DPS and saves {saving} capacity.",
+            ui(
+                "riven.build.in_the_same_slot_gives_equal_simulated",
+                saving=saving,
+                serration=_serration_name(),
             )
         )
     if without:
-        lines.append(
-            L(
-                "※ 拆下这一张后的 DPS 与上方整套对比。其他 MOD、辅助装备和进化照原配装。",
-                "※ Each row compares DPS with that slot empty against the full build shown above.",
-            )
-        )
+        lines.append(ui("riven.build.each_row_compares_dps_with_that_slot"))
     if len(without) < sum(mod is not None for mod in slots):
-        lines.append(L("※ — 表示这张卡暂时算不出影响", "※ — means the impact is unavailable"))
+        lines.append(ui("riven.build.means_the_impact_is_unavailable"))
     return lines
 
 
 def _equipment_lines(equipment, *, verified):
-    empty = L("未装备", "Empty") if verified else L("待确认", "Unconfirmed")
+    empty = ui("riven.build.empty_detail") if verified else ui("riven.build.unconfirmed")
     exilus = equipment.get("exilus")
     utility = empty
     if exilus:
-        name = L(exilus.get("nameZh") or exilus["nameEn"], exilus["nameEn"])
+        name = _equipment_name(exilus)
         set_bonus = ""
         if exilus["rank"] == 0 and (exilus.get("modSet") or exilus.get("setNameZh")):
-            set_bonus = L(
-                "；套装特效 0 级满收益、省极化", "; full set bonus at rank 0, saves Forma"
-            )
-        utility = L(
-            f"{name}（{exilus['rank']}级，容量 {exilus['drain']}{set_bonus}）",
-            f"{name} (rank {exilus['rank']}, drain {exilus['drain']}{set_bonus})",
+            set_bonus = ui("riven.build.full_set_bonus_at_rank_0_saves")
+        utility = ui(
+            "riven.build.rank_drain",
+            name=name,
+            rank=exilus["rank"],
+            drain=exilus["drain"],
+            set_bonus=set_bonus,
         )
         if polarity := _polarity_label(exilus.get("slotPolarity")):
             utility += f" · {polarity}"
     arcs = []
     for arc in equipment.get("arcanes") or ():
-        name_en = arc.get("nameEn") or arc["path"].rsplit("/", 1)[-1]
-        name = L(arc.get("nameZh") or name_en, name_en)
-        arcs.append(L(f"{name}（{arc['rank']}级）", f"{name} (rank {arc['rank']})"))
+        name = (
+            _equipment_name(arc)
+            if uses_tc_pack()
+            else (arc.get("nameZh") if not is_en() else None)
+            or arc.get("nameEn")
+            or arc["path"].rsplit("/", 1)[-1]
+        )
+        arcs.append(ui("riven.build.rank", name=name, rank=arc["rank"]))
     lines = [
-        L("◆ 辅助装备", "◆ Additional equipment"),
-        L(f"· 扩展槽　{utility}", f"· Exilus　{utility}"),
-        L(f"· 赋能　{' / '.join(arcs) or empty}", f"· Arcane　{' / '.join(arcs) or empty}"),
+        ui("riven.build.additional_equipment"),
+        ui("riven.build.exilus", utility=utility),
+        ui("riven.build.arcane", arcanes=" / ".join(arcs) or empty),
     ]
     if stance := equipment.get("stance"):
-        name = L(
-            stance.get("nameZh") or stance.get("nameEn"),
-            stance.get("nameEn") or stance.get("nameZh"),
-        )
+        name = _equipment_name(stance, fallback_zh=True)
         name = name or stance.get("path") or empty
         if gain := stance.get("capacityGain"):
-            name += L(f"（容量 +{gain}）", f" (capacity +{gain})")
+            name += ui("riven.build.capacity_detail", gain=gain)
         if polarity := _polarity_label(stance.get("slotPolarity")):
             name += f" · {polarity}"
-        lines.append(L(f"· 架势　{name}", f"· Stance　{name}"))
+        lines.append(ui("riven.build.stance", name=name))
     return lines
 
 
@@ -2903,9 +3097,7 @@ def prepared_replay_request(result, options):
     ) or options.keys() - damage_engine.PortableReplayOptions.__optional_keys__ - {
         "benchmarkTarget"
     }:
-        raise damage_engine.EngineError(
-            L("引擎可选参数与既定工况不符", "Engine options conflict with the request")
-        )
+        raise damage_engine.EngineError(ui("riven.build.engine_options_conflict_with_the_request"))
     key = (result["weapon"]["path"], result["fireMode"], result["contextHash"])
     view = _comparison_catalog().get(key, {}).get("noRivenBuild")
     if view is None:
@@ -3028,7 +3220,11 @@ def comparison_lines(result):
             sid = TRAIT_IDS[line["code"]]
             label = riven_rating.stat_label(sid, melee=sid in MELEE_CODES)
             value = line["value"]
-            direction = L("负", "−") if line["negative"] else L("正", "+")
+            direction = (
+                ui("riven.build.malus_direction")
+                if line["negative"]
+                else ui("riven.build.bonus_direction")
+            )
             if sid.startswith("damage_to_"):
                 multiplier = 1 + (-1 if line["negative"] else 1) * value / 100
                 shown = f"×{multiplier:.2f}"
@@ -3045,13 +3241,14 @@ def comparison_lines(result):
     except (KeyError, TypeError, ValueError, OverflowError):
         return []
     return [
-        L("◆ 同工况输出对照", "◆ Same-scenario comparison"),
-        L(
-            f"· 无紫卡 {base:,.0f} / 当前紫卡 {actual:,.0f} / 参考紫卡 {candidate:,.0f} DPS",
-            f"· No Riven {base:,.0f} / Current Riven {actual:,.0f} / Reference Riven {candidate:,.0f} DPS",
+        ui("riven.build.same_scenario_comparison"),
+        ui(
+            "riven.build.no_riven_current_riven_reference_riven_dps",
+            base=f"{base:,.0f}",
+            actual=f"{actual:,.0f}",
+            candidate=f"{candidate:,.0f}",
         ),
-        L("· 候选词条（模拟满值） ", "· Candidate traits (modeled max rolls) ")
-        + " / ".join(traits),
+        ui("riven.build.candidate_traits_modeled_max_rolls") + " / ".join(traits),
     ]
 
 
@@ -3075,10 +3272,10 @@ def trait_lines(result):
             color = "v" if group == "fusion" else "y"
             groups[group].append(f"⟦w⟧{label}⟦/w⟧ ⟦{color}⟧{gain:+.1f}%⟦/{color}⟧")
 
-    lines = [L("◆ 洗卡优先看", "◆ Reroll priorities")]
+    lines = [ui("riven.build.reroll_priorities")]
     for group, title in (
-        ("rollable", L("可洗正词条", "Rollable bonuses")),
-        ("fusion", L("融合选项", "Fusion options")),
+        ("rollable", ui("riven.build.rollable_bonuses")),
+        ("fusion", ui("riven.build.fusion_options")),
     ):
         picks = groups[group]
         for start in range(0, len(picks), 3):
@@ -3092,35 +3289,34 @@ def trait_lines(result):
     ]
     if negatives:
         names = " / ".join(map(_recommendation_label, negatives))
-        lines.append(L(f"· 低影响负面　{names}", f"· Low-impact maluses　{names}"))
+        lines.append(ui("riven.build.low_impact_maluses_detail", names=names))
     thresholds = result["fatalNegativeAbove"]
     warnings = [label for label in result["fatalNegative"] if label not in thresholds]
     if warnings:
         names = " / ".join(map(_recommendation_label, warnings))
-        lines.append(L(f"· 高风险负面　{names}", f"· High-risk maluses　{names}"))
+        lines.append(ui("riven.build.high_risk_maluses", names=names))
     for label, threshold in thresholds.items():
         name = _recommendation_label(label)
         lines.append(
-            L(
-                f"· 高风险负面　{name}减幅超过 ⟦m⟧{threshold:g}%⟦/m⟧",
-                f"· High-risk malus　{name} reduced by more than ⟦m⟧{threshold:g}%⟦/m⟧",
+            ui(
+                "riven.build.high_risk_malus_reduced_by_more_than",
+                name=name,
+                threshold=f"{threshold:g}",
             )
         )
     if len(lines) == 1:
         lines.clear()
     if any(groups.values()):
-        lines.append(
-            L(
-                "※ 建议收益按词条重配后试算。",
-                "※ Suggested gains use builds reoptimized for each trait.",
-            )
-        )
+        lines.append(ui("riven.build.suggested_gains_use_builds_reoptimized_for_each"))
     scenario = result.get("evaluationScenario") or {}
     if scenario.get("incarnonCycle") and result.get("weapon", {}).get("category") != "Melee":
         lines.append(
-            L(
-                "· 弹匣容量、装填速度、弹药效率、弹药最大值 ⟦v⟧仅充能期⟦/v⟧",
-                "· Magazine Capacity, Reload Speed, Ammo Efficiency, Ammo Maximum ⟦v⟧Charge only⟦/v⟧",
+            ui(
+                "riven.build.v_charge_only_v_detail",
+                stats=_ammo_labels(
+                    "弹匣容量、装填速度、弹药效率、弹药最大值",
+                    "Magazine Capacity, Reload Speed, Ammo Efficiency, Ammo Maximum",
+                ),
             )
         )
     return lines

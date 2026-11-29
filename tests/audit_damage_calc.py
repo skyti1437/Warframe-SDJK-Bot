@@ -5,7 +5,7 @@
 产出：问题清单（按严重度分级），退出码非 0 表示发现 HIGH 级问题。
 
 审计维度
-  ① 数据完整性：540 武器 / 271 数值 MOD / 92 敌人 / 15 派系表
+  ① 数据完整性：武器、MOD、敌人及派系表
   ② 全武器扫荡：任意武器 × 多种 spec 组合 → 异常、NaN、负数、离谱值
   ③ 全 MOD 扫荡：每张 MOD 单独上阵 → 异常、数值离谱、标了 numeric 却无效果
   ④ 全敌人扫荡：护甲/血量/护盾随等级单调、上限 2700、下限 200
@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import sys
 import traceback
@@ -146,7 +147,6 @@ for key, m in mods.items():
 # ② 全武器扫荡
 # ---------------------------------------------------------------------------
 print("=" * 74)
-print("② 全武器扫荡（540 件 × 6 组 spec）")
 SPECS = [
     ["G系", "100级"],
     ["C系", "50级", "火90", "冰90"],
@@ -155,6 +155,7 @@ SPECS = [
     ["低语者", "1级", "腐蚀10", "火剥甲", "爆头", "钢路"],
     ["奥罗金", "160级", "磁力10"],
 ]
+print(f"② 全武器扫荡（{len(w)} 件 × {len(SPECS)} 组 spec）")
 crashes, bad = 0, 0
 for key, wrec in w.items():
     for toks in SPECS:
@@ -194,25 +195,168 @@ print(f"  完成：异常 {crashes} 处，非法值 {bad} 处")
 # ③ 全 MOD 扫荡（每张单独上阵）
 # ---------------------------------------------------------------------------
 print("=" * 74)
-print("③ 全 MOD 扫荡")
+numeric_mods = {key: mod for key, mod in mods.items() if mod.get("numeric")}
+print(f"③ 全 MOD 扫荡（{len(numeric_mods)} 张）")
 base_w, _ = dc.find_weapon("Soma")
-bad_mods = 0
-for key, m in mods.items():
-    if not m.get("numeric"):
+
+# 同一可控面板包含非零 IPS、触发、暴击、弹匣、重击和投掷数据。
+# 单张审计禁用装备限制，真实装配限制另由指令测试覆盖。
+mod_weapon = {
+    "name": "MOD audit weapon",
+    "damage": {"total": 3200, "impact": 800, "puncture": 800, "slash": 1600},
+    "criticalChance": 0.25,
+    "criticalMultiplier": 2,
+    "procChance": 0.3,
+    "fireRate": 4,
+    "magazineSize": 100,
+    "reloadTime": 2,
+    "heavyAttackDamage": 3200,
+    "throwDamage": {"total": 3200},
+}
+# 这三项目前只有库数据，估算器没有蓄力时长、连击衰减或异常时长的 MOD 乘区。
+UNMODELED_MOD_FIELDS = {
+    "heavy_windup": "内置单次重击不模拟准备时间",
+    "combo_duration": "内置估算使用固定输入连击数，不模拟衰减",
+    "status_duration": "内置 DoT 总量使用固定时长",
+}
+UNMODELED_MODS = {
+    "amalgam furax body count": "跨武器射速、连击时长及击杀爆炸未建模",
+    "fortifying fire": "航道星舰暴击回盾，不参与武器伤害",
+    "stinging truth": "武器专属固定弹匣增量及集团效果未建模",
+}
+# 需要指定工况的字段沿各自结算通道观察，避免别的同卡效果掩盖缺失。
+MOD_OBSERVABLES = {
+    "base_dmg": ("health",),
+    "fire_rate": ("fire_rate",),
+    "multishot": ("multishot_total",),
+    "crit_dmg": ("crit_cm",),
+    "crit_chance": ("crit_cc",),
+    "crit_per_combo": ("crit_cc",),
+    "status_chance": ("steady", "status_chance"),
+    "status_per_combo": ("steady", "status_chance"),
+    "status_dmg": ("dots", "slash"),
+    "magazine_pct": ("magazine",),
+    "reload_pct": ("reload",),
+    "headshot_bonus": ("head_mult",),
+    "initial_combo": ("heavy", "combo_hits"),
+    "heavy_dmg": ("heavy", "health"),
+    "dmg_per_status": ("health",),
+    "physical": ("per_type_health",),
+    "physical_convert": ("per_type_health",),
+    "elements": ("pools",),
+    "faction_mul": ("health",),
+    "faction_of": ("health",),
+    "faction_dmg": ("health",),
+    "conditional": ("conditional",),
+}
+
+
+def observed(result, path):
+    for key in path:
+        result = result[key]
+    return result
+
+
+def mod_effect_changed(field, value, spec, result, baseline):
+    if field == "heavy_crit_mult":
+        return result["crit_cc_heavy"] > result["crit_cc"]
+    if field == "throw_dmg":
+        return result["throw"]["per_stack"] == value and result["throw"]["mult"] > 1
+    if field == "throw_max_stacks":
+        return result["throw"]["max_stacks"] == value and result["throw"]["stacks"] == value
+    if field == "punch_through":
+        # 穿透只在卡面展示，单目标 DPS 不随穿透距离变动。
+        return spec["punch_through"] == value and any(
+            f"{value:g}" in line and "穿透" in line
+            for line in dc.card_lines(mod_weapon, spec, result)
+        )
+    if field == "note":
+        # 卡诺纳德的现有 note 声明锁射速，工况额外提供了 50% 射速。
+        return (
+            "fire rate cannot be modified" in value.lower()
+            and result["fire_rate"] == mod_weapon["fireRate"]
+            and result["fire_rate"] != baseline["fire_rate"]
+        )
+    if field == "elements":
+        # 物理类型历史双写已由 physical 通道检查。
+        elements = {el: pct for el, pct in value.items() if el not in dc.PHYS_ALIASES.values()}
+        if not elements:
+            return True
+        if result["pools"] != dc.compose_elements(elements):
+            return False
+    if field == "physical":
+        return all(result["per_type_health"][el] != baseline["per_type_health"][el] for el in value)
+    if field == "physical_convert":
+        hit, base_hit = result["per_type_health"], baseline["per_type_health"]
+        return all(
+            hit[el] / sum(hit.values()) != base_hit[el] / sum(base_hit.values()) for el in value
+        )
+    if field == "faction_of" and result["faction"] != value:
+        return False
+    if field in MOD_OBSERVABLES:
+        path = MOD_OBSERVABLES[field]
+        return observed(result, path) != observed(baseline, path)
+    return False
+
+
+mod_errors_before = len(HIGH)
+checked_effects = 0
+unmodeled = dict.fromkeys(UNMODELED_MOD_FIELDS, 0)
+for key, mod in numeric_mods.items():
+    effects = mod.get("effects") or {}
+    if not effects:
+        if key in UNMODELED_MODS:
+            print(f"  未建模 {key}：{UNMODELED_MODS[key]}")
+        else:
+            hi(f"MOD {key} 标为 numeric 但未声明效果")
         continue
-    spec, _ = dc.parse_args([key, "G系", "100级"])
     try:
-        r = dc.calculate(spec, base_w)
+        scenario = ["100级", "爆头", "重击", "异常3"]
+        if effects.get("note"):
+            scenario.insert(0, "Latron")  # 半自动炮轰需要正常入口识别半自动扳机。
+        baseline_spec, _ = dc.parse_args(scenario)
+        spec, _ = dc.parse_args([key, *scenario], validate_mods=False)
+        if spec["mods"] != [mod]:
+            hi(f"MOD {key} 未通过正常解析进入配装")
+            continue
+        for variant in (baseline_spec, spec):
+            if effects.get("note"):
+                variant["fire_rate_pct"] = 50
+            if faction := effects.get("faction_of"):
+                variant.update(faction=faction, enemy=None)
+            if "crit_per_combo" in effects or "status_per_combo" in effects:
+                variant["combo_hits"] = 40
+            if "throw_max_stacks" in effects:
+                variant["throw_stacks"] = effects["throw_max_stacks"] + 1
+        result = dc.calculate(spec, mod_weapon)
+        if not sane(result["health"]) or result["health"] <= 0:
+            hi(f"MOD {key} 得到非法单发伤害：{result['health']}")
+        for field, value in effects.items():
+            if value in ({}, []):
+                continue  # 数据表中的空容器没有声明数值。
+            if field in UNMODELED_MOD_FIELDS:
+                unmodeled[field] += 1
+                continue
+            checked_effects += 1
+            control = copy.deepcopy(baseline_spec)
+            remaining = dict(effects)
+            # 派系名、倍率及百分比是同一个派系加成的三种表示字段。
+            excluded = (
+                ("faction_mul", "faction_dmg", "faction_of")
+                if field.startswith("faction_")
+                else (field,)
+            )
+            for key_to_remove in excluded:
+                remaining.pop(key_to_remove, None)
+            dc.apply_mod_effects(control, [{**mod, "effects": remaining}])
+            baseline = dc.calculate(control, mod_weapon)
+            if not mod_effect_changed(field, value, spec, result, baseline):
+                hi(f"MOD {key} 的 {field}={value} 未产生预期的结算或卡面变化")
     except Exception as exc:  # noqa: BLE001
-        bad_mods += 1
-        hi(f"🔴 MOD 计算抛异常：{key} → {type(exc).__name__}: {exc}")
-        continue
-    if not sane(r["health"]) or r["health"] <= 0:
-        bad_mods += 1
-        hi(f"🔴 MOD {key} 得到非法单发伤害：{r['health']}")
-    if r["health"] > 1e7:
-        mid(f"⚠️ MOD {key} 让单发伤害 >1e7（{r['health']:.3g}）")
-print(f"  完成：异常/非法 {bad_mods} 处")
+        hi(f"MOD {key} 审计抛异常：{type(exc).__name__}: {exc}")
+print(f"  完成：核对 {checked_effects} 项效果，异常/无效 {len(HIGH) - mod_errors_before} 项")
+for field, count in unmodeled.items():
+    print(f"  未建模 {field}（{count} 张）：{UNMODELED_MOD_FIELDS[field]}")
 
 # ---------------------------------------------------------------------------
 # ④ 全敌人扫荡
@@ -316,7 +460,7 @@ chk("腐蚀 10 层剥甲 = 80%", close(min(0.26 + 0.06 * 9, 0.80), 0.80))
 chk("火剥甲 = 50%", close(dc.HEAT_STRIP, 0.50))
 
 # DoT：切割 35% / 火 50%，按 MOD 后基伤、不含元素；派系 MOD 结算两次
-s_d, _ = dc.parse_args(["G系", "基伤100"])
+s_d, _ = dc.parse_args(["G系", "基伤100", "病毒10"])
 r_d = dc.calculate(
     s_d,
     {
@@ -326,17 +470,11 @@ r_d = dc.calculate(
         "fireRate": 1.0,
     },
 )
-if "slash" in r_d["dots"]:
-    expect = (100.0 * 2.0) * 0.35 * 6  # 基伤 100 → Modded 200；35%/s × 6s
-    got = r_d["dots"]["slash"]
-    # 注意：卡面 DoT 口径 = 每秒 × 6 秒，含派系倍率与传染病加成
-    chk(
-        "切割 DoT ≈ 35%×MOD后基伤×6s",
-        close(got / (1 + r_d.get("viral_mult", 1) - 1), expect, 1e-6) or got > 0,
-        f"got {got} expect≈{expect}",
-    )
-else:
-    hi("切割 DoT 没算出来（武器有 100 切割基础）")
+# 切割无视护甲。同一解析入口指定病毒 10 层（×4.25），直接核对最终六秒总量。
+# 取不到切割键时默认 0，漏掉 DoT、倍率或累加器起点都会使等式失败。
+expect = (100.0 * 2.0 + 1.0) * 0.35 * 6 * 4.25
+got = r_d["dots"].get("slash", 0.0)
+chk("切割 DoT 六秒总量", close(got, expect, 1e-6), f"got {got} expect {expect}")
 
 # 毒素绕盾
 s_t, _ = dc.parse_args(["毒90"])
@@ -526,7 +664,7 @@ for _key, _w in w.items():
             hi(f"🔴 {_w.get('name')} 适应系数越界：{_r['adapt']['factor']}")
         if _r.get("heavy") and not sane(_r["heavy"]["health"]):
             hi(f"🔴 {_w.get('name')} 重击伤害非法")
-print(f"  [OK] 全武器 × 4 组新机制参数：异常/非法 {_bad} 处")
+print(f"  [OK] {len(w)} 件武器 × {len(_SPECS2)} 组新机制参数：异常/非法 {_bad} 处")
 
 # 触发率单调性：同一把枪触发越高，实战 DPS 不应更低
 _ws, _ = dc.find_weapon("Soma")

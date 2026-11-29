@@ -529,6 +529,32 @@ check(
     _ar_card,
 )
 
+
+def _external_language_status():
+    from core import i18n
+
+    status = i18n.language_status("francais", i18n.BUILTIN_REGISTRY)
+    check(
+        "保存的外部语言在未安装时保留原配置值及恢复动作",
+        status
+        == {
+            "saved_language": "francais",
+            "effective_language": "zh",
+            "reason": "pack_unavailable",
+            "recovery_action": "restore_language_pack",
+        },
+    )
+    for value, expected in (("cn", "zh"), ("en", "en")):
+        data = i18n.language_status(value, i18n.BUILTIN_REGISTRY)
+        check(
+            f"内建语言 {value} 保留配置值和原默认行为",
+            (data["saved_language"], data["effective_language"], data["reason"])
+            == (value, expected, None),
+        )
+
+
+_external_language_status()
+
 if FAILED:
     print(f"\n{len(FAILED)} 项失败")
     sys.exit(1)

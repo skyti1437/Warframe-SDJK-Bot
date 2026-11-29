@@ -649,6 +649,32 @@ check(
     all(P.segment_stats(alias) is None for alias in ("SD", "穿", "连", "效")),
 )
 
+with F.i18n.use_lang("en"):
+    _omega_names = {
+        "damage_vs_orokin": "Damage vs Orokin",
+        "damage_vs_scaldra": "Damage vs Scaldra",
+        "damage_vs_techrot": "Damage vs Techrot",
+        "melee_heavy_attack_charge": "Heavy Attack Windup Speed",
+        "melee_heavy_attack_damage": "Heavy Attack Damage",
+        "melee_slam_damage": "Slam Damage",
+        "reload_holstered": "Magazine Reload While Holstered",
+        "weakpoint_crit_chance": "Weak Point Critical Chance",
+    }
+    for _sid, _expected in _omega_names.items():
+        check(f"⑯ Omega 独立属性名：{_sid}", F._stat_name(_sid) == _expected)
+    check(
+        "⑯ 收枪回弹保留数值模板别名及原 WM slug",
+        "Magazine Reloaded/s when Holstered" in P.RIVEN_STAT_EN_DISPLAY["reload_holstered"]
+        and P.RIVEN_URL_COMPAT["reload_holstered"] == "magazine_reloaded_s_when_holstered",
+    )
+    _typed = P.parse("rivenanalysis Rubico Prime -Zoom36 -t -unknown")
+    check(
+        "⑯ 实值负面转交 handler，修饰符和未知配置继续走原入口",
+        "-Zoom36" in _typed.content
+        and _typed.force_image
+        and _typed.unknown_modifiers == ["-unknown"],
+    )
+
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")
     sys.exit(1)

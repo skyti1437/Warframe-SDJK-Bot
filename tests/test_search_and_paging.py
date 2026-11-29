@@ -385,40 +385,35 @@ async def _wiki_bilingual_cold_cards():
     query = parse("wiki 川流不息")
     S.search(query.content_str)  # 单独冷启动后续本地化与制卡路径
     wiki_misc._official_item_names.cache_clear()
-    wiki_intro._table.cache_clear()
-    wiki_intro._english_intro_data.cache_clear()
     de_worldstate._load_file.cache_clear()
     loop = asyncio.get_running_loop()
     main_tid = threading.get_ident()
     reads = []
-    real_read = Path.read_text
+    from asset_pack_cases import fixture_payloads
+    from types import SimpleNamespace
 
-    def read(path, *args, **kwargs):
-        if path in (
-            de_worldstate.DATA_DIR / "name_zh.json",
-            wiki_intro._FILE,
-            wiki_intro._FILE.with_name("wiki_intro_en.json"),
-        ):
-            beat = threading.Event()
-            loop.call_soon_threadsafe(beat.set)
-            reads.append((path.name, threading.get_ident(), beat.wait(2)))
-        return real_read(path, *args, **kwargs)
+    payloads = fixture_payloads()
+
+    def decode_in_thread(snapshot):
+        beat = threading.Event()
+        loop.call_soon_threadsafe(beat.set)
+        reads.append((threading.get_ident(), beat.wait(2)))
+        return wiki_intro.decode_view(*payloads)
+
+    def load_view(_manager):
+        return decode_in_thread(None)
 
     async def card(lang):
         with i18n.use_lang(lang):
             return await host._h_wiki(query, None, "pc")
 
+    host.asset_packs = SimpleNamespace()
     try:
-        with patch.object(Path, "read_text", read):
+        with patch.object(wiki_intro, "load_view", load_view):
             zh, en = await asyncio.gather(card("zh"), card("en"))
         check(
-            "双语 wiki 冷读期间事件循环心跳持续，语言表与简介各读取一次",
-            sorted(name for name, _, _ in reads)
-            == ["name_zh.json", "wiki_intro.json", "wiki_intro_en.json"]
-            and all(tid != main_tid and beat for _, tid, beat in reads)
-            and wiki_misc._official_item_names.cache_info().misses
-            == wiki_intro._table.cache_info().misses
-            == 1,
+            "双语 Wiki 请求解码在工作线程，期间事件循环心跳持续",
+            len(reads) == 2 and all(tid != main_tid and beat for tid, beat in reads),
             str(reads),
         )
         check(
@@ -427,7 +422,8 @@ async def _wiki_bilingual_cold_cards():
             and en.title == "Flow"
             and any("◆ 效果" in x for x in zh.lines)
             and any("◆ Effect" in x for x in en.lines)
-            and all(r.extra_text.endswith("/Flow") for r in (zh, en)),
+            and "https://wiki.warframe.com/w/Flow" in zh.extra_text
+            and "https://wiki.warframe.com/w/Flow" in en.extra_text,
         )
     finally:
         await host.client.close()
@@ -488,7 +484,7 @@ def _wiki_link_source():
     _frost = _link({}, "wiki frost")
     check(
         "Frost 官方显示名优先于皮肤的内部名",
-        "wiki.warframe.com/w/Frost" in _frost and "低温眠者" not in _frost and "生命" in _frost,
+        "wiki.warframe.com/w/Frost" in _frost and "低温眠者" not in _frost and "战甲" in _frost,
     )
     _teshin = _link({}, "wiki Teshin")
     check(
@@ -559,6 +555,130 @@ def _exact_index_matches_scan():
 
 
 _exact_index_matches_scan()
+
+
+async def _structured_paging():
+    import os
+    import tempfile
+    from contextlib import AsyncExitStack
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from asset_pack_cases import import_pack, offline
+    from test_card_locale_audit import CASES, worldstate
+    from test_message_output import plugin
+
+    from core import asset_packs, i18n, render
+    from core.commands.base import Action
+    from core.commands.daily import DailyCommands
+    from core.parser import parse
+
+    async with AsyncExitStack() as stack:
+        locales = ["zh", "en"]
+        if pack_dir := os.environ.get("SDJK_AUDIT_PACKS"):
+            root = stack.enter_context(tempfile.TemporaryDirectory(prefix="sdjk-paging-"))
+            stack.enter_context(offline())
+            manager = asset_packs.AssetPackManager(Path(root))
+            stack.push_async_callback(manager.close)
+            await import_pack(manager, Path(pack_dir), "locale-tc")
+            stack.enter_context(i18n.use_registry(await i18n.LocaleProvider(manager).request()))
+            locales.append("tc")
+        host = DailyCommands()
+        for locale in locales:
+            with i18n.use_lang(locale):
+                data = worldstate()
+                host.client = SimpleNamespace(
+                    prime_vault=AsyncMock(return_value=data["primeVault"]),
+                    flash_sales=AsyncMock(return_value=data["flashSales"]),
+                )
+                for route, total in (("primevault", 9), ("flashsales", 2)):
+                    alias = (
+                        i18n.tc_commands()[route].aliases[0]
+                        if locale == "tc"
+                        else CASES[route][locale == "en"]
+                    )
+                    handler = getattr(host, "_h_" + route)
+                    for requested in dict.fromkeys((1, (1 + total) // 2, total, total + 9)):
+                        parsed = parse(f"{alias} -{i18n.lang_suffix(locale)} -pc -w -{requested}")
+                        reply = await handler(parsed, None, "pc")
+                        page = min(requested, total)
+                        context = (locale, route, requested)
+                        assert reply.page_position == (page, total), context
+
+                        reply.actions.append(Action("Return", alias))
+                        changed = replace(reply, title="Alternate title / 99", lines=["New copy"])
+                        original = plugin.WarframeSDJK._reply_actions(reply, parsed)
+                        actual = plugin.WarframeSDJK._reply_actions(changed, parsed)
+                        assert actual == original, context
+                        destinations = [parse(button.send) for button in actual if button.row == 4]
+                        assert [(p.command, p.page, p.lang, p.platform) for p in destinations] == [
+                            (route, dest, locale, "pc")
+                            for dest in (page - 1, page + 1)
+                            if 1 <= dest <= total
+                        ], context
+                        assert all(p.force_text for p in destinations), context
+                        sem = changed.card_page()
+                        assert sem.theme == reply.card_page().theme, context
+                        assert render._image_page_title(changed.title, sem)[1] == f"{page}/{total}"
+                        assert render._image_page_title("", sem)[1] == f"{page}/{total}"
+                        assert f"{page}/{total}" in render.text_card(
+                            changed.title, changed.lines, semantic=sem
+                        ), context
+                check(f"{locale} 阿耶及商城的分页、按钮与页码芯片独立于标题", True)
+
+
+async def _image_page_positions():
+    import tempfile
+    from unittest.mock import AsyncMock, patch
+
+    from PIL import ImageDraw
+    from test_message_output import Event, Image, plugin
+
+    from core import i18n, render
+    from core.commands.base import Reply
+    from core.parser import parse
+
+    with tempfile.TemporaryDirectory() as root:
+        renderer = render.ImageRenderer(Path(root))
+        reply = Reply(lines=["10"], page_position=(1, 1))
+        drawn = []
+        original = ImageDraw.ImageDraw.text
+
+        def draw(self, xy, text, *args, **kwargs):
+            drawn.append(text)
+            return original(self, xy, text, *args, **kwargs)
+
+        for lang, title in (("zh", "改写后的标题"), ("en", "Replacement title (Page 9/9)")):
+            with i18n.use_lang(lang), patch.object(ImageDraw.ImageDraw, "text", draw):
+                drawn.clear()
+                assert renderer.render(title, reply.lines, semantic=reply.card_page())
+                assert "1/1" in drawn and "9/9" not in drawn, drawn
+        check("简中与英文标题改写后，Pillow 仍绘制 1/1 页码芯片", True)
+
+    host = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
+    host._render_card = AsyncMock(side_effect=["first.png", "second.png"])
+    host._schedule_card_cleanup = lambda *_args: None
+    reply = Reply(pages=[("第一页任意文案", ["1"]), ("Second card", ["2"])])
+    results = [
+        result
+        async for result in host._build_content_results(
+            Event(), reply, parse("wiki Karak"), image_options=(True, None, None)
+        )
+    ]
+    calls = host._render_card.await_args_list
+    assert [(call.args[0], call.kwargs["semantic"].page_position) for call in calls] == [
+        ("第一页任意文案", (1, 2)),
+        ("Second card", (2, 2)),
+    ]
+    assert len(results) == 1 and all(isinstance(item, Image) for item in results[0].chain)
+    check("多图回复的标题保持原文，渲染器逐页收到结构化页码", True)
+
+
+import asyncio  # noqa: E402
+
+asyncio.run(_structured_paging())
+asyncio.run(_image_page_positions())
 
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")

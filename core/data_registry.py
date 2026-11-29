@@ -32,7 +32,7 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import paths
+from . import asset_packs, paths
 
 # ------------------------------------------------------------------ 枚举（测试与面板共用）
 GROUPS = (
@@ -324,11 +324,11 @@ REGISTRY: dict[str, dict] = {
         readers=["core/formatters.py", "core/wiki_intro.py", "core/commands/relic.py"],
         risk="high",
     ),
-    "relic_inverse.json": _e(
+    "legacy_term_ids.json": _e(
         "drops_relics",
         "scripts/kb/build_relic_index.py",
-        "WFCD drop-data 遗物表（部件 → 遗物反查）",
-        readers=["core/formatters.py", "core/wiki_intro.py", "core/commands/relic.py"],
+        "WFCD Relics.json + DE 官方掉落页",
+        readers=["core/drops.py", "core/formatters.py", "core/api_client.py"],
         risk="high",
     ),
     "bounty_pools.json": _e(
@@ -774,24 +774,16 @@ REGISTRY: dict[str, dict] = {
         risk="medium",
         note="可自由扩充；重启或重载后生效。",
     ),
-    "wiki_intro.json": _e(
-        "misc",
-        "scripts/build_wiki_intro.py",
-        "知识库 Markdown（warframe-kb-build 产物）构建期抽取",
-        observed="_meta.generated",
-        readers=["core/wiki_intro.py", "core/commands/wiki_misc.py", "main.py"],
-        risk="medium",
-        note="随开源 / 市场包分发（2026-09-25 维护者定）。",
-    ),
-    "wiki_intro_en.json": _e(
-        "misc",
-        "scripts/build_wiki_intro_en.py",
-        "DE 同键语言表与 MOD 等级、PEP 配方、WFCD 固定掉落快照",
-        readers=["core/wiki_intro.py"],
-        risk="medium",
-        note="输入校验值记在 source_sha256。简介或上游数据更新后重建。",
-    ),
     # ================================================== asset（字体 / 图标）
+    asset_packs.MANIFEST: _e(
+        "asset",
+        "scripts/build_asset_packs.py",
+        "随插件发布的冻结资产包清单",
+        policy="static_asset",
+        readers=["core/asset_packs.py"],
+        risk="high",
+        note="仅随包清单授权内容。运行目录的同名文件不参与资产校验。",
+    ),
     "local_ocr_assets.json": _e(
         "asset",
         "manual",
@@ -1077,12 +1069,17 @@ def valence_seed_problems(data) -> list[str]:
 
 
 # ------------------------------------------------------------------ 判定
-def _judge_timed(meta: dict, data, now: datetime, row: dict) -> tuple[str, str]:
-    """``rotating`` / ``max_age`` 的判定；返回 ``(status, detail)``。"""
+def _judge_timed(meta: dict, data, now: datetime) -> tuple[str, str, str, dict]:
+    """``rotating`` / ``max_age`` 的判定；返回判定、兼容说明、原因码与参数。"""
     if not isinstance(data, dict):
         if meta["policy"] == "max_age":
-            return "unknown", "没有内容时间，无法判新鲜（文件不可读或非对象）"
-        return "stale", "文件不可读或非对象，无法判定轮次"
+            return (
+                "unknown",
+                "没有内容时间，无法判新鲜（文件不可读或非对象）",
+                "invalid_timed_data",
+                {},
+            )
+        return "stale", "文件不可读或非对象，无法判定轮次", "invalid_rotation", {}
     check = meta.get("check")
     if check == "valence":
         from .api_client import WarframeClient
@@ -1100,39 +1097,64 @@ def _judge_timed(meta: dict, data, now: datetime, row: dict) -> tuple[str, str]:
             except Exception:  # noqa: BLE001 - epoch 缺失等一律算过期
                 bad.append(sec)
         if bad:
-            return "stale", "效价快照不在本轮窗口（" + "、".join(bad) + " 段）"
-        return "ok", "效价快照在本轮窗口内"
+            return (
+                "stale",
+                "效价快照不在本轮窗口（" + "、".join(bad) + " 段）",
+                "valence_expired",
+                {},
+            )
+        return "ok", "效价快照在本轮窗口内", "valence_current", {}
     if check == "expiry":
         from .api_client import community_acrithis_ok
 
         ok, reason = community_acrithis_ok(data, now)
         if not ok:
-            return "stale", reason
-        return "ok", f"未到期（expiry={data.get('expiry')!r}）"
+            return "stale", reason, "acrichis_invalid", {"expiry": data.get("expiry")}
+        return (
+            "ok",
+            f"未到期（expiry={data.get('expiry')!r}）",
+            "acrichis_current",
+            {"expiry": data.get("expiry")},
+        )
     if check == "baro_missed":
         try:
             from . import baro
 
             missed = baro.missed_visits(now, grace_hours=baro.STALE_GRACE_HOURS, history=data)
             if missed is None:
-                return "unknown", "末次到访日期缺失或无效，无法判定漏访次数"
+                return "unknown", "末次到访日期缺失或无效，无法判定漏访次数", "baro_unknown", {}
             if missed > 0:
-                return "stale", f"快照后已有 {missed} 次到访超过 3 天仍未收录"
+                return (
+                    "stale",
+                    f"快照后已有 {missed} 次到访超过 3 天仍未收录",
+                    "baro_missed",
+                    {"count": missed},
+                )
             recent = baro.missed_visits(now, history=data)
         except Exception as exc:  # noqa: BLE001
-            return "stale", f"奸商到访判据起不来：{exc!r}"
+            return (
+                "stale",
+                f"奸商到访判据起不来：{exc!r}",
+                "baro_check_failed",
+                {"diagnostic": repr(exc)},
+            )
         if recent:
-            return "ok", "本次到访进行中或刚结束，wiki 通常 1–3 天内收录"
-        return "ok", "已含最近一次到访"
+            return "ok", "本次到访进行中或刚结束，wiki 通常 1–3 天内收录", "baro_recent", {}
+        return "ok", "已含最近一次到访", "baro_current", {}
     obs_path = meta.get("observed")
     obs = _dig(data, obs_path) if obs_path else None
     dt = _parse_time(obs)
     if dt is None:
-        return "unknown", "没有内容时间，无法判新鲜"
+        return "unknown", "没有内容时间，无法判新鲜", "no_content_time", {}
     days = meta.get("max_age_days")
     if days is not None and now - dt > timedelta(days=days):
-        return "stale", f"内容时间 {obs} 已超过 {days} 天"
-    return "ok", f"内容时间 {obs}（上限 {days} 天）"
+        return (
+            "stale",
+            f"内容时间 {obs} 已超过 {days} 天",
+            "content_expired",
+            {"time": obs, "days": days},
+        )
+    return "ok", f"内容时间 {obs}（上限 {days} 天）", "content_current", {"time": obs, "days": days}
 
 
 # 大表（weapons_stats 等几 MB）只为取一两个字段：按文件身份和修改戳缓存取出的小值，
@@ -1147,9 +1169,9 @@ def _fields(path: Path, meta: dict) -> dict:
     比对「运行副本与随包种子是不是同一种东西」，省得为看类型再整份解析一遍大表。
     """
     try:
-        st = path.stat()
+        st = path.lstat() if path.name == asset_packs.MANIFEST else path.stat()
     except OSError as exc:
-        return {"error": repr(exc)}
+        return {"error": repr(exc), "diagnostic": repr(exc), "reason_code": "file_unreadable"}
     key = str(path)
     stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
     hit = _FIELD_CACHE.get(key)
@@ -1158,10 +1180,13 @@ def _fields(path: Path, meta: dict) -> dict:
     try:
         # 与面板时效栏及掉落查询共享随包掉落表。空值仍走原读取以保留诊断。
         data = paths.load_json(path) if path == paths.PKG_DATA / "drops.json" else None
-        if not data:
+        if path.name == asset_packs.MANIFEST:
+            asset_packs.load_manifest(path.parent)
+            data = {"schema": 1}
+        elif not data:
             data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return {"error": repr(exc)}
+        return {"error": repr(exc), "diagnostic": repr(exc), "reason_code": "file_unreadable"}
     out = {"type": type(data).__name__}
     if meta["risk"] == "high" and meta["policy"] not in TIMED_POLICIES:
         required = {
@@ -1175,19 +1200,23 @@ def _fields(path: Path, meta: dict) -> dict:
             "drops.json": ("items", "places"),
         }.get(path.name, ())
         if not isinstance(data, dict) or not any(not key.startswith("_") for key in data):
-            out["error"] = "高风险静态表缺少有效数据"
+            out.update(error="高风险静态表缺少有效数据", reason_code="empty_static_data")
         elif missing := [k for k in required if not isinstance(data.get(k), dict) or not data[k]]:
-            out["error"] = "缺少非空数据对象：" + "、".join(missing)
+            out.update(
+                error="缺少非空数据对象：" + "、".join(missing),
+                reason_code="missing_objects",
+                params={"fields": missing},
+            )
         elif path.name == "mods_stats.json" and not all(
             any(isinstance(row, dict) and row for row in data[k].values()) for k in required
         ):
-            out["error"] = "mods 和 names 必须包含有效的记录"
+            out.update(error="mods 和 names 必须包含有效的记录", reason_code="invalid_mod_rows")
         elif path.name == "weapons_stats.json" and not any(
             isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"].strip()
             for key, row in data.items()
             if not key.startswith("_")
         ):
-            out["error"] = "缺少带名称的武器记录"
+            out.update(error="缺少带名称的武器记录", reason_code="missing_weapon_names")
     if isinstance(data, dict):
         for f in ("observed", "source_rev"):
             if meta.get(f):
@@ -1209,6 +1238,24 @@ def _eval_one(
         "observed": None,
         "source_rev": None,
     }
+
+    def finish(status, detail, code, **params):
+        return {
+            **row,
+            "status": status,
+            "detail": detail,
+            "verdict": status,
+            "reason_code": code,
+            "params": params,
+            "observed_at": row["observed"],
+            "action_code": {
+                "invalid": "check_data",
+                "missing": "restore_seed",
+                "stale": "refresh",
+                "unknown": "check_source",
+            }.get(status, "none"),
+        }
+
     known = bool(meta.get("producer")) and bool(meta.get("source"))
     tracked = bool(meta.get("tracked", True))
     wildcard = _is_wildcard(key)
@@ -1227,16 +1274,18 @@ def _eval_one(
         present = fpath.exists()
     if tracked and not present:
         if meta.get("optional_seed"):
-            row["status"] = "not_bundled"
-            row["detail"] = "当前包未随附参考表，查询时使用独立引擎"
-            return row
+            return finish(
+                "not_bundled", "当前包未随附参考表，查询时使用独立引擎", "external_engine"
+            )
         if not meta.get("oss", True):
-            row["status"] = "not_bundled"
-            row["detail"] = "开源 / 市场包不随附，运行期首次从社区快照或刷新获取"
-            return row
-        row["status"] = "missing"
-        row["detail"] = f"缺文件：{key} 不在 {data_dir}"
-        return row
+            return finish(
+                "not_bundled",
+                "开源 / 市场包不随附，运行期首次从社区快照或刷新获取",
+                "runtime_fetch",
+            )
+        return finish(
+            "missing", f"缺文件：{key} 不在 {data_dir}", "missing", file=key, path=str(data_dir)
+        )
     data = None
     if not wildcard and present:
         if meta["policy"] in TIMED_POLICIES:
@@ -1244,7 +1293,7 @@ def _eval_one(
             try:
                 data = json.loads(fpath.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:  # 单个坏文件不拖垮整表
-                row["detail"] = f"读取失败：{exc!r}"
+                row["diagnostic"] = repr(exc)
             if isinstance(data, dict):
                 for f in ("observed", "source_rev"):
                     if meta.get(f):
@@ -1257,8 +1306,13 @@ def _eval_one(
                 row["integrity"] = "invalid" if "error" in got else "ok"
                 row["freshness_status"] = "no_ttl"
                 if "error" in got:
-                    row["status"], row["detail"] = "invalid", got["error"]
-                    return row
+                    row["diagnostic"] = got.get("diagnostic")
+                    return finish(
+                        "invalid",
+                        got["error"],
+                        got.get("reason_code", "file_unreadable"),
+                        **got.get("params", {}),
+                    )
     if meta["policy"] in TIMED_POLICIES:
         seed = context == "seed" or (
             context == "auto"
@@ -1272,23 +1326,21 @@ def _eval_one(
             detail = (
                 "；".join(problems) if problems else "包内仅含静态候选目录，周货单由运行期自动获取"
             )
+            code = "acrichis_seed_invalid" if problems else "acrichis_seed"
+            params = {}
         elif meta.get("check") == "valence" and seed:
             problems = valence_seed_problems(data)
             status = "stale" if problems else "ok"
             detail = "；".join(problems) if problems else "包内仅含轮换骨架，效价由运行期自动获取"
+            code = "valence_seed_invalid" if problems else "valence_seed"
+            params = {}
         else:
-            status, detail = _judge_timed(meta, data, now, row)
-        if status == "ok" and not known:
-            status, detail = "unknown", "来源未确认：producer/source 缺一"
-        row["status"], row["detail"] = status, detail
-        return row
-    if known:
-        row["status"] = "no_ttl"
-        row["detail"] = "不按时间判，上游变了再重建"
-    else:
-        row["status"] = "unknown"
-        row["detail"] = "来源未确认：producer/source 缺一"
-    return row
+            status, detail, code, params = _judge_timed(meta, data, now)
+        if status != "ok" or known:
+            return finish(status, detail, code, **params)
+    elif known:
+        return finish("no_ttl", "不按时间判，上游变了再重建", "upstream_revision")
+    return finish("unknown", "来源未确认：producer/source 缺一", "source_incomplete")
 
 
 def evaluate(
@@ -1326,6 +1378,11 @@ def evaluate(
                 "policy": "unregistered",
                 "risk": "high",
                 "status": "unregistered",
+                "verdict": "unregistered",
+                "reason_code": "unregistered",
+                "params": {"file": name},
+                "observed_at": None,
+                "action_code": "register",
                 "detail": f"未登记：{name} 不在 core/data_registry.REGISTRY",
                 "observed": None,
                 "source_rev": None,
@@ -1359,6 +1416,7 @@ def integrity_problems(rows) -> list[str]:
 # 本账本把这两类隐患摊开成一行行结论（只读：不改名 / 不删除 / 不写任何数据文件）。
 LEDGER_VERDICTS = (
     "seed_in_use",  # 运行目录没有副本，用随包种子（正常）
+    "seed_invalid",  # 资产清单损坏，插件拒绝加载
     "run_ok",  # 用运行目录副本，且不比种子旧（正常）
     "run_only",  # 运行期缓存（override=runtime_only），本就不随包（正常）
     "run_bad",  # 副本坏 / 校验不过 —— 坏 JSON 已回落种子（active=seed），校验不过仍在读它
@@ -1368,7 +1426,7 @@ LEDGER_VERDICTS = (
     "not_yet",  # 运行期缓存还没生成过（tracked=False）
 )
 # 需要处理的结论（面板「需要处理」/ CLI 退出码 / 测试用）
-LEDGER_PROBLEMS = ("run_bad", "run_unexpected", "run_older")
+LEDGER_PROBLEMS = ("seed_invalid", "run_bad", "run_unexpected", "run_older")
 
 _COMMUNITY_LOCAL: dict[str, str] | None = None
 
@@ -1396,35 +1454,32 @@ def _community_locals() -> dict[str, str]:
 
 
 def _community_checker():
-    """``community_static_ok`` 本体；拿不到返回 ``None``（退回通用判据）。"""
+    """社区快照结构判据；拿不到时退回通用判据。"""
     try:
-        from .api_client import community_static_ok
+        from .api_client import community_static_issue
 
-        return community_static_ok
+        return community_static_issue
     except Exception:  # noqa: BLE001 - 同上
         return None
 
 
-def _valid(key: str, data, seed_type: str | None = None) -> tuple[bool, str]:
-    """单份数据的结构校验（纯函数）：``(是否可用, 原因)``。
-
-    * 社区静态快照（本地路径命中 ``COMMUNITY_STATIC[*]["local"]``，如
-      ``arb_ratings.json``）走运行期同一套判据 ``community_static_ok``；
-    * 其余：顶层必须是非空 dict/list；给了 ``seed_type`` 还要求类型与种子一致
-      （防「副本是数组、种子是对象」这类张冠李戴）。
-    """
-    remote = _community_locals().get(key)
-    if remote is not None:
-        checker = _community_checker()
-        if checker is not None:
+def _content_issue(key: str, data, seed_type: str | None = None) -> tuple[str, str, dict] | None:
+    """社区快照复用运行校验，其余副本检查根类型及非空。"""
+    if isinstance(data, (dict, list)) and not data:
+        return "empty_content", "内容为空", {}
+    if remote := _community_locals().get(key):
+        if checker := _community_checker():
             return checker(remote, data)
     if not isinstance(data, (dict, list)):
-        return False, "顶层不是对象或数组"
-    if not data:
-        return False, "内容为空"
-    if seed_type and type(data).__name__ != seed_type:
-        return False, f"顶层类型与随包种子不同（{type(data).__name__} ≠ {seed_type}）"
-    return True, ""
+        return "invalid_root", "顶层不是对象或数组", {}
+    actual = type(data).__name__
+    if seed_type and actual != seed_type:
+        return (
+            "root_type_mismatch",
+            f"顶层类型与随包种子不同（{actual} ≠ {seed_type}）",
+            {"actual": actual, "expected": seed_type},
+        )
+    return None
 
 
 def _blank_side() -> dict:
@@ -1433,6 +1488,9 @@ def _blank_side() -> dict:
         "exists": False,
         "valid": None,
         "why": "",
+        "reason_code": None,
+        "params": {},
+        "diagnostic": None,
         "observed": None,
         "size": None,
         "mtime": None,
@@ -1447,7 +1505,7 @@ def _seed_side(path: Path, meta: dict) -> tuple[dict, str | None]:
     """
     side = _blank_side()
     try:
-        st = path.stat()
+        st = path.lstat() if path.name == asset_packs.MANIFEST else path.stat()
     except OSError:
         return side, None
     side["exists"] = True
@@ -1455,14 +1513,25 @@ def _seed_side(path: Path, meta: dict) -> tuple[dict, str | None]:
     side["mtime"] = st.st_mtime
     got = _fields(path, meta)
     if "error" in got:
-        side["valid"], side["why"] = False, f"读不了或解析失败：{got['error']}"
+        side.update(
+            valid=False,
+            why=f"读不了或解析失败：{got['error']}",
+            reason_code=got.get("reason_code", "file_unreadable"),
+            params=got.get("params", {}),
+            diagnostic=got.get("diagnostic"),
+        )
         return side, None
     side["observed"] = got.get("observed")
     kind = got.get("type")
     if kind in ("dict", "list"):
         side["valid"] = True
     else:
-        side["valid"], side["why"] = False, f"顶层不是对象或数组（{kind}）"
+        side.update(
+            valid=False,
+            why=f"顶层不是对象或数组（{kind}）",
+            reason_code="seed_invalid_root",
+            params={"type": kind},
+        )
     return side, kind
 
 
@@ -1492,16 +1561,24 @@ def _run_side_parse(path: Path, meta: dict, key: str, seed_type: str | None, st)
     side["size"] = st.st_size
     side["mtime"] = st.st_mtime
     try:
-        raw = path.read_text(encoding="utf-8")
+        data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
-        side["valid"], side["why"] = False, f"读不了：{exc}"
+        side.update(
+            valid=False, why=f"读不了：{exc}", reason_code="file_unreadable", diagnostic=str(exc)
+        )
         return side
-    try:
-        data = json.loads(raw)
     except ValueError as exc:
-        side["valid"], side["why"] = False, f"JSON 解析失败：{exc}"
+        side.update(
+            valid=False,
+            why=f"JSON 解析失败：{exc}",
+            reason_code="invalid_json",
+            diagnostic=str(exc),
+        )
         return side
-    side["valid"], side["why"] = _valid(key, data, seed_type)
+    issue = _content_issue(key, data, seed_type)
+    side["valid"] = issue is None
+    if issue:
+        side["reason_code"], side["why"], side["params"] = issue
     if meta.get("observed") and isinstance(data, dict):
         side["observed"] = _dig(data, meta["observed"])
     return side
@@ -1543,18 +1620,37 @@ def _verdict(meta: dict, seed: dict, run: dict, active: str) -> tuple[str, str]:
 def _ledger_one(key: str, meta: dict, run_root: Path, pkg_root: Path) -> dict:
     """单条账本行（只读；任何一步失败都只影响这一行）。"""
     seed, seed_type = _seed_side(pkg_root / key, meta)
-    run = _run_side(run_root / key, meta, key, seed_type)
+    if key == asset_packs.MANIFEST:
+        run = _blank_side()
+        run["exists"] = (run_root / key).exists()
+        if run["exists"]:
+            run["why"] = "运行目录同名文件已忽略"
+    else:
+        run = _run_side(run_root / key, meta, key, seed_type)
     active = "run" if run["exists"] else ("seed" if seed["exists"] else "none")
-    if meta.get("optional_seed"):
+    if meta.get("optional_seed") or key == asset_packs.MANIFEST:
         active = "seed" if seed["exists"] else "none"
     verdict, advice = _verdict(meta, seed, run, active)
-    if verdict == "run_bad" and seed["exists"] and str(run["why"]).startswith("JSON 解析失败"):
+    if key == asset_packs.MANIFEST and seed["valid"] is False:
+        active, verdict, advice = "none", "seed_invalid", seed["why"]
+    if key == asset_packs.MANIFEST and run["exists"]:
+        advice = "运行目录同名文件已忽略" + (f"。{advice}" if advice else "")
+    reason_code = verdict
+    if verdict == "not_yet":
+        reason_code = (
+            "external_engine"
+            if meta.get("optional_seed")
+            else ("runtime_fetch" if not meta.get("oss", True) else "runtime_generate")
+        )
+    if verdict == "run_bad" and seed["exists"] and run["reason_code"] == "invalid_json":
         # 与 paths.read_path 同口径（P07）：坏 JSON 副本插件已自动回落随包种子
         active = "seed"
+        reason_code = "run_json_fallback"
         advice = (
             f"运行目录副本 JSON 损坏（{run['why']}），插件已自动回落随包种子；"
             "建议移走该副本（下次刷新再生成）"
         )
+    fault = run if verdict == "run_bad" else seed if verdict == "seed_invalid" else {}
     if verdict == "run_ok" and _parse_time(run["observed"]) is None:
         run["why"] = "无内容时间，未比新旧"  # 比不了新旧，但副本结构是好的
     return {
@@ -1565,8 +1661,38 @@ def _ledger_one(key: str, meta: dict, run_root: Path, pkg_root: Path) -> dict:
         "run": run,
         "active": active,
         "verdict": verdict,
+        "reason_code": (
+            "manifest_override_ignored"
+            if key == asset_packs.MANIFEST and run["exists"] and verdict == "seed_in_use"
+            else reason_code
+        ),
+        "params": {"file": key, "run_time": run["observed"], "seed_time": seed["observed"]},
+        "detail_code": fault.get("reason_code"),
+        "detail_params": fault.get("params", {}),
+        "observed_at": (run if active == "run" else seed)["observed"] if active != "none" else None,
+        "action_code": {
+            "none": "restore_seed",
+            "seed_invalid": "restore_seed",
+            "run_bad": "check_runtime_copy",
+            "run_unexpected": "check_runtime_copy",
+            "run_older": "refresh_or_remove",
+        }.get(verdict, "none"),
         "advice": advice,
     }
+
+
+def asset_pack_status(manager: asset_packs.AssetPackManager) -> dict:
+    """单独投影资产状态，保持有效数据账本与安装生命周期独立。"""
+    result = manager.status()
+    manifest = result["manifest_status"]
+    if manifest != "ok":
+        result["code"] = "assets.catalog_unavailable"
+        result["params"] = {"cause": manifest}
+    for row in result["packs"]:
+        if code := row["last_error"]:
+            row["code"] = f"assets.{code}"
+            row["params"] = {"pack_id": row["pack_id"]}
+    return result
 
 
 def ledger(run_dir: Path | None = None, pkg_dir: Path | None = None, now=None) -> list[dict]:
@@ -1609,6 +1735,10 @@ def ledger(run_dir: Path | None = None, pkg_dir: Path | None = None, now=None) -
                     "run": dict(blank),
                     "active": "none",
                     "verdict": "none",
+                    "reason_code": "row_unavailable",
+                    "params": {"file": key},
+                    "observed_at": None,
+                    "action_code": "check_logs",
                     "advice": "这一行读取出错（不影响其它行）；详见日志",
                 }
             )
@@ -1616,7 +1746,7 @@ def ledger(run_dir: Path | None = None, pkg_dir: Path | None = None, now=None) -
 
 
 def ledger_problems(rows) -> list[dict]:
-    """需要处理的账本行：``run_bad`` / ``run_unexpected`` / ``run_older`` / 缺随包种子。"""
+    """需要处理的账本行，包括无效资产清单、运行副本问题和缺失的随包种子。"""
     out = []
     for r in rows:
         v = r.get("verdict")

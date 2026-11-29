@@ -16,75 +16,312 @@ from __future__ import annotations
 import re
 
 from collections import Counter
-from pathlib import Path
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Optional
 
 try:
+    from . import i18n
+    from .ui_messages import ui
     from . import paths as _paths  # 共享只读 JSON 缓存（drops.json 三处读者同一份）
 except ImportError:  # 离线脚本把 core/ 当顶层路径导入时
+    import i18n
+    from ui_messages import ui
     import paths as _paths
-
-DATA_FILE = Path(__file__).resolve().parent / "data" / "drops.json"
-
-_DB: Optional[dict] = None
-
-# 缓存：出处三元组 / 推荐刷取点（都是纯函数，数据不变就不必重算）
-_PLACES_CACHE: dict[str, list[tuple[str, str, str]]] = {}
-_FARM_CACHE: Optional[dict[str, list[str]]] = None
 
 
 def load() -> dict:
-    """掉落表（共享只读对象：与 search / wiki_intro 同一份，**不得就地修改**）。"""
-    global _DB
-    if _DB is None:
-        data = _paths.load_json(DATA_FILE)
-        _DB = data if isinstance(data, dict) else {}
-    return _DB
+    """运行目录优先的共享只读掉落表。"""
+    return _paths.load_table("drops.json")
+
+
+def derive_relic_inverse(index: dict) -> dict:
+    """保留正表的遗物、槽位和奖励顺序，只对部件键排序。"""
+    inverse = {}
+    for relic, slots in index.items():
+        for rarity, rewards in slots.items():
+            for name in rewards:
+                inverse.setdefault(name, []).append({"relic": relic, "rarity": rarity})
+    return dict(sorted(inverse.items()))
+
+
+@_paths.table_index("relic_index.json")
+def relic_tables(index: dict) -> tuple[dict, dict]:
+    return index, derive_relic_inverse(index)
+
+
+def relic_lookup_key(name: str) -> str:
+    from .formatters import relic_en_key
+
+    name = re.sub(
+        r"(?i)^([a-z]{3,8}?)([a-z]\d{1,2})(?=\s*(?:relics?|遗物)?$)", r"\1 \2", (name or "").strip()
+    )
+    return relic_en_key(name.title())
+
+
+_TERM_IDS = "legacy_term_ids.json"
+
+
+def _identity_section(current, field):
+    seed = _paths.load_table(_TERM_IDS, root=_paths.PKG_DATA)
+    local_rows = _paths.table_section(current, field) if current.get("schema") == 1 else {}
+    base_rows = _paths.table_section(seed, field)
+    if current is seed:
+        return base_rows
+    return {
+        key: {**base_rows.get(key, {}), **row} if isinstance(row, dict) else base_rows.get(key, {})
+        for key, row in {**base_rows, **local_rows}.items()
+    }
+
+
+@_paths.table_index("relic_index.json", _TERM_IDS)
+def relic_identity_view(index, identities):
+    aliases = {key: name for name in index if (key := relic_lookup_key(name))}
+    rewards = _identity_section(identities, "rewards")
+    return aliases, {
+        name: rewards.get(name, {})
+        for name in sorted(
+            {name for slots in index.values() for row in slots.values() for name in row}
+        )
+    }
+
+
+_RELIC_KEY = re.compile(
+    r"(?:lith|meso|neo|axi|requiem|vanguard|omnia) (?:[a-z]+[0-9]+|[ivx]+|eterna)"
+)
+_RELIC_ASSET = re.compile(r"(/lotus/types/game/projections/[^/]+?)(bronze|silver|gold|platinum)?")
+_RELIC_QUALITY = dict(
+    zip(("bronze", "silver", "gold", "platinum"), ("Intact", "Exceptional", "Flawless", "Radiant"))
+)
+
+
+def relic_asset_path(path: str) -> tuple[str, str]:
+    """规范化 DE 包装路径，拆出资产品质。"""
+    normalized = re.sub(r"/storeitems(?=/)", "", path.strip().lower())
+    match = _RELIC_ASSET.fullmatch(normalized)
+    return (match[1], _RELIC_QUALITY.get(match[2], "")) if match else ("", "")
+
+
+@_paths.table_index("drops.json")
+def _relic_assets(current):
+    seed = _paths.load_table("drops.json", root=_paths.PKG_DATA)
+    return {
+        **_paths.table_section(seed, "relic_assets"),
+        **_paths.table_section(current, "relic_assets"),
+    }
+
+
+def relic_asset_identity(path: str) -> dict:
+    stem, quality = relic_asset_path(path)
+    key = _relic_assets().get(stem)
+    if isinstance(key, str) and _RELIC_KEY.fullmatch(key):
+        era, category = key.split()
+        return {
+            "era": era.title(),
+            "category": category.title() if category == "eterna" else category.upper(),
+            "relic_key": key,
+            "quality": quality,
+        }
+    return {}
+
+
+def varzia_item_key(item: dict) -> str | None:
+    """旧货单优先按资产路径补身份，早期仅有名称的货单仍可读。"""
+    if "relic_key" in item:
+        key = item["relic_key"]
+        return key if isinstance(key, str) and _RELIC_KEY.fullmatch(key) else None
+    path = item.get("path")
+    if isinstance(path, str) and path:
+        if identity := relic_asset_identity(path):
+            return identity["relic_key"]
+    return relic_lookup_key(item.get("name") or "") or None
+
+
+@_paths.table_index(_TERM_IDS)
+def _relic_english_assets(identities):
+    names = {}
+    for row in _identity_section(identities, "rewards").values():
+        if (asset := row.get("asset")) and (english := row.get("official_en")):
+            names.setdefault(asset, set()).add(english)
+    return {asset: next(iter(values)) for asset, values in names.items() if len(values) == 1}
+
+
+def relic_english_asset(path: str) -> str:
+    return _relic_english_assets().get(path, "")
+
+
+def legacy_bounty_id(name: str) -> dict:
+    identities = _paths.load_table("legacy_term_ids.json")
+    return (
+        identities.get("bounty_aliases", {}).get(name, {}) if identities.get("schema") == 1 else {}
+    )
+
+
+def legacy_reward_id(name: str) -> dict:
+    return relic_identity_view()[1].get(name, {})
+
+
+def _relic_reward_terms(row, locale=None):
+    from .game_terms import term
+
+    for key, field in (("language_key", "text"), ("asset", "name")):
+        if row.get(key):
+            yield term(row[key], field, locale)
+
+
+def relic_reward_term(row: dict, locale=None) -> str:
+    results = tuple(_relic_reward_terms(row, locale))
+    requested = i18n.locale_spec(locale).id
+    for lang in dict.fromkeys((requested, "en")):
+        for hit in results:
+            if hit.resolved_locale == lang:
+                return hit.text
+    return row.get("official_en", "")
+
+
+def relic_reward_lookup(value: str) -> str:
+    from .game_terms import tc_query_english
+
+    key = re.sub(r"[\s·]", "", tc_query_english(value)).casefold()
+    if not key:
+        return ""
+
+    def names(old, row):
+        yield old
+        if row.get("asset"):
+            yield row["asset"]
+        if row.get("language_key"):
+            yield row["language_key"]
+        if en := row.get("official_en"):
+            yield f"{row['quantity']}X {en}" if row.get("quantity") else en
+        if i18n.locale_view():
+            for hit in _relic_reward_terms(row):
+                if hit.resolved_locale:
+                    yield f"{row['quantity']}X {hit.text}" if row.get("quantity") else hit.text
+
+    matches = [
+        old
+        for old, row in relic_identity_view()[1].items()
+        if any(re.sub(r"[\s·]", "", name).casefold() == key for name in names(old, row))
+    ]
+    return matches[0] if len(matches) == 1 else ""
+
+
+@dataclass(frozen=True)
+class RelicPlace:
+    kind: str
+    legacy: str
+    legacy_fields: tuple[str, ...] = ()
+    region: str = ""
+    node: str = ""
+    mission: str = ""
+    activity: str = ""
+    merchant: str = ""
+    enemy: str = ""
+    restriction: str = ""
+    rotations: tuple[str, ...] = ()
+
+    @property
+    def label(self) -> str:
+        if self.rotations:
+            return ui(
+                "relic.source_rotation",
+                "zh",
+                location=self.legacy,
+                rotations="/".join(self.rotations),
+            )
+        return self.legacy
+
+
+@dataclass(frozen=True)
+class RelicSource:
+    place: RelicPlace
+    rarity: str = ""
+    chance: float | None = None
+
+
+@_paths.table_index("drops.json")
+def _relic_source_data(current):
+    seed = _paths.load_table("drops.json", root=_paths.PKG_DATA)
+    current_labels = _paths.table_section(current, "places")
+    seed_labels = _paths.table_section(seed, "places")
+    stored = _paths.table_section(current, "relic_places")
+    base = _paths.table_section(seed, "relic_places")
+    indexed_fields = (
+        "kind",
+        "region",
+        "node",
+        "mission",
+        "activity",
+        "merchant",
+        "enemy",
+        "restriction",
+    )
+    locations = {}
+    for rows in _paths.table_section(current, "relic_drops").values():
+        for pid, _, _ in rows:
+            key = str(pid)
+            if key in locations or not (label := current_labels.get(key)):
+                continue
+            identity = stored.get(key)
+            if not identity and seed_labels.get(key) == label:
+                identity = base.get(key)
+            place = parse_relic_place(label)
+            if isinstance(identity, dict):
+                fields = {
+                    field: value
+                    for field in indexed_fields
+                    if isinstance(value := identity.get(field), str)
+                }
+                place = replace(place, **fields)
+            locations[key] = place
+    # 旧调用方传来已合并的简中串时，只有来源唯一才采用相应索引。
+    groups = {}
+    for place in locations.values():
+        head = replace(place, rotations=())
+        groups.setdefault(head.legacy, set()).add(head)
+    by_label = {label: next(iter(rows)) for label, rows in groups.items() if len(rows) == 1}
+    return current, locations, by_label
+
+
+def relic_source_records(relic_key: str) -> list[RelicSource]:
+    current, locations, _ = _relic_source_data()
+    rows = _paths.table_section(current, "relic_drops").get(relic_key, ())
+    notes = _paths.table_section(current, "relic_special_sources").get(relic_key) or ()
+    out = [RelicSource(parse_relic_place(note)) for note in notes]
+    for pid, rarity, chance in rows:
+        if place := locations.get(str(pid)):
+            out.append(RelicSource(place, rarity, chance))
+    return out
+
+
+def relic_source_places(relic_key: str, *, legacy: bool = False) -> list[RelicPlace]:
+    """合并同一来源的轮次，保留首次出现顺序及特殊渠道优先级。"""
+    merged = {}
+    for row in relic_source_records(relic_key):
+        place = row.place
+        # 简中旧卡按显示标签去重，结构化调用保留同名的不同任务。
+        key = place.legacy if legacy else replace(place, legacy="", legacy_fields=(), rotations=())
+        first = merged.setdefault(key, place)
+        rots = tuple(dict.fromkeys((*first.rotations, *place.rotations)))
+        merged[key] = replace(first, rotations=rots)
+    return sorted(merged.values(), key=lambda place: not _priority_source(place))
 
 
 def relic_source_lines(relic_key: str, limit: Optional[int] = None) -> list[str]:
-    """遗物的掉落位置，按「星球 · 节点 · 任务」合并轮次。
+    return [place.label for place in relic_source_places(relic_key, legacy=True)[:limit]]
 
-    原始出处把每个轮次都当成独立一条（防御 A/B/C 轮算三条），直接铺到卡片上
-    既占地方又难读；合并成 ``水星 · Lares · 防御（A/B/C轮）`` 更接近玩家的问法
-    ——「这遗物在哪刷」，而不是「第几轮出」。
 
-    Args:
-        relic_key: 掉落库里的遗物键，如 ``neo t11 relic``。
-        limit: 最多返回几条；``None`` 表示全部（调用方自己切片时可以拿
-            ``len()`` 当总数用）。
-
-    Returns:
-        合并轮次后的位置列表。
-    """
-    if not relic_key:
-        return []
-    rots: dict[str, list[str]] = {}
-    order: list[str] = []
-    for place in relic_sources(relic_key, limit=10**6):
-        parts = place.split(" · ")
-        head, rot = place, ""
-        # 末段形如 "C轮" 就是轮次。注意不能假定有 4 段 ——
-        # 「霍瓦尼亚 · Legacyte Harvest · B轮」只有 3 段，早先按 >=4 判断会漏掉。
-        if len(parts) >= 2 and parts[-1].endswith("轮"):
-            head, rot = " · ".join(parts[:-1]), parts[-1][0]
-        bucket = rots.setdefault(head, [])
-        if rot and rot not in bucket:
-            bucket.append(rot)
-        if head not in order:
-            order.append(head)
-    merged = [f"{h}（{'/'.join(rots[h])}轮）" if rots[h] else h for h in order]
-    merged.sort(key=lambda x: not x.startswith(("活动 · ", "奸商 · ", "敌人 · ")))
-    return merged if limit is None else merged[:limit]
+def _priority_source(place: RelicPlace) -> bool:
+    return place.kind in {"trader", "enemy", "event"}
 
 
 def unvaulted_relics() -> dict[str, list[str]]:
     """当前仍在掉落池（= 未入库）的遗物 -> 中文名列表。"""
-    db = load()
+    db, places, _ = _relic_source_data()
     out = {}
-    places = db.get("places") or {}
     for key, records in (db.get("relic_drops") or {}).items():
-        if not any(not places.get(str(r[0]), "").startswith("活动 · ") for r in records):
+        if not any((place := places.get(str(row[0]))) and place.kind != "event" for row in records):
             continue  # 活动历史表不代表当前常驻出库
         m = key.split()
         if len(m) >= 3:
@@ -114,19 +351,13 @@ def relic_source_notes(relic_key: str) -> list[str]:
 
 
 def relic_sources(relic_key: str, limit: int = 12) -> list[str]:
-    """遗物的原始出处串（未合并轮次），按掉落表顺序去重。"""
-    db = load()
-    places = db.get("places") or {}
-    rows = (db.get("relic_drops") or {}).get(relic_key) or []
-    out = relic_source_notes(relic_key)
-    seen = set(out)
-    for pid, rarity, chance in rows:
-        p = places.get(str(pid), "?")
-        if p in seen:
-            continue
-        seen.add(p)
-        out.append(p)
-    return out[:limit]
+    """遗物原始出处串，保留原单轮格式与顺序。"""
+    labels = (
+        " · ".join((place.legacy, place.rotations[0] + "轮")) if place.rotations else place.legacy
+        for record in relic_source_records(relic_key)
+        for place in (record.place,)
+    )
+    return list(dict.fromkeys(labels))[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -170,21 +401,19 @@ def relic_places(relic_key: str) -> list[tuple[str, str, str]]:
       截断统计会让「某节点能掉几个遗物」偏小，进而把推荐刷取点选错。
     ★ 结果缓存：出库卡要按遗物逐条问，重复解析很浪费（每次都要 split 上千行）。
     """
-    if relic_key in _PLACES_CACHE:
-        return _PLACES_CACHE[relic_key]
     out: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str, str]] = set()
-    for place in relic_sources(relic_key, limit=10**6):
-        if place.startswith(("活动 · ", "奸商 · ", "敌人 · ")):
+    for row in relic_source_records(relic_key):
+        place = row.place
+        if _priority_source(place) or not place.region or not place.node:
             continue
-        parts = place.split(" · ")
-        if len(parts) < 3:
+        # 旧推荐标签与排序仍按原掉落表字段。
+        if len(place.legacy_fields) != 3:
             continue
-        t = (parts[0], parts[1], parts[2])
+        t = place.legacy_fields
         if t not in seen:
             seen.add(t)
             out.append(t)
-    _PLACES_CACHE[relic_key] = out
     return out
 
 
@@ -200,6 +429,9 @@ def special_source(relic_key: str) -> str:
     for p, _node, m in places:
         if (p, m) not in combos:
             combos.append((p, m))
+    if i18n.uses_tc_pack():
+        localized = [place_tc(" · ".join(combo)) for combo in combos[:2]]
+        return ui("relic.sources_only", locations=ui("common.list_separator").join(localized))
     # 同一任务类型、多个星球 → 合并成「仅A / B · 类型」（比逐个列短得多）
     if len({m for _p, m in combos}) == 1:
         mission = combos[0][1]
@@ -225,9 +457,6 @@ def farm_hints(top: int = 4) -> dict[str, list[str]]:
     Returns:
         ``{"古纪": ["虚空 · Taranis · 防御", …]}``
     """
-    global _FARM_CACHE
-    if _FARM_CACHE is not None:
-        return _FARM_CACHE
     db = load()
     per_tier: dict[str, "Counter[str]"] = {}
     for key in db.get("relic_drops") or {}:
@@ -272,7 +501,6 @@ def farm_hints(top: int = 4) -> dict[str, list[str]]:
             if len(picked) >= top:
                 break
         out[tier] = picked
-    _FARM_CACHE = out
     return out
 
 
@@ -295,31 +523,23 @@ def relic_best_places(relic_key: str, top: int = 2) -> list[tuple[str, str, floa
     没有常规任务出处的（只在活动、储藏库等地方掉）返回空列表，
     调用方改用「遗物 名称」查看全部出处。
     """
-    db = load()
-    places = db.get("places") or {}
-    best: dict[str, tuple[float, str, float]] = {}
-    for pid, _rarity, chance in (db.get("relic_drops") or {}).get(relic_key) or []:
-        place = places.get(str(pid), "")
-        parts = place.split(" · ")
-        if len(parts) < 3 or place.startswith(("活动 · ", "奸商 · ", "敌人 · ")):
+    best: dict[str, tuple[float, str, float, str]] = {}
+    for row in relic_source_records(relic_key):
+        place = row.place
+        parts = place.legacy_fields
+        if _priority_source(place) or len(parts) != 3 or parts[2] not in _FAST_MISSIONS:
             continue
-        mission = parts[2]
-        if mission not in _FAST_MISSIONS:
-            continue
-        rot = parts[3][0] if len(parts) >= 4 and parts[3].endswith("轮") else ""
+        rot = place.rotations[0] if place.rotations else ""
         try:
-            pct = float(chance)
+            pct = float(row.chance)
         except (TypeError, ValueError):
             continue
         score = pct * _ROT_WEIGHT.get(rot, 1.0)
         head = " · ".join(parts[:3])
         if head not in best or score > best[head][0]:
-            best[head] = (score, rot, pct)
-    ranked = sorted(
-        best.items(),
-        key=lambda kv: (-kv[1][0], _FAST_MISSIONS.index(kv[0].split(" · ")[2])),
-    )
-    return [(head, rot, pct) for head, (_s, rot, pct) in ranked[:top]]
+            best[head] = (score, rot, pct, parts[2])
+    ranked = sorted(best.items(), key=lambda kv: (-kv[1][0], _FAST_MISSIONS.index(kv[1][3])))
+    return [(head, rot, pct) for head, (_s, rot, pct, _mission) in ranked[:top]]
 
 
 # 掉落表地点串的英文显示（drops.json 生成时已把星球与任务类型译成中文，节点名保留英文）。
@@ -335,57 +555,210 @@ _PLACE_PLANET_EN = {
     "谷神星": "Ceres",
     "木星": "Jupiter",
     "木卫二": "Europa",
+    "欧罗巴": "Europa",
     "土星": "Saturn",
     "天王星": "Uranus",
     "海王星": "Neptune",
     "冥王星": "Pluto",
     "塞德娜": "Sedna",
+    "赛德娜": "Sedna",
     "阋神星": "Eris",
     "虚空": "Void",
     "女皇要塞": "Kuva Fortress",
+    "赤毒要塞": "Kuva Fortress",
     "面纱比邻星域": "Veil Proxima",
     "扎利曼": "Zariman",
+    "扎里曼": "Zariman",
     "双衍王境": "Duviri",
     "霍瓦尼亚": "Höllvania",
 }
 
 
-def place_en(place: str) -> str:
-    """「星球 · 节点 · 任务」→ 英文（``天王星 · Ur · 中断`` → ``Uranus · Ur · Disruption``）。
+_SOURCE_PREFIX = {"活动": "event", "奸商": "trader", "敌人": "enemy"}
+_SOURCE_LABEL = {"event": "Event", "trader": "Void Trader", "enemy": "Enemy"}
+_TC_SOURCE_LABEL = {"event": "活動", "trader": "虛空商人", "enemy": "敵人"}
+_SOURCE_RESTRICTIONS = {
+    "（轮换出售，以当期货单为准）": "stock",
+    "（活动开放时）": "active",
+}
+_SOURCE_RESTRICTION_LABEL = {
+    "stock": "check the current stock",
+    "active": "while the event is active",
+}
+_TC_SOURCE_RESTRICTION_LABEL = {"stock": "以當期貨單為準", "active": "活動開放時"}
+_SOURCE_ACTIVITY_EN = {
+    "瘟疫之星": "Operation: Plague Star",
+    "赤毒虹吸器": "Kuva Siphon",
+}
+_SOURCE_NODE_EN = {
+    "魔胎之境": "Cambion Drift",
+    "无尽回廊": "The Circuit",
+    "歼灭: Scaldra": "Exterminate: Scaldra",
+    "歼灭: Techrot": "Exterminate: Techrot",
+}
+_SOURCE_NODE_KEYS = {
+    "Cambion Drift": "/Lotus/Language/InfestedMicroplanet/SolarMapDeimosLandscapeName",
+    "The Circuit": "/Lotus/Language/Duviri/MapNodeEndless",
+    "Exterminate: Scaldra": "/Lotus/Language/1999/1999NodeD",
+    "Legacyte Harvest": "/Lotus/Language/1999/1999NodeA",
+}
+_SOURCE_ROTATION = re.compile(r"(?:（([ABC/]+)轮）| · ([ABC/]+)轮)$")
 
-    任务类型用 ``parser.MISSION_CN`` 反查（DE 官方英文名）；认不出的段原样保留，不猜。
-    """
-    try:
-        from .parser import MISSION_CN
-    except ImportError:  # 离线脚本把 core/ 当顶层路径导入时
-        from parser import MISSION_CN
 
-    mission_en: dict[str, str] = {}
+def _source_region_en(name):
+    if name.endswith("比邻星域") and name not in _PLACE_PLANET_EN:
+        base = name.removesuffix("比邻星域")
+        if planet := _PLACE_PLANET_EN.get(base):
+            return planet + " Proxima"
+    return _PLACE_PLANET_EN.get(name, name)
+
+
+@lru_cache(maxsize=1)
+def _source_missions_en():
+    from .parser import MISSION_CN
+
+    names = {}
     for en, cn in MISSION_CN.items():
-        mission_en.setdefault(cn, en.title())
-    mission_en.update({"储藏库": "Caches", "空战": "Archwing"})
-    if place.startswith("仅"):
-        return "Only " + ", ".join(place_en(part) for part in place[1:].split("、"))
-    rotation = re.search(r"（([ABC/]+)轮）$", place)
-    if rotation:
-        place = place[: rotation.start()]
-    parts = place.split(" · ")
-    place_labels = {
-        "活动": "Event",
-        "奸商": "Void Trader",
-        "敌人": "Enemy",
-        "瘟疫之星": "Operation: Plague Star",
-    }
-    parts = [
-        mission_en.get(part, _PLACE_PLANET_EN.get(part, place_labels.get(part, part)))
-        for part in parts
-    ]
-    parts = [
-        part.replace("（轮换出售，以当期货单为准）", " (check the current stock)").replace(
-            "（活动开放时）", " (while the event is active)"
+        names.setdefault(cn, en.title())
+    names.update(
+        {
+            "储藏库": "Caches",
+            "空战": "Archwing",
+            "宝藏": "Vault",
+            "爆发": "Volatile",
+            "交汇生存": "Conjunction Survival",
+            "无尽回廊": "The Circuit",
+            "传承种收割": "Legacyte Harvest",
+            "瘟疫之星": "Plague Star",
+        }
+    )
+    return names
+
+
+def _source_mission_en(name):
+    if level := re.fullmatch(r"(Level \d+ - \d+) (隔离库|实验室赏金|赏金|瘟疫之星)", name):
+        english = {
+            "隔离库": "Isolation Vault",
+            "实验室赏金": "Entrati Lab Bounty",
+            "赏金": "Bounty",
+            "瘟疫之星": "Plague Star",
+        }
+        return f"{level[1]} {english[level[2]]}"
+    return _source_missions_en().get(name, name)
+
+
+def parse_relic_place(label: str, *, region="", node="", mission="") -> RelicPlace:
+    """在旧数据读取边界拆开来源，生成时可传入同位置的英文原始字段。"""
+    rotations = ()
+    if match := _SOURCE_ROTATION.search(label):
+        rotations = tuple((match[1] or match[2]).split("/"))
+        label = label[: match.start()]
+    before = label
+    parts = label.split(" · ")
+    kind = _SOURCE_PREFIX.get(parts[0], "activity")
+    if parts[0] in _SOURCE_PREFIX:
+        parts.pop(0)
+    restriction = ""
+    for suffix, code in _SOURCE_RESTRICTIONS.items():
+        if parts and parts[-1].endswith(suffix):
+            parts[-1] = parts[-1].removesuffix(suffix)
+            restriction = code
+            break
+    source = RelicPlace(kind, before, restriction=restriction, rotations=rotations)
+    if kind == "trader":
+        return replace(source, merchant=" · ".join(parts))
+    if kind == "enemy":
+        return replace(source, enemy=" · ".join(parts))
+    if kind == "event" and len(parts) == 2:
+        return replace(source, activity=_SOURCE_ACTIVITY_EN.get(parts[0], parts[0]), enemy=parts[1])
+    if len(parts) == 3:
+        region = region or _source_region_en(parts[0])
+        node = node or _SOURCE_NODE_EN.get(parts[1], parts[1])
+        mission = mission or _source_mission_en(parts[2])
+        if kind != "event":
+            kind = "cache" if mission.casefold() == "caches" else "mission"
+        return replace(
+            source, kind=kind, legacy_fields=tuple(parts), region=region, node=node, mission=mission
         )
-        for part in parts
-    ]
-    if rotation:
-        parts[-1] += f" (Rotation {rotation[1]})"
-    return " · ".join(parts)
+    if len(parts) == 2:
+        return replace(
+            source, region=_source_region_en(parts[0]), mission=_source_mission_en(parts[1])
+        )
+    if parts and (storm := re.fullmatch(r"Void Storm \(([^)]+)\)", parts[0])):
+        region = storm[1]
+        return replace(source, region=region, activity="Void Storm")
+    activity = " · ".join(parts)
+    return replace(source, activity=_SOURCE_ACTIVITY_EN.get(activity, activity))
+
+
+def _place_identity(place):
+    if isinstance(place, RelicPlace):
+        return place
+    parsed = parse_relic_place(place)
+    if known := _relic_source_data()[2].get(parsed.legacy):
+        return replace(known, rotations=parsed.rotations)
+    return parsed
+
+
+def _localized_source(place: RelicPlace, *, tc=False) -> str:
+    from .de_worldstate import mission_type_display, planet_name, source_node_key
+    from .game_terms import language_term, term
+
+    parts = []
+    if label := (_TC_SOURCE_LABEL if tc else _SOURCE_LABEL).get(place.kind):
+        parts.append(label)
+    if place.region and place.activity == "Void Storm":
+        parts.append(f"{place.activity} ({planet_name(place.region) if tc else place.region})")
+    elif place.region:
+        node = place.node
+        region = planet_name(place.region) if tc else place.region
+        if tc and node:
+            if key := source_node_key(node, place.region):
+                node = term(f"node:{key}", "name", official_en=node).display()
+            elif key := _SOURCE_NODE_KEYS.get(node):
+                node = language_term(key, official_en=node).display()
+        mission = (
+            mission_type_display(place.mission, official_en=place.mission) if tc else place.mission
+        )
+        parts.extend(filter(None, (region, node, mission)))
+    else:
+        activity, enemy = place.activity, place.enemy
+        if tc and activity == "Operation: Plague Star":
+            activity = language_term(
+                "/Lotus/Language/InfestedPlainsEvent/InfestedPlainsBountyName", official_en=activity
+            ).text
+            if enemy == "Hemocyte":
+                enemy = language_term(
+                    "/Lotus/Language/Game/EidolonLephantisBossFull", official_en=enemy
+                ).text
+        parts.extend(filter(None, (place.merchant, activity, enemy)))
+    if not parts:
+        return ui("term.missing", "tc" if tc else "en")
+    restrictions = _TC_SOURCE_RESTRICTION_LABEL if tc else _SOURCE_RESTRICTION_LABEL
+    if restriction := restrictions.get(place.restriction):
+        parts[-1] += f"（{restriction}）" if tc else f" ({restriction})"
+    line = " · ".join(parts)
+    if place.rotations:
+        return ui(
+            "relic.source_rotation",
+            "tc" if tc else "en",
+            location=line,
+            rotations="/".join(place.rotations),
+        )
+    return line
+
+
+def place_tc(place: str | RelicPlace) -> str:
+    return _localized_source(_place_identity(place), tc=True)
+
+
+def place_en(place: str | RelicPlace) -> str:
+    if isinstance(place, str) and place.startswith("仅"):
+        return "Only " + ", ".join(place_en(part) for part in place[1:].split("、"))
+    return _localized_source(_place_identity(place))
+
+
+def place_display(place: RelicPlace) -> str:
+    if i18n.uses_tc_pack():
+        return place_tc(place)
+    return place_en(place) if i18n.is_en() else place.label

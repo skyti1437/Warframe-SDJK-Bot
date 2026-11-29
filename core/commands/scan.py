@@ -19,17 +19,17 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from typing import Optional
 
+from .. import i18n
+from ..ui_messages import ui
 from .. import damage_calc as dc
 from .. import damage_engine as de
 from .. import formatters as fmt
 from .. import loadout_ocr as lo
 from .. import pips as pips_engine
-from ..i18n import L, is_en
 from ..logging_compat import logger
 from ..request_queue import QueueUnavailable, send_queue_position
 from .base import Action, Reply, _num, err_card
 from .vision import (
-    _IMAGE_DOWNLOAD_ERROR,
     _ImageRejected,
     _MAX_DERIVED_PIXELS,
     _SCAN_BUDGET,
@@ -42,16 +42,11 @@ from .vision import (
     _vision_thread,
     effective_vision_prompt,
 )
-from .wiki_misc import _dmg_en_toks
 
 _SCAN_TTL = 1800
 _SCAN_LIMIT = 128
 _SCAN_SEQUENCE = count(1)
 _SCAN_IMAGE_FIELDS = ("_upgrade_slots", "_pixel_layout", "_tile_slots", "_pips_rows")
-_SCAN_EXPERIMENTAL = (
-    "※ 识卡为实验功能，默认关闭。识别可能较慢或不完整。",
-    "※ Build Scan is experimental and off by default. Scans may be slow or incomplete.",
-)
 
 
 _SCAN_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sdjk-scan")
@@ -166,42 +161,44 @@ def _scan_state(host, now: float) -> tuple[dict, dict]:
 
 async def _scanned_damage_result(host, weapon, spec, overrides, event, platform):
     cfg, note = getattr(host, "cfg", None), ""
-    if port := de.portable_port(cfg):
+    # 手填叠层是内置估算的工况，外部引擎没有这项输入。
+    manual_stacks = overrides.get("galv_stacks") is not None
+    if not manual_stacks and (port := de.portable_port(cfg)):
         try:
             lines = await de.portable_fixed_lines(host, port, weapon, spec, overrides)
         except de.ScanReplayUnconfirmed as exc:
-            return [L("◆ 待核对 ", "◆ Needs confirmation ") + str(exc)], False, ""
+            return [ui("scan.scanned_damage_result.needs_confirmation") + str(exc)], False, ""
         except (de.EngineError, QueueUnavailable) as exc:
             note = str(exc)
             if spec.get("evo_keys") and "loadout_slots" in spec:
-                return [L("◆ 独立引擎 ", "◆ Standalone engine ") + note], False, ""
+                return [ui("scan.scanned_damage_result.standalone_engine") + note], False, ""
         else:
             footer = fmt.fmt_platform_footer(
-                platform, L("按已识别的配装计算", "Uses the scanned loadout")
+                platform, ui("scan.scanned_damage_result.uses_scanned_loadout")
             )
             return lines, True, footer
-    elif de.full_enabled(cfg):
+    elif not manual_stacks and de.full_enabled(cfg):
         lines, ok = await de.simulation_lines(host, weapon, spec, overrides, event=event)
         return lines, ok, ""
 
     if spec.get("builtin_calculation_allowed") is False:
-        lines = [
-            L(
-                "◆ 原图还有未核对的面板或等级，内置估算暂不可用",
-                "◆ Built-in estimate requires verified screenshot stats and ranks",
-            )
-        ]
+        lines = [ui("scan.scanned_damage_result.built_in_estimate_requires_verified_screenshot")]
         ok, footer = False, ""
     else:
         result = lo.calculate_bundled_scan(spec, weapon)
-        lines = [
-            L("· 计算：内置估算", "· Engine: Built-in estimate"),
-            *dc.card_lines(weapon, spec, result, []),
-        ]
+        lines = dc.card_lines(weapon, spec, result, [])
         ok, footer = result.get("ok"), dc.card_footer(weapon, result)
     if note:
-        lines.insert(0, L(f"※ 内置估算 · {note}", f"※ Built-in estimate · {note}"))
+        lines.insert(0, ui("scan.scanned_damage_result.standalone_engine") + note)
     return lines, ok, footer
+
+
+def _ocr_drain_color(color):
+    if color == "绿":
+        return ui("scan.ocr_echo.green")
+    if color == "红":
+        return ui("scan.ocr_echo.red")
+    return color
 
 
 class ScanCommands:
@@ -255,42 +252,25 @@ class ScanCommands:
         """
         if not self._event_has_image(event):
             return Reply(
-                L("配卡识别", "Build Scan"),
-                L(
-                    [
-                        "◆ 用法：发一张武器「升级」界面截图，配上文字「识卡」",
-                        _SCAN_EXPERIMENTAL[0],
-                        "◆ 说明",
-                        "· 读出　武器（含等级）＋每张 MOD 卡与其实际等级＋面板数值",
-                        "· 定级　数同槽亮刻度，用右上容量数字及颜色核对",
-                        "· 普通槽扣容量　绿减半向上取整／红多扣约25%／白或卡面本色原价",
-                        "· 架势和光环加容量　绿加倍／红约为原值的80%／白或卡面本色原值",
-                        "· 校验　再用面板数值交叉校验；伤害详情可用「识卡伤害」查看（同「伤害计算」公式）",
-                        "· 复算　想换敌人/等级/爆头：识卡伤害 对 重机枪手 150级 爆头",
-                        "· 前置　需要 AstrBot 里配好一个多模态模型（如 Qwen3-VL / glm-4.1v）",
-                    ],
-                    [
-                        '◆ Usage: send a screenshot of the weapon "Upgrade" screen with the text "scan"',
-                        _SCAN_EXPERIMENTAL[1],
-                        "◆ Details",
-                        "· Reads　the weapon (with rank) + every MOD card with its actual rank + panel values",
-                        "· Rank　count the lit pips on the same card and cross-check its capacity number and color",
-                        "· Regular mods consume capacity　green halves it, rounded up; red adds about 25%; "
-                        "the neutral color uses the base cost",
-                        "· Stances and auras supply capacity　green doubles it; red supplies about 80%; "
-                        "the neutral color uses the base value",
-                        '· Verification　cross-checked against the panel values; details via "scandamage" '
-                        '(same formula as "damage")',
-                        "· Recalculate　change enemy / level / headshot: scandamage vs Heavy Gunner 150 headshot",
-                        "· Requirement　a multimodal model must be configured in AstrBot (e.g. Qwen3-VL / glm-4.1v)",
-                    ],
-                ),
+                ui("scan.h_scan.build_scan"),
+                [
+                    ui("scan.h_scan.usage_send_screenshot_of_weapon_upgrade"),
+                    ui("scan.experimental"),
+                    ui("scan.h_scan.details"),
+                    ui("scan.h_scan.reads_weapon_rank_every_mod_card"),
+                    ui("scan.h_scan.rank_count_lit_pips_on_same"),
+                    ui("scan.h_scan.regular_mods_consume_capacity_green_halves"),
+                    ui("scan.h_scan.stances_auras_supply_capacity_green_doubles"),
+                    ui("scan.h_scan.verification_cross_checked_against_panel_values"),
+                    ui("scan.h_scan.recalculate_change_enemy_level_headshot_scandamage"),
+                    ui("scan.h_scan.requirement_multimodal_model_must_be_configured"),
+                ],
             )
 
         # 先检查付费视觉请求的冷却，再登记等待。下载图片与调用模型等到有运行名额才开始。
         _last = self._vision_last("scan")
         _gate, _sender = self._vision_gate(
-            event, L("识卡", "Build scan"), task="scan", check_budget=False
+            event, ui("scan.h_scan.build_scan_2"), task="scan", check_budget=False
         )
         if _gate is not None:
             return _gate
@@ -302,12 +282,7 @@ class ScanCommands:
         _busy_key = str(getattr(event, "unified_msg_origin", "") or "") or object()
         if _busy_key in self._ocr_busy or queue.is_waiting(_busy_key):
             self._vision_refund(_last, _sender, _stamp)
-            return Reply(
-                raw_text=L(
-                    "⏳ 本会话的上一张配卡还在识别或排队，请等结果出来后再发",
-                    "⏳ This chat already has a build being scanned or queued. Wait for its result.",
-                )
-            )
+            return Reply(raw_text=ui("scan.h_scan.chat_already_build_being_scanned_or"))
 
         def room():
             cap = self._vision_limit()
@@ -317,7 +292,7 @@ class ScanCommands:
 
         async def notify(position):
             await send_queue_position(
-                event, getattr(self, "_messaging", None), L("配卡识别", "Build scan"), position
+                event, getattr(self, "_messaging", None), ui("scan.notify.build_scan"), position
             )
 
         budget = _ScanBudget(self.RACE_WINDOW_S)
@@ -339,7 +314,7 @@ class ScanCommands:
                     try:
                         imgs = await self._image_data_urls(event)
                         if not imgs:
-                            raise _ImageRejected(L(*_IMAGE_DOWNLOAD_ERROR))
+                            raise _ImageRejected("download")
                         ocr = await self._extract_loadout_validated(imgs[0])
                     finally:
                         _SCAN_BUDGET.reset(token)
@@ -347,13 +322,13 @@ class ScanCommands:
                 return await self._finish_scan(ocr, budget, scope, sequence, event, platform)
         except _ImageRejected as exc:
             self._vision_refund(_last, _sender, _stamp)
-            return Reply(raw_text=str(exc))
+            return Reply(raw_text=exc.player_message())
         except asyncio.TimeoutError:
             self._vision_refund(_last, _sender, _stamp)
-            return Reply(raw_text=L("识卡超时，请稍后重试", "Build scan timed out. Please retry."))
+            return Reply(raw_text=ui("scan.h_scan.build_scan_timed_out_please_retry"))
         except QueueUnavailable as exc:
             self._vision_refund(_last, _sender, _stamp)
-            return Reply(raw_text=f"⏳ {L('配卡识别', 'Build scan')} · {exc}")
+            return Reply(raw_text=f"⏳ {ui('scan.notify.build_scan')} · {exc}")
         except asyncio.CancelledError:
             self._vision_refund(_last, _sender, _stamp)
             raise
@@ -363,23 +338,13 @@ class ScanCommands:
                 del self._scan_sequences[scope]
         self._vision_refund(_last, _sender, _stamp)
         return err_card(
-            L(
-                "截图识别失败：视觉渠道没给出可解析结果",
-                "Scan failed: the vision channel returned nothing parseable",
-            ),
-            L(
-                "先重发一次；仍失败请联系机器人管理员查看日志里的「配卡识别」条目（会写明是哪个渠道、什么原因）",
-                'Resend once; if it still fails, ask the bot admin to check the "配卡识别" entries in the log '
-                "(they name the channel and the reason)",
-            ),
+            ui("scan.h_scan.scan_failed_vision_channel_returned_nothing"),
+            ui("scan.h_scan.resend_once_if_it_still_fails"),
             (
-                L("可能原因", "Possible causes"),
-                L(
-                    "① 渠道超时/返回空；② 未配视觉模型",
-                    "(1) channel timed out / returned empty; (2) no vision model configured",
-                ),
+                ui("scan.h_scan.possible_causes"),
+                ui("scan.h_scan.channel_timed_out_returned_empty_no"),
             ),
-            title=L("识卡", "Build Scan"),
+            title=ui("scan.h_scan.build_scan_3"),
         )
 
     async def _finish_scan(self, ocr, budget, scope, sequence, event, platform):
@@ -436,7 +401,7 @@ class ScanCommands:
         )
         # 认不全时回显白名单字段，供玩家核对视觉通道的读取结果。
         if not an.get("ok"):
-            lines.append(L("　原始识别结果：", "　Raw scan result: ") + self._ocr_echo(ocr))
+            lines.append(ui("scan.finish_scan.raw_scan_result") + self._ocr_echo(ocr))
 
         mode = str(self.cfg.get("scan_detail_mode", "auto")).strip().lower()
         if mode not in {"auto", "lazy", "eager"}:
@@ -449,21 +414,21 @@ class ScanCommands:
         if lazy and cached_spec is not None:
             actions = []
             if token:
-                command = L(f"识卡伤害 #{token}", f"scandamage #{token}")
-                _vs = L(" 对 ", " vs ")
+                command = (
+                    f"{i18n.tc_commands()['scandamage'].label} #{token}"
+                    if i18n.uses_tc_pack()
+                    else ui("scan.finish_scan.scandamage", token=token)
+                )
+                _vs = ui("scan.finish_scan.vs")
                 if can_actions:
                     # 有按钮时只留一行指令（旧客户端可能不显示按钮），复算示例交给按钮
                     lines.append(
-                        L(
-                            f"※ 伤害详情：点下方按钮，或发送「{command}」；30 分钟内仅本人可用",
-                            f'※ Damage details: tap the button below or send "{command}"; '
-                            "usable by you only, within 30 minutes",
-                        )
+                        ui("scan.finish_scan.damage_details_tap_button_below_or", command=command)
                     )
                     actions = [
-                        Action(L("伤害详情", "Damage details"), command, owner_only=True),
+                        Action(ui("scan.finish_scan.damage_details"), command, owner_only=True),
                         Action(
-                            L("换目标复算", "Recalculate vs another target"),
+                            ui("scan.finish_scan.recalculate_vs_another_target"),
                             command + _vs,
                             mode="fill",
                             owner_only=True,
@@ -471,27 +436,17 @@ class ScanCommands:
                     ]
                 else:
                     lines.append(
-                        L(
-                            f"※ 伤害详情：发送「{command}」；30 分钟内仅本人在当前会话可用",
-                            f'※ Damage details: send "{command}"; usable by you only, '
-                            "in this chat, within 30 minutes",
-                        )
+                        ui("scan.finish_scan.damage_details_send_usable_by_you", command=command)
                     )
                     lines.append(
-                        L(
-                            f"· 换目标复算：{command} 对 重机枪手 150级 爆头",
-                            f"· Recalculate vs another target: {command} vs Heavy Gunner 150 headshot",
+                        ui(
+                            "scan.finish_scan.recalculate_vs_another_target_vs_heavy",
+                            command=command,
                         )
                     )
             else:
-                lines.append(
-                    L(
-                        "※ 未取得会话或用户标识，无法保存复算记录；可用「伤害 武器名」手动配卡计算",
-                        "※ No chat or user id available, so the recalculation record cannot be saved; "
-                        'use "damage <weapon>" to calculate a build by hand',
-                    )
-                )
-            return Reply(L("配卡识别", "Build Scan"), lines, actions=actions)
+                lines.append(ui("scan.finish_scan.no_chat_or_user_id_available"))
+            return Reply(ui("scan.h_scan.build_scan"), lines, actions=actions)
         detail = None
         if cached_spec is not None:
             try:
@@ -506,53 +461,61 @@ class ScanCommands:
         if detail:
             return Reply(
                 pages=[
-                    (L("配卡识别", "Build Scan"), lines),
-                    (L("配卡识别 · 伤害详情", "Build Scan · Damage Details"), detail),
+                    (ui("scan.h_scan.build_scan"), lines),
+                    (ui("scan.finish_scan.build_scan_damage_details"), detail),
                 ]
             )
-        return Reply(L("配卡识别", "Build Scan"), lines)
+        return Reply(ui("scan.h_scan.build_scan"), lines)
 
     def _partial_scan_reply(self, ocr):
         lines = [
-            L("识卡时间已到，已读到以下字段。", "Scan timed out. Fields read so far:"),
+            ui("scan.partial_scan_reply.scan_timed_out_fields_read_so"),
             self._ocr_echo(ocr),
         ]
         panel = ocr.get("panel") or {}
         missing = []
         for key, title in (
-            ("weapon", L("武器", "Weapon")),
-            ("capacity", L("容量", "Capacity")),
+            ("weapon", ui("rank.category_weapon")),
+            ("capacity", ui("scan.partial_scan_reply.capacity")),
             ("mods", "MOD"),
-            ("panel", L("面板", "Panel")),
+            ("panel", ui("scan.partial_scan_reply.panel")),
         ):
             if not ocr.get(key):
                 missing.append(title)
         if isinstance(panel, dict):
             for key, label in (
-                ("crit_chance", L("暴击几率", "Critical chance")),
-                ("crit_damage", L("暴击倍率", "Critical multiplier")),
-                ("status_chance", L("触发几率", "Status chance")),
-                ("total", L("总伤害", "Total damage")),
+                ("crit_chance", ui("scan.partial_scan_reply.critical_chance")),
+                ("crit_damage", ui("scan.partial_scan_reply.critical_multiplier")),
+                ("status_chance", ui("scan.partial_scan_reply.status_chance")),
+                ("total", ui("scan.partial_scan_reply.total_damage")),
             ):
                 if (value := lo._panel_columns(panel.get(key)).get("right")) is not None:
                     lines.append(f"· {label}　{value:g}")
         slots = ocr.get("_upgrade_slots") or []
         if not slots:
-            missing.append(L("逐槽装备与等级", "Slot equipment and ranks"))
+            missing.append(ui("scan.partial_scan_reply.slot_equipment_ranks"))
         if not any(slot["kind"] == "arcane" and slot["state"] != "unknown" for slot in slots):
-            missing.append(L("赋能槽", "Arcane slot"))
+            missing.append(ui("scan.partial_scan_reply.arcane_slot"))
         for slot in slots:
             if slot["state"] == "unknown":
-                missing.append(slot["id"])
+                missing.append(lo._slot_label(slot["id"]) if i18n.uses_tc_pack() else slot["id"])
             elif slot["state"] == "installed":
-                name = slot.get("name") or slot.get("mod_name") or "?"
+                name = (
+                    lo._slot_name(slot)
+                    if i18n.uses_tc_pack()
+                    else (slot.get("name") or slot.get("mod_name") or "?")
+                )
                 rank = slot.get("rank")
-                lines.append(f"· {slot['id']}　{name}　{rank if rank is not None else '?'}")
+                label = lo._slot_label(slot["id"]) if i18n.uses_tc_pack() else slot["id"]
+                lines.append(f"· {label}　{name}　{rank if rank is not None else '?'}")
                 if rank is None:
-                    missing.append(slot["id"] + L(" 等级", " rank"))
+                    missing.append(label + ui("scan.partial_scan_reply.rank"))
         if missing:
-            lines.append(L("待确认　", "Unconfirmed  ") + L("、", ", ").join(missing))
-        return Reply(L("配卡识别", "Build Scan"), lines)
+            lines.append(
+                ui("scan.partial_scan_reply.unconfirmed")
+                + ui("common.list_separator").join(missing)
+            )
+        return Reply(ui("scan.h_scan.build_scan"), lines)
 
     @staticmethod
     def _ocr_echo(ocr: dict, limit: int = 300) -> str:
@@ -569,10 +532,15 @@ class ScanCommands:
 
         parts = []
         weapon = _clean(ocr.get("weapon"), 30)
-        parts.append(L(f"武器「{weapon or '未读出'}」", f'Weapon "{weapon or "not read"}"'))
+        parts.append(
+            ui(
+                "scan.ocr_echo.weapon",
+                value_1=weapon or ui("scan.ocr_echo.not_read"),
+            )
+        )
         cap = str(ocr.get("capacity") or "")
         if re.fullmatch(r"\s*\d{1,3}\s*/\s*\d{1,3}\s*", cap):
-            parts.append(L(f"容量 {cap.strip()}", f"Capacity {cap.strip()}"))
+            parts.append(ui("scan.ocr_echo.capacity", value_1=cap.strip()))
         mods = ocr.get("mods") if isinstance(ocr.get("mods"), list) else []
         shown = []
         for m in mods[:12]:
@@ -583,13 +551,16 @@ class ScanCommands:
             drain_s = str(drain) if isinstance(drain, int) and 0 <= drain < 100 else "?"
             color = str(m.get("color") or "")
             color_s = color if color in ("绿", "红", "白") else "?"
-            if is_en():
+            if i18n.uses_tc_pack():
+                color_s = _ocr_drain_color(color_s)
+            elif i18n.current_lang() != "zh":
                 color_s = {"绿": "G", "红": "R", "白": "W"}.get(color_s, color_s)
             shown.append(f"{name}({drain_s}{color_s})")
         parts.append(
-            L(
-                f"MOD {len(mods)} 张：" + ("、".join(shown) or "无"),
-                f"MODs ({len(mods)}): " + (", ".join(shown) or "none"),
+            ui(
+                "scan.ocr_echo.mods",
+                value_1=len(mods),
+                value_2=ui("common.list_separator").join(shown) or ui("scan.ocr_echo.no_mods"),
             )
         )
         out = "｜".join(parts)
@@ -610,13 +581,8 @@ class ScanCommands:
             if not res.get("ok"):
                 return None
             out = dc.card_lines(weapon, spec, res, [])
-            out.insert(0, L("· 计算：内置估算", "· Engine: Built-in estimate"))
-            out.append(
-                L(
-                    "※ 要换目标，可发「识卡伤害 对 重机枪手 150级 爆头」。",
-                    '※ To change the target, try "scandamage vs Heavy Gunner 150 headshot".',
-                )
-            )
+            out.insert(0, ui("scan.scanned_damage_result.engine_built_in_estimate"))
+            out.append(ui("scan.loadout_detail_lines.to_change_target_try_scandamage_vs"))
             return fmt.limit_notes(out)
         except Exception:  # noqa: BLE001 —— 第二页是增强项，失败不挡第一页
             logger.exception("[sdjk] 识卡伤害详情页生成失败")
@@ -626,17 +592,18 @@ class ScanCommands:
         """识卡伤害：用本人最近一次识卡或按钮绑定的快照跑伤害计算器。
 
         用法：识卡伤害 [#记录] [对 敌人名] [派系] [N级] [爆头] [镀层N] [异常N] …
-        30 分钟内的识卡缓存有效；MOD 折算值沿用识卡结果，本条指令只覆盖
-        目标/条件类参数（敌人、等级、派系、爆头、连击、镀层层数…）。
+        30 分钟内的识卡缓存有效；沿用已确认的槽位、等级与静态面板，
+        按本次指令的目标、数值覆盖和层数折算。
         """
-        command = L("识卡伤害", "scandamage")
-        title = L("识卡伤害", "Build Scan Damage")
+        command = (
+            i18n.tc_commands()["scandamage"].label
+            if i18n.uses_tc_pack()
+            else ui("scan.h_scan_damage.scandamage")
+        )
+        title = ui("scan.h_scan_damage.build_scan_damage")
         scope = _scan_scope(self, event)
         latest, records = _scan_state(self, time.time())
         rest = [str(t).strip() for t in (parsed.content or []) if str(t).strip()]
-        if is_en():  # 英文伤害参数并入中文写法；「#记录」原样保留
-            _ref = rest[:1] if rest[:1] and rest[0].startswith("#") else []
-            rest = _ref + _dmg_en_toks(rest[len(_ref) :])
         token = rest.pop(0)[1:] if rest and rest[0].startswith("#") else None
         hit = None
         if all(part.strip() for part in scope):
@@ -649,43 +616,21 @@ class ScanCommands:
                 hit = latest.get(scope)
         if hit is None:
             if not all(part.strip() for part in scope):
-                reason = L(
-                    "无法确认当前会话或发送者，不能读取识卡记录",
-                    "Cannot confirm the chat or sender, so the scan record cannot be read",
-                )
+                reason = ui("scan.h_scan_damage.cannot_confirm_chat_or_sender_so")
             elif token is not None:
-                reason = L(
-                    "该识卡记录不存在、已过期，或不属于当前会话与发送者",
-                    "That scan record does not exist, has expired, or does not belong to this chat and sender",
-                )
+                reason = ui("scan.h_scan_damage.scan_record_does_exist_expired_or")
             else:
-                reason = L(
-                    "当前会话中，你在 30 分钟内没有识卡记录",
-                    "You have no scan record in this chat within the last 30 minutes",
-                )
+                reason = ui("scan.h_scan_damage.you_have_no_scan_record_in")
             return Reply(
-                L("识卡伤害", "Build Scan Damage"),
+                ui("scan.h_scan_damage.build_scan_damage"),
                 [
-                    L(f"◆ 原因：{reason}", f"◆ Reason: {reason}"),
-                    L(
-                        "◆ 用法：先发「识卡 + 武器升级界面截图」，再用本指令复算",
-                        '◆ Usage: first send "scan" + a weapon Upgrade screenshot, then use this command to recalculate',
-                    ),
-                    L(*_SCAN_EXPERIMENTAL),
-                    *L(dc.TARGET_HELP_ZH, dc.TARGET_HELP_EN),
-                    L(
-                        "· 示例　识卡伤害 对 重机枪手 150级 爆头",
-                        "· Example　scandamage vs Heavy Gunner 150 headshot",
-                    ),
-                    L(
-                        "· 示例　识卡伤害 C系 120级｜识卡伤害 满镀层 异常4 连击120 重击",
-                        "· Example　scandamage corpus 120 | scandamage combo120",
-                    ),
-                    L(
-                        "※ ⚠ 怎么改：先发一次「识卡」；参数写法与「伤害」指令一致（识卡伤害 = 伤害 + 已识别配卡）",
-                        '※ ⚠ How to fix: send "scan" first; arguments are written like the "damage" command '
-                        "(scandamage = damage + the scanned build)",
-                    ),
+                    ui("notice.reason", reason=reason),
+                    ui("scan.h_scan_damage.usage_first_send_scan_weapon_upgrade"),
+                    ui("scan.experimental"),
+                    *dc.target_help_lines(),
+                    ui("scan.h_scan_damage.example_scandamage_vs_heavy_gunner_headshot"),
+                    ui("scan.h_scan_damage.example_scandamage_corpus_scandamage_combo"),
+                    ui("scan.h_scan_damage.how_to_fix_send_scan_first"),
                 ],
             )
         # 深拷贝后再交给计算/格式化；按钮快照和本人最近记录均不接受下游原地修改。
@@ -693,16 +638,19 @@ class ScanCommands:
         # 传 token 列表，不能传会被逐字符拆开的字符串。
         try:
             overrides = {}
+            spec = cached
             if rest:
                 target = {}
-                arg_spec, _tokens = dc.parse_args(rest, target_overrides=target)
-                default_spec, _ = dc.parse_args([])
+                arg_spec, _tokens = dc.parse_args(
+                    rest, target_overrides=target, route="scandamage", apply_stacks=False
+                )
+                default_spec, _ = dc.parse_args([], route="scandamage")
                 overrides = {k: v for k, v in arg_spec.items() if v != default_spec.get(k)}
                 dc.merge_target_options(overrides, target)
-                spec = dict(cached)
-                dc.merge_target_options(spec, overrides)
-            else:
-                spec = dict(cached)
+                confirmed_mods = spec["mods"]
+                dc.merge_target_options(spec, {k: v for k, v in overrides.items() if k != "mods"})
+                spec["mods"] = [*confirmed_mods, *overrides.get("mods", ())]
+                dc.apply_galvanized_stacks(spec, spec["mods"])
             lines, ok, footer = await _scanned_damage_result(
                 self, weapon, spec, overrides, event, platform
             )
@@ -717,41 +665,30 @@ class ScanCommands:
                 if "loadout_slots" in spec and (
                     de.portable_port(self.cfg) or spec.get("builtin_scan_context")
                 ):
-                    modes = {
-                        "base": ("基础形态", "base form"),
-                        "alt_fire": ("副开火", "alt fire"),
-                        "incarnon": ("灵化", "incarnon"),
-                    }
-                    if mode := modes.get(overrides.get("form")):
-                        original += " " + L(*mode)
+                    if (mode := overrides.get("form")) in {"base", "alt_fire", "incarnon"}:
+                        original += " " + dc.form_command(mode)
                     for code in overrides.get("evo_keys") or ():
-                        original += L(f" 进化 {code}", f" evolve {code}")
+                        original += " " + dc.evolution_command(code)
                 reply.actions.append(
                     Action(
-                        L("换目标复算", "Recalculate vs another target"),
-                        original + L(" 对 ", " vs "),
+                        ui("scan.finish_scan.recalculate_vs_another_target"),
+                        original + ui("scan.finish_scan.vs"),
                         mode="fill",
                         owner_only=True,
                     )
                 )
                 if overrides.keys() - {"form", "form_word", "evo_keys"}:
                     reply.actions.append(
-                        Action(L("默认目标", "Default target"), original, owner_only=True)
+                        Action(ui("scan.h_scan_damage.default_target"), original, owner_only=True)
                     )
             return reply
         except Exception as exc:  # noqa: BLE001 —— 绝不静默
             logger.exception("[sdjk] 识卡伤害复算失败：%r", exc)
             return Reply(
-                L("识卡伤害", "Build Scan Damage"),
+                ui("scan.h_scan_damage.build_scan_damage"),
                 [
-                    L(
-                        "◆ 原因：复算出错（内部错误，详情已写入日志）",
-                        "◆ Reason: recalculation error (internal error, details are in the log)",
-                    ),
-                    L(
-                        "※ ⚠ 怎么改：重新发一次「识卡」后再试；参数写法见「伤害」指令的用法页",
-                        '※ ⚠ How to fix: send "scan" again and retry; for the argument syntax see the "damage" usage page',
-                    ),
+                    ui("scan.h_scan_damage.reason_recalculation_error_internal_error_details"),
+                    ui("scan.h_scan_damage.how_to_fix_send_scan_again"),
                 ],
             )
 

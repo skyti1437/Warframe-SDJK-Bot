@@ -22,22 +22,26 @@ from weakref import WeakValueDictionary
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
-from . import i18n, paths
+from . import de_worldstate, i18n, paths
 from .api_client import WarframeClient
 from .de_worldstate import DUVIRI_STATES
+from .game_terms import hard_mode_name, language_term
 from .logging_compat import mask_in_text, mask_umo
 from .messaging import LiteralProgress, literal_progress
 from .formatters import (
     ORACLE_REGIONS,
-    _clean_challenge_desc,
+    _left as _left_text,
+    _nw_desc,
+    alert_reward_labels,
     _left_en,
     _shop_name,
     _synd_title,
     calendar_season_name,
     countdown,
+    fissure_mission_name,
     _RAILJACK_TYPE_CN,
-    de_zh,
     mission_cn,
+    oracle_bounty_facts,
     palladino_shop,
     parse_iso,
     rotation_window,
@@ -47,9 +51,10 @@ from .formatters import (
     utc_today,
     weekly_reset_info,
 )
-from .parser import FissureFilter, contains_fissure_tier, parse_fissure_filter
+from .parser import MISSION_CN, TIER_CN, FissureFilter, contains_fissure_tier, parse_fissure_filter
 from . import arbi, display_time
 from .store import Subscription, SubscriptionStore, finish_write, write_json_atomic
+from .ui_messages import ui
 
 SendFunc = Callable[[str, str, Optional[list]], Awaitable[None]]
 
@@ -120,10 +125,42 @@ def _bounty_parts_text(parts: list[dict], sids: set[str]) -> str:
         return ""
     body = "\n".join(f"· {text}" for text in mine)
     if len(mine) == 1:
-        return i18n.L(f"⚡ 新赏金：{mine[0]}", f"⚡ New bounty: {mine[0]}")
-    return i18n.L(
-        f"⚡ 新赏金（{len(mine)} 条）：\n" + body,
-        f"⚡ New bounties ({len(mine)}):\n" + body,
+        return ui("push.bounty", assignment=mine[0])
+    return ui("push.bounties", count=len(mine), assignments=body)
+
+
+def _delivery_sections(sections: list[dict], sids: set[str]) -> list[dict]:
+    out = []
+    for section in sections:
+        recipients = sids.intersection(section["sids"])
+        if not recipients:
+            continue
+        item = {**section, "sids": sorted(recipients)}
+        if "parts" in item and recipients != set(section["sids"]):
+            item["parts"] = _bounty_parts_for(item["parts"], recipients)
+            with i18n.use_lang(item["locale"]):
+                item["text"] = _bounty_parts_text(item["parts"], recipients)
+        out.append(item)
+    return out
+
+
+def _section_parts(sections: list[dict]) -> list[dict]:
+    return [part for row in sections for part in row.get("parts", [row])]
+
+
+def _valid_push_parts(parts, sids: set[str]) -> bool:
+    return (
+        isinstance(parts, list)
+        and bool(parts)
+        and all(
+            isinstance(part, dict)
+            and isinstance(part.get("text"), str)
+            and bool(part["text"])
+            and isinstance(part.get("sids"), list)
+            and bool(part["sids"])
+            and all(isinstance(sid, str) and sid in sids for sid in part["sids"])
+            for part in parts
+        )
     )
 
 
@@ -213,6 +250,8 @@ BASELINE_KEYS: dict[str, tuple[str, ...]] = {
 def _fissure_type_cn(f: dict) -> str:
     """裂隙任务类型中文名：九重天风暴用与「九重天」卡同一张译表（前哨战 / 爆发 / 奥影母艇…），
     其余走 mission_cn。"""
+    if i18n.uses_tc_pack():
+        return fissure_mission_name(f)
     mt = f.get("missionType", "")
     if f.get("isStorm") and not i18n.is_en():
         cn = _RAILJACK_TYPE_CN.get((mt or "").lower(), "")
@@ -290,36 +329,93 @@ def _bounty_type_label(challenge_path: str) -> str:
     return ""
 
 
+_BOUNTY_REGION_IDS = {
+    **{word: tag for word, tag, _ in _BOUNTY_REGION_WORDS},
+    "zariman": "ZarimanSyndicate",
+    "chrysalith": "ZarimanSyndicate",
+    "lab": "EntratiLabSyndicate",
+    "laboratory": "EntratiLabSyndicate",
+    "laboratories": "EntratiLabSyndicate",
+    "sanctum": "EntratiLabSyndicate",
+    "hex": "HexSyndicate",
+    "hollvania": "HexSyndicate",
+    "höllvania": "HexSyndicate",
+}
+_BOUNTY_TASK_IDS = {
+    alias.casefold(): ("Defense" if key == "Defend" else key)
+    for key, zh in _BOUNTY_TYPE_HINTS
+    for alias in (zh, key, _BOUNTY_TYPE_EN.get(key, key))
+}
+
+
+_BOUNTY_TASK_PHRASES = re.compile(
+    r"(?<!\S)(?:"
+    + "|".join(
+        re.escape(word).replace(r"\ ", r"\s+")
+        for word in sorted(_BOUNTY_TASK_IDS, key=len, reverse=True)
+        if " " in word
+    )
+    + r")(?!\S)|\S+",
+    re.I,
+)
+
+
 def parse_bounty_rule(rule: str) -> dict:
-    """赏金订阅规则 → {"tags": {tag, ...}, "words": [词, ...]}。
+    """用地区 tag、挑战路径和任务键表达赏金条件，保留未知原词。"""
+    tags, tasks, challenges, qualifiers, words = set(), set(), set(), set(), []
+    for tok in _BOUNTY_TASK_PHRASES.findall(re.sub(r"[,，]", " ", rule or "")):
+        low = " ".join(tok.casefold().split())
+        if tag := _BOUNTY_REGION_IDS.get(low):
+            tags.add(tag)
+        elif low.startswith("/lotus/types/challenges/"):
+            challenges.add(low)
+        elif task := _BOUNTY_TASK_IDS.get(low):
+            tasks.add(task)
+        elif low in {"efficient", "高效"}:
+            qualifiers.add("efficient")
+        elif low.startswith("高效") and (task := _BOUNTY_TASK_IDS.get(low[2:])):
+            tasks.add(task)
+            qualifiers.add("efficient")
+        else:
+            words.append(tok)
+    return {
+        "tags": sorted(tags),
+        "tasks": sorted(tasks),
+        "challenges": sorted(challenges),
+        "qualifiers": sorted(qualifiers),
+        "words": words,
+    }
 
-    地区词（扎里曼/实验室/圣所/1999/霍瓦尼亚）→ oracle tag；其余词作为
-    「挑战名/任务类型」词（如「高效歼灭」匹配挑战名、「歼灭」匹配类型）。
-    """
-    tags: set = set()
-    words: list = []
-    for tok in [t for t in (rule or "").replace(",", " ").split() if t]:
-        hit = next((tag for w, tag, _t in _BOUNTY_REGION_WORDS if w in tok), None)
-        if hit:
-            tags.add(hit)
-            continue
-        words.append(tok)  # 非地区词：按「挑战名/任务类型」词处理
-    return {"tags": tags, "words": words}
 
-
-def bounty_rule_hit(rule: str, tag: str, challenge_name: str, challenge_path: str) -> bool:
-    """规则是否命中一条赏金（地区 + 挑战名/类型词，全部条件须满足）。"""
-    r = parse_bounty_rule(rule)
-    if r["tags"] and tag not in r["tags"]:
+def bounty_rule_hit(rule: str | dict, tag: str, challenge_name: str, challenge_path: str) -> bool:
+    """匹配地区、同路径挑战、任务与历史自由词。"""
+    r = parse_bounty_rule(rule) if isinstance(rule, str) else rule
+    if (r["tags"] and tag not in r["tags"]) or (
+        r["challenges"] and challenge_path.casefold() not in r["challenges"]
+    ):
         return False
-    if not r["words"]:
-        return True  # 只写地区（或空规则）：该地区全收
-    t = bounty_type_of(challenge_path)
-    for w in r["words"]:
-        if w in (challenge_name or "") or (t and (w == t or w in t)):
-            continue
+    task = next((key for key, _ in _BOUNTY_TYPE_HINTS if key in challenge_path), "")
+    if task == "Defend":
+        task = "Defense"
+    if r["tasks"] and any(value != task for value in r["tasks"]):
         return False
-    return True
+    if not r["words"] and not r["qualifiers"]:
+        return True
+
+    from .de_worldstate import _load_file
+
+    names = {challenge_name.casefold()}
+    for lang in ("zh", "en"):
+        row = _load_file(f"challenges_{lang}.json").get(challenge_path) or {}
+        if name := row.get("name"):
+            names.add(name.casefold())
+    if "efficient" in r["qualifiers"] and not (
+        "FastComplete" in challenge_path
+        or any("高效" in name or "efficient" in name for name in names)
+    ):
+        return False
+    aliases = {word.casefold() for key, word in _BOUNTY_TYPE_HINTS if key == task}
+    return all(any(word.casefold() in alias for alias in names | aliases) for word in r["words"])
 
 
 def at_targets(platform_name: Optional[str], ids) -> list[str]:
@@ -367,6 +463,7 @@ PUSH_EVENTS: dict[str, tuple[str, bool]] = {
 }
 
 PUSH_ALIAS = {
+    "钢精": "钢精兑换",
     "裂缝": "裂隙",  # 2026-10-16 用户口径：裂缝 = 裂隙
     "钢铁裂隙": "裂隙",
     "虚空裂隙": "裂隙",
@@ -404,11 +501,137 @@ PUSH_ALIAS_PRESET = {
 }
 
 
+EVENT_CODES = {
+    "裂隙": "fissures",
+    "夜灵": "plains",
+    "山谷": "vallis",
+    "魔胎": "cambion",
+    "地球": "earth",
+    "双衍": "duviri",
+    "奸商": "baro",
+    "突击": "sortie",
+    "执刑官": "archon",
+    "仲裁": "arbitration",
+    "钢路侵袭": "incursions",
+    "警报": "alerts",
+    "入侵": "invasions",
+    "新闻": "news",
+    "每日特惠": "dailydeal",
+    "活动": "events",
+    "1999日历": "calendar",
+    "灵化武器": "incarnon",
+    "信条": "tenet",
+    "终幕": "coda",
+    "钢精兑换": "steel",
+    "碎银兑换": "slivers",
+    "赏金": "bounties",
+    "阿耶兑换": "vault",
+    "电波": "nightwave",
+}
+_EVENT_NAMES = {code: old for old, code in EVENT_CODES.items()}
+_EVENT_ROUTES = {
+    "plains": "cetus",
+    "vallis": "cetus",
+    "cambion": "cetus",
+    "earth": "cetus",
+    "duviri": "cetus",
+    "baro": "voidtrader",
+    "dailydeal": "dailydeals",
+    "steel": "steelpath",
+    "slivers": "slivershop",
+    "bounties": "bounty",
+    "vault": "primevault",
+}
+
+
+def event_code(event):
+    return EVENT_CODES.get(event, event)
+
+
+def event_route(event):
+    code = event_code(event)
+    return _EVENT_ROUTES.get(code, code)
+
+
+def canonical_rule(event_id, raw):
+    if event_id == "fissures":
+        branches = [
+            {
+                key: sorted(value) if isinstance(value, set) else value
+                for key, value in group.items()
+            }
+            for group in parse_fissure_filter(raw).groups
+        ]
+        return {"version": 1, "branches": branches}
+    if event_id == "bounties":
+        return {"version": 1, **parse_bounty_rule(raw)}
+    if event_id == "arbitration":
+        tasks, ratings, _, unknown = arbi.parse_filter([raw])
+        return {"version": 1, "tasks": sorted(tasks), "ratings": list(ratings), "unknown": unknown}
+    return None
+
+
+def decoded_rule(sub):
+    spec = sub.rule_spec
+    event = sub.event_id
+    if isinstance(spec, dict) and type(spec.get("version")) is int and spec["version"] == 1:
+        if event == "fissures" and _fissure_spec(spec) is not None:
+            return spec
+        schema = {
+            "bounties": {"tags", "tasks", "challenges", "qualifiers", "words"},
+            "arbitration": {"tasks", "ratings", "unknown"},
+        }.get(event)
+        if (
+            schema
+            and spec.keys() == schema | {"version"}
+            and all(
+                isinstance(spec[key], list) and all(isinstance(v, str) and v for v in spec[key])
+                for key in schema
+            )
+        ):
+            return spec
+    return canonical_rule(event, sub.rule)
+
+
+def _fissure_spec(spec):
+    if (
+        not isinstance(spec, dict)
+        or spec.get("version") != 1
+        or not isinstance(spec.get("branches"), list)
+    ):
+        return None
+    groups = []
+    for group in spec["branches"]:
+        if (
+            not isinstance(group, dict)
+            or not group
+            or not group.keys() <= {"tiers", "missions", "hard", "storm", "void", "substr"}
+        ):
+            return None
+        row = {}
+        for key, value in group.items():
+            if (
+                key in {"tiers", "missions"}
+                and isinstance(value, list)
+                and value
+                and all(isinstance(v, str) and v for v in value)
+            ):
+                row[key] = set(value)
+            elif key in {"hard", "storm", "void"} and type(value) is bool:
+                row[key] = value
+            elif key == "substr" and isinstance(value, str) and value.strip():
+                row[key] = value
+            else:
+                return None
+        groups.append(row)
+    return FissureFilter(groups)
+
+
 def normalize_event(word: str) -> Optional[str]:
     w = word.strip()
     if w in PUSH_EVENTS:
         return w
-    return PUSH_ALIAS.get(w)
+    return _EVENT_NAMES.get(w.casefold()) or PUSH_ALIAS.get(w)
 
 
 def alias_preset(word: str) -> Optional[str]:
@@ -416,11 +639,19 @@ def alias_preset(word: str) -> Optional[str]:
     return PUSH_ALIAS_PRESET.get(word.strip())
 
 
-def subscription_event(toks, normalize_rules=None):
+def subscription_event(toks, *, event_aliases=None):
     event_type = None
     rest: list[str] = []
+    has_tier = any(contains_fissure_tier(t) for t in toks)
+    steel_filter = any(t.casefold() == "steel" for t in toks) and (
+        has_tier
+        or any(group.get("missions") for group in parse_fissure_filter(" ".join(toks)).groups)
+    )
     for tok in toks:
-        ev = normalize_event(tok)
+        if steel_filter and tok.casefold() == "steel":
+            rest.append(tok)
+            continue
+        ev = normalize_event(tok) or (event_aliases or {}).get(tok.casefold())
         if ev and event_type is None:
             event_type = ev
             if alias_preset(tok):  # 钢铁裂隙 → 裂隙 + 筛选「钢铁」（别把档位吃掉）
@@ -431,10 +662,8 @@ def subscription_event(toks, normalize_rules=None):
     #   就含裂隙语义** —— 没写类型词时自动判定为裂隙（「蹲 钢铁t5歼灭」
     #   直接生效，不必再写「裂隙」）。⚠ 只认档位词：钢铁/虚空/地点词
     #   仍走「未识别」提示，不重蹈 2026-09-14 静默降级的覆辙。
-    if event_type is None and any(contains_fissure_tier(t) for t in toks):
+    if event_type is None and (has_tier or steel_filter):
         event_type = "裂隙"
-    if event_type and normalize_rules:  # 英文筛选词并入中文内部键（中文输入原样不动）
-        rest = normalize_rules(event_type, rest)
     return event_type, rest
 
 
@@ -442,20 +671,100 @@ def subscription_rule(event, words):
     return (" " if event == "裂隙" else ",").join(words)
 
 
-def build_cancel_selector(umo, heads, *, normalize_rules=None):
-    """精确匹配完整规则；部分匹配用于从权限范围内收集候选。"""
-    event, words = subscription_event(heads, normalize_rules)
+def compatible_rule(event_id, spec, raw):
+    """把同一已解析规则写成旧存档可读的筛选值。"""
+    if not spec:
+        return raw
+    if re.search(r"[\u4e00-\u9fff]", raw) and not re.search(
+        r"[A-Za-z]", re.sub(r"(?i)t[1-6](?!\d)", "", raw)
+    ):
+        return raw
+    if event_id == "fissures":
+        parts = []
+        for branch in spec["branches"]:
+            words = []
+            if branch.get("hard") is True:
+                words.append("钢铁")
+            elif branch.get("hard") is False:
+                words.append("普通")
+            if branch.get("storm"):
+                words.append("九重天")
+            if branch.get("void"):
+                words.append("虚空")
+            words.extend(TIER_CN.get(tier, tier) for tier in branch.get("tiers", ()))
+            words.extend(MISSION_CN.get(task, task) for task in branch.get("missions", ()))
+            words.extend(filter(None, [branch.get("substr")]))
+            parts.append(" ".join(words))
+        return ",".join(parts)
+    if event_id == "bounties":
+        regions = {tag: word for word, tag, _ in reversed(_BOUNTY_REGION_WORDS)}
+        tasks = {("Defense" if key == "Defend" else key): zh for key, zh in _BOUNTY_TYPE_HINTS}
+        return ",".join(
+            [
+                *(regions.get(tag, tag) for tag in spec["tags"]),
+                *(tasks.get(task, task) for task in spec["tasks"]),
+                *spec["challenges"],
+                *("高效" for qualifier in spec["qualifiers"] if qualifier == "efficient"),
+                *spec["words"],
+            ]
+        )
+    ratings = next(
+        (label for label, values in arbi.RATING.items() if list(values) == spec["ratings"]), ""
+    )
+    return ",".join(filter(None, [ratings, *spec["tasks"], *spec["unknown"]]))
+
+
+def build_cancel_selector(umo, heads, *, event_aliases=None):
+    """同一规则解析分别提供精确匹配和部分匹配。"""
+    event, words = subscription_event(heads, event_aliases=event_aliases)
 
     def in_scope(sub):
-        return sub.umo == umo and (not event or sub.event == event)
+        return sub.umo == umo and (not event or sub.event_id == event_code(event))
 
     def exact(sub):
-        # 旧订阅可能在 OR 逗号两侧留有空格；英文候选命令统一输出半角紧凑写法。
-        rule = re.sub(r"\s*[,，]\s*", ",", sub.rule) if sub.event == "裂隙" else sub.rule
-        return in_scope(sub) and (not words or rule == subscription_rule(sub.event, words))
+        if not in_scope(sub):
+            return False
+        raw = subscription_rule(sub.event, words)
+        request = canonical_rule(sub.event_id, raw)
+        return not words or (request == decoded_rule(sub) if request else raw == sub.rule)
+
+    def includes(conditions, target):
+        if not conditions:
+            return False
+        for key, value in conditions.items():
+            actual = target.get(key)
+            if key in {"substr", "words", "unknown"}:
+                wanted = value if isinstance(value, list) else [value]
+                choices = actual if isinstance(actual, list) else [actual or ""]
+                if not all(
+                    any(word.casefold() in choice.casefold() for choice in choices)
+                    for word in wanted
+                ):
+                    return False
+            elif isinstance(value, list):
+                if value and not set(value) <= set(actual or []):
+                    return False
+            elif value != actual:
+                return False
+        return True
 
     def fuzzy(sub):
-        return in_scope(sub) and bool(words) and any(word in sub.rule for word in words)
+        if not in_scope(sub) or not words:
+            return False
+        request = canonical_rule(sub.event_id, subscription_rule(sub.event, words))
+        target = decoded_rule(sub)
+        if not request:
+            return any(word.casefold() in sub.rule.casefold() for word in words)
+        if sub.event_id == "fissures":
+            return any(
+                includes({key: [entry] if isinstance(value, list) else entry}, b)
+                for a in request["branches"]
+                for b in target["branches"]
+                for key, value in a.items()
+                for entry in (value if isinstance(value, list) else [value])
+            )
+        conditions = {key: value for key, value in request.items() if key != "version" and value}
+        return includes(conditions, target)
 
     return event, words, exact, fuzzy, " ".join(heads) or "全部"
 
@@ -540,9 +849,11 @@ class PushDaemon:
         tick_hook: Optional[Callable[[float], Awaitable[None]]] = None,
         *,
         display_timezone: str = display_time.DEFAULT,
+        locales=None,
     ):
         """groups：GroupStore（或任何有 ``get(umo)->dict`` 的对象），用来在派发前查群推送开关；
         state_path：基线快照落盘路径（运行目录；不传则不落盘）。"""
+        self.locales = locales
         self.client = client
         self.store = store
         self.send = send
@@ -625,8 +936,9 @@ class PushDaemon:
             tmp.replace(path)
 
     def _pending_for(self, event):
+        identity = (event["umo"], event_code(event["kind"]), event["key"])
         return next(
-            (p for p in self._pending if all(p[k] == event[k] for k in ("umo", "kind", "key"))),
+            (p for p in self._pending if (p["umo"], event_code(p["kind"]), p["key"]) == identity),
             None,
         )
 
@@ -752,13 +1064,17 @@ class PushDaemon:
     # ------------------------------------------------------------------
     def filter_for(self, sub: Subscription) -> FissureFilter:
         if sub.sid not in self._filters:
-            self._filters[sub.sid] = parse_fissure_filter(sub.rule)
+            self._filters[sub.sid] = _fissure_spec(decoded_rule(sub)) or parse_fissure_filter(
+                sub.rule
+            )
         return self._filters[sub.sid]
 
     async def tick(self) -> None:
         if self._retired:
             return
-        await self._poll()
+        view = await self.locales.request() if self.locales else i18n.registry()
+        with i18n.use_registry(view):
+            await self._poll()
         self.last_tick_completed_at = time.time()
 
     async def _poll(self) -> None:
@@ -775,7 +1091,7 @@ class PushDaemon:
             delivered = [
                 sub
                 for sub in self.store.for_umo(receipt["umo"])
-                if sub.event == receipt["kind"] and sub.sid in sids
+                if sub.event_id == event_code(receipt["kind"]) and sub.sid in sids
             ]
             await self._consume_receipt(receipt, delivered, replay=True)
         if self.tick_hook is not None:
@@ -805,11 +1121,52 @@ class PushDaemon:
             self._last.pop(gone, None)  # 该平台 / 语言已无订阅：基线作废
         had_pending = bool(self._pending)
         await self._flush_pending(now, subs)
+        deliveries = {}
         for group in groups:
             group_subs = [s for s in subs if self._baseline_key(s) == group]
             platform = group_subs[0].platform
-            with i18n.use_lang(group_subs[0].lang), display_time.use_zone(self.display_timezone):
-                await self._diff_and_deliver(platform, group, group_subs, now)
+            with (
+                i18n.use_lang(group_subs[0].preferred_lang()),
+                display_time.use_zone(self.display_timezone),
+            ):
+                await self._collect_deliveries(platform, group, group_subs, deliveries)
+        for (umo, kind, key), jobs in deliveries.items():
+            if len(jobs) == 1:
+                lang, recipients, body, text_for, meta = jobs[0]
+                with i18n.use_lang(lang), display_time.use_zone(self.display_timezone):
+                    await self._deliver(umo, kind, key, body, recipients, now, text_for, meta=meta)
+                continue
+            recipients = []
+            sections = []
+            expiry = []
+            for lang, matches, body, text_for, meta in jobs:
+                if not (eligible := self._eligible(matches, key)):
+                    continue
+                sids = {sub.sid for sub in eligible}
+                with i18n.use_lang(lang):
+                    body = text_for(sids) if text_for else body
+                if not body:
+                    continue
+                section = {"locale": lang, "sids": sorted(sids), "text": body}
+                if "parts" in meta:
+                    section["parts"] = _bounty_parts_for(meta["parts"], sids)
+                if meta.get("expires") is not None:
+                    expiry.append(meta["expires"])
+                recipients.extend(eligible)
+                sections.append(section)
+            if sections:
+                meta = {"sections": sections}
+                if expiry:
+                    meta["expires"] = min(expiry)
+                await self._deliver(
+                    umo,
+                    kind,
+                    key,
+                    "\n\n".join(row["text"] for row in sections),
+                    recipients,
+                    now,
+                    meta=meta,
+                )
         # 数据源整体失败 ⇒ tick 级指数退避；有任何一类成功即复位
         if self._tick_ok:
             self._fail_streak = 0
@@ -820,6 +1177,19 @@ class PushDaemon:
 
     async def _arbi_line_en(self, sl: dict) -> str:
         """仲裁推送的英文节点行：节点（星球） · 类型 · 派系 + 评级；取不到英文表时回落中文原行。"""
+        if i18n.uses_tc_pack():
+            key = sl["key"]
+            node = de_worldstate.sol_node(key)
+            return " · ".join(
+                filter(
+                    None,
+                    (
+                        de_worldstate._node_name(key),
+                        de_worldstate.fissure_mission(key, node.get("type", ""))[0],
+                        de_worldstate.faction_name(node.get("enemy", "")),
+                    ),
+                )
+            )
         try:
             from .commands.arbitration import _arb_en_node
 
@@ -835,11 +1205,11 @@ class PushDaemon:
 
     @staticmethod
     def _baseline_key(sub: Subscription) -> str:
-        lang = getattr(sub, "lang", "zh")
+        lang = sub.stored_lang()
         return sub.platform if lang == "zh" else f"{sub.platform}|{lang}"
 
-    async def _diff_and_deliver(
-        self, platform: str, group: str, subs: list[Subscription], now: float
+    async def _collect_deliveries(
+        self, platform: str, group: str, subs: list[Subscription], deliveries: dict
     ) -> None:
         events = await self._snapshot_diff(platform, subs, baseline_key=group)
         if not events:
@@ -847,9 +1217,9 @@ class PushDaemon:
         by_event: dict[str, list[Subscription]] = {}
         for sub in subs:
             if sub.platform == platform:
-                by_event.setdefault(sub.event, []).append(sub)
+                by_event.setdefault(sub.event_id, []).append(sub)
         for kind, key, text in events:
-            cands = by_event.get(kind, [])
+            cands = by_event.get(event_code(kind), [])
             # 同群多条筛选只派发给自身规则命中的订阅，保留原有回退与存储顺序。
             matched = self._matched.get(key)
             prefer = cands
@@ -859,7 +1229,15 @@ class PushDaemon:
             for sub in prefer:
                 by_umo.setdefault(sub.umo, []).append(sub)
             for umo, recipients in by_umo.items():
-                await self._deliver(umo, kind, key, text, recipients, now, self._text_for.get(key))
+                deliveries.setdefault((umo, kind, key), []).append(
+                    (
+                        i18n.current_lang(),
+                        recipients,
+                        text,
+                        self._text_for.get(key),
+                        self._event_meta.get((kind, key), {}),
+                    )
+                )
 
     def next_delay(self) -> float:
         """下一次 tick 前的等待秒数：数据源持续失败时指数退避（上限 10 分钟），恢复即复位。"""
@@ -978,7 +1356,7 @@ class PushDaemon:
                 for sid in sids
                 if sid in live
                 and live[sid].umo == it["umo"]
-                and live[sid].event == it["kind"]
+                and live[sid].event_id == event_code(it["kind"])
                 and it["key"] not in live[sid].notified
             ]
             if eligible_sids:
@@ -999,9 +1377,28 @@ class PushDaemon:
                         continue
                     if record["expires"] <= now:
                         continue
-                if "parts" in it:
+                if "sections" in it:
+                    sections = it["sections"]
+                    if not _valid_push_parts(sections, set(sids)) or any(
+                        row.get("locale") not in ("zh", "en", "tc")
+                        or (
+                            "parts" in row and not _valid_push_parts(row["parts"], set(row["sids"]))
+                        )
+                        for row in sections
+                    ):
+                        continue
+                    if {sid for row in sections for sid in row["sids"]} != set(sids):
+                        continue
+                    if it["text"] != "\n\n".join(row["text"] for row in sections):
+                        continue
+                    record["sections"] = sections
+                elif "parts" in it:
                     parts = it["parts"]
-                    if it["kind"] != "赏金" or not isinstance(parts, list) or not parts:
+                    if (
+                        event_code(it["kind"]) != "bounties"
+                        or not isinstance(parts, list)
+                        or not parts
+                    ):
                         continue
                     if any(
                         not isinstance(part, dict)
@@ -1020,7 +1417,7 @@ class PushDaemon:
                         # 分行缺失时不能把没有对应正文的订阅一起 @ 或消费。
                         continue
                     if record.get("confirmed") and surviving != set(sids):
-                        with i18n.use_lang(live[eligible_sids[0]].lang):
+                        with i18n.use_lang(live[eligible_sids[0]].preferred_lang()):
                             body = _bounty_parts_text(record["parts"], surviving)
                         try:
                             progress = _bounty_retry_chunks(
@@ -1034,7 +1431,7 @@ class PushDaemon:
                         record.update(
                             text=body, chunks=progress.chunks, confirmed=progress.confirmed
                         )
-                elif it["kind"] == "赏金" and set(eligible_sids) != set(sids):
+                elif event_code(it["kind"]) == "bounties" and set(eligible_sids) != set(sids):
                     # 老队列只有合并正文，收件集合改变后无法安全拆回各订阅，保留订阅而跳过旧条目。
                     continue
                 self._pending.append(record)
@@ -1095,12 +1492,14 @@ class PushDaemon:
         for umo, items in by_umo.items():
             if not self._group_on(umo):
                 continue  # 暂停中的群不打扰
-            parts = []
+            by_lang: dict[str, list[Subscription]] = {}
             for s in items:
-                label = f"#{s.sid} {s.event}" + (f"（{s.rule}）" if s.rule else "")
-                parts.append(label)
-            with i18n.use_lang(getattr(items[0], "lang", "zh")):
-                text = self._expire_text(items, parts)
+                by_lang.setdefault(s.preferred_lang(), []).append(s)
+            sections = []
+            for lang, matches in by_lang.items():
+                with i18n.use_lang(lang):
+                    sections.append(self._expire_text(matches))
+            text = "\n\n".join(sections)
             at_ids = list(dict.fromkeys(s.created_by for s in items if s.created_by))
             try:
                 await self._send_once(umo, text, at_ids)
@@ -1120,23 +1519,28 @@ class PushDaemon:
                 )
 
     @staticmethod
-    def _expire_text(items: list[Subscription], parts: list[str]) -> str:
+    def _expire_text(items: list[Subscription]) -> str:
         """到期提醒正文（当前语言由调用方用 use_lang 包住）。"""
-        if not i18n.is_en():
-            return (
-                f"⏰ 蹲订阅已到期并结束（{len(items)} 条）：{'、'.join(parts)}。"
-                "需要继续请重新发送「蹲 类型 筛选 时长」续订（如：蹲 裂隙 钢铁捕获 永久）。"
-            )
-        from .commands.dun import _ev_name, _rule_en  # 延迟导入：dun 反向依赖本模块
+        from .commands.dun import _ev_name, _rule_en, subscription_rule_display
 
-        en_parts = [
-            f"#{s.sid} {_ev_name(s.event)}" + (f" ({_rule_en(s.rule, s.event)})" if s.rule else "")
-            for s in items
-        ]
-        return (
-            f"⏰ Watch subscriptions expired and ended ({len(items)}): {', '.join(en_parts)}. "
-            'To keep watching, send "watch <type> <filter> <duration>" again '
-            "(e.g. watch fissures steel capture forever)."
+        parts = []
+        for item in items:
+            if i18n.uses_tc_pack():
+                rule = subscription_rule_display(item)
+            elif i18n.is_en():
+                rule = _rule_en(item.rule, item.event)
+            else:
+                rule = item.rule
+            label = i18n.format_ui(
+                "subscription.expired_item", sid=item.sid, event=_ev_name(item.event)
+            )
+            if rule:
+                label = i18n.format_ui("subscription.expired_rule", item=label, rule=rule)
+            parts.append(label)
+        return i18n.format_ui(
+            "subscription.expired",
+            count=len(items),
+            items=(", " if i18n.current_lang() == "en" else "、").join(parts),
         )
 
     # ------------------------------------------------------------------
@@ -1155,7 +1559,7 @@ class PushDaemon:
     def _pause_of(self, umo: str) -> Optional[dict]:
         """该会话的暂停记录；没有 ⇒ None。
 
-        有 GroupStore 时**只认它**（它本身常驻内存，``set_pause`` 先改内存再写盘，写盘失败也不丢）：
+        有 GroupStore 时**只认它**（``set_pause`` 写盘成功后发布内存快照）：
         若另存一份守护内存镜像，群内 ``.开启 推送`` 清了存档却清不到镜像，会话会继续被暂停到重载。
         拿不到 GroupStore（离线 / 测试桩）才退回守护内存表。
         """
@@ -1194,7 +1598,7 @@ class PushDaemon:
         return normalized
 
     async def _write_pause(self, umo: str, info: Optional[dict]) -> None:
-        """写 / 解除暂停：有 GroupStore 写它（内存先变、语义立刻生效，落盘失败只记 WARNING），否则写守护内存表。"""
+        """通过 GroupStore 写入或解除暂停，缺少存储时使用守护内存表。"""
         if self.groups is None:
             if info is None:
                 self._pause.pop(umo, None)
@@ -1203,7 +1607,7 @@ class PushDaemon:
             return
         try:
             await self.groups.set_pause(umo, info)
-        except Exception as exc:  # noqa: BLE001 - 写盘失败不影响内存语义（照 _purge_umo）
+        except Exception as exc:  # noqa: BLE001 - 下一次失败可重试写入暂停
             self.log.warning(
                 "[warframe] 暂停状态写盘失败（%s）：%s", mask_umo(umo), mask_in_text(exc, umo)
             )
@@ -1297,6 +1701,8 @@ class PushDaemon:
         now: float,
         text_for=None,
         retry: Optional[dict] = None,
+        *,
+        meta: Optional[dict] = None,
     ) -> str:
         """向一个会话派发一条事件；返回 ok（已送达）、fail（发送失败）、defer（延后）或 skip（无需发）。
 
@@ -1308,11 +1714,17 @@ class PushDaemon:
         if not self._can_deliver(umo, now):
             return "skip"
         if retry is None and any(
-            (p["umo"], p["kind"], p["key"]) == (umo, kind, key)
+            (p["umo"], event_code(p["kind"]), p["key"]) == (umo, event_code(kind), key)
             for p in (*self._pending, *self._receipts)
         ):
             return "defer"  # 重启后旧基线可能再次检出已登记的事件。
-        meta = retry if retry is not None else self._event_meta.get((kind, key), {})
+        meta = (
+            retry
+            if retry is not None
+            else meta
+            if meta is not None
+            else self._event_meta.get((kind, key), {})
+        )
         if meta.get("expires") is not None and time.time() >= meta["expires"]:
             return "skip"
         if retry is not None and umo in self._owner.sending:
@@ -1321,21 +1733,33 @@ class PushDaemon:
         if not elig:
             return "skip"
         elig_sids = {s.sid for s in elig}
-        if kind == "赏金" and retry is not None:
+        sections = None
+        if "sections" in meta:
+            sections = _delivery_sections(meta["sections"], elig_sids)
+            body = "\n\n".join(row["text"] for row in sections)
+        elif event_code(kind) == "bounties" and retry is not None:
             if "parts" in retry:
 
                 def text_for(sids):
                     return _bounty_parts_text(retry["parts"], sids)
             elif elig_sids != set(retry["sids"]):
                 return "skip"  # 旧的不透明合并正文不能在收件集合改变后原样转发。
-        body = text_for(elig_sids) if text_for else text
+        if sections is None:
+            body = text_for(elig_sids) if text_for else text
         if not body:
             return "skip"
         progress = LiteralProgress(meta.get("chunks", []), meta.get("confirmed", 0))
         if progress.chunks and body != text:
             if progress.confirmed:
                 try:
-                    progress = _bounty_retry_chunks(progress, meta["parts"], elig_sids, body)
+                    parts = (
+                        _section_parts(meta["sections"])
+                        if "sections" in meta
+                        else meta.get("parts")
+                    )
+                    if parts is None:
+                        return "skip"
+                    progress = _bounty_retry_chunks(progress, parts, elig_sids, body)
                 except ValueError:
                     self.log.warning("[warframe] 待重投赏金分行与原文不符，键=%s", key)
                     return "skip"
@@ -1360,6 +1784,8 @@ class PushDaemon:
             record["expires"] = meta["expires"]
         if "parts" in meta:
             record["parts"] = _bounty_parts_for(meta["parts"], elig_sids)
+        if sections is not None:
+            record["sections"] = sections
         if progress.chunks:
             record.update(chunks=progress.chunks, confirmed=progress.confirmed)
         else:
@@ -1378,7 +1804,15 @@ class PushDaemon:
                     active._discard_pending(pending)
                 work = active._consume_receipt(receipt, elig)
             elif pending is not None:
-                if "parts" in record and pending["sids"] != record["sids"]:
+                if "sections" in record and pending["sids"] != record["sids"]:
+                    sids = set(pending["sids"])
+                    sections = _delivery_sections(record["sections"], sids)
+                    body = "\n\n".join(row["text"] for row in sections)
+                    cursor = _bounty_retry_chunks(
+                        cursor, _section_parts(record["sections"]), sids, body
+                    )
+                    pending.update(sections=sections, text=body)
+                elif "parts" in record and pending["sids"] != record["sids"]:
                     cursor = _bounty_retry_chunks(
                         cursor, record["parts"], set(pending["sids"]), pending["text"]
                     )
@@ -1601,7 +2035,7 @@ class PushDaemon:
             if not subs_u:
                 self._discard_pending(it)
                 continue
-            if it["kind"] == "赏金" and "expires" not in it:
+            if event_code(it["kind"]) == "bounties" and "expires" not in it:
                 if not checked_bounty:
                     checked_bounty = True
                     try:
@@ -1615,7 +2049,7 @@ class PushDaemon:
                     self._discard_pending(it)
                     continue
                 it["expires"] = end
-            if it["kind"] == "裂隙" and "expires" not in it:
+            if event_code(it["kind"]) == "fissures" and "expires" not in it:
                 platforms = {s.platform for s in subs_u}
                 if len(platforms) != 1:
                     continue
@@ -1647,7 +2081,10 @@ class PushDaemon:
                 if end is None:
                     continue
                 it["expires"] = end.timestamp()
-            with i18n.use_lang(subs_u[0].lang), display_time.use_zone(self.display_timezone):
+            with (
+                i18n.use_lang(subs_u[0].preferred_lang()),
+                display_time.use_zone(self.display_timezone),
+            ):
                 res = await self._deliver(
                     it["umo"], it["kind"], it["key"], it["text"], subs_u, now, None, retry=it
                 )
@@ -1666,14 +2103,14 @@ class PushDaemon:
         基线按「平台 × 事件类型」独立：某类型本轮无人订阅 ⇒ 丢弃其基线，
         之后再有人订阅的那一轮只建基线不推（不灌存量）。
         """
-        wanted = {s.event for s in subs if s.platform == platform}
+        wanted = {s.event_id for s in subs if s.platform == platform}
         out: list[tuple[str, str, str]] = []
         matched = self._matched = {}  # 事件key -> 命中的 sub.sid（仅筛选类事件）
         self._text_for = {}  # 事件key -> 按「该会话命中的订阅」现算文本（赏金合并用）
         self._event_meta = {}
         last = self._last.setdefault(baseline_key or platform, {})
         for _ev, _keys in BASELINE_KEYS.items():
-            if _ev not in wanted:
+            if event_code(_ev) not in wanted:
                 for _k in _keys:
                     last.pop(_k, None)
 
@@ -1701,23 +2138,47 @@ class PushDaemon:
                     (
                         "裂隙",
                         fid,
-                        i18n.L(
-                            f"⚡ 新裂隙：[{tier_cn(f.get('tier', ''))}] "
-                            f"{f.get('node', '?')} · {_fissure_type_cn(f)}"
-                            + (" · 钢铁" if f.get("isHard") else "")
-                            + (" · 九重天" if f.get("isStorm") else "")
-                            + f" · 剩{countdown(f['expiry'])}",
-                            f"⚡ New Fissure: [{tier_cn(f.get('tier', ''))}] "
-                            f"{f.get('node', '?')} · {_fissure_type_cn(f)}"
-                            + (" · Steel Path" if f.get("isHard") else "")
-                            + (" · Void Storm" if f.get("isStorm") else "")
-                            + f" · {_left_en(countdown(f['expiry']))}",
+                        (
+                            (
+                                ui(
+                                    "push.fissure",
+                                    tier=tier_cn(f.get("tier", "")),
+                                    node=de_worldstate._node_name(f["nodeKey"])
+                                    if f.get("nodeKey")
+                                    else ui("term.missing"),
+                                    mission=fissure_mission_name(f),
+                                    mode=(" · " + hard_mode_name() if f.get("isHard") else "")
+                                    + (
+                                        " · "
+                                        + language_term(
+                                            "/Lotus/Language/WorldStateWindow/VoidStormHeader"
+                                        ).text
+                                        if f.get("isStorm")
+                                        else ""
+                                    ),
+                                    remaining=_left_en(countdown(f["expiry"])),
+                                )
+                            )
+                            if i18n.uses_tc_pack()
+                            else (
+                                f"⚡ New Fissure: [{tier_cn(f.get('tier', ''))}] "
+                                f"{f.get('node', '?')} · {_fissure_type_cn(f)}"
+                                + (" · Steel Path" if f.get("isHard") else "")
+                                + (" · Void Storm" if f.get("isStorm") else "")
+                                + f" · {_left_en(countdown(f['expiry']))}"
+                                if i18n.is_en()
+                                else f"⚡ 新裂隙：[{tier_cn(f.get('tier', ''))}] "
+                                f"{f.get('node', '?')} · {_fissure_type_cn(f)}"
+                                + (" · 钢铁" if f.get("isHard") else "")
+                                + (" · 九重天" if f.get("isStorm") else "")
+                                + f" · 剩余 {countdown(f['expiry'])}"
+                            )
                         ),
                     )
                 )
             # 只保留订阅规则命中的裂隙事件避免刷屏；命中的订阅 sid 一并
             # 记下，供 tick 派发时选中（而不是按存储顺序碰运气取第一条）。
-            fissure_subs = [s for s in subs if s.platform == platform and s.event == "裂隙"]
+            fissure_subs = [s for s in subs if s.platform == platform and s.event_id == "fissures"]
             kept = []
             for e in out:
                 if e[0] != "裂隙":
@@ -1739,10 +2200,9 @@ class PushDaemon:
                         (
                             "夜灵",
                             f"night-{cetus.get('expiry', '')}",
-                            i18n.L(
-                                f"🌙 夜灵平野已入夜，剩余 {countdown(cetus.get('expiry', ''))}，三傻走起",
-                                "🌙 Night has fallen on the Plains of Eidolon, "
-                                f"{_left_en(countdown(cetus.get('expiry', '')))}. Time to hunt the Eidolons",
+                            ui(
+                                "push.cetus_night",
+                                remaining=_left_text(countdown(cetus.get("expiry", ""))),
                             ),
                         )
                     )
@@ -1751,7 +2211,7 @@ class PushDaemon:
                         (
                             "夜灵",
                             f"day-{cetus.get('expiry', '')}",
-                            i18n.L("☀️ 夜灵平野天亮了", "☀️ Day has broken on the Plains of Eidolon"),
+                            ui("push.cetus_day"),
                         )
                     )
             self._set_baseline(last, "cetus_state", state)
@@ -1760,19 +2220,15 @@ class PushDaemon:
             vallis = await self.client.cycle(platform, "vallis")
             st = _cycle_state(vallis, ("warm", "cold"))
             if last.get("vallis_state") and last["vallis_state"] != st:
-                label = (
-                    i18n.L("温暖（可采矿）", "Warm (good for mining)")
-                    if st == "warm"
-                    else i18n.L("寒冷（热美亚）", "Cold (Thermia Fractures)")
-                )
+                label = ui("push.vallis_warm" if st == "warm" else "push.vallis_cold")
                 out.append(
                     (
                         "山谷",
                         f"vallis-{st}-{vallis.get('expiry', '')}",
-                        i18n.L(
-                            f"🌡️ 奥布山谷转为{label}，剩余 {countdown(vallis.get('expiry', ''))}",
-                            f"🌡️ Orb Vallis turned {label}, "
-                            f"{_left_en(countdown(vallis.get('expiry', '')))}",
+                        ui(
+                            "push.vallis_switch",
+                            state=label,
+                            remaining=_left_text(countdown(vallis.get("expiry", ""))),
                         ),
                     )
                 )
@@ -1787,10 +2243,10 @@ class PushDaemon:
                     (
                         "魔胎",
                         f"cambion-{st}-{cambion.get('expiry', '')}",
-                        i18n.L(
-                            f"🦠 魔胎之境已切换到 {label}，剩余 {countdown(cambion.get('expiry', ''))}",
-                            f"🦠 Cambion Drift switched to {label}, "
-                            f"{_left_en(countdown(cambion.get('expiry', '')))}",
+                        ui(
+                            "push.cambion_switch",
+                            state=label,
+                            remaining=_left_text(countdown(cambion.get("expiry", ""))),
                         ),
                     )
                 )
@@ -1800,15 +2256,15 @@ class PushDaemon:
             earth = await self.client.cycle(platform, "earth")
             st = _cycle_state(earth, ("day", "night"))
             if last.get("earth_state") and last["earth_state"] != st:
-                label = i18n.L("白天", "day") if st == "day" else i18n.L("夜晚", "night")
+                label = ui("push.earth_day" if st == "day" else "push.earth_night")
                 out.append(
                     (
                         "地球",
                         f"earth-{st}-{earth.get('expiry', '')}",
-                        i18n.L(
-                            f"🌍 地球已进入{label}，剩余 {countdown(earth.get('expiry', ''))}",
-                            f"🌍 Earth is now {label}, "
-                            f"{_left_en(countdown(earth.get('expiry', '')))}",
+                        ui(
+                            "push.earth_switch",
+                            state=label,
+                            remaining=_left_text(countdown(earth.get("expiry", ""))),
                         ),
                     )
                 )
@@ -1819,16 +2275,21 @@ class PushDaemon:
             # DE 适配器使用首字母大写；外部世界状态源也兼容小写状态名。
             st = _cycle_state(duv, (*DUVIRI_STATES, *(s.lower() for s in DUVIRI_STATES)))
             if last.get("duviri_state") and last["duviri_state"] != st:
-                cn = duv.get("stateCn") or st
+                if i18n.uses_tc_pack():
+                    from . import formatters as _fmt
+
+                    cn = (_fmt.cycle_state(st) or st).strip("「」")
+                else:
+                    cn = duv.get("stateCn") or st
+                state_disp = cn if i18n.is_en() and not i18n.uses_tc_pack() else f"「{cn}」（{st}）"
                 out.append(
                     (
                         "双衍",
                         f"duviri-{st}-{duv.get('expiry', '')}",
-                        i18n.L(
-                            f"🌀 双衍王境螺旋切换为「{cn}」（{st}），"
-                            f"剩余 {countdown(duv.get('expiry', ''))}",
-                            f"🌀 Duviri Spiral switched to {cn}, "
-                            f"{_left_en(countdown(duv.get('expiry', '')))}",
+                        ui(
+                            "push.duviri_switch",
+                            state=state_disp,
+                            remaining=_left_text(countdown(duv.get("expiry", ""))),
                         ),
                     )
                 )
@@ -1840,16 +2301,23 @@ class PushDaemon:
             prev = set(last.get("goal_ids", []))
             for gid in (live_ids - prev) if "goal_ids" in last else set():
                 g = next((x for x in goals if (x.get("tag") or x.get("name")) == gid), {})
+                tail = ui("push.goal_left", left=g.get("timeLeft")) if g.get("timeLeft") else ""
+                detail = ""
+                if i18n.current_lang() != "zh":
+                    parts = [g.get("desc") or ""]
+                    if g.get("node"):
+                        parts.append(ui("events.location", value_1=g["node"]))
+                    if g.get("rewards"):
+                        parts.append(
+                            ui("events.rewards")
+                            + ui("common.list_separator").join(g["rewards"][:8])
+                        )
+                    detail = "".join(f"\n{part}" for part in parts if part)
                 out.append(
                     (
                         "活动",
                         f"goal-{gid}",
-                        i18n.L(
-                            f"🎯 新活动：{g.get('name', gid)}"
-                            + (f"｜剩{g.get('timeLeft')}" if g.get("timeLeft") else ""),
-                            f"🎯 New event: {g.get('name', gid)}"
-                            + (f" · {g.get('timeLeft')} left" if g.get("timeLeft") else ""),
-                        ),
+                        ui("push.goal_new", name=g.get("name", gid), tail=tail) + detail,
                     )
                 )
             self._set_baseline(last, "goal_ids", list(live_ids), "ids")
@@ -1864,11 +2332,25 @@ class PushDaemon:
                         (
                             "奸商",
                             f"in-{trader.get('activation', '')[:10]}",
-                            i18n.L(
-                                f"🛒 奸商已抵达 {trader.get('location', '?')}，"
-                                f"{countdown(trader.get('expiry', ''))} 后离开",
-                                f"🛒 Baro Ki'Teer has arrived at {trader.get('location', '?')}, "
-                                f"leaving in {countdown(trader.get('expiry', ''))}",
+                            (
+                                (
+                                    ui(
+                                        "push.trader_arrived",
+                                        name=language_term(
+                                            "/Lotus/Language/G1Quests/VoidTraderName"
+                                        ).text,
+                                        place=trader.get("location") or ui("term.missing"),
+                                        remaining=countdown(trader.get("expiry", "")),
+                                    )
+                                )
+                                if i18n.uses_tc_pack()
+                                else (
+                                    f"🛒 Baro Ki'Teer has arrived at {trader.get('location', '?')}, "
+                                    f"leaving in {countdown(trader.get('expiry', ''))}"
+                                    if i18n.is_en()
+                                    else f"🛒 奸商已抵达 {trader.get('location', '?')}，"
+                                    f"{countdown(trader.get('expiry', ''))} 后离开"
+                                )
                             ),
                         )
                     )
@@ -1877,9 +2359,21 @@ class PushDaemon:
                         (
                             "奸商",
                             f"out-{trader.get('expiry', '')[:10]}",
-                            i18n.L(
-                                "🛒 奸商已离开，下次再见",
-                                "🛒 Baro Ki'Teer has left, see you next time",
+                            (
+                                (
+                                    ui(
+                                        "push.trader_left",
+                                        name=language_term(
+                                            "/Lotus/Language/G1Quests/VoidTraderName"
+                                        ).text,
+                                    )
+                                )
+                                if i18n.uses_tc_pack()
+                                else (
+                                    "🛒 Baro Ki'Teer has left, see you next time"
+                                    if i18n.is_en()
+                                    else "🛒 奸商已离开，下次再见"
+                                )
                             ),
                         )
                     )
@@ -1897,10 +2391,7 @@ class PushDaemon:
                     (
                         "突击",
                         f"sortie-{sid}",
-                        i18n.L(
-                            "⚔️ 每日突击已刷新，发送「突击」查看详情",
-                            '⚔️ Daily Sortie has refreshed, send "sortie" for details',
-                        ),
+                        ui("push.sortie_refreshed"),
                     )
                 )
             self._set_baseline(last, "sortie_id", sid)
@@ -1913,10 +2404,7 @@ class PushDaemon:
                     (
                         "执刑官",
                         f"archon-{aid}",
-                        i18n.L(
-                            "👑 本周执刑官猎杀已刷新，发送「执刑官」查看",
-                            '👑 This week\'s Archon Hunt has refreshed, send "archon" to view',
-                        ),
+                        ui("push.archon_refreshed"),
                     )
                 )
             self._set_baseline(last, "archon_id", aid)
@@ -1941,15 +2429,26 @@ class PushDaemon:
             if sl:
                 prev_key = last.get("arbi_slot")
                 if prev_key and prev_key != sl["key"]:
-                    subs_a = [s for s in subs if s.platform == platform and s.event == "仲裁"]
-                    hit = {s.sid for s in subs_a if arbi.match_rule(s.rule, sl)}
+                    subs_a = [
+                        s for s in subs if s.platform == platform and s.event_id == "arbitration"
+                    ]
+                    hit = {s.sid for s in subs_a if arbi.match_rule(decoded_rule(s), sl)}
                     if not subs_a or hit:
-                        tier = i18n.L(
-                            f" · 评级 {sl['tier']}" if sl["tier"] else "",
-                            f" · Rating {sl['tier']}" if sl["tier"] else "",
+                        tier = (
+                            (ui("push.arbitration_rating", rating=sl["tier"]) if sl["tier"] else "")
+                            if i18n.uses_tc_pack()
+                            else (
+                                (f" · Rating {sl['tier']}" if sl["tier"] else "")
+                                if i18n.is_en()
+                                else (f" · 评级 {sl['tier']}" if sl["tier"] else "")
+                            )
                         )
                         if sl["tier"] and sl.get("low_sample"):
-                            tier += i18n.L("（样本少）", " (low sample)")
+                            tier += (
+                                (ui("push.arbitration_low_sample"))
+                                if i18n.uses_tc_pack()
+                                else (" (low sample)" if i18n.is_en() else "（样本少）")
+                            )
                         left_min = max(0, int((sl["end"] - time.time()) // 60))
                         akey = f"arbi-{sl['key']}-{int(sl['start'])}"
                         line_en = await self._arbi_line_en(sl) if i18n.is_en() else ""
@@ -1957,16 +2456,39 @@ class PushDaemon:
                             (
                                 "仲裁",
                                 akey,
-                                i18n.L(
-                                    f"⚖️ 仲裁已轮换：{sl['line']}{tier} · 剩 {left_min} 分钟"
-                                    # 有评级时附评分范围（2026-10-16 维护者要求：凡出现评分都标范围）
-                                    + (f"\n※ 评分范围 {arbi.TIER_RANGE}" if sl["tier"] else ""),
-                                    f"⚖️ Arbitration rotated: {line_en}{tier} · {left_min}m left"
-                                    + (
-                                        f"\n※ Score range {_ARBI_TIER_RANGE_EN}"
-                                        if sl["tier"]
-                                        else ""
-                                    ),
+                                (
+                                    (
+                                        ui(
+                                            "push.arbitration",
+                                            name=language_term(
+                                                "/Lotus/Language/Menu/AlertHardMode"
+                                            ).text,
+                                            mission=line_en,
+                                            rating=tier,
+                                            minutes=left_min,
+                                        )
+                                        + (
+                                            ui(
+                                                "push.arbitration_note",
+                                                ranges="S≥800 / A+≥700 / A≥600 / A-≥450 / F＜450",
+                                            )
+                                            if sl["tier"]
+                                            else ""
+                                        )
+                                    )
+                                    if i18n.uses_tc_pack()
+                                    else (
+                                        f"⚖️ Arbitration rotated: {line_en}{tier} · {left_min}m left"
+                                        + (
+                                            f"\n※ Score range {_ARBI_TIER_RANGE_EN}"
+                                            if sl["tier"]
+                                            else ""
+                                        )
+                                        if i18n.is_en()
+                                        else f"⚖️ 仲裁已轮换：{sl['line']}{tier} · 剩 {left_min} 分钟"
+                                        # 有评级时附评分范围（2026-10-16 维护者要求：凡出现评分都标范围）
+                                        + (f"\n※ 评分范围 {arbi.TIER_RANGE}" if sl["tier"] else "")
+                                    )
                                 ),
                             )
                         )
@@ -1977,26 +2499,21 @@ class PushDaemon:
             # ★ 2026-09-19 修：原用 client.steel_path()（DE 精简版 worldState
             #   不下发该表 → 恒抛 → except 静默吞掉 → 「蹲 钢路侵袭」永不推）。
             #   改用社区排期表（browse.wf/sp-incursions.txt，「侵袭」指令同源）。
-            try:
-                inc = await self.client.steel_path_incursions(platform)
-            except Exception:  # noqa: BLE001
-                inc = {}
-            nodes_today = list(inc.get("nodes") or [])
-            if nodes_today:
-                sig = ",".join(sorted(nodes_today))
-                if last.get("sp_incursions") and last["sp_incursions"] != sig:
-                    names = i18n.L("、", ", ").join(nodes_today[:6])
-                    out.append(
-                        (
-                            "钢路侵袭",
-                            f"sp-{sig[:60]}",
-                            i18n.L(
-                                f"🗡️ 钢铁之路侵袭已刷新（{len(nodes_today)} 个节点）：{names}",
-                                f"🗡️ Steel Path Incursions refreshed ({len(nodes_today)} nodes): {names}",
-                            ),
-                        )
+            inc = await self.client.steel_path_incursions(platform)
+            nodes_today = (inc or {}).get("nodes")
+            if not nodes_today:
+                raise ValueError("钢路侵袭排期缺少当日节点")
+            sig = ",".join(sorted(nodes_today))
+            if last.get("sp_incursions") and last["sp_incursions"] != sig:
+                names = ui("common.list_separator").join(nodes_today[:6])
+                out.append(
+                    (
+                        "钢路侵袭",
+                        f"sp-{sig[:60]}",
+                        ui("push.sp_incursions", count=len(nodes_today), names=names),
                     )
-                last["sp_incursions"] = sig
+                )
+            last["sp_incursions"] = sig
 
         async def _ev_steel() -> None:
             # ★ A2（2026-10-03）：每周一 00:00 UTC 轮换（与执刑官猎杀同步）。
@@ -2017,13 +2534,11 @@ class PushDaemon:
                         (
                             "钢精兑换",
                             key,
-                            i18n.L(
-                                f"🪙 钢精兑换已轮换：本周 {cur['name']}"
-                                f"（{cur['cost']} 精华）"
-                                f" · 下周 {nxt['name']}",
-                                f"🪙 Steel Essence shop rotated: this week {_shop_name(cur['name'])}"
-                                f" ({cur['cost']} Essence)"
-                                f" · next week {_shop_name(nxt['name'])}",
+                            ui(
+                                "push.steel_rotated",
+                                current=_shop_name(cur["name"]),
+                                cost=cur["cost"],
+                                next=_shop_name(nxt["name"]),
                             ),
                         )
                     )
@@ -2043,14 +2558,7 @@ class PushDaemon:
                     (
                         "碎银兑换",
                         key,
-                        i18n.L(
-                            "🪙 碎银兑换已重置（Palladino · 钢铁守望）："
-                            "本周限购恢复 —— 可再购安魂遗物 / 裂罅 Mod / "
-                            "安魂通牒等",
-                            "🪙 Riven Sliver shop reset (Palladino · Iron Wake): "
-                            "weekly purchase limits restored - Requiem Relics / Riven Mods / "
-                            "Requiem Ultimatums and more are available again",
-                        ),
+                        ui("push.sliver_reset"),
                     )
                 )
             last["sliver_reset"] = key
@@ -2067,45 +2575,31 @@ class PushDaemon:
                 for group in _bs.values()
             ):
                 raise ValueError("赏金轮换表结构异常")
-            _bounty_subs = [s for s in subs if s.platform == platform and s.event == "赏金"]
+            _bounty_subs = [s for s in subs if s.platform == platform and s.event_id == "bounties"]
             # 基线：首轮只记 bounty_exp（不推）；**换轮**（expiry 变了）那一轮才发事件，
             # 与其它类型「事件只在发生那一刻产出、窗口外丢弃」一致 —— 旧写法每轮都对当前
             # 全部赏金产出事件，窗口外的订阅进入窗口后会把「当前轮」补推一遍。
             _prev_exp = last.get("bounty_exp")
             if _prev_exp is not None and _prev_exp != _exp:
-                _node_tbl = de_zh("nodes_zh.json")
-                _ch_tbl = de_zh("challenges_zh.json")
                 _lines: list[tuple[set, str]] = []  # (命中的 sub.sid 集合, 一条赏金文本)
                 for _pool, _tag, _title in ORACLE_REGIONS:
                     for _b in _bs.get(_tag) or []:
-                        _nk = _b.get("node") or ""
-                        _ck = _b.get("challenge") or ""
-                        _node = (_node_tbl.get(_nk) or {}).get("name") or _nk
-                        _ch = _ch_tbl.get(_ck) or {}
-                        _cname = _ch.get("name") or ""
-                        _ctype = _bounty_type_label(_ck)
-                        # 规则词存的是中文内部写法：匹配始终用中文挑战名，展示才跟当前语言
-                        if i18n.is_en():
-                            with i18n.use_lang("zh"):
-                                _cname_m = (de_zh("challenges_zh.json").get(_ck) or {}).get(
-                                    "name"
-                                ) or ""
-                        else:
-                            _cname_m = _cname
+                        facts = oracle_bounty_facts(_b)
+                        _ck = facts["asset_id"]
+                        _cname = facts["name"]
+                        _ctype = facts["mission"] or _bounty_type_label(_ck)
                         hit = {
                             s.sid
                             for s in _bounty_subs
-                            if bounty_rule_hit(s.rule, _tag, _cname_m, _ck)
+                            if bounty_rule_hit(decoded_rule(s), _tag, facts["filter_name"], _ck)
                         }
                         if hit:
-                            _desc = (_ch.get("desc") or "").strip()
-                            if i18n.is_en():  # 英文描述带 |COUNT| 之类模板记号，清掉
-                                _desc = _clean_challenge_desc(_desc, _ch.get("count"))
+                            _desc = facts["desc"]
                             _seg = " · ".join(
                                 x
                                 for x in (
-                                    _synd_title(_pool) if i18n.is_en() else _title,
-                                    _node,
+                                    _synd_title(_pool) if i18n.current_lang() != "zh" else _title,
+                                    facts["node"],
                                     _ctype,
                                     _cname,
                                 )
@@ -2114,7 +2608,7 @@ class PushDaemon:
                             _lines.append(
                                 (
                                     hit,
-                                    _seg + (i18n.L(f"（{_desc}）", f" ({_desc})") if _desc else ""),
+                                    ui("cycles.phase", phase=_seg, state=_desc) if _desc else _seg,
                                 )
                             )
                 if _lines:
@@ -2131,9 +2625,9 @@ class PushDaemon:
         #   同源 formatters.rotation_window（与卡面同一套锚点算法）；
         #   跨点才推，文案给出新一批内容。
         _rot_push = (
-            ("灵化武器", "incarnon", i18n.L("🔮 灵化轮换", "🔮 Incarnon Rotation")),
-            ("信条", "tenet", i18n.L("⚔ 信条库存刷新", "⚔ Tenet Stock Refresh")),
-            ("终幕", "coda", i18n.L("🪲 终幕轮换", "🪲 Coda Rotation")),
+            ("灵化武器", "incarnon", ui("push.rot_incarnon")),
+            ("信条", "tenet", ui("push.rot_tenet")),
+            ("终幕", "coda", ui("push.rot_coda")),
         )
 
         async def _ev_rotations() -> None:
@@ -2142,7 +2636,7 @@ class PushDaemon:
             except Exception:  # noqa: BLE001 - 数据缺失降级不报错
                 _rot_all = {}
             for _ev, _rk, _icon in _rot_push:
-                if _ev not in wanted:
+                if event_code(_ev) not in wanted:
                     continue
                 _rd = _rot_all.get(_rk) or {}
                 if not _rd:
@@ -2153,39 +2647,51 @@ class PushDaemon:
                 if _weeks:  # weekly_cycle（灵化）
                     _pos = (int(_rd.get("anchor_week", 1)) - 1 + _passed) % len(_weeks)
                     _items = _weeks[_pos]
-                    _label = i18n.L(
-                        f"第 {_pos + 1}/{len(_weeks)} 周", f"Week {_pos + 1}/{len(_weeks)}"
-                    )
+                    _label = ui("push.rot_week", week=_pos + 1, total=len(_weeks))
                 elif _batches:  # batch_cycle（终幕）
                     _pos = (int(_rd.get("anchor_idx", 0)) + _passed) % len(_batches)
                     _items = _batches[_pos]
                     _labels = _rd.get("batch_label") or []
                     _label = (
-                        i18n.L(f"{_labels[_pos]} 批", f"Batch {_labels[_pos]}")
+                        ui("push.rot_batch_named", label=_labels[_pos])
                         if _pos < len(_labels)
-                        else i18n.L(f"第 {_pos + 1} 批", f"Batch {_pos + 1}")
+                        else ui("push.rot_batch_num", num=_pos + 1)
                     )
                 else:  # refresh_only（信条）
                     _items = _rd.get("items") or []
-                    _label = i18n.L("库存", "Current")
+                    _label = ui("push.rot_current")
                 if not _items:
                     continue
                 _key = f"rot-{_rk}-{_passed}"
                 _prev = last.get(f"{_rk}_window")
                 if _prev is not None and _prev != _key:
-                    _names = i18n.L("、", ", ").join(
+                    from .commands.rotations import _nm as _rot_nm
+
+                    def _rot_elem(el: str) -> str:
+                        if i18n.uses_tc_pack():
+                            from . import calculators as _calc
+
+                            return _calc.tc_element_name(el) or str(el)
+                        return str(el).title() if i18n.is_en() else str(el)
+
+                    _names = ui("common.list_separator").join(
                         (
-                            (it.get("en") or it.get("cn") or "")
-                            if i18n.is_en()
-                            else (it.get("cn") or it.get("en") or "")
+                            _rot_nm(it)
+                            if i18n.uses_tc_pack()
+                            else (
+                                (it.get("en") or it.get("cn") or "")
+                                if i18n.is_en()
+                                else (it.get("cn") or it.get("en") or "")
+                            )
                         )
                         + (
-                            i18n.L(
-                                f"（{it.get('element')} {it.get('bonus')}%）",
-                                f" ({str(it.get('element')).title()} {it.get('bonus')}%)",
+                            ui(
+                                "push.rot_valence",
+                                element=_rot_elem(it.get("element")),
+                                bonus=it.get("bonus"),
                             )
                             if it.get("element") and it.get("bonus") is not None
-                            else i18n.L("（效价待获取）", " (valence pending)")
+                            else ui("push.rot_valence_pending")
                             if _rk in ("tenet", "coda")
                             else ""
                         )
@@ -2206,9 +2712,12 @@ class PushDaemon:
                         (
                             _ev,
                             _key,
-                            i18n.L(
-                                f"{_icon}（{_label}）：{_names}{_note}",
-                                f"{_icon} ({_label}): {_names}{_note}",
+                            ui(
+                                "push.rot_message",
+                                icon=_icon,
+                                label=_label,
+                                names=_names,
+                                note=_note,
                             ),
                         )
                     )
@@ -2216,33 +2725,28 @@ class PushDaemon:
 
         # ★ C5（2026-10-03）：阿耶兑换 / 1999 日历 / 电波。
         async def _ev_vault() -> None:
-            try:
-                _pv = await self.client.prime_vault(platform)
-            except Exception:  # noqa: BLE001 - 降级不报错
-                _pv = {}
+            _pv = await self.client.prime_vault(platform)
+            if not (_pv or {}).get("expiry"):
+                raise ValueError("阿耶兑换货单缺少到期时间")
             if isinstance(_pv, dict) and _pv.get("expiry"):
                 _pk = f"pv-{_pv.get('expiry')}"
                 if last.get("pv_key") is not None and last["pv_key"] != _pk:
-                    _names = i18n.L("、", ", ").join(
+                    _names = ui("common.list_separator").join(
                         (it.get("name") or "") for it in (_pv.get("items") or [])[:6]
                     )
                     out.append(
                         (
                             "阿耶兑换",
                             _pk,
-                            i18n.L(
-                                f"💠 Prime 宝库轮换：{_names}",
-                                f"💠 Prime Resurgence rotation: {_names}",
-                            ),
+                            ui("push.vault_rotated", names=_names),
                         )
                     )
                 last["pv_key"] = _pk
 
         async def _ev_calendar() -> None:
-            try:
-                _cal = await self.client.calendar(platform)
-            except Exception:  # noqa: BLE001
-                _cal = {}
+            _cal = await self.client.calendar(platform, raise_on_error=True)
+            if not (_cal or {}).get("days"):
+                raise ValueError("1999 日历缺少日程")
             if isinstance(_cal, dict) and _cal.get("days"):
                 _sk = f"cal-season-{_cal.get('season')}-{_cal.get('yearIteration')}"
                 if last.get("cal_season") is not None and last["cal_season"] != _sk:
@@ -2251,14 +2755,13 @@ class PushDaemon:
                         (
                             "1999日历",
                             _sk,
-                            i18n.L(
-                                f"🗓 1999 日历轮换：{season}季（第 {_cal.get('yearIteration')} 年）",
-                                f"🗓 1999 Calendar rotated: {season}"
-                                f" (Year {_cal.get('yearIteration')})",
+                            ui(
+                                "push.calendar_season",
+                                season=season,
+                                year=_cal.get("yearIteration"),
                             ),
                         )
                     )
-                last["cal_season"] = _sk
                 # 兼容曾下发公历日期的自定义源。游戏内日程用 1999 日期，玩家按顺序完成。
                 _today = utc_today()
                 _day = next((d for d in _cal["days"] if d.get("date") == _today), None)
@@ -2274,48 +2777,66 @@ class PushDaemon:
                             (
                                 "1999日历",
                                 _dk,
-                                i18n.L(
-                                    f"🗓 1999 今日日程（{_today}）："
-                                    + ("、".join(_evs[:6]) or "无条目"),
-                                    f"🗓 1999 schedule for today ({_today}): "
-                                    + (", ".join(_evs[:6]) or "no entries"),
+                                ui(
+                                    "push.calendar_day",
+                                    day=_today,
+                                    items=ui("common.list_separator").join(_evs[:6])
+                                    or ui("push.calendar_no_entries"),
                                 ),
                             )
                         )
                     last["cal_day"] = _dk
+                last["cal_season"] = _sk
 
         async def _ev_nightwave() -> None:
-            try:
-                _nw = await self.client.nightwave(platform)
-            except Exception:  # noqa: BLE001
-                _nw = {}
-            _chs = (_nw or {}).get("activeChallenges") or []
+            _nw = await self.client.nightwave(platform)
+            _chs = (_nw or {}).get("activeChallenges")
+            if not isinstance(_chs, list):
+                raise ValueError("电波快照缺少挑战列表")
             if _chs:
                 _ids = {c.get("id") for c in _chs if c.get("id")}
                 _prev_ids = set(last.get("nw_ids", []))
                 _fresh = _ids - _prev_ids
                 if last.get("nw_ids") is not None and _fresh:
                     _new = [c for c in _chs if c.get("id") in _fresh]
-                    _names = i18n.L("、", ", ").join(
+                    _names = ui("common.list_separator").join(
                         (c.get("title") or "?")
                         + (
-                            i18n.L("（每日）", " (Daily)")
+                            ui("push.nightwave_daily")
                             if c.get("isDaily")
-                            else i18n.L("（精英周常）", " (Elite Weekly)")
+                            else ui("push.nightwave_elite")
                             if c.get("isElite")
-                            else i18n.L("（周常）", " (Weekly)")
+                            else ui("push.nightwave_weekly")
                         )
                         for c in _new[:5]
                     )
                     _sig = ",".join(sorted(_fresh))[:60]
+                    summary = ui("push.nightwave_new", count=len(_new), names=_names)
+                    if i18n.current_lang() != "zh":
+                        details = []
+                        for challenge in _new[:5]:
+                            objective = _nw_desc(
+                                challenge.get("desc") or "", challenge.get("required")
+                            )
+                            standing = challenge.get("standing")
+                            facts = (
+                                objective,
+                                ui("nightwave.standing", standing=standing) if standing else "",
+                            )
+                            if any(facts):
+                                details.append(
+                                    ui(
+                                        "cycles.phase",
+                                        phase=challenge.get("title") or "?",
+                                        state=" · ".join(filter(None, facts)),
+                                    )
+                                )
+                        summary = "\n".join([summary, *details])
                     out.append(
                         (
                             "电波",
                             f"nw-{_sig}",
-                            i18n.L(
-                                f"📻 午夜电波新挑战（{len(_new)} 条）：{_names}",
-                                f"📻 New Nightwave challenges ({len(_new)}): {_names}",
-                            ),
+                            summary,
                         )
                     )
                 last["nw_ids"] = list(_ids)
@@ -2329,27 +2850,36 @@ class PushDaemon:
                 mission = a.get("mission", {}) or {}
                 reward = mission.get("reward", {}) or {}
                 # ★ C3：解析已补全（节点/类型/等级/奖励中文名），推送照实给
-                names = reward.get("item_names") or ([reward["item"]] if reward.get("item") else [])
                 lv = (
-                    i18n.L(
-                        f"{mission['min_level']}-{mission['max_level']}级 ",
-                        f"Lv {mission['min_level']}-{mission['max_level']} ",
+                    (
+                        (
+                            ui(
+                                "push.alert_level",
+                                lower=mission["min_level"],
+                                upper=mission["max_level"],
+                            )
+                        )
+                        if i18n.uses_tc_pack()
+                        else (
+                            f"Lv {mission['min_level']}-{mission['max_level']} "
+                            if i18n.is_en()
+                            else f"{mission['min_level']}-{mission['max_level']}级 "
+                        )
                     )
                     if mission.get("min_level")
                     else ""
                 )
-                rw = i18n.L("、", ", ").join(
-                    [
-                        *names,
-                        *(
-                            [i18n.L(f"{reward['credits']}现金", f"{reward['credits']} Credits")]
-                            if reward.get("credits")
-                            else []
-                        ),
-                    ]
-                )
+                rw = ui("common.list_separator").join(alert_reward_labels(reward))
                 head = (
-                    i18n.L(f"{mission.get('desc')}｜", f"{mission.get('desc')} | ")
+                    (
+                        (f"{mission.get('desc')}｜")
+                        if i18n.uses_tc_pack()
+                        else (
+                            f"{mission.get('desc')} | "
+                            if i18n.is_en()
+                            else f"{mission.get('desc')}｜"
+                        )
+                    )
                     if mission.get("desc")
                     else ""
                 )
@@ -2357,13 +2887,27 @@ class PushDaemon:
                     (
                         "警报",
                         aid,
-                        i18n.L(
-                            f"🔔 新警报：{head}{mission.get('node', '?')} · "
-                            f"{mission_cn(mission.get('type', ''))} {lv}"
-                            f"奖励：{rw or '?'}",
-                            f"🔔 New Alert: {head}{mission.get('node', '?')} · "
-                            f"{mission_cn(mission.get('type', ''))} {lv}"
-                            f"Reward: {rw or '?'}",
+                        (
+                            (
+                                ui(
+                                    "push.alert",
+                                    name=head,
+                                    node=mission.get("node", "?"),
+                                    mission=mission_cn(mission.get("type", "")),
+                                    level=lv,
+                                    reward=rw or "?",
+                                )
+                            )
+                            if i18n.uses_tc_pack()
+                            else (
+                                f"🔔 New Alert: {head}{mission.get('node', '?')} · "
+                                f"{mission_cn(mission.get('type', ''))} {lv}"
+                                f"Reward: {rw or '?'}"
+                                if i18n.is_en()
+                                else f"🔔 新警报：{head}{mission.get('node', '?')} · "
+                                f"{mission_cn(mission.get('type', ''))} {lv}"
+                                f"奖励：{rw or '?'}"
+                            )
                         ),
                     )
                 )
@@ -2375,18 +2919,40 @@ class PushDaemon:
             prev = set(last.get("invasion_ids", []))
             for iid in (ids - prev) if "invasion_ids" in last else ():
                 inv = next((x for x in invs if x.get("id") == iid), {})
+                detail = ""
+                if i18n.current_lang() != "zh":
+                    for side in (inv.get("attacker") or {}, inv.get("defender") or {}):
+                        if side.get("items"):
+                            detail += "\n" + ui(
+                                "invasions.assist",
+                                faction=side.get("faction") or "?",
+                                rewards=ui("common.list_separator").join(side["items"]),
+                            )
                 out.append(
                     (
                         "入侵",
                         iid,
-                        i18n.L(
-                            f"⚔️ 新入侵：{inv.get('node', '?')}（"
-                            f"{(inv.get('attacker', {}) or {}).get('faction', '?')} vs "
-                            f"{(inv.get('defender', {}) or {}).get('faction', '?')}）",
-                            f"⚔️ New Invasion: {inv.get('node', '?')} ("
-                            f"{(inv.get('attacker', {}) or {}).get('faction', '?')} vs "
-                            f"{(inv.get('defender', {}) or {}).get('faction', '?')})",
-                        ),
+                        (
+                            (
+                                ui(
+                                    "push.invasion",
+                                    node=inv.get("node", "?"),
+                                    attacker=(inv.get("attacker") or {}).get("faction") or "?",
+                                    defender=(inv.get("defender") or {}).get("faction") or "?",
+                                )
+                            )
+                            if i18n.uses_tc_pack()
+                            else (
+                                f"⚔️ New Invasion: {inv.get('node', '?')} ("
+                                f"{(inv.get('attacker', {}) or {}).get('faction', '?')} vs "
+                                f"{(inv.get('defender', {}) or {}).get('faction', '?')})"
+                                if i18n.is_en()
+                                else f"⚔️ 新入侵：{inv.get('node', '?')}（"
+                                f"{(inv.get('attacker', {}) or {}).get('faction', '?')} vs "
+                                f"{(inv.get('defender', {}) or {}).get('faction', '?')}）"
+                            )
+                        )
+                        + detail,
                     )
                 )
             self._set_baseline(last, "invasion_ids", list(ids), "ids")
@@ -2399,11 +2965,19 @@ class PushDaemon:
                 n = next((x for x in news if x.get("id") == nid), {})
                 msg = (n.get("message") or n.get("title") or "").strip()
                 if msg:
+                    lang_note = ""
+                    if i18n.uses_tc_pack():
+                        src_lang = n.get("message_language") or n.get("language") or ""
+                        if src_lang and src_lang != "tc":
+                            from . import formatters as _fmt
+
+                            lang_note = f"\n{_fmt._source_language_line(src_lang)}"
                     out.append(
                         (
                             "新闻",
                             nid,
-                            f"📰 {msg}" + (f"\n{n.get('link')}" if n.get("link") else ""),
+                            f"📰 {msg}{lang_note}"
+                            + (f"\n{n.get('link')}" if n.get("link") else ""),
                         )
                     )
             self._set_baseline(last, "news_ids", list(ids), "ids")
@@ -2418,9 +2992,11 @@ class PushDaemon:
             dkey = lead.get("id") or f"{lead.get('item', '')}"
             if dkey and last.get("deal_key") and last["deal_key"] != dkey:
                 lines = [
-                    i18n.L(
-                        f"{d.get('item', '?')}：{d.get('salePrice', '?')}p （库存{d.get('total', '?')}）",
-                        f"{d.get('item', '?')}: {d.get('salePrice', '?')}p ({d.get('total', '?')} in stock)",
+                    ui(
+                        "push.deal_row",
+                        item=d.get("item", "?"),
+                        price=d.get("salePrice", "?"),
+                        stock=d.get("total", "?"),
                     )
                     for d in deals
                 ]
@@ -2428,7 +3004,7 @@ class PushDaemon:
                     (
                         "每日特惠",
                         f"deal-{dkey}",
-                        i18n.L("🏷️ 达沃每日特惠：\n", "🏷️ Darvo's Daily Deal:\n") + "\n".join(lines),
+                        ui("push.deal_message", rows="\n".join(lines)),
                     )
                 )
             self._set_baseline(last, "deal_key", dkey)
@@ -2459,7 +3035,7 @@ class PushDaemon:
             (("每日特惠",), _ev_deals),
         )
         for _evs, _fn in handlers:
-            if not any(e in wanted for e in _evs):
+            if not any(event_code(e) in wanted for e in _evs):
                 continue
             n_before = len(out)
             try:

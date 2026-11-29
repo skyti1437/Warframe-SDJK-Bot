@@ -307,6 +307,11 @@ check("卡面含在线/信用说明", any("信用" in ln for ln in r.lines), str
 o2 = _plugin_with(_FakeClient())
 r2 = asyncio.run(o2._h_xh(_P("赤毒怒雷 辐射"), None, "pc"))
 check("元素筛选生效（只剩 1 条辐射）", "1条" in r2.title, r2.title)
+from core.i18n import use_lang  # noqa: E402
+
+with use_lang("en"):
+    single = asyncio.run(o2._h_xh(_P("赤毒怒雷 radiation"), None, "pc"))
+    check("英文单条挂单标题使用 listing", "(1 listing, " in single.title, single.title)
 
 o3 = _plugin_with(_FakeClient())
 r3 = asyncio.run(o3._h_xh(_P("赤毒怒雷 40"), None, "pc"))
@@ -314,6 +319,7 @@ check("数值筛选生效（伤害≥40 剩 2 条）", "2条" in r3.title, r3.ti
 
 o4 = _plugin_with(_FakeClient())
 r4 = asyncio.run(o4._h_xh(_P("科达血肢"), None, "pc"))
+check("终幕武器解析到 Coda 拍卖类目", o4.client.last_type == "coda")
 # 2026-09-18 改版：无类目提示改为「拍卖类目 + 不是识别失败 + 已核对数量 + 替代路径」
 check(
     "★ WM 无该类目时给准确提示（不是内部错误）",
@@ -357,7 +363,7 @@ async def lich_name_entry():
                 f"带空格玄骸名称与过滤参数分开：{command}",
                 title in reply.title
                 and fake.last_type == expected_type
-                and ("1条" in reply.title or "1 listings" in reply.title),
+                and ("1条" in reply.title or "(1 listing," in reply.title),
                 reply.title,
             )
     finally:

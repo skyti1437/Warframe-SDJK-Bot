@@ -15,7 +15,9 @@ import httpx
 
 from . import matching
 from .api_client import community_static_urls, private_url_reason
-from .i18n import L, is_en
+from .formatters import _stat_name
+from .i18n import is_en, uses_tc_pack
+from .ui_messages import ui
 from .parser import RIVEN_STAT_ZH
 
 SNAPSHOT_NAME = "riven_sale.json"
@@ -47,12 +49,7 @@ def source_url(value: str) -> str:
         ):
             raise ValueError
     except ValueError:
-        raise ValueError(
-            L(
-                "请填写有效的 HTTP(S) CSV/JSON 快照网址",
-                "Use a valid HTTP(S) CSV/JSON snapshot URL",
-            )
-        ) from None
+        raise ValueError(ui("riven.sale.use_a_valid_http_s_csv_json")) from None
     return url
 
 
@@ -270,22 +267,30 @@ _ZH = {
 
 
 def lines(result: SaleResult) -> list[str]:
-    out = [L("◆ 出售参考", "◆ Selling reference")]
+    out = [ui("riven.sale.selling_reference")]
     if not result.row:
         text = {
-            "invalid": L(
-                "请在后台填写有效的出售参考网址", "Configure a valid selling reference URL"
-            ),
-            "unavailable": L(
-                "出售参考源暂时无法读取", "Selling reference is temporarily unavailable"
-            ),
-            "missing": L("出售参考表未列出该武器", "Weapon not listed by the selling reference"),
+            "invalid": ui("riven.sale.configure_a_valid_selling_reference_url"),
+            "unavailable": ui("riven.sale.selling_reference_is_temporarily_unavailable"),
+            "missing": ui("riven.sale.weapon_not_listed_by_the_selling_reference"),
         }
         return [*out, f"· {text[result.status]}"]
 
     def traits(value, *, negative=False):
-        if is_en() or not value:
-            return value or L("未列", "Not listed")
+        if not value:
+            return ui("riven.sale.not_listed")
+        if uses_tc_pack():
+            return re.sub(
+                r"[A-Za-z]+",
+                lambda match: (
+                    _stat_name(sid)
+                    if (sid := _STAT.get(match[0].upper()))
+                    else ui("riven.sale.unknown_trait")
+                ),
+                value,
+            )
+        if is_en():
+            return value
         return re.sub(
             r"\b[A-Za-z]+\b",
             lambda m: (
@@ -299,10 +304,10 @@ def lines(result: SaleResult) -> list[str]:
     row = result.row
     out.extend(
         [
-            f"· {L('正词条', 'Positive traits')} {traits(row.positive)}",
-            f"· {L('负词条', 'Negative traits')} {traits(row.negative, negative=True)}",
+            f"· {ui('riven.sale.positive_traits')} {traits(row.positive)}",
+            f"· {ui('riven.sale.negative_traits')} {traits(row.negative, negative=True)}",
         ]
     )
     if result.status == "stale":
-        out.append(L("· 暂用上次读取的资料", "· Showing the last available reference"))
+        out.append(ui("riven.sale.showing_the_last_available_reference"))
     return out

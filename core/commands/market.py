@@ -17,11 +17,23 @@ import re
 from typing import Optional
 
 from .. import api_client
-from ..i18n import L, is_en
+from ..i18n import is_en, upstream_lang
 from ..logging_compat import logger
 from .. import formatters as fmt
-from .. import matching
-from ..parser import GROUP_BUY_MAX, WM_PART_EN_MATCH, parse_wm, parse_wr
+from .. import i18n, matching
+from ..game_terms import term
+from ..parser import (
+    DUCAT_TIERS,
+    GROUP_BUY_MAX,
+    RANK_CATEGORY_IDS,
+    WM_PART_EN_MATCH,
+    WM_PART_IDS,
+    parse_wm,
+    parse_wr,
+    tc_filter,
+)
+from ..render import CardPage, CardSemantics
+from ..ui_messages import ui
 from .base import PLUGIN_DIR, Action, Reply, err_card
 
 JUNK_FILE = PLUGIN_DIR / "core" / "data" / "junk.json"
@@ -220,23 +232,22 @@ def _riven_now_by_name(rt: dict, weapons: list) -> dict:
 
 def _disp_name(d: dict) -> str:
     """物品 / 武器的展示名：中文模式官方中文名优先，英文模式英文名优先（回落 slug）。"""
+    if i18n.uses_tc_pack() and (ref := d.get("game_ref")):
+        return term(ref, "name", official_en=d.get("en") or "").display()
     zh, en = d.get("zh"), d.get("en")
     first, second = (en, zh) if is_en() else (zh, en)
-    return first or second or d.get("url_name", "")
+    return (
+        (d.get("names") or {}).get(upstream_lang("wm")) or first or second or d.get("url_name", "")
+    )
 
 
 def _stat_label(sid: str, riven_type: str = "", group: str = "") -> str:
-    """紫卡词条展示名：中文取 RIVEN_STAT_ZH；英文取游戏内英文名（枪械的基伤写 Damage）。"""
+    """紫卡词条展示名：繁中取官方 TC 词条；中文取 RIVEN_STAT_ZH；英文取游戏内英文名（枪械的基伤写 Damage）。"""
+    if i18n.uses_tc_pack():
+        return fmt._riven_stat_cn(sid, riven_type)
     if is_en() and sid == "melee_damage" and not fmt._is_melee_weapon(riven_type, group):
         return "Damage"
     return fmt._stat_name(sid)
-
-
-def _market_page(pool: list[dict], page: int, page_size: int) -> list[dict]:
-    """按卡片相同的页码钳制取当前展示行，不把别页卖家挂到本页按钮。"""
-    pages = max(1, (len(pool) + page_size - 1) // page_size)
-    current = max(1, min(page, pages))
-    return pool[(current - 1) * page_size : current * page_size]
 
 
 def _prime_relic_query(host, item: dict) -> str:
@@ -296,7 +307,39 @@ _RIVEN_RANK_CAT_ALIAS_EN = {
     "unrolled": "未开",
     "veiled": "未开",
 }
-_DUCAT_TIER_ALIAS_EN = {"gold": "金", "silver": "银", "bronze": "铜"}
+_RANK_LEGACY = {key: word for word, key in RANK_CATEGORY_IDS.items()}
+_RANK_INPUT = {
+    **RANK_CATEGORY_IDS,
+    **{word: RANK_CATEGORY_IDS[zh] for word, zh in _RANK_CAT_ALIAS_EN.items()},
+    "riven": "riven",
+}
+_RIVEN_CATEGORY_IDS = {
+    "近战": "melee",
+    "步枪": "rifle",
+    "霰弹枪": "shotgun",
+    "手枪": "pistol",
+    "空战": "archgun",
+    "Zaw": "zaw",
+    "组合枪": "kitgun",
+    "主武": "primary",
+    "副武": "secondary",
+    "未开": "veiled",
+}
+_RIVEN_LEGACY = {key: word for word, key in _RIVEN_CATEGORY_IDS.items()}
+_RIVEN_INPUT = {
+    **{word.casefold(): key for word, key in _RIVEN_CATEGORY_IDS.items()},
+    **{word: _RIVEN_CATEGORY_IDS[zh] for word, zh in _RIVEN_RANK_CAT_ALIAS_EN.items()},
+}
+_DUCAT_LEGACY = {key: word for word, key in DUCAT_TIERS.items()}
+_TC_DUCAT_TIERS = {"銀": "silver", "銅": "bronze"}
+_DUCAT_INPUT = {
+    **DUCAT_TIERS,
+    **{key: key for key in _DUCAT_LEGACY},
+    **_TC_DUCAT_TIERS,
+    "100": "gold",
+    "45": "silver",
+    "15": "bronze",
+}
 
 
 def _is_refresh(text: str) -> bool:
@@ -311,13 +354,28 @@ class MarketCommands:
     # 市场与查价
     # ------------------------------------------------------------------
     @staticmethod
-    def _pick_wm_set_part(parts: list[dict], part: str, en: bool = False) -> Optional[dict]:
+    def _pick_wm_set_part(
+        parts: list[dict], part: str, en: bool = False, *, part_id: str = "", root_slug: str = ""
+    ) -> Optional[dict]:
         """从套装部件里挑出部件词对应的那个；没有返回 None。
 
         「蓝图/总图」= 战甲/武器**总图**：zh 以「蓝图」结尾且不含其他部件词
         （「机体蓝图」也以蓝图结尾，得排除）。其余部件词按 zh 包含匹配
         （「头部」命中「XX Prime 头部神经光元蓝图」）。
         """
+        if part_id:
+            root = root_slug.removesuffix("_set")
+            roles = {part_id, *(w.replace(" ", "_") for w in WM_PART_EN_MATCH.get(part, ()))}
+            if root:
+                slug_candidates = {
+                    f"{root}_{role}{suffix}"
+                    for role in roles
+                    for suffix in (("",) if part_id == "blueprint" else ("", "_blueprint"))
+                }
+                matches = [p for p in parts if p.get("url_name") in slug_candidates]
+                if len(matches) == 1:
+                    return matches[0]
+            en = True
         if en:
             # 英文写法的部件词：按英文名匹配（匹配不到再走下面的中文名路径）
             words = WM_PART_EN_MATCH.get(part, ())
@@ -356,52 +414,23 @@ class MarketCommands:
         capability = getattr(self, "_can_send_actions", None)
         can_actions = callable(capability) and capability(event)
 
-        q = parse_wm(parsed.content, parsed.preset)
+        q = parse_wm(parsed.content, parsed.preset, quoted=getattr(parsed, "quoted_content", ()))
         if q.group_buy:
             return await self._wm_group_buy(q, platform)
         if not q.item:
             reply = err_card(
-                L(
-                    "没有写物品名",
-                    "No item name given",
-                ),
-                L(
-                    "按 wm 物品名 [部件] … 的格式重发，例如「wm 母牛 蓝图」",
-                    'Resend as wm <item> [-r], e.g. "wm Mesa Prime Blueprint"',
-                ),
-                (
-                    L("用法", "Usage"),
-                    L(
-                        "wm 物品名 [部件] [收购|合购a*2,b] [N个] [零级/满级/N级] "
-                        "[完整/优良/无瑕/光辉] [墨染] [-r]",
-                        "wm <item name> [-r]",
-                    ),
-                ),
-                (
-                    L("部件", "Parts"),
-                    L(
-                        "蓝图（总图）/ 机体 / 系统 / 头部 / 配件（全部部件比价），"
-                        "如 wm 母牛 蓝图；头部可连写「头」（wm 水晶头 = wm 水晶 头部）",
-                        "Put the part in the item name, e.g. wm Mesa Prime Blueprint / "
-                        "Chassis / Neuroptics / Systems; for a whole set, send the set name",
-                    ),
-                ),
-                (
-                    L("品级", "Rank"),
-                    L(
-                        "满级按物品实际满级（赋能 5 级 / 川流不息 5 级 / "
-                        "生命力 10 级）；精炼档只对遗物，墨染只看墨染 Mod",
-                        "Max rank follows the item's real max rank "
-                        "(Arcanes 5, Streamline 5, Vitality 10); refinement tiers only apply to relics",
-                    ),
-                ),
-                title=L("wm 查价", "wm Price Check"),
+                ui("market.no_item"),
+                ui("market.no_item_fix"),
+                (ui("common.usage"), ui("market.usage_text")),
+                (ui("market.parts_label"), ui("market.parts_help")),
+                (ui("market.rank_label"), ui("market.rank_help")),
+                title=ui("market.price_title"),
             )
             if can_actions:
                 reply.actions.append(
                     Action(
-                        L("照示例发", "Send example"),
-                        L("wm 母牛 蓝图", "wm Mesa Prime Blueprint"),
+                        ui("button.send_example"),
+                        ui("market.example_cmd"),
                         mode="fill",
                     )
                 )
@@ -415,13 +444,14 @@ class MarketCommands:
             _cand = await self.client.resolve_wm_item(_full)
             if _cand and (_cand.get("en") or "").lower() == _full.lower():
                 _en_exact = _cand
-                q.item, q.part = _full, ""
+                q.item, q.part, q.part_id = _full, "", ""
         _head = None if _en_exact else await _head_part_resolve(self.client, q.item)
         if _en_exact:
             item = _en_exact
         elif _head:
             q.item, item = _head
             q.part = "头部"
+            q.part_id = WM_PART_IDS[q.part]
         else:
             item = await self.client.resolve_wm_item(q.item)
         if not item and q.part:
@@ -446,7 +476,7 @@ class MarketCommands:
         unknown_tags = not tags or len(tags) != len(raw_tags)
         is_set = "set" in tags
         parts = []
-        if q.part and q.part != "配件" and (is_set or unknown_tags):
+        if q.part_id not in ("", "parts") and (is_set or unknown_tags):
             try:
                 parts = await self.client.wm_set_parts(item["url_name"])
                 single = False
@@ -455,41 +485,31 @@ class MarketCommands:
                     detail = await self.client.wm_item_detail(item["url_name"])
                     single = isinstance(detail, dict) and detail.get("set_root") is False
             except TimeoutError as exc:
-                raise api_client.WarframeAPIError(
-                    L(
-                        "WM 套装部件查询超时，请稍后重试",
-                        "WM set parts request timed out. Try again later",
-                    )
-                ) from exc
+                raise api_client.WarframeAPIError(ui("market.set_parts_timeout")) from exc
             if not single and (
                 not isinstance(parts, list)
                 or not parts
                 or any(not isinstance(p, dict) or not p.get("url_name") for p in parts)
             ):
-                raise api_client.WarframeAPIError(
-                    L(
-                        "WM 套装部件表暂不可用，请稍后重试",
-                        "WM set parts are unavailable. Try again later",
-                    )
-                )
+                raise api_client.WarframeAPIError(ui("market.set_parts_unavailable"))
             if not single:
-                picked = self._pick_wm_set_part(parts, q.part, bool(q.part_en_raw))
+                picked = self._pick_wm_set_part(
+                    parts,
+                    q.part,
+                    bool(q.part_en_raw),
+                    part_id=q.part_id,
+                    root_slug=item["url_name"],
+                )
                 if picked is None:
                     name = _disp_name(item)
                     return err_card(
-                        L(
-                            f"「{name}」没有「{q.part}」这个部件",
-                            f'"{name}" has no "{q.part}" part',
-                        ),
-                        L(
-                            f"从可用部件里选一个重发；或发整套看全部：wm {q.item}",
-                            f"Pick one of the available parts and resend, or send the set to see all: wm {q.item}",
-                        ),
+                        ui("market.part_missing", name=name, part=q.part),
+                        ui("market.part_missing_fix", item=q.item),
                         (
-                            L("可用部件", "Available parts"),
-                            L("、", ", ").join(map(_disp_name, parts)),
+                            ui("market.available_parts"),
+                            ui("common.list_separator").join(map(_disp_name, parts)),
                         ),
-                        title=L("wm 查价", "wm Price Check"),
+                        title=ui("market.price_title"),
                     )
                 item = picked
         # ── 品级 / 遗物精炼 / 墨染 过滤（2026-09-25 补：解析早就有，一直没接）──
@@ -502,28 +522,19 @@ class MarketCommands:
         refinement = q.refinement
         if refinement and not (subtypes & {"intact", "exceptional", "flawless", "radiant"}):
             _w = q.refinement_word or refinement
-            notes.append(
-                L(
-                    f"该物品没有遗物精炼档，「{_w}」已忽略",
-                    f'This item has no relic refinement tiers; "{_w}" ignored',
-                )
-            )
+            notes.append(ui("market.no_refinement_ignored", word=_w))
             refinement = None
         elif refinement:
             _w = q.refinement_word or refinement
-            notes.append(L(f"只看「{_w}」档遗物", f'Showing "{_w}" relics only'))
+            notes.append(ui("market.refinement_only", word=_w))
         moran = q.moran
         if moran and "atragraph" not in subtypes:
-            notes.append(
-                L(
-                    "该物品没有墨染 Mod 变体，「墨染」已忽略",
-                    "This item has no Atragraph variant; Atragraph filter ignored",
-                )
-            )
+            notes.append(ui("market.no_atragraph_ignored"))
             moran = False
         elif moran:
-            notes.append(L("只看墨染 Mod", "Showing Atragraph mods only"))
+            notes.append(ui("market.atragraph_only"))
         display = _disp_name(item)
+        semantic = CardPage("wm", "market", "WARFRAME.MARKET")
         title, lines, best, pool = fmt.fmt_wm_orders(
             display,
             orders,
@@ -535,16 +546,13 @@ class MarketCommands:
             refinement=refinement,
             moran=moran,
             notes=notes,
+            semantic=semantic,
         )
-        hint = (
-            ""
-            if parsed.whisper or not best
-            else L(" · 加 -r 生成游戏密语", " · add -r to generate a whisper")
-        )
+        hint = "" if parsed.whisper or not best else ui("market.orders.source_hint")
         # 套装附带部件参考价（2026-09-14 维护者要求）：单查部件走上面的
         # 归一化匹配（wm 席瓦蓝图），这里只在命中套装时多拉几个部件订单。
         # 具体部件复用已取的部件表。标签缺失时仍可从详情识别套装。
-        if q.part in ("", "配件") and (is_set or unknown_tags):
+        if q.part_id in ("", "parts") and (is_set or unknown_tags):
             try:
                 parts = await self.client.wm_set_parts(item["url_name"])
             except Exception:  # noqa: BLE001
@@ -563,18 +571,18 @@ class MarketCommands:
                         "buy": fmt.wm_best_price(po, "buy"),
                     }
                 )
-            lines.extend(fmt.fmt_wm_set_parts(rows))
-            if q.part == "配件":
-                lines.append(
-                    L(
-                        f"※ 想看某个部件的在售/收购单：wm {q.item} 蓝图（或 机体 / 系统 / 头部）",
-                        f"※ For one part's sell/buy orders, send its full name, "
-                        f"e.g. wm {q.item} Blueprint (or Chassis / Neuroptics / Systems)",
-                    )
-                )
+            fmt.fmt_wm_set_parts(rows, semantic=semantic, lines=lines)
+            if q.part_id == "parts":
+                lines.append(ui("market.single_part_tip", item=q.item))
+        kept = [i for i, line in enumerate(lines) if not line.startswith("※")]
+        semantic.remap({old: new for new, old in enumerate(kept)})
         lines = fmt.limit_notes(lines)  # 注脚收口到卡尾、最多 3 行
         reply = Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, "warframe.market" + hint)
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, "warframe.market" + hint),
+            semantic=CardSemantics((semantic,)),
+            page_position=semantic.page_position,
         )
         if parsed.whisper and pool:
             # -r 给前 5 个卖家各生成一条密语（在线优先同展示顺序，
@@ -584,32 +592,48 @@ class MarketCommands:
                 reply.whisper.append(fmt.build_whisper(o, whisper_item, sell=q.buy))
         if can_actions:
             whisper_item = item.get("en") or item["url_name"]
-            shown = _market_page(pool, parsed.page, self.page_size)
+            page, _ = reply.page_position
+            shown = pool[(page - 1) * self.page_size : page * self.page_size]
             for number, order in enumerate(shown[:4], 1):
                 seller = (order.get("user") or {}).get("ingame_name")
                 if seller and seller != "?":
                     reply.actions.append(
                         Action(
-                            L(f"{number}号", f"#{number}"),
+                            ui("button.number", number=number),
                             fmt.build_whisper(order, whisper_item, sell=q.buy),
                             mode="copy",
                         )
                     )
             query_name = _disp_name(item)
             if query_name:
+                trend_cmd = (
+                    i18n.tc_commands()["trend"].aliases[0]
+                    if i18n.uses_tc_pack()
+                    else ("trend" if is_en() else "趋势")
+                )
                 reply.actions.append(
                     Action(
-                        L("价格趋势", "Price Trend"),
-                        L(f"趋势 {query_name}", f"trend {query_name}"),
+                        ui("button.price_trend"),
+                        f"{trend_cmd} {query_name}",
                         row=1,
                     )
                 )
             relic_query = _prime_relic_query(self, item)
             if relic_query:
+                relic_cmd = (
+                    i18n.tc_commands()["relic"].aliases[0]
+                    if i18n.uses_tc_pack()
+                    else ("relic" if is_en() else "遗物")
+                )
+                relic_target = (
+                    item.get("en") or relic_query
+                    if is_en() and not i18n.uses_tc_pack()
+                    else relic_query
+                )
                 reply.actions.append(
                     Action(
-                        L("所属遗物", "Relic"),
-                        L(f"遗物 {relic_query}", f"relic {item.get('en') or relic_query}"),
+                        ui("button.relic_source"),
+                        f"{relic_cmd} {relic_target}",
                         row=1,
                     )
                 )
@@ -636,16 +660,10 @@ class MarketCommands:
             # 单测/旧调用：只看元数据
             if not has_rank_meta:
                 _w = q_rank_word or q_rank
-                return None, L(
-                    f"该物品没有品级，「{_w}」已忽略",
-                    f'This item has no ranks; "{_w}" ignored',
-                )
+                return None, ui("market.no_ranks_ignored", word=_w)
         elif not ranks:
             _w = q_rank_word or q_rank
-            return None, L(
-                f"该物品的挂单没有品级信息，「{_w}」已忽略",
-                f'Listings for this item carry no rank info; "{_w}" ignored',
-            )
+            return None, ui("market.orders_no_rank_ignored", word=_w)
         if q_rank == -1:
             rank, src = item.get("max_rank"), "item"
             if not rank and ranks:
@@ -653,16 +671,12 @@ class MarketCommands:
             if not rank:
                 rank, src = (5 if "arcane_enhancement" in tags else 10), "fallback"
             rank = int(rank)
-            note = (
-                L(
-                    f"只列满级（按挂单最高 {rank} 级）",
-                    f"Max rank only (highest listed: rank {rank})",
-                )
-                if src == "orders"
-                else L(f"只列满级（{rank}级）的单", f"Max rank only (rank {rank})")
+            note = ui(
+                "market.max_rank_orders" if src == "orders" else "market.max_rank_item",
+                rank=rank,
             )
             return rank, note
-        return q_rank, L(f"只列 {q_rank} 级的单", f"Rank {q_rank} listings only")
+        return q_rank, ui("market.rank_only", rank=q_rank)
 
     async def _wm_suggest(self, query: str) -> Reply:
         """未命中时给中英文候选（含错别字容忍，如 波斯顿→伯斯顿）。"""
@@ -675,18 +689,17 @@ class MarketCommands:
         for _k, _slug in (self.client._aliases.get("lich_items") or {}).items():
             if re.sub(r"[\s·・]+", "", _k).lower() == _nq:
                 _info = self.client.lich_weapon_info(_slug)
-                _zh = _info.get("zh") or _slug
-                _nm = (_info.get("en") or _slug) if is_en() else _zh
+                if i18n.uses_tc_pack():
+                    _nm = term(
+                        f"asset:market/lich/{_slug}", "name", official_en=_info.get("en") or ""
+                    ).display()
+                else:
+                    _zh = _info.get("zh") or _slug
+                    _nm = (_info.get("en") or _slug) if is_en() else _zh
                 return err_card(
-                    L(
-                        f"「{query}」是玄骸武器（{_zh}），不在集市物品表里",
-                        f'"{query}" is a Kuva/Tenet weapon ({_nm}), not in the market item table',
-                    ),
-                    L(
-                        f"改用 xh {_zh}　（支持元素/数值筛选，如 xh {_zh} 辐射 50）",
-                        f"Use xh {_nm} instead (auction listings of Kuva / Tenet weapons)",
-                    ),
-                    title=L("wm 查价", "wm Price Check"),
+                    ui("market.lich_redirect", query=query, name=_nm),
+                    ui("market.lich_redirect_fix", name=_nm),
+                    title=ui("market.price_title"),
                 )
         items = await self.client.wm_items()
         slugs = [it.get("url_name", "") for it in items]
@@ -699,18 +712,15 @@ class MarketCommands:
                     hits.append(h)
         if hits:
             return err_card(
-                L(f"没有找到「{query}」", f'No match for "{query}"'),
-                L("照候选改名重发，或换英文名", "Resend using one of the suggestions"),
-                (L("你是不是想找", "Did you mean"), L("、", ", ").join(hits[:3])),
-                title=L("wm 查价", "wm Price Check"),
+                ui("market.item_not_found", query=query),
+                ui("market.suggest_fix"),
+                (ui("common.did_you_mean"), ui("common.list_separator").join(hits[:3])),
+                title=ui("market.price_title"),
             )
         return err_card(
-            L(f"没有找到「{query}」", f'No match for "{query}"'),
-            L(
-                "换英文名重发（或在 core/data/aliases.json 中补词条）",
-                "Check the spelling and resend with the item's English name",
-            ),
-            title=L("wm 查价", "wm Price Check"),
+            ui("market.item_not_found", query=query),
+            ui("market.not_found_fix"),
+            title=ui("market.price_title"),
         )
 
     async def _wm_group_buy(self, q, platform) -> Reply:
@@ -719,12 +729,9 @@ class MarketCommands:
             item = await self.client.resolve_wm_item(name)
             if not item:
                 return err_card(
-                    L(f"合购中有物品未找到：{name}", f"Item in the group buy not found: {name}"),
-                    L(
-                        "检查该名称写法（可换英文名）后重发，或把它从合购单里去掉",
-                        "Check the spelling and resend, or remove it from the list",
-                    ),
-                    title=L("wm 合购", "wm Group Buy"),
+                    ui("market.group_buy_missing", name=name),
+                    ui("market.group_buy_missing_fix"),
+                    title=ui("market.group_buy_title"),
                 )
             slug = item["url_name"]
             quantities[slug] = quantities.get(slug, 0) + qty
@@ -762,55 +769,42 @@ class MarketCommands:
             covered = len(items)
             if rank_i == 0:  # 卡首答案：最优卖家
                 lines.append(
-                    L(
-                        f"◆ 最优卖家：{seller}｜覆盖 {covered}/{n_items} 件｜合计约 {total}p",
-                        f"◆ Best Seller: {seller}｜Covers {covered}/{n_items} items｜About {total}p total",
+                    ui(
+                        "market.group_buy_best",
+                        seller=seller,
+                        covered=covered,
+                        total=n_items,
+                        price=total,
                     )
                 )
-                lines.append(
-                    L(
-                        "◆ 候选卖家（覆盖件数多优先，其次合计价低）",
-                        "◆ Candidate Sellers (most items covered first, then lowest total)",
-                    )
-                )
-                lines.append(L("　卖家　覆盖　合计", "　Seller　Covered　Total"))
+                lines.append(ui("market.group_buy_candidates"))
+                lines.append(ui("market.group_buy_columns"))
             lines.append(
-                L(
-                    f"· {seller}　{covered}/{n_items} 件　约 {total}p",
-                    f"· {seller}　{covered}/{n_items} items　about {total}p",
+                ui(
+                    "market.group_buy_row",
+                    seller=seller,
+                    covered=covered,
+                    total=n_items,
+                    price=total,
                 )
             )
             for url, (p, c) in items.items():
                 lines.append(f"　{url} × {c} = {p * c}p")
         dropped = getattr(q, "group_buy_dropped", 0)
         cap_tip = (
-            L(
-                f"※ ⚠ 合购单最多 {GROUP_BUY_MAX} 项，超出的 {dropped} 项已忽略",
-                f"※ ⚠ A group buy holds at most {GROUP_BUY_MAX} items; {dropped} extra ignored",
-            )
-            if dropped
-            else ""
+            ui("market.group_buy_cap", limit=GROUP_BUY_MAX, dropped=dropped) if dropped else ""
         )
         if not lines:
             return err_card(
-                L(
-                    "暂时没有在线卖家能凑齐合购单",
-                    "No online seller can cover the whole group buy right now",
-                ),
-                L(
-                    "稍后重试；或减少合购项数、换成单件分开查（wm 物品名）",
-                    "Try again later, or shorten the list / check items one by one (wm <item>)",
-                ),
+                ui("market.group_buy_empty"),
+                ui("market.group_buy_empty_fix"),
                 cap_tip.replace("※ ⚠ ", "⚠ ") if cap_tip else "",
-                title=L("wm 合购", "wm Group Buy"),
+                title=ui("market.group_buy_title"),
             )
         if cap_tip:
             lines.append(cap_tip)
         return Reply(
-            L(
-                "合购最优卖家（同卖家买齐更省事）",
-                "Group Buy Best Seller (one seller for everything)",
-            ),
+            ui("market.group_buy_result_title"),
             lines,
             footer=fmt.fmt_platform_footer(platform),
         )
@@ -909,34 +903,38 @@ class MarketCommands:
         slug = self.client._VEILED_SLUGS.get(cat)
         if not slug:
             return err_card(
-                L("没有这个未开紫卡类别", "No such unrevealed riven category"),
-                L(
-                    "改用：近战/步枪/霰弹枪/手枪/曲翼/组合枪/Zaw/守护",
-                    "Use: melee / rifle / shotgun / pistol / archgun / kitgun / zaw / companion",
-                ),
+                ui("riven.veiled_unknown"),
+                ui("riven.veiled_unknown_fix"),
             )
         orders, _info = await self.client.wm_orders(slug, platform)
         # 短名（「手枪」而不是「手枪未开紫卡」），免得标题变成「未开紫卡 · 手枪未开紫卡」；
         # 短名从既有 _VEILED_TYPE_ZH 去后缀得到，不新造词表。
         label = (
-            cat
-            if is_en()
-            else fmt._VEILED_TYPE_ZH.get(cat, cat).removesuffix("未开紫卡").strip() or cat
+            fmt._veiled_name(cat)
+            if i18n.uses_tc_pack()
+            else (
+                cat
+                if is_en()
+                else fmt._VEILED_TYPE_ZH.get(cat, cat).removesuffix("未开紫卡").strip() or cat
+            )
         )
+        semantic = CardPage("wr", "veiled_orders", "RIVEN AUCTIONS")
         title, lines, _best, _pool = fmt.fmt_wm_orders(
-            L(f"未开紫卡 · {label}", f"Unrevealed Riven · {label}"),
+            ui("riven.veiled_title", label=label),
             orders,
             buy=False,
             page=parsed.page,
             page_size=self.page_size,
+            semantic=semantic,
         )
-        lines.append(
-            L(
-                "※ 未开紫卡只有「武器类别」没有具体武器名；加类别看别的：wr 未开",
-                '※ Unrevealed rivens only have a weapon category, no weapon name; add a category to see others: "wr unrevealed"',
-            )
+        lines.append(ui("riven.veiled_note"))
+        return Reply(
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform),
+            semantic=CardSemantics((semantic,)),
+            page_position=semantic.page_position,
         )
-        return Reply(title, lines, footer=fmt.fmt_platform_footer(platform))
 
     async def _h_wr(self, parsed, event, platform) -> Reply:
         capability = getattr(self, "_can_send_actions", None)
@@ -947,40 +945,36 @@ class MarketCommands:
             return await self._wr_veiled(_vc, parsed, platform)
 
         q = parse_wr(parsed.content)
+        if q.invalid_prices:
+            return err_card(
+                ui(
+                    "riven.source.invalid_value",
+                    line=ui("common.list_separator").join(q.invalid_prices),
+                ),
+                f"wr {q.weapon or 'Rubico'} 500-1000p",
+                title=ui("riven.auctions_card_title"),
+            )
         if q.unrecognized_stats:
             return err_card(
-                L(
-                    "无法识别紫卡筛选词：「" + "、".join(q.unrecognized_stats) + "」",
-                    'Unrecognized riven filter: "' + ", ".join(q.unrecognized_stats) + '"',
+                ui(
+                    "riven.unknown_filter",
+                    words=ui("common.list_separator").join(q.unrecognized_stats),
                 ),
-                L(
-                    "检查负词条写法后重发；可使用卡面全称或短名，英文不区分大小写",
-                    "Check how the negative stat is written and resend; full in-game names or short names both work, case-insensitive",
-                ),
-                title=L("紫卡拍卖", "Riven Auctions"),
+                ui("riven.unknown_filter_fix"),
+                title=ui("riven.auctions_card_title"),
             )
         if not q.weapon:
             reply = err_card(
-                L("没有写武器名", "No weapon name given"),
-                L(
-                    "按 wr 武器名 [筛选词] 的格式重发，例如「wr 绝路 暴击」",
-                    'Resend as wr <weapon> [filters], e.g. "wr Rubico Critical Chance"',
-                ),
-                (
-                    L("用法", "Usage"),
-                    L(
-                        "wr 武器名 [最新|离线] [r槽/-槽/角槽] [1000p] "
-                        "[零洗/低洗/废洗/N洗] [词条连写如:基多暴负变焦] [2+|3+1] [-r]",
-                        "wr <weapon> [stats, e.g. Critical Chance] [1000p] [2+|3+1] [-r]",
-                    ),
-                ),
-                title=L("紫卡拍卖", "Riven Auctions"),
+                ui("lich.no_weapon"),
+                ui("riven.no_weapon_fix"),
+                (ui("common.usage"), ui("riven.usage_text")),
+                title=ui("riven.auctions_card_title"),
             )
             if can_actions:
                 reply.actions.append(
                     Action(
-                        L("照示例发", "Send example"),
-                        L("wr 绝路 暴击", "wr Rubico Critical Chance"),
+                        ui("button.send_example"),
+                        ui("riven.example_cmd"),
                         mode="fill",
                     )
                 )
@@ -991,18 +985,15 @@ class MarketCommands:
                 tips = await self.client.suggest_riven_weapons(q.weapon)
                 if tips:
                     return err_card(
-                        L(f"未找到紫卡武器「{q.weapon}」", f'Riven weapon not found: "{q.weapon}"'),
-                        L("照候选改名重发", "Resend using one of the suggestions"),
-                        (L("你是不是想找", "Did you mean"), L("、", ", ").join(tips)),
-                        title=L("紫卡拍卖", "Riven Auctions"),
+                        ui("riven.weapon_not_found", weapon=q.weapon),
+                        ui("riven.weapon_suggest_fix"),
+                        (ui("common.did_you_mean"), ui("common.list_separator").join(tips)),
+                        title=ui("riven.auctions_card_title"),
                     )
                 return err_card(
-                    L(f"未找到紫卡武器「{q.weapon}」", f'Riven weapon not found: "{q.weapon}"'),
-                    L(
-                        "请使用英文名，或补充别名表后重发",
-                        "Check the spelling and resend with the weapon's English name",
-                    ),
-                    title=L("紫卡拍卖", "Riven Auctions"),
+                    ui("riven.weapon_not_found", weapon=q.weapon),
+                    ui("riven.weapon_not_found_fix"),
+                    title=ui("riven.auctions_card_title"),
                 )
             weapon = await riven_market_weapon(self.client, q.weapon, asked)
         url_name = weapon["url_name"]
@@ -1099,85 +1090,68 @@ class MarketCommands:
             else None
         )
         ordered = fmt.wr_sorted_auctions(pool, presorted=bool(relaxed), exact_ids=exact_ids)
+        semantic = CardPage("wr", "auctions", "RIVEN AUCTIONS")
+        page_size = max(4, self.page_size - 4)
         title, lines, best = fmt.fmt_wr_auctions(
             wname,
             ordered,
             page=parsed.page,
-            page_size=max(4, self.page_size - 4),
+            page_size=page_size,
             riven_type=rtype,
             group=weapon.get("group", ""),
             # 放宽档的排序是「词条命中率优先」，必须原样保留 —— 渲染层默认
             # 按 在线+价格 重排会把命中的挂单冲散
             presorted=True,  # 卡片与按钮使用上面的同一个排序结果
             exact_ids=exact_ids,
+            semantic=semantic,
         )
+        formatted_count = len(lines)
         _grp = weapon.get("group", "")
         filters = [f"▲{_stat_label(s, rtype, _grp)}" for s in dict.fromkeys(q.stats)]
         filters += [f"▼{_stat_label(s, rtype, _grp)}" for s in dict.fromkeys(q.negatives)]
         if q.require_negative and not q.negatives:
-            filters.append(L("任意负面", "Any negative"))
+            filters.append(ui("riven.any_negative"))
+        if q.min_price is not None and q.max_price is not None:
+            filters.append(f"{q.min_price}–{q.max_price}p")
+        elif q.min_price is not None:
+            filters.append(f"≥{q.min_price}p")
+        elif q.max_price is not None:
+            filters.append(f"≤{q.max_price}p")
         if filters or strict_3p1:
-            suffix = L("（3+1，不自动放宽）", " (3+1, not relaxed)") if strict_3p1 else ""
+            suffix = ui("riven.strict_3p1") if strict_3p1 else ""
             lines.insert(
                 0,
-                L(
-                    "◆ 筛选：" + "、".join(filters) + suffix,
-                    "◆ Filter: " + ", ".join(filters) + suffix,
+                ui(
+                    "riven.filter_line",
+                    filters=ui("common.list_separator").join(filters),
+                    suffix=suffix,
                 ),
             )
         _asked = _disp_name(asked)
         if url_name != asked.get("url_name"):
             # ★ 2026-10-10：变体（Dex/Prime/棱晶/赤毒…）改查家族主武器 ⇒ 卡面写明，
             #   免得玩家以为把「Dex 侍刃」看成了「侍刃」。
-            lines.insert(
-                0,
-                L(
-                    f"※ 紫卡按家族挂单，「{_asked}」已按主武器「{wname}」查",
-                    f'※ Rivens are listed per weapon family; "{_asked}" was checked as its base weapon "{wname}"',
-                ),
-            )
+            lines.insert(0, ui("riven.family_base_note", asked=_asked, base=wname))
         if asked.get("_fuzzy_from"):  # 形近兜底标记在解析结果上（改查主武器后仍要提示）
-            lines.insert(
-                0,
-                L(
-                    f"※ 「{asked['_fuzzy_from']}」按「{_asked}」查询",
-                    f'※ "{asked["_fuzzy_from"]}" was checked as "{_asked}"',
-                ),
-            )
+            lines.insert(0, ui("riven.fuzzy_note", raw=asked["_fuzzy_from"], matched=_asked))
+        prepended = len(lines) - formatted_count
+        kept = [i for i, line in enumerate(lines) if not line.startswith("※")]
+        semantic.remap({old - prepended: new for new, old in enumerate(kept)})
         _off = [a for a in pool if ((a.get("owner") or {}).get("status") or "offline") == "offline"]
         if _off:
-            lines.append(
-                L(
-                    f"※ 含 {len(_off)} 条离线挂单（已排在在线之后）",
-                    f"※ Includes {len(_off)} offline listing(s) (ranked after online ones)",
-                )
-            )
+            lines.append(ui("riven.offline_included", count=len(_off)))
         if relaxed == "offline":
-            lines.append(
-                L(
-                    "※ 完全符合词条的挂单卖家目前都不在线，已按 在线优先 → 价格升序 列出",
-                    "※ Sellers of exact-match listings are all offline; sorted online first, then price ascending",
-                )
-            )
+            lines.append(ui("riven.relaxed_offline"))
         elif relaxed == "loose":
-            lines.append(
-                L(
-                    "※ 没有完全符合条件的挂单，以上按词条命中率与价格给出最接近选项",
-                    "※ No listing matches exactly; the closest options by stat match and price are shown",
-                )
-            )
+            lines.append(ui("riven.relaxed_loose"))
         # 「加 -r 生成密语」是用法提示，进页脚（与 wm 同口径）；注脚收口到卡尾、最多 3 行
-        _hint = (
-            ""
-            if parsed.whisper or not best
-            else L(" · 加 -r 生成游戏内私聊密语", " · add -r to generate an in-game whisper")
-        )
+        _hint = "" if parsed.whisper or not best else ui("riven.whisper_hint")
         reply = Reply(
             title,
             fmt.limit_notes(lines),
-            footer=fmt.fmt_platform_footer(
-                platform, L("warframe.market 紫卡", "warframe.market Rivens") + _hint
-            ),
+            footer=fmt.fmt_platform_footer(platform, ui("riven.market_source") + _hint),
+            semantic=CardSemantics((semantic,)),
+            page_position=semantic.page_position,
         )
 
         def auction_whisper(auction):
@@ -1191,7 +1165,8 @@ class MarketCommands:
         if parsed.whisper and best:
             reply.whisper.append(auction_whisper(best))
         if can_actions:
-            shown = _market_page(ordered, parsed.page, max(4, self.page_size - 4))
+            page, _ = reply.page_position
+            shown = ordered[(page - 1) * page_size : page * page_size]
             for number, auction in enumerate(shown, 1):
                 owner = auction.get("owner") or {}
                 seller = owner.get("ingame_name")
@@ -1199,7 +1174,7 @@ class MarketCommands:
                     continue
                 reply.actions.append(
                     Action(
-                        L(f"{number}号", f"#{number}"),
+                        ui("button.number", number=number),
                         auction_whisper(auction),
                         mode="copy",
                         row=(number - 1) // 5,
@@ -1207,16 +1182,26 @@ class MarketCommands:
                 )
             row = (len(shown) + 4) // 5
             if _asked:
+                dispo_cmd = (
+                    i18n.tc_commands()["disposition"].aliases[0]
+                    if i18n.uses_tc_pack()
+                    else ("dispo" if is_en() else "倾向")
+                )
+                ranges_cmd = (
+                    i18n.tc_commands()["ranges"].aliases[0]
+                    if i18n.uses_tc_pack()
+                    else ("rivenranges" if is_en() else "词条范围")
+                )
                 reply.actions.extend(
                     [
                         Action(
-                            L("倾向", "Disposition"),
-                            L(f"倾向 {_asked}", f"dispo {_asked}"),
+                            ui("button.disposition"),
+                            f"{dispo_cmd} {_asked}",
                             row=row,
                         ),
                         Action(
-                            L("词条范围", "Stat Ranges"),
-                            L(f"词条范围 {_asked}", f"rivenranges {_asked}"),
+                            ui("button.riven_ranges"),
+                            f"{ranges_cmd} {_asked}",
                             row=row,
                         ),
                     ]
@@ -1232,23 +1217,11 @@ class MarketCommands:
     def _rank_guide(platform) -> Reply:
         """榜单未建立时的引导卡。"""
         return Reply(
-            L("价格排行", "Price Rankings"),
+            ui("rank.guide_title"),
             [
-                L(
-                    "◆ 状态：全量价格榜单还未建立",
-                    "◆ Status: the full price board has not been built yet",
-                ),
-                L(
-                    "※ 请管理员发「排行 刷新」启动后台抓取（耗时随候选数量和行情额度变化，"
-                    "期间排行照常可查）",
-                    '※ An admin can send "rank refresh" to start the background crawl '
-                    "(time depends on candidates and market quota; rankings stay available meanwhile)",
-                ),
-                L(
-                    "※ 完成后：「排行」看 甲/武器/卡 三榜，「排行 分类」看 20 名完整榜",
-                    '※ Afterwards: "rank" shows the Warframe / Weapon / MOD boards, '
-                    '"rank <category>" shows the full top 20',
-                ),
+                ui("rank.guide_status"),
+                ui("rank.guide_refresh"),
+                ui("rank.guide_after"),
             ],
             footer=fmt.fmt_platform_footer(platform, "warframe.market"),
         )
@@ -1262,48 +1235,25 @@ class MarketCommands:
         if _is_refresh(content) and (parsed.preset or "") != "紫卡" and not _riven_en:
             if not self._is_admin(event):
                 return Reply(
-                    L("排行刷新", "Rankings Refresh"),
-                    [
-                        L(
-                            "只有管理员才能重抓 WM 全量排行；可发送「排行」查阅或「排行 进度」查看进度。",
-                            'Only admins can re-crawl the full WM rankings; send "rank" to view them '
-                            'or "rank progress" to check progress.',
-                        )
-                    ],
+                    ui("rank.refresh_title"),
+                    [ui("rank.refresh_admin_only")],
                     text_only=True,
                 )
             try:
                 started, done, total = self.client.start_rank_crawl()
             except api_client.WarframeAPIError as exc:
                 return Reply(
-                    L("排行刷新", "Rankings Refresh"),
-                    [
-                        L(
-                            f"未启动抓取：{api_client.public_error_text(exc)}",
-                            f"Crawl not started: {api_client.public_error_text(exc)}",
-                        )
-                    ],
+                    ui("rank.refresh_title"),
+                    [ui("rank.refresh_not_started", error=api_client.public_error_text(exc))],
                     text_only=True,
                 )
-            state = (
-                L("已启动新一轮全量抓取", "A new full crawl has started")
-                if started
-                else L("抓取已在进行中", "A crawl is already running")
-            )
+            state = ui("rank.crawl_started" if started else "rank.crawl_already_running")
             return Reply(
-                L("排行刷新", "Rankings Refresh"),
+                ui("rank.refresh_title"),
                 [
-                    L(
-                        f"◆ 状态：{state}（候选 {total or '待统计'} 项，候选数不等于联网次数；耗时看进度）",
-                        f"◆ Status: {state} ({total or 'counting'} candidates; "
-                        "candidates are not network calls; see progress for timing)",
-                    ),
-                    L(f"◆ 当前进度：{done}/{total or '?'}", f"◆ Progress: {done}/{total or '?'}"),
-                    L(
-                        "※ 抓取期间排行照常可查（显示已完成部分）；可稍后重发本指令看进度",
-                        "※ Rankings stay available during the crawl (completed part shown); "
-                        "resend this command later to check progress",
-                    ),
+                    ui("rank.refresh_status", state=state, total=total or ui("rank.counting")),
+                    ui("rank.progress_line", done=done, total=total or "?"),
+                    ui("rank.refresh_note"),
                 ],
                 footer=fmt.fmt_platform_footer(platform, "warframe.market"),
             )
@@ -1314,34 +1264,31 @@ class MarketCommands:
                 bool(task and not task.done())
                 or self.client._crawl_lock("_rank_crawl_lock").locked()
             )
-            _state = (
-                L("抓取进行中", "Crawl in progress")
-                if running
-                else L("当前没有抓取任务", "No crawl running")
-            )
-            _done = f"{int(data.get('done') or 0)}/{int(data.get('total') or 0) or '?'}"
+            _state = ui("rank.progress_running" if running else "rank.progress_idle")
+            _done = int(data.get("done") or 0)
+            _total = int(data.get("total") or 0) or "?"
             return Reply(
-                L("排行进度", "Rankings Progress"),
+                ui("rank.progress_title"),
                 [
-                    L(f"◆ 状态：{_state}", f"◆ Status: {_state}"),
-                    L(f"◆ 当前进度：{_done}", f"◆ Progress: {_done}"),
+                    ui("rank.progress_status", state=_state),
+                    ui("rank.progress_line", done=_done, total=_total),
                 ],
             )
-        cat = parsed.preset or ""
-        if not cat:
-            for t in parsed.content or []:
-                c = t.replace("排行", "").strip()
-                c = _RANK_CAT_ALIAS_EN.get(c.lower(), c)
-                if c.lower() == "riven":
-                    c = "紫卡"
-                if c in self._RANK_CN or c == "紫卡":
-                    cat = c
-                    break
-            else:
-                cat = content.strip()
-                cat = _RANK_CAT_ALIAS_EN.get(cat.lower(), cat)
-        if cat == "紫卡":
+        preset = getattr(parsed, "preset_id", None) or _RANK_INPUT.get(parsed.preset or "")
+        category_id = preset or next(
+            (
+                code
+                for token in parsed.content or ()
+                if (
+                    code := tc_filter("rank", "category", token)
+                    or _RANK_INPUT.get(token.replace("排行", "").strip().casefold())
+                )
+            ),
+            None,
+        )
+        if category_id == "riven":
             return await self._h_riven_rank(parsed, event, platform)
+        cat = _RANK_LEGACY.get(category_id, content.strip())
         if not cat:
             rows = self.client.rank_rows()
             if not rows:
@@ -1350,24 +1297,25 @@ class MarketCommands:
             return Reply(
                 title,
                 lines,
-                footer=fmt.fmt_platform_footer(
-                    platform, L("warframe.market 成交", "warframe.market trades")
-                ),
+                footer=fmt.fmt_platform_footer(platform, ui("rank.market_source")),
             )
         if cat not in self.client.RANK_CATEGORIES:
-            return err_card(
-                L(f"未知分类「{cat}」", f'Unknown category "{cat}"'),
-                L(
-                    "从可选分类里选一个重发；紫卡排行请发「紫卡排行」",
-                    'Pick one of the categories and resend; for riven rankings send "rank riven"',
-                ),
-                (
-                    L("可选", "Options"),
+            opts = (
+                " / ".join(
+                    ui("rank.category_" + fmt._RANK_CAT_EN[c].lower()) for c in self._RANK_CN
+                )
+                if i18n.uses_tc_pack()
+                else (
                     " / ".join(self._RANK_CN)
                     if not is_en()
-                    else " / ".join(fmt._RANK_CAT_EN[c] for c in self._RANK_CN),
-                ),
-                title=L("市场排行", "Market Rankings"),
+                    else " / ".join(fmt._RANK_CAT_EN[c] for c in self._RANK_CN)
+                )
+            )
+            return err_card(
+                ui("rank.unknown_category", v1=cat),
+                ui("rank.unknown_category_fix"),
+                (ui("rank.options_label"), opts),
+                title=ui("rank.market_title"),
             )
         rows = self.client.rank_rows()
         if not rows:
@@ -1376,9 +1324,7 @@ class MarketCommands:
         return Reply(
             title,
             lines,
-            footer=fmt.fmt_platform_footer(
-                platform, L("warframe.market 成交", "warframe.market trades")
-            ),
+            footer=fmt.fmt_platform_footer(platform, ui("rank.market_source")),
         )
 
     async def _h_riven_rank(self, parsed, event, platform) -> Reply:
@@ -1396,16 +1342,13 @@ class MarketCommands:
         except Exception as e:  # noqa: BLE001
             logger.warning("[sdjk] 紫卡周报拉取失败：%r", e)
             return err_card(
-                L(
-                    f"紫卡周报暂时拉取失败：{api_client.public_error_text(e)}",
-                    f"Weekly riven report temporarily unavailable: {api_client.public_error_text(e)}",
-                ),
-                L("稍后重发「紫卡排行」", 'Try "rank riven" again later'),
-                title=L("紫卡排行", "Riven Rankings"),
+                ui("rank.riven_fetch_failed", error=api_client.public_error_text(e)),
+                ui("rank.riven_retry_fix"),
+                title=ui("rank.riven_title"),
             )
         requested_platform = api_client._de_riven_platform(platform)
         actual_platform = api_client._de_riven_platform(snap.get("platform") or platform)
-        source = L("DE 官方周报", "DE Official Weekly Report")
+        source = ui("rank.de_weekly_source")
         if requested_platform != "PC" or actual_platform != "PC":
             source += f"（{actual_platform}）"
 
@@ -1413,50 +1356,34 @@ class MarketCommands:
             if requested_platform != "PC":
                 # 格式器的通用提示默认能启动PC现价；主机请求须给出明确的平台命令。
                 reply.lines = [
-                    L(
-                        "※ WM 现价目前仅维护 PC，可用「紫卡排行 -pc」查看。",
-                        '※ Live WM prices are only maintained for PC; use "rank riven -pc" to view them.',
-                    )
-                    if line == fmt._riven_now_note("")
-                    else line
+                    ui("rank.riven_pc_only_note") if line == fmt._riven_now_note("") else line
                     for line in reply.lines
                 ]
             if snap.get("fallback_from"):
-                reply.lines.append(
-                    L(
-                        f"※ {snap['fallback_from']} 周报暂不可用，本次回落 PC 官方周报。",
-                        f"※ The {snap['fallback_from']} weekly report is unavailable; fell back to the PC report.",
-                    )
-                )
+                reply.lines.append(ui("rank.riven_fallback_pc", plat=snap["fallback_from"]))
             return reply
 
         weapons = await self.client.wm_riven_weapons()
         zhm = {w.get("en", "").lower(): (w.get("zh") or "") for w in weapons}
-        cat = ""
-        for t in parsed.content or []:
-            k = t.replace("排行", "").strip()
-            if k.lower() == "riven":  # 「rank riven melee」里的 riven 本身不是分类
-                continue
-            k = _RIVEN_RANK_CAT_ALIAS_EN.get(k.lower(), k)
-            if k in fmt._RIVEN_ITEM_TYPE or k in ("主武", "副武", "未开"):
-                cat = k
-                break
+        category_id = next(
+            (
+                code
+                for token in parsed.content or ()
+                if (code := _RIVEN_INPUT.get(token.replace("排行", "").strip().casefold()))
+            ),
+            None,
+        )
+        cat = _RIVEN_LEGACY.get(category_id, "")
         # 现价抓取只维护PC；主机官方周报不能拼进PC挂单价计算涨跌。
         rt = self.client.riven_realtime_rows() if actual_platform == "PC" else {}
         if _is_refresh(content):
             if requested_platform != "PC":
                 return weekly_reply(
                     Reply(
-                        L("紫卡排行刷新", "Riven Rankings Refresh"),
+                        ui("rank.riven_refresh_title"),
                         [
-                            L(
-                                "◆ 状态：已强制更新 DE 官方周报",
-                                "◆ Status: DE official weekly report force-updated",
-                            ),
-                            L(
-                                "◆ WM 现价：目前仅维护 PC，未启动抓取；需要时使用「紫卡排行 刷新 -pc」",
-                                '◆ WM live prices: only maintained for PC, no crawl started; use "rank riven refresh -pc" if needed',
-                            ),
+                            ui("rank.riven_refresh_status"),
+                            ui("rank.riven_refresh_pc_only"),
                         ],
                         footer=fmt.fmt_platform_footer(platform, source),
                     )
@@ -1464,61 +1391,30 @@ class MarketCommands:
             if not self._is_admin(event):
                 when = fmt.format_time(rt.get("ts"), "%Y-%m-%d %H:%M")
                 return Reply(
-                    L("紫卡排行刷新", "Riven Rankings Refresh"),
+                    ui("rank.riven_refresh_title"),
                     [
-                        L(
-                            "◆ 状态：已强制更新 DE 官方周报",
-                            "◆ Status: DE official weekly report force-updated",
-                        ),
-                        L(
-                            "◆ WM 现价：由管理员手动拉取（「紫卡排行 刷新」或面板按钮），避免频繁触发市场限流",
-                            "◆ WM live prices: pulled manually by an admin ("
-                            '"rank riven refresh" or the panel button) to avoid market rate limits',
-                        ),
-                        L(
-                            f"◆ 最近一次现价：{when or '还没拉过'}",
-                            f"◆ Last live-price pull: {when or 'never'}",
-                        ),
+                        ui("rank.riven_refresh_status"),
+                        ui("rank.riven_refresh_admin_note"),
+                        ui("rank.riven_last_pull", when=when or ui("rank.riven_never")),
                     ],
                     footer=fmt.fmt_platform_footer(platform, source),
                 )
             state, n, total = self.client.start_riven_rt_crawl()
-            say = L(
-                {
-                    "started": "已启动拉取",
-                    "running": "拉取已在进行中",
-                    "cooldown": "冷却中，未启动抓取；距上次开始及结束均需满 10 分钟后再试",
-                }.get(state, state),
-                {
-                    "started": "Pull started",
-                    "running": "A pull is already running",
-                    "cooldown": "On cooldown, not started; wait 10 minutes after the last start and finish",
-                }.get(state, state),
-            )
+            state_key = {
+                "started": "rank.riven_state_started",
+                "running": "rank.riven_state_running",
+                "cooldown": "rank.riven_state_cooldown",
+            }.get(state)
+            say = ui(state_key) if state_key else state
             return Reply(
-                L("紫卡排行刷新", "Riven Rankings Refresh"),
+                ui("rank.riven_refresh_title"),
                 [
-                    L(
-                        "◆ 周报：已强制更新 DE 官方周报",
-                        "◆ Weekly report: DE official weekly report force-updated",
-                    ),
-                    L(
-                        f"◆ WM 现价：{say}（目标 {total or '待统计'} 把，与其它行情查询共用额度；耗时看进度）",
-                        f"◆ WM live prices: {say} (target {total or 'counting'} weapons; "
-                        "shares quota with other market queries; see progress for timing)",
-                    ),
-                    L(
-                        f"◆ 当前已收录：{n}/{total or '?'} 把",
-                        f"◆ Collected so far: {n}/{total or '?'} weapons",
-                    ),
-                    L(
-                        "※ 拉完后「紫卡排行」各行末尾会多出「WM挂单 / 变化」两列",
-                        '※ Once done, "rank riven" rows gain two columns: "WM Listing / Change"',
-                    ),
+                    ui("rank.riven_weekly_updated"),
+                    ui("rank.riven_rt_status", state=say, total=total or ui("rank.counting")),
+                    ui("rank.riven_collected", done=n, total=total or "?"),
+                    ui("rank.riven_columns_tip"),
                 ],
-                footer=fmt.fmt_platform_footer(
-                    platform, L("warframe.market 拍卖", "warframe.market auctions")
-                ),
+                footer=fmt.fmt_platform_footer(platform, ui("rank.riven_wm_auctions_source")),
             )
         now = _riven_now_by_name(rt, weapons)
         now_ts = rt.get("ts") or ""
@@ -1527,7 +1423,8 @@ class MarketCommands:
             return weekly_reply(
                 Reply(title, lines, footer=fmt.fmt_platform_footer(platform, source))
             )
-        veiled = await self.client.wm_veiled_stats(platform) if cat == "未开" else None
+        veiled = await self.client.wm_veiled_stats(platform) if category_id == "veiled" else None
+        semantic = CardPage("rank", "rank", "RIVEN TRENDS")
         title, lines = fmt.fmt_riven_type(
             cat,
             snap,
@@ -1537,33 +1434,38 @@ class MarketCommands:
             veiled_wm=veiled,
             now=now,
             now_ts=now_ts,
+            semantic=semantic,
         )
-        if cat == "未开" and veiled:
+        if category_id == "veiled" and veiled:
             return Reply(
                 title,
                 lines,
                 footer=fmt.fmt_platform_footer(
                     platform,
-                    L(
-                        f"warframe.market 成交（{requested_platform}）",
-                        f"warframe.market trades ({requested_platform})",
-                    ),
+                    ui("rank.riven_wm_trades_source", platform=requested_platform),
                 ),
+                semantic=CardSemantics((semantic,)),
+                page_position=semantic.page_position,
             )
-        return weekly_reply(Reply(title, lines, footer=fmt.fmt_platform_footer(platform, source)))
+        return weekly_reply(
+            Reply(
+                title,
+                lines,
+                footer=fmt.fmt_platform_footer(platform, source),
+                semantic=CardSemantics((semantic,)),
+                page_position=semantic.page_position,
+            )
+        )
 
     async def _h_trend(self, parsed, event, platform) -> Reply:
         """物品价格趋势（48h 逐小时 + 90d 逐日）。"""
         name = parsed.content_str.strip()
         if not name:
             return err_card(
-                L("没有写物品名", "No item name given"),
-                L(
-                    "按 趋势 物品名 的格式重发，例如「趋势 膛线」「趋势 绝路Prime」",
-                    'Resend as trend <item>, e.g. "trend Serration" or "trend Rubico Prime"',
-                ),
-                (L("用法", "Usage"), L("趋势 物品名（也支持「wm趋势 物品名」）", "trend <item>")),
-                title=L("价格趋势", "Price Trend"),
+                ui("market.no_item"),
+                ui("trend.no_item_fix"),
+                (ui("common.usage"), ui("trend.usage_text")),
+                title=ui("trend.card_title"),
             )
         item = await self.client.resolve_wm_item(name)
         if not item:
@@ -1575,9 +1477,7 @@ class MarketCommands:
         return Reply(
             title,
             lines,
-            footer=fmt.fmt_platform_footer(
-                platform, L("warframe.market 统计", "warframe.market statistics")
-            ),
+            footer=fmt.fmt_platform_footer(platform, ui("trend.footer")),
         )
 
     async def _h_rm(self, parsed, event, platform) -> Reply:
@@ -1587,10 +1487,7 @@ class MarketCommands:
         # 没有可用 API。紫卡数据统一走 warframe.market 的紫卡拍卖接口，
         # 这行提示同步改掉，免得用户以为只是"没接线"。
         if reply.title:
-            reply.footer = L(
-                "riven.market 已停服（后端数据库停用），紫卡数据走 warframe.market 拍卖",
-                "riven.market is offline (backend database deactivated); riven data comes from warframe.market auctions",
-            )
+            reply.footer = ui("riven.rm_source")
         return reply
 
     @staticmethod
@@ -1662,28 +1559,16 @@ class MarketCommands:
         以前是逐项查订单自己算，只能抽样十几个，排名和官网对不上；
         现在直接接 WM 的 tools/ducats，与网页版同一份数据。
         """
-        pass
-
-        tier = (
-            parsed.preset
+        tier_id = (
+            getattr(parsed, "preset_id", None)
+            or _DUCAT_INPUT.get(parsed.preset)
             or next(
-                (
-                    _DUCAT_TIER_ALIAS_EN.get(t.lower(), t)
-                    for t in parsed.content
-                    if t in ("金", "银", "铜") or t.lower() in _DUCAT_TIER_ALIAS_EN
-                ),
+                (code for token in parsed.content if (code := _DUCAT_INPUT.get(token.casefold()))),
                 None,
             )
-            or (
-                "金"
-                if parsed.command_raw in ("金垃圾",)
-                else "银"
-                if parsed.command_raw in ("银垃圾",)
-                else "铜"
-                if parsed.command_raw in ("铜垃圾",)
-                else "金"
-            )
+            or "gold"
         )
+        tier = _DUCAT_LEGACY[tier_id]
         want = getattr(fmt, "_DUCAT_TIER", {}).get(tier, {}).get("values") or (100,)
 
         board = await self.client.ducats_board()
@@ -1693,17 +1578,27 @@ class MarketCommands:
             pool = await self._ducats_fallback(tier, want, platform)
         total = len(pool)
         page_size = self.page_size
-        pages = max(1, (total + page_size - 1) // page_size)
-        page = max(1, min(parsed.page, pages))
+        page, pages = fmt.page_window(parsed.page, total, page_size)
         chunk = pool[(page - 1) * page_size : page * page_size]
-        title, lines = fmt.fmt_ducat_junk(tier, chunk, page=page, pages=pages, total=total)
+        semantic = CardPage(
+            "ducats",
+            "ducats",
+            "DUCAT DIRECTORY",
+            page_position=(page, pages),
+            page_line=0 if pages > 1 else None,
+        )
+        title, lines = fmt.fmt_ducat_junk(
+            tier, chunk, page=page, pages=pages, total=total, semantic=semantic
+        )
         return Reply(
             title,
             lines,
             footer=fmt.fmt_platform_footer(
                 platform,
-                L("杜卡德/白金 越高越值得换", "Higher Ducats/Platinum is better value"),
+                ui("ducats.ratio_footer"),
             ),
+            semantic=CardSemantics((semantic,)),
+            page_position=(page, pages),
         )
 
     async def _ducats_fallback(self, tier: str, want: tuple, platform: str) -> list[dict]:
@@ -1743,6 +1638,8 @@ class MarketCommands:
             rows.append(
                 {
                     "name": _disp_name(it),
+                    "official_en": it.get("en"),
+                    "game_ref": it.get("game_ref"),
                     "ducats": ducats,
                     "dpp": ducats / cheapest,
                     "dpp_wa": 0.0,

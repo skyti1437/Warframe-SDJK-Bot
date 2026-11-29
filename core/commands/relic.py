@@ -12,11 +12,22 @@ import re
 
 from .. import drops as drops_db
 from .. import formatters as fmt
-from .. import matching, wiki_intro
+from .. import de_worldstate, matching
 from ..formatters import relic_reward_name as _item_en
-from ..i18n import L, is_en
+from ..game_terms import tc_query_english
+from ..ui_messages import ui
+from ..i18n import current_lang, is_en, uses_tc_pack
 from ..logging_compat import logger
-from ..parser import COMMAND_ALIASES, COMMAND_ALIASES_EN, TIER_CN, parse
+from ..parser import (
+    COMMAND_ALIASES,
+    COMMAND_ALIASES_EN,
+    RELIC_LIST_IDS,
+    TIER_CN,
+    parse,
+    tc_filter,
+    tc_filter_tokens,
+)
+from ..render import CARD_DEFAULT_THEME, CardPage, CardSemantics
 from .base import Reply, err_card
 
 
@@ -112,19 +123,25 @@ RELIC_USAGE_EN = (
 )
 
 # 英文参数写法 → 中文内部写法。只在遗物 / 开核桃的参数解析处认，不进通用别名表。
-_RELIC_LIST_EN = {"unvaulted": "出库", "vaulted": "入库", "list": "列表", "all": "全部"}
+_RELIC_LIST_INPUT = {**RELIC_LIST_IDS, **{key: key for key in RELIC_LIST_IDS.values()}}
 _EN_TIER_ZH = {k.lower(): v for k, v in TIER_CN.items() if k.isascii()}
 _EN_TIER_ZH_REV = {v: k for k, v in TIER_CN.items() if k.isascii()}
-_OPEN_EN = {
-    "endless": "无尽",
-    "quick": "速刷",
-    "fast": "速刷",
-    "unvaulted": "未入库",
-    "droppable": "未入库",
-    "vaulted": "已入库",
+_OPEN_OPTIONS = {
+    "endless": "endless",
+    "无尽": "endless",
+    "quick": "quick",
+    "fast": "quick",
+    "速刷": "quick",
+    "快": "quick",
+    "unvaulted": "unvaulted",
+    "droppable": "unvaulted",
+    "未入库": "unvaulted",
+    "可掉落": "unvaulted",
+    "vaulted": "vaulted",
+    "已入库": "vaulted",
 }
 # 速刷任务类型的英文名（任务类型来自世界状态，英文模式下是 DE 官方英文名）
-_QUICK_EN = {"Capture", "Exterminate", "Extermination", "Sabotage", "Rescue", "Spy"}
+_QUICK_MISSIONS = {"Capture", "Exterminate", "Sabotage", "Rescue", "Spy"}
 
 
 def _crackable_tiers(fissure_tier: str) -> set[str]:
@@ -133,7 +150,19 @@ def _crackable_tiers(fissure_tier: str) -> set[str]:
 
 
 def _varzia_unknown():
-    return L("阿耶在售状态待确认", "Varzia availability unconfirmed")
+    return ui("relic.varzia_unknown")
+
+
+class _VarziaRelicKeys(set[str]):
+    """已核实的在售键，保留无法识别的单品数量。"""
+
+    def __init__(self, keys, unidentified):
+        super().__init__(keys)
+        self.unidentified = unidentified
+
+
+def _varzia_stock_known(stock: set | None) -> bool:
+    return stock is not None and not getattr(stock, "unidentified", 0)
 
 
 class RelicCommands:
@@ -143,7 +172,7 @@ class RelicCommands:
         cache = getattr(self, "_relic_cache", None)
         if cache:
             return cache
-        return wiki_intro._relics()
+        return drops_db.relic_tables()
 
     @staticmethod
     def _norm_relic(q: str) -> str:
@@ -156,8 +185,10 @@ class RelicCommands:
         zh2en = {k: v for k, v in TIER_CN.items() if not k.isascii()}
         q = re.sub(r"\s+", " ", q.strip().replace("纪元", ""))
         q = re.sub(r"\s+(?:relic|遗物)$", "", q, flags=re.I)
-        for zh, en in zh2en.items():
-            match = re.fullmatch(rf"(?:{zh}\s*(?:{en}\s+)?|{en}\s+)(.+)", q, re.I)
+        reviewed = tc_filter_tokens("relic", "tier")
+        for token, en in {**reviewed, **zh2en}.items():
+            zh = TIER_CN[en]
+            match = re.fullmatch(rf"(?:{re.escape(token)}\s*(?:{en}\s+)?|{en}\s+)(.+)", q, re.I)
             if not match:
                 continue
             code = re.sub(r"\s+", "", match[1])
@@ -177,18 +208,22 @@ class RelicCommands:
         全不在 WFCD 实时掉落表（44016 条）中。出库卡不并进来，用户就会觉得
         「缺遗物」；部件反查卡不并进来，会把能买的遗物写成「已入库」。
 
-        成功的空库存返回空集合；接口或库存结构不可用时返回 None。
+        成功的空库存返回空集合。单品身份未知时保留其余已确认键，接口或库存结构不可用时返回 None。
         """
         try:
             vault = await self.client.prime_vault(platform)
             items = vault["items"]
             if not isinstance(items, list):
                 raise ValueError("库存不是列表")
-            return {
-                key
-                for item in items
-                if item.get("kind") == "relic" and (key := fmt.relic_en_key(item.get("name") or ""))
-            }
+            keys = set()
+            unidentified = 0
+            for item in items:
+                kind = item.get("kind") if isinstance(item, dict) else None
+                if kind == "relic" and (key := drops_db.varzia_item_key(item)):
+                    keys.add(key)
+                elif kind in {None, "unknown", "relic"}:
+                    unidentified += 1
+            return _VarziaRelicKeys(keys, unidentified)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[sdjk] 阿耶商店库存待确认：%s", exc)
             return None
@@ -204,17 +239,24 @@ class RelicCommands:
             q = preset  # 让下面入库/出库分支生效
         if not q:
             return err_card(
-                L("没有写遗物名或部件名", "No relic or part name given"),
-                L("按用法重发，例如「遗物 后纪A2」", 'Resend using the usage, e.g. "relic Axi A2"'),
-                (L("用法", "Usage"), L(RELIC_USAGE.removeprefix("用法："), RELIC_USAGE_EN)),
-                title=L("遗物查询", "Relic Lookup"),
+                ui("relic.lookup_required"),
+                ui("relic.lookup_fix"),
+                (ui("common.usage"), ui("relic.usage_text")),
+                title=ui("relic.lookup_title"),
             )
-        q = _RELIC_LIST_EN.get(q.lower(), q)
+        list_id = (
+            getattr(parsed, "preset_id", None)
+            or tc_filter("relic", "state", q)
+            or _RELIC_LIST_INPUT.get(q.casefold())
+        )
+        q = drops_db.relic_reward_lookup(q) or q
+        if tier := tc_filter("relic", "tier", q):
+            q = TIER_CN[tier]
         if _EN_TIER_ZH.get(q.strip().lower()):
             q = _EN_TIER_ZH[q.strip().lower()]
         # ① 列出可掉落/已入库遗物
         tier_query = q in _relic_tier_en() and any(k.startswith(q + " ") for k in idx)
-        if q in ("全部", "列表", "入库", "出库") or tier_query:
+        if list_id or tier_query:
             droppable = drops_db.droppable_keys()
             varzia = await self._varzia_relic_keys(platform)
             unv_rows, vaulted_rows, unknown_rows = [], [], []
@@ -234,29 +276,22 @@ class RelicCommands:
             # 语义：**出库 = 从金库放出 = 当前可以掉落**（unvaulted）；
             #        **入库 = 收回金库 = 当前不能刷取**（vaulted）。
             # 旧实现把两者写反了：`出库` 显示的是已下架清单，与游戏内认知相反。
-            if q == "出库":
+            if list_id == "unvaulted":
                 rows = unv_rows
-                title = L(
-                    "遗物出库（当前可掉落）", "Relics Leaving the Vault (currently droppable)"
-                )
-            elif q == "入库":
+                title = ui("relic_list.unvaulted")
+            elif list_id == "vaulted":
                 rows = vaulted_rows
-                title = L(
-                    "遗物入库（已入库、不可刷取）",
-                    "Relics Entering the Vault (vaulted, not farmable)",
-                )
+                title = ui("relic_list.vaulted")
             elif tier_query:
                 rows = unv_rows + vaulted_rows + unknown_rows
-                title = L(
-                    f"遗物列表：{q}（{len(rows)} 把）",
-                    f"Relic List: {TIER_CN[q]} ({len(rows)} relic{'s' if len(rows) != 1 else ''})",
+                title = ui(
+                    "relic_list.tier_one" if len(rows) == 1 else "relic_list.tier",
+                    tier=fmt.tier_cn(TIER_CN[q]),
+                    count=len(rows),
                 )
             else:
                 rows = unv_rows + vaulted_rows + unknown_rows
-                title = L(
-                    f"遗物列表：当前可掉落 {len(unv_rows)}，已入库 {len(vaulted_rows)}",
-                    f"Relic List: {len(unv_rows)} droppable, {len(vaulted_rows)} vaulted",
-                )
+                title = ui("relic_list.all", droppable=len(unv_rows), vaulted=len(vaulted_rows))
 
             # 特殊获取渠道标记（维护者要求：「有一部分遗物只要指定位置能获取，
             # 那种单独去标记」）—— 只在出库卡算：
@@ -264,16 +299,17 @@ class RelicCommands:
             #   · 虽在掉落表但出处极窄（如只在比邻星域储藏库）→「仅XX · 储藏库」
             # 入库的清单一律是「不可刷取」，标记没有意义，也省掉逐条查表开销。
             specials: dict[str, str] = {}
-            if q == "出库":
+            if list_id == "unvaulted":
                 for r in rows:
                     nm = fmt.relic_cn(r["cn"])
                     if r["state"] == "varzia":
-                        specials[nm] = L("仅阿耶兑换", "Varzia only")
+                        specials[nm] = ui("relic.varzia_only")
                         continue
                     why = drops_db.special_source(f"{fmt.relic_en_key(r['cn'])} relic")
                     if why:
                         specials[nm] = why
 
+            semantic = CardPage("relic", "relic_list", "VOID RELICS")
             title, lines = fmt.fmt_relic_by_tier(
                 rows,
                 title,
@@ -283,18 +319,20 @@ class RelicCommands:
                 # 每行 9 列后每页 90 个 ≈ 10 行，13 页降到 9 页。
                 page_size=max(90, self.page_size),
                 # 推荐刷取点只在出库卡给（已入库的刷不到）
-                farm_hints=drops_db.farm_hints() if q == "出库" else None,
+                farm_hints=drops_db.farm_hints() if list_id == "unvaulted" else None,
                 specials=specials or None,
+                semantic=semantic,
+                status=ui("relic.exchange_uncertain", count=f"{len(unknown_rows)}")
+                if unknown_rows
+                else "",
             )
-            if unknown_rows:
-                lines.insert(
-                    0,
-                    L(
-                        f"◆ 阿耶在售状态待确认：{len(unknown_rows)} 把",
-                        f"◆ Varzia availability unconfirmed: {len(unknown_rows)} relics",
-                    ),
-                )
-            return Reply(title, lines, footer=fmt.fmt_platform_footer(platform))
+            return Reply(
+                title,
+                lines,
+                footer=fmt.fmt_platform_footer(platform),
+                semantic=CardSemantics((semantic,)),
+                page_position=semantic.page_position,
+            )
         # ② 部件优先：带空格或能直接命中部件表
         # 名称归一：去空格精确匹配；非 Prime 输入自动补 Prime 试一次（wiki 上架过的只有 Prime 系）
         # ★ C1（2026-10-03）：匹配一律走 matching.normalize_name（大小写/空格/
@@ -326,6 +364,10 @@ class RelicCommands:
                     cands.append(_b[:_i] + "prime" + _b[_i:])
             cands.append(_b + "prime")
         inv_key = next((inv_norm.get(c) for c in cands if inv_norm.get(c)), None)
+        if inv_key is None and uses_tc_pack():
+            hit = _farm_resolve(q, inv, {})
+            if hit and not hit[2] and len(hit[1]) == 1:
+                inv_key = hit[1][0]
         if inv_key is not None:
             q = inv_key
         if q not in inv:
@@ -369,12 +411,24 @@ class RelicCommands:
             for o in origins:
                 state = _relic_state(o.get("relic") or "", droppable, varzia)
                 rows.append({"relic": o.get("relic"), "rarity": o.get("rarity"), "state": state})
-            title, lines = fmt.fmt_relic_piece(_item_en(q), rows, farm_hints=drops_db.farm_hints())
-            return Reply(title, lines, footer=fmt.fmt_platform_footer(platform))
+            semantic = CardPage(
+                getattr(parsed, "command", None) or "relic", "relic_piece", "PART SOURCES"
+            )
+            title, lines = fmt.fmt_relic_piece(
+                _item_en(q), rows, farm_hints=drops_db.farm_hints(), semantic=semantic
+            )
+            return Reply(
+                title,
+                lines,
+                footer=fmt.fmt_platform_footer(platform),
+                semantic=CardSemantics((semantic,)),
+            )
         # ② 归一化遗物名
         nq = self._norm_relic(q)
-        hit = idx.get(nq) or idx.get(q)
-        if not hit:
+        canonical = drops_db.relic_lookup_key(q)
+        nq = drops_db.relic_identity_view()[0].get(canonical, nq)
+        hit = idx.get(nq, idx.get(q))
+        if hit is None:
             # 模糊：任一槽位包含 q
             # ★ C1：归一化包含（大小写/空格/中点无关）
             _nq = matching.normalize_name(q)
@@ -382,7 +436,7 @@ class RelicCommands:
             if len(cand) == 1:
                 hit = idx[cand[0]]
                 nq = cand[0]
-        if hit:
+        if hit is not None:
             # 槽位奖励 + 杜卡德/白金/杜·p（价格来自 WM 杜卡德计算器同源榜单，
             # 不可用时自动省略价格列，不影响奖励本体展示）
             try:
@@ -392,13 +446,24 @@ class RelicCommands:
             slots = []
             for rarity in ("常见", "罕见", "稀有"):
                 for nm in hit.get(rarity) or []:
-                    slots.append({"rarity": rarity, "name": _item_en(nm)})
+                    slots.append(
+                        {
+                            "rarity": rarity,
+                            "name": _item_en(nm),
+                            "identity": drops_db.legacy_reward_id(nm),
+                        }
+                    )
             for rarity, items in hit.items():
                 if rarity in ("常见", "罕见", "稀有"):
                     continue
                 for nm in items or []:
-                    slots.append({"rarity": rarity, "name": _item_en(nm)})
-            title, lines = fmt.fmt_relic_rewards(nq, slots, prices)
+                    slots.append(
+                        {
+                            "rarity": rarity,
+                            "name": _item_en(nm),
+                            "identity": drops_db.legacy_reward_id(nm),
+                        }
+                    )
             status = ""
             droppable = drops_db.droppable_keys()
             key = fmt.relic_en_key(nq)
@@ -407,61 +472,56 @@ class RelicCommands:
             source_key = f"{key} relic" if key else ""
             notes = drops_db.relic_source_notes(source_key)
             if state == "drop":
-                status = L(
-                    "该遗物当前可掉落（出库中）", "This relic is currently droppable (unvaulted)"
-                )
+                status = ui("relic.state_droppable")
             elif state == "varzia":
-                status = L(
-                    "该遗物可在阿耶商店兑换（当前可获取）",
-                    "This relic can be exchanged at Varzia (currently obtainable)",
-                )
+                status = ui("relic.state_exchange")
             elif notes:
-                status = L("特殊渠道获取（见来源说明）", "Special channels (see source notes)")
+                status = ui("relic.state_special")
             elif source_key in (drops_db.load().get("relic_drops") or {}):
-                status = L(
-                    "仅见于活动掉落表（以活动开放情况为准）",
-                    "Only seen in event drop tables (depends on whether the event is live)",
-                )
+                status = ui("relic.state_event")
             elif not any(k.split()[0] == key.partition(" ")[0] for k in droppable):
-                status = L(
-                    "该档位不在官方任务掉落表（新档位/特殊渠道）",
-                    "This tier is not in the official mission drop table (new tier / special channels)",
-                )
+                status = ui("relic.state_tier_unlisted")
             elif state == "vaulted":
-                status = L(
-                    "该遗物已入库，当前不可刷取",
-                    "This relic is vaulted and cannot be farmed right now",
-                )
+                status = ui("relic.state_vaulted")
             if state == "unknown":
-                status = L("；", "; ").join(filter(None, (status, _varzia_unknown())))
-            sources = drops_db.relic_source_lines(source_key)
-            if sources:
-                # 先给特殊渠道和一处活动样例，再列常规地点，避免历史活动挤掉可刷节点。
-                event_sample = [x for x in sources if x.startswith("活动 · ") and x not in notes][
-                    :1
-                ]
-                regular = [
-                    x for x in sources if not x.startswith(("活动 · ", "奸商 · ", "敌人 · "))
-                ]
-                shown = list(dict.fromkeys([*notes, *event_sample, *regular, *sources]))[:8]
-                lines.extend(
-                    [
-                        L("◆ 获取来源", "◆ Sources"),
-                        *[f"· {drops_db.place_en(x) if is_en() else x}" for x in shown],
-                    ]
+                status = ui("common.section_separator").join(
+                    filter(None, (status, _varzia_unknown()))
                 )
+            size = max(1, getattr(self, "page_size", 12))
+            pages, semantics = [], []
+            for offset in range(0, max(1, len(slots)), size):
+                semantic = CardPage("relic", "relic_rewards", "VOID RELICS")
+                title, lines = fmt.fmt_relic_rewards(
+                    nq, slots[offset : offset + size], prices, semantic=semantic, status=status
+                )
+                pages.append((title, lines))
+                semantics.append(semantic)
+            sources = drops_db.relic_source_places(source_key, legacy=current_lang() == "zh")
+            if sources:
+                # 保留原有排序与显示上限。
+                special = [x for x in sources if x.label in notes]
+                event_sample = [x for x in sources if x.kind == "event" and x not in special][:1]
+                regular = [x for x in sources if x.kind not in {"event", "trader", "enemy"}]
+                shown = list(dict.fromkeys([*special, *event_sample, *regular, *sources]))[:8]
+                semantic.section(lines, ui("relic.sources"), role="relic_sources")
+                lines.extend(f"· {drops_db.place_display(place)}" for place in shown)
                 if len(sources) > len(shown):
                     _more = len(sources) - len(shown)
                     lines.append(
-                        L(
-                            f"※ 另有 {_more} 处来源未列出",
-                            f"※ {_more} more source{'' if _more == 1 else 's'} not shown",
+                        ui(
+                            "relic.sources_more",
+                            value_1=f"{_more}",
+                            value_2=f"{('' if _more == 1 else 's')}"
+                            if current_lang() == "en"
+                            else "",
                         )
                     )
-            if status:
-                # 状态是卡首「答案」：放最前，不再挂在注脚后面（原来是一条孤零零的 ◆ 行）
-                lines.insert(0, L(f"◆ 状态：{status}", f"◆ Status: {status}"))
-            return Reply(title, lines, footer=fmt.fmt_platform_footer(platform))
+            return Reply(
+                *pages[0],
+                pages=pages if len(pages) > 1 else [],
+                semantic=CardSemantics(tuple(semantics)),
+                footer=fmt.fmt_platform_footer(platform),
+            )
         # ③ 视为部件名模糊（词序无关：把 q 的 token 任意拼接匹配）
         #   ★ C1：两侧归一化（大小写/空格/中点无关）——「阿索代prime」曾因
         #   裸 replace(" ","") 大小写敏感而在此静默落空。
@@ -481,16 +541,16 @@ class RelicCommands:
             return await self._h_relic(parsed2, event, platform)
         # 顺序固定：未找到 → 你是不是想找 → 用法
         return err_card(
-            L(f"未找到「{q_raw}」", f'Not found: "{q_raw}"'),
-            L("照候选或用法改写后重发", "Resend using a suggestion or the usage"),
+            ui("relic.lookup_not_found", q_raw=f"{q_raw}"),
+            ui("relic.lookup_retry"),
             (
-                L("你是不是想找", "Did you mean"),
-                L("、", ", ").join(_item_en(k) for k in fz[:3]),
+                ui("relic.lookup_suggestions"),
+                ui("common.list_separator").join(_item_en(k) for k in fz[:3]),
             )
             if fz
             else "",
-            (L("用法", "Usage"), L(RELIC_USAGE.removeprefix("用法："), RELIC_USAGE_EN)),
-            title=L("遗物查询", "Relic Lookup"),
+            (ui("common.usage"), ui("relic.usage_text")),
+            title=ui("relic.lookup_title"),
         )
 
     async def _h_parts(self, parsed, event, platform) -> Reply:
@@ -500,30 +560,25 @@ class RelicCommands:
     async def _h_openrelic(self, parsed, event, platform) -> Reply:
         """根据具体遗物的获取状态、兼容纪元与任务类型筛选当前裂隙。"""
         toks = list(parsed.content or [])
-        if parsed.preset:
-            toks.insert(0, parsed.preset)
-        toks = [_OPEN_EN.get(str(t).lower(), t) for t in toks]  # 英文写法并入中文内部键
-        quick_only = any(t in ("速刷", "快") for t in toks)
-        endless_only = any(t == "无尽" for t in toks)
-        state = next((t for t in toks if t in ("未入库", "已入库", "可掉落")), "")
-        if state == "可掉落":
-            state = "未入库"
-        name = " ".join(
-            t for t in toks if t not in ("速刷", "快", "无尽", "已入库", "未入库", "可掉落")
-        )
+        preset = getattr(parsed, "preset_id", None) or parsed.preset
+        if preset:
+            toks.insert(0, preset)
+        choices = [_OPEN_OPTIONS.get(token.casefold()) for token in toks]
+        quick_only = "quick" in choices
+        endless_only = "endless" in choices
+        state = next((code for code in choices if code in ("unvaulted", "vaulted")), "")
+        name = " ".join(token for token, code in zip(toks, choices) if not code)
         relic = self._norm_relic(name)
-        tier_filter = _EN_TIER_ZH.get(name.lower(), name)
+        tier = tc_filter("openrelic", "tier", name)
+        tier_filter = TIER_CN[tier] if tier else _EN_TIER_ZH.get(name.lower(), name)
         omnia_only = tier_filter == "全能"
         filter_relics = bool(state) or (bool(name) and not omnia_only)
         idx, _ = self._relic_db() if filter_relics else ({}, {})
         if name and relic not in idx and tier_filter not in _relic_tier_en():
             return err_card(
-                L(f"未识别的遗物或筛选词「{name}」", f'Unknown relic or filter "{name}"'),
-                L(
-                    "可写遗物名、纪元、速刷、无尽、已入库或未入库",
-                    "Use a relic name, era, quick, endless, vaulted or unvaulted",
-                ),
-                title=L("开核桃建议", "Crack Relics Tips"),
+                ui("relic_open.unknown_filter", name=name),
+                ui("relic_open.unknown_filter_fix"),
+                title=ui("relic_open.tips_title"),
             )
         fissures = await self.client.fissures(platform)
         from datetime import datetime, timezone
@@ -549,23 +604,18 @@ class RelicCommands:
                 if name and not omnia_only and relic not in idx and tier != tier_filter:
                     continue
                 availability = _relic_state(candidate, droppable, varzia)
-                if state == "已入库" and availability != "vaulted":
+                if state == "vaulted" and availability != "vaulted":
                     continue
-                if state == "未入库" and availability not in ("drop", "varzia"):
+                if state == "unvaulted" and availability not in ("drop", "varzia"):
                     continue
                 eligible.add(tier)
 
         # 速刷 = 任务流程短、结算快的类型。**不含移动防御 / 生存 / 防御 / 拦截**
         # —— 那些要站桩守点，维护者明确说「移动防御算不上速刷」。
-        QUICK = {"捕获", "歼灭", "破坏", "救援", "间谍"}
         rows = []
         for f in act:
             # 九重天风暴的类型来自节点表英文名（Skirmish / Volatile …），与裂隙卡同一张译表
-            mt = (
-                fmt._RAILJACK_TYPE_CN.get((f.get("missionType") or "").lower(), "")
-                if f.get("isStorm") and not is_en()
-                else ""
-            ) or fmt.mission_cn(f.get("missionType", ""))
+            mt = fmt.fissure_mission_name(f)
             tier = f.get("tier", "")
             if omnia_only and fmt._tier_key(tier) != "全能":
                 continue
@@ -575,7 +625,7 @@ class RelicCommands:
             cnt = sum(drop_counts.get(t, 0) for t in compatible)
             kind = []
             if f.get("isHard"):
-                kind.append(L("钢铁", "Steel Path"))
+                kind.append(ui("relic_open.hard"))
             rows.append(
                 {
                     "node": f.get("node", "?"),
@@ -583,10 +633,10 @@ class RelicCommands:
                     "tier": tier,
                     "tier_cn": fmt.tier_cn(tier) if tier and tier != "?" else "?",
                     "unv": cnt,
-                    "quick": _fissure_quick(f, mt, QUICK),
+                    "quick": _fissure_quick(f),
                     # 九重天的生存 / 防御同样逐波结算遗物（wiki Void Fissure 更新记录：
                     # 「Void Storm Survival … play through the entire wave」「unlocking 2 or more Relics」）
-                    "endless": mt in _ENDLESS_MISSIONS or (is_en() and mt in _ENDLESS_MISSIONS_EN),
+                    "endless": _fissure_mission_key(f) in _ENDLESS_MISSIONS,
                     "kind": "/".join(kind),
                     "faction": fmt._fissure_faction(f),
                     "expiry": f.get("expiry", ""),
@@ -627,13 +677,13 @@ class RelicCommands:
                 x
                 for x in (
                     *(r["kind"].split("/") if r["kind"] else ()),
-                    L("无尽", "Endless") if r["endless"] else "",
-                    L("速刷", "Quick") if r["quick"] else "",
+                    ui("relic_open.endless") if r["endless"] else "",
+                    ui("relic_open.quick") if r["quick"] else "",
                 )
                 if x
             )
             return f"· {tag}{S}{mtype}{S}{r['node']}{S}{r['faction']}{S}{marks}{S}" + fmt._left(
-                fmt.countdown(r["expiry"]), "剩"
+                fmt.countdown(r["expiry"])
             )
 
         if chunk:
@@ -643,12 +693,9 @@ class RelicCommands:
             for r in chunk:
                 per_tier.setdefault(r["tier"], (r["tier_cn"], r["unv"]))
             lines.append(
-                L(
-                    "◆ 各类裂隙可开的任务掉落遗物：",
-                    "◆ Mission-drop relics compatible with each fissure tier: ",
-                )
+                ui("relic_open.drops")
                 + " · ".join(
-                    L(f"{cn} {n} 种", f"{cn} {n}")
+                    ui("relic_open.tier_count", v1=cn, v2=n)
                     for _t, (cn, n) in sorted(
                         per_tier.items(), key=lambda kv: fmt._TIER_ORDER.get(kv[0], 99)
                     )
@@ -657,83 +704,54 @@ class RelicCommands:
             n_quick = sum(1 for r in ground if r["quick"])
             n_endless = sum(1 for r in ground if r["endless"])
             lines.append(
-                L(
-                    f"◆ 可开场次：{total} 场｜无尽 {n_endless} 场｜速刷 {n_quick} 场｜九重天 {len(storms)} 场",
-                    f"◆ Crackable fissures: {total}｜Endless {n_endless}｜Quick {n_quick}"
-                    f"｜Void Storms {len(storms)}",
-                )
+                ui("relic_open.summary", v1=total, v2=n_endless, v3=n_quick, v4=len(storms))
             )
         if ground_shown:
             lines += [
-                L("◆ 裂隙列表（按纪元排序）", "◆ Fissure List (sorted by era)"),
-                L(f"{S}纪元{S}类型{S}节点{S}派系{S}标记", f"{S}Era{S}Type{S}Node{S}Faction{S}Tags"),
+                ui("relic_open.list"),
+                ui("relic_open.columns"),
                 *(_row_line(r) for r in ground_shown),
             ]
         if storm_shown:
             lines += [
-                L("◆ 九重天裂隙（航道星舰）", "◆ Void Storm Fissures (Railjack)"),
-                L(f"{S}纪元{S}类型{S}节点{S}派系{S}标记", f"{S}Era{S}Type{S}Node{S}Faction{S}Tags"),
+                ui("relic_open.storms"),
+                ui("relic_open.columns"),
                 *(_row_line(r) for r in storm_shown),
             ]
         if not lines:
-            lines = [
-                L(
-                    "◆ 结果：当前条件下没有可开的裂隙",
-                    "◆ Result: no crackable fissures under the current filters",
-                )
-            ]
+            lines = [ui("relic_open.empty")]
         if ground_shown or not storm_shown:
-            lines.append(
-                L(
-                    "※ 按纪元排序（古纪→前纪→中纪→后纪→安魂→全能），同纪元无尽在前；"
-                    "无尽 = 每轮能换一把遗物接着开，第 5 / 10 轮还送遗物；"
-                    "速刷 = 捕获 / 歼灭 / 破坏 / 救援 / 间谍，只开一两把时挑它",
-                    "※ Sorted by era (Lith → Meso → Neo → Axi → Requiem → Omnia), endless first within an era; "
-                    "Endless = crack a new relic every rotation, bonus relics at rounds 5 / 10; "
-                    "Quick = Capture / Exterminate / Sabotage / Rescue / Spy, for just one or two",
-                )
-            )
+            lines.append(ui("relic_open.order_note"))
         if storm_shown:
-            lines.append(
-                L(
-                    "※ 九重天：做完可在导航台直接接下一场，不用回船坞，结算还多一份奖励；"
-                    "同纪元按 地球 / 土星前哨战（全程太空最快）→ 其它格里尼尔 → Corpus 星域（要登舰，慢）排",
-                    "※ Void Storms: start the next one from the navigation console without docking, plus an extra "
-                    "reward; within an era: Earth / Saturn Proxima Skirmish (fastest, all in space) → other Grineer "
-                    "→ Corpus Proxima (needs boarding, slow)",
-                )
-            )
+            lines.append(ui("relic_open.storm_note"))
         if total > len(chunk):
-            lines.append(
-                L(
-                    f"※ 共 {total} 场，本卡只列前 {len(chunk)} 场（按上面口径排序）",
-                    f"※ {total} total; this card lists the first {len(chunk)} (sorted as above)",
-                )
-            )
-        _state_en = {"未入库": "Unvaulted", "已入库": "Vaulted"}.get(state, state)
-        if state and varzia is None:
+            lines.append(ui("relic_open.limit", v1=total, v2=len(chunk)))
+        _state_key = {
+            "未入库": "relic_open.filter_unvaulted",
+            "已入库": "relic_open.filter_vaulted",
+        }.get(state)
+        if state and not _varzia_stock_known(varzia):
             lines.append("※ " + _varzia_unknown())
-        flt = L("，", ", ").join(
+        flt = ui("relic_open.filters_separator").join(
             x
             for x in [
-                L("速刷", "Quick") if quick_only else "",
-                L("无尽", "Endless") if endless_only else "",
-                L(state, _state_en),
+                ui("relic_open.filter_quick") if quick_only else "",
+                ui("relic_open.filter_endless") if endless_only else "",
+                ui(_state_key) if _state_key else state,
                 name,
             ]
             if x
         )
-        title = L(
-            f"开核桃建议（共{total}场）" + (f"　筛选：{flt}" if flt else ""),
-            f"Crack Relics Tips ({total} total)" + (f"　Filter: {flt}" if flt else ""),
-        )
+        title = ui("relic_open.title", count=total)
+        if flt:
+            title += ui("relic_open.filter", filters=flt)
         return Reply(title, lines, footer=fmt.fmt_platform_footer(platform))
 
     async def _h_farm(self, parsed, event, platform) -> Reply:
         """刷取规划：Prime 物品 → 各部件的遗物 → 最少开哪几把 → 遗物去哪刷 → 现在能开的裂隙。"""
         q = parsed.content_str.strip()
-        usage = (L("用法", "Usage"), L(FARM_USAGE.removeprefix("用法："), FARM_USAGE_EN))
-        title = L("刷取规划", "Farming Plan")
+        usage = (ui("common.usage"), ui("farm.usage_text"))
+        title = ui("farm.plan_title")
         # 「刷」也是日常用语，且指令词出现在句中任意位置都会命中：
         # 指令词不在句首（「今天 刷 什么」）又认不出物品时，按闲聊处理，不回报错卡。
         raw_toks = (getattr(parsed, "raw", "") or "").split()
@@ -744,11 +762,8 @@ class RelicCommands:
             if chat_like:
                 return None
             return err_card(
-                L("没有写要刷的物品", "No item given"),
-                L(
-                    "按用法重发，例如「刷 Wisp Prime」",
-                    'Resend using the usage, e.g. "farm Wisp Prime"',
-                ),
+                ui("farm.no_item"),
+                ui("farm.no_item_fix"),
                 usage,
                 title=title,
             )
@@ -760,12 +775,12 @@ class RelicCommands:
                 return None
             sugg = _farm_suggest(q, inv)
             return err_card(
-                L(f"未找到「{q}」的遗物部件", f'No relic parts found for "{q}"'),
-                L(
-                    "「刷」只查遗物里出的 Prime 部件；照候选或用法改写后重发",
-                    '"farm" only covers Prime parts from relics; resend using a suggestion or the usage',
-                ),
-                (L("你是不是想找", "Did you mean"), L("、", ", ").join(_item_en(s) for s in sugg))
+                ui("farm.not_found", query=q),
+                ui("farm.not_found_fix"),
+                (
+                    ui("common.did_you_mean"),
+                    ui("common.list_separator").join(_item_en(s) for s in sugg),
+                )
                 if sugg
                 else "",
                 usage,
@@ -773,17 +788,11 @@ class RelicCommands:
             )
         base, keys, bad_filter = hit
         if bad_filter:
-            have = L("、", ", ").join(_farm_part_label(k) for k in keys)
+            have = ui("common.list_separator").join(_farm_part_label(k) for k in keys)
             return err_card(
-                L(
-                    f"{_item_en(base)} 没有「{bad_filter}」这个部件",
-                    f'{_item_en(base)} has no "{bad_filter}" part',
-                ),
-                L(
-                    "去掉部件词或换成下面的部件后重发",
-                    "Drop the part word or pick one of the parts below",
-                ),
-                (L("可选部件", "Parts"), have),
+                ui("farm.part_missing", item=_item_en(base), part=bad_filter),
+                ui("farm.part_missing_fix"),
+                (ui("farm.available_parts"), have),
                 title=title,
             )
 
@@ -809,11 +818,7 @@ class RelicCommands:
                 tier_zh = fmt._tier_key(f.get("tier", ""))
                 if not end or end <= now or want_tiers.isdisjoint(_crackable_tiers(tier_zh)):
                     continue
-                mt = (
-                    fmt._RAILJACK_TYPE_CN.get((f.get("missionType") or "").lower(), "")
-                    if f.get("isStorm") and not is_en()
-                    else ""
-                ) or fmt.mission_cn(f.get("missionType", ""))
+                mt = fmt.fissure_mission_name(f)
                 fissure_rows.append(
                     {
                         "tier": tier_zh,
@@ -822,12 +827,12 @@ class RelicCommands:
                         "hard": bool(f.get("isHard")),
                         "storm": bool(f.get("isStorm")),
                         "srank": _storm_rank(f) if f.get("isStorm") else 0,
-                        "quick": _fissure_quick(f, mt, _FARM_QUICK),
-                        "endless": mt in _ENDLESS_MISSIONS
-                        or (is_en() and mt in _ENDLESS_MISSIONS_EN),
+                        "quick": _fissure_quick(f),
+                        "endless": _fissure_mission_key(f) in _ENDLESS_MISSIONS,
                         "expiry": f.get("expiry", ""),
                     }
                 )
+        semantic = CardPage("farm", "farming", CARD_DEFAULT_THEME)
         title, lines = fmt.fmt_farm_plan(
             _item_en(base),
             plan,
@@ -835,8 +840,14 @@ class RelicCommands:
             fissure_error=fissure_error,
             part_label=_farm_part_label,
             item_name=_item_en,
+            semantic=semantic,
         )
-        return Reply(title, lines, footer=fmt.fmt_platform_footer(platform))
+        return Reply(
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform),
+            semantic=CardSemantics((semantic,)),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -852,12 +863,10 @@ FARM_USAGE_EN = (
 _FARM_WORDS = {w.lower() for w in (*COMMAND_ALIASES["farm"], *COMMAND_ALIASES_EN["farm"])}
 
 # 速刷任务类型（与开核桃同一口径：不含要站桩的防御 / 生存 / 拦截 / 移动防御）
-_FARM_QUICK = {"捕获", "歼灭", "破坏", "救援", "间谍"}
 
 # 无尽裂隙：每轮结束可换一把遗物接着开，集够反应物另有加成，第 5 / 10 轮送随机遗物
 # （英文 wiki Void Fissure「Endless Missions」原文列的 8 种）——批量开遗物首选
-_ENDLESS_MISSIONS = {"拦截", "防御", "中断", "生存", "虚空覆涌", "元素转换", "虚空洪流", "挖掘"}
-_ENDLESS_MISSIONS_EN = {
+_ENDLESS_MISSIONS = {
     "Interception",
     "Defense",
     "Disruption",
@@ -874,8 +883,13 @@ _STORM_QUICK_REGIONS = ("Earth Proxima", "Saturn Proxima", "地球比邻星域",
 
 
 def _storm_quick(f: dict) -> bool:
-    if (f.get("missionType") or "").strip().lower() != "skirmish":
+    if _fissure_mission_key(f) != "Skirmish":
         return False
+    system = (
+        (de_worldstate._load("nodes_en.json") or {}).get(f.get("nodeKey"), {}).get("system", "")
+    )
+    if system.endswith(" Proxima"):
+        return system in _STORM_QUICK_REGIONS
     node = f.get("node") or ""
     return any(r in node for r in _STORM_QUICK_REGIONS)
 
@@ -912,11 +926,20 @@ def _storm_rank(f: dict) -> int:
     return 2 if _storm_is_corpus(f) else 1
 
 
-def _fissure_quick(f: dict, mt: str, quick_zh: set) -> bool:
+def _fissure_mission_key(f: dict) -> str:
+    """兼容没有稳定任务键的历史裂隙记录。"""
+    if key := f.get("missionKey"):
+        return key
+    return de_worldstate.fissure_mission(
+        f.get("nodeKey") or "", f.get("missionCode"), f.get("missionType")
+    )[1]
+
+
+def _fissure_quick(f: dict) -> bool:
     """速刷判定：地面任务看任务类型；九重天只认地球 / 土星前哨战。"""
     if f.get("isStorm"):
         return _storm_quick(f)
-    return mt in quick_zh or (is_en() and mt in _QUICK_EN)
+    return _fissure_mission_key(f) in _QUICK_MISSIONS
 
 
 # 稀有度 → 挑遗物时的权重（同样能覆盖时，优先部件在常见槽的遗物：完整遗物出货率 25.33% / 11% / 2%）
@@ -950,8 +973,9 @@ def _farm_bases(inv) -> dict[str, tuple[str, list[str]]]:
 
 def _farm_name_cands(head: str, aliases: dict) -> list[str]:
     """一段输入可能对应的归一化物品名（原样 / 补 Prime / p→Prime / 英文名转中文 / 黑话）。"""
-    raw: list[str] = [head]
-    zh = _en_name_to_zh(head)
+    english = tc_query_english(head)
+    raw: list[str] = [english] if english == head else [english, head]
+    zh = _en_name_to_zh(english)
     if zh:
         raw.append(zh)
     slug = aliases.get(head.lower()) or aliases.get(matching.normalize_name(head))
@@ -979,16 +1003,23 @@ def _farm_name_cands(head: str, aliases: dict) -> list[str]:
 
 def _farm_part_match(keys: list[str], words: list[str]) -> list[str]:
     """按部件词筛反查键；「蓝图」单独出现时只指主蓝图（不把「系统蓝图」也算进来）。"""
-    from ..parser import WM_PART_EN
+    from ..parser import WM_PART_EN, WM_PART_IDS
 
     picked: list[str] = []
     for w in words:
         wl = w.lower()
         zh = WM_PART_EN.get(wl, w)
+        stable = tc_filter("wm", "part", w) or WM_PART_IDS.get(zh)
         nz = matching.normalize_name(zh)
         for k in keys:
-            part = matching.normalize_name(_farm_base(k)[1])
-            ok = part == nz if nz == "蓝图" else (nz in part)
+            part_name = _farm_base(k)[1]
+            part = matching.normalize_name(part_name)
+            ok = part == nz if nz == "蓝图" else nz in part
+            if stable:
+                part_id = WM_PART_IDS.get(part_name) or WM_PART_IDS.get(
+                    part_name.removesuffix("蓝图").strip()
+                )
+                ok = ok or stable == part_id
             if ok and k not in picked:
                 picked.append(k)
     return picked
@@ -1058,11 +1089,9 @@ def _relic_state(relic: str, droppable: set, varzia: set | None) -> str:
     key = fmt.relic_en_key(relic)
     if key and key in droppable:
         return "drop"
-    if varzia is None:
-        return "unknown"
-    if key and key in varzia:
+    if key and varzia is not None and key in varzia:
         return "varzia"
-    return "vaulted"
+    return "vaulted" if _varzia_stock_known(varzia) else "unknown"
 
 
 def _farm_plan(keys: list[str], inv, droppable: set, varzia: set | None) -> dict:
@@ -1165,7 +1194,7 @@ def _farm_plan(keys: list[str], inv, droppable: set, varzia: set | None) -> dict
             parts.append(
                 {
                     "key": k,
-                    "state": "unknown" if varzia is None else "vaulted",
+                    "state": "vaulted" if _varzia_stock_known(varzia) else "unknown",
                     "relic": "",
                     "rarity": "",
                     "others": 0,

@@ -6,7 +6,10 @@
     "options": [
       "de",
       "warframestat"
-    ]
+    ],
+    "option_message_keys": {
+      "de": "field.worldsource.option.de"
+    }
   },
   "de_worldstate_url": {
     "description": "DE 世界状态原包地址（可填多个，按顺序容灾）",
@@ -21,7 +24,8 @@
     "options": [
       "cn",
       "en"
-    ]
+    ],
+    "hint": "在管理面板安装繁体中文语言包后可选择 tc，也可用 -tc 临时切换单条回复。"
   },
   "panel_language": {
     "description": "运维面板界面语种",
@@ -91,6 +95,9 @@
       "UTC+13:45",
       "UTC+14:00"
     ],
+    "option_message_keys": {
+      "system": "field.display_timezone.option.system"
+    },
     "hint": "默认跟随 AstrBot 运行环境的系统时区，也可选固定 UTC 偏移。回复、卡片、推送和面板按此时区显示时刻。已有订阅的小时和星期按当前时区执行，保存后下一轮推送生效。游戏刷新按数据源时刻计算。"
   },
   "default_platform": {
@@ -112,7 +119,12 @@
       "image",
       "auto",
       "text"
-    ]
+    ],
+    "option_message_keys": {
+      "image": "field.render_mode.option.image",
+      "auto": "field.render_mode.option.auto",
+      "text": "field.render_mode.option.text"
+    }
   },
   "page_size": {
     "description": "文本分页每页条数",
@@ -136,7 +148,7 @@
     "default": 15
   },
   "proxy": {
-    "description": "出站 HTTP 代理（如 http://127.0.0.1:7890，留空不启用）",
+    "description": "出站 HTTP 代理（如 http://127.0.0.1:7890）。官方资产只用此处显式配置的代理，留空时直连。",
     "type": "string",
     "default": ""
   },
@@ -215,7 +227,7 @@
     "description": "允许自填地址指向内网 / 本机（默认关）",
     "type": "bool",
     "default": false,
-    "hint": "自填 DE 镜像、社区数据地址和字体直链默认只接受公网地址，均会做 DNS 解析检查。字体下载的每一跳重定向都检查，自填 DE 镜像和社区地址不跟随重定向。需要访问可信内网服务时才开启。"
+    "hint": "自填 DE 镜像、社区数据地址、字体直链和资产包镜像默认只接受公网地址，均会做 DNS 解析检查。字体下载的每一跳重定向都检查，自填 DE 镜像和社区地址不跟随重定向。需要访问可信内网服务时才开启。"
   },
   "scan_debug_save": {
     "description": "识卡对齐失败时留存截图（排查用，默认关）",
@@ -241,6 +253,18 @@
     "default": "",
     "hint": "Wiki 直连或浏览器代理不可用时，从社区快照获取较新的元素加成、言录使货单、仲裁评级和奸商到访历史。默认依次尝试 GitHub raw、GitHub API 与 CDN，过期副本会继续换源。可填写自建地址，目录下放同名 JSON，格式与公开仓 bot-data 分支一致；填写后只使用自建地址，不回落本项目。"
   },
+  "asset_auto_download": {
+    "description": "自动下载已登记的资产包",
+    "type": "bool",
+    "default": true,
+    "hint": "缺合格简中双档时后台获取增强字体，开启 Wiki 简介且缺完整资料时后台获取 Wiki 包。关闭后可按需手动安装或离线导入。保存即生效。"
+  },
+  "asset_mirror_base_url": {
+    "description": "资产包 HTTPS 镜像地址",
+    "type": "string",
+    "default": "",
+    "hint": "填写 HTTPS 目录前缀，标签与文件名由随包清单决定。官方源连接失败时可尝试镜像。留空时恢复默认来源。保存即生效。"
+  },
   "wfhelper_valence": {
     "description": "元素加成备用来源：WFHelper（第三方，可选）",
     "type": "bool",
@@ -251,7 +275,7 @@
     "description": "wiki 简介卡片（战甲 / 武器 / MOD / 资源 / 同伴）",
     "type": "bool",
     "default": true,
-    "hint": "开启后 wiki 查询附一张简短介绍卡（定位 / 段位 / 基础属性 / 获取），链接仍以可点击文本另发。简介资料随包提供。英文卡优先使用已核对的英文资料，部分字段可能保留现有来源的语言。"
+    "hint": "开启后 Wiki 查询附中英文结构化简卡。安装完整 Wiki 资产包后，有正文的条目会显示更完整的资料。可点击链接仍以文本另发。"
   },
   "wiki_link_source": {
     "description": "wiki 链接来源",
@@ -261,6 +285,10 @@
       "en",
       "huiji"
     ],
+    "option_message_keys": {
+      "en": "field.wiki_link_source.option.en",
+      "huiji": "field.wiki_link_source.option.huiji"
+    },
     "hint": "en＝英文 wiki（wiki.warframe.com，Warframe 官方 wiki，维护最及时，默认）；huiji＝灰机中文 wiki。中文显示时卡片内容不变，只换链接；对不上英文页面名时给英文 wiki 站内搜索（不会自动切到灰机）。单次查询末尾加「灰机」可临时用灰机链接（例：wiki 收割赋能 灰机）。英文显示模式始终用英文 wiki。"
   },
   "damage_engine_mode": {
@@ -271,6 +299,10 @@
       "builtin",
       "simulation"
     ],
+    "option_message_keys": {
+      "builtin": "field.damage_engine_mode.option.builtin",
+      "simulation": "field.damage_engine_mode.option.simulation"
+    },
     "hint": "内置估算使用基础公式。完整模拟连接独立引擎，支持战斗模拟、配卡搜索、词条推荐与紫卡评估。"
   },
   "damage_engine_url": {
@@ -312,6 +344,11 @@
       "lazy",
       "eager"
     ],
+    "option_message_keys": {
+      "auto": "field.scan_detail_mode.option.auto",
+      "lazy": "field.scan_detail_mode.option.lazy",
+      "eager": "field.scan_detail_mode.option.eager"
+    },
     "hint": "auto＝当前平台能使用按钮时先出识别结果，再按需查看详情；无按钮时照旧两页。lazy＝总是按需查看，无按钮时提供手动指令。eager＝总是直接出两页。延迟省的是详情页再次计算、第二张图渲染和上传，第一页参考伤害及视觉识别照常计算。"
   },
   "scan_cooldown": {

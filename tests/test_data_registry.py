@@ -27,6 +27,7 @@ from unittest.mock import patch as _patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from core import asset_packs as AP  # noqa: E402
 from core import data_registry as DR  # noqa: E402
 
 DATA = ROOT / "core" / "data"
@@ -128,6 +129,36 @@ check(
     "字体/图标用通配键且为静态资源",
     DR.REGISTRY["fonts/*"]["policy"] == "static_asset"
     and DR.REGISTRY["icons/**"]["policy"] == "static_asset",
+)
+
+asset_meta = DR.REGISTRY[AP.MANIFEST]
+asset_descriptors = AP.parse_manifest((DATA / AP.MANIFEST).read_bytes())
+check(
+    "资产清单为必备高风险随包静态数据",
+    (
+        asset_meta["group"],
+        asset_meta["producer"],
+        asset_meta["policy"],
+        asset_meta["override"],
+        asset_meta["risk"],
+    )
+    == ("asset", "scripts/build_asset_packs.py", "static_asset", "seed_only", "high")
+    and asset_meta["readers"] == ["core/asset_packs.py"],
+)
+check(
+    "资产清单登记四个正式包、繁中三个版本及对应发行地址",
+    {key: desc.download_urls for key, desc in asset_descriptors.items()}
+    == {
+        (pack, version): (f"{AP.OFFICIAL_BASE}/{release}/{pack}-{version}.zip",)
+        for pack, version, release in (
+            ("fonts-sc-enhanced", "1.0.0", "assets-v1.0.0"),
+            ("wiki-intro", "1.0.0", "assets-v1.0.0"),
+            ("locale-tc", "1.0.0", "assets-v1.1.0"),
+            ("locale-tc", "1.0.1", "assets-v1.1.1"),
+            ("locale-tc", "1.1.0", "assets-v1.2.0"),
+            ("fonts-tc", "1.0.0", "assets-v1.1.0"),
+        )
+    },
 )
 
 # ------------------------------------------------------------------ ② 字段与枚举
@@ -652,6 +683,17 @@ check(
     and "已自动回落随包种子" in r["advice"],
     str(r),
 )
+check(
+    "S4：坏 JSON 与回落动作分开，解析错误单独保留",
+    r is not None
+    and r["reason_code"] == "run_json_fallback"
+    and r["action_code"] == "check_runtime_copy"
+    and r["params"]["file"] == r["file"]
+    and r["observed_at"] == r["seed"]["observed"]
+    and r["detail_code"] == r["run"]["reason_code"] == "invalid_json"
+    and "Expecting" in r["run"]["diagnostic"],
+)
+
 
 # —— P07：paths.read_path 坏 JSON 副本回落种子（双向）——
 from core import paths as _P07  # noqa: E402
@@ -686,12 +728,29 @@ check(
     str(r),
 )
 
+# —— 可解析但空的运行副本继续生效，保留细因和操作建议 ——
+_write(d7, "de/wiki_disp.json", {})
+r = _row(DR.ledger(d7, d6), "de/wiki_disp.json")
+check(
+    "ledger：空对象副本仍生效，细因为内容为空",
+    r["verdict"] == r["reason_code"] == "run_bad"
+    and r["active"] == "run"
+    and r["detail_code"] == r["run"]["reason_code"] == "empty_content"
+    and r["run"]["diagnostic"] is None
+    and r["action_code"] == "check_runtime_copy"
+    and "内容为空" in r["advice"],
+    str(r),
+)
+
 # —— 社区静态快照校验（复用 community_static_ok）——
 _write(d7, "arb_ratings.json", {"_updated": NOW.isoformat(), "nodes": {"a": {"n": 1}}})
 r = _row(DR.ledger(d7, d6), "arb_ratings.json")
 check(
     "ledger：社区快照校验生效（节点 < 50）⇒ run_bad",
-    r is not None and r["verdict"] == "run_bad" and "节点太少" in r["run"]["why"],
+    r is not None
+    and r["verdict"] == "run_bad"
+    and r["detail_code"] == "snapshot_nodes_short"
+    and "节点太少" in r["run"]["why"],
     str(r),
 )
 (d7 / "arb_ratings.json").unlink()
@@ -705,6 +764,15 @@ check(
     r is not None and r["verdict"] == "run_older" and "比随包种子" in r["advice"],
     str(r),
 )
+check(
+    "S4：旧副本给出两份观测值和恢复动作",
+    r is not None
+    and r["reason_code"] == "run_older"
+    and r["action_code"] == "refresh_or_remove"
+    and r["params"]["run_time"] == r["observed_at"] == r["run"]["observed"]
+    and r["params"]["seed_time"] == r["seed"]["observed"],
+)
+
 _disp_run["snapshot"] = "2026-03-01T00:00:00+00:00"
 _write(d7, "de/wiki_disp.json", _disp_run)
 rows = DR.ledger(d7, d6)
@@ -724,7 +792,11 @@ _write(d7, "weapons_stats.json", [1])
 r = _row(DR.ledger(d7, d6), "weapons_stats.json")
 check(
     "ledger：副本顶层类型与种子不同 ⇒ run_bad",
-    r is not None and r["verdict"] == "run_bad" and "类型" in r["run"]["why"],
+    r is not None
+    and r["verdict"] == "run_bad"
+    and r["detail_code"] == "root_type_mismatch"
+    and r["detail_params"] == {"actual": "list", "expected": "dict"}
+    and "类型" in r["run"]["why"],
     str(r),
 )
 _write(d7, "weapons_stats.json", {"a": 2})
@@ -758,6 +830,59 @@ check(
     "ledger：not_yet 不算问题",
     not any(x["file"] == "riven_weekly.json" for x in DR.ledger_problems(rows)),
 )
+
+# 资产清单独立于通用运行覆盖层，状态与账本均只读。
+with tempfile.TemporaryDirectory() as _dir:
+    asset_root = Path(_dir)
+    asset_pkg, asset_run = asset_root / "package", asset_root / "runtime"
+    asset_pkg.mkdir()
+    asset_run.mkdir()
+    manager = AP.AssetPackManager(asset_run, package_data=asset_pkg)
+    _write(asset_run, AP.MANIFEST, {"schema": 1, "packs": [{"untrusted": True}]})
+    before_run = _tree_md5(asset_run)
+    row = _row(DR.ledger(asset_run, asset_pkg), AP.MANIFEST)
+    check(
+        "资产清单缺种子时拒绝生效，运行副本已忽略",
+        row["active"] == "none"
+        and row["run"]["exists"]
+        and "已忽略" in row["advice"]
+        and DR.asset_pack_status(manager)["manifest_status"] == "manifest_unavailable",
+    )
+    _write(asset_pkg, AP.MANIFEST, {"schema": 1, "packs": [{"pack_id": "incomplete"}]})
+    rows = DR.evaluate(asset_pkg, context="seed", tracked_files=(), resolve=lambda n: asset_run / n)
+    row = _row(rows, AP.MANIFEST)
+    check(
+        "语法正确的非法描述符被种子完整性检查阻断",
+        row["integrity"] == "invalid"
+        and any(AP.MANIFEST in issue for issue in DR.integrity_problems(rows)),
+    )
+    rows = DR.ledger(asset_run, asset_pkg)
+    row = _row(rows, AP.MANIFEST)
+    check(
+        "非法资产清单在面板账本中显示随包种子无效且不生效",
+        row["seed"]["valid"] is False
+        and row["active"] == "none"
+        and row["verdict"] == "seed_invalid"
+        and row["seed"]["why"] in row["advice"]
+        and row in DR.ledger_problems(rows),
+        str(row),
+    )
+    _write(asset_pkg, AP.MANIFEST, {"schema": 1, "packs": []})
+    row = _row(DR.ledger(asset_run, asset_pkg), AP.MANIFEST)
+    check(
+        "合法空生产清单生效，并标记运行副本已忽略",
+        row["active"] == "seed"
+        and row["seed"]["valid"]
+        and row["run"]["valid"] is None
+        and "已忽略" in row["advice"],
+    )
+    check(
+        "独立资产状态只读取随包清单且无写入",
+        DR.asset_pack_status(manager)
+        == {"asset_auto_download": True, "manifest_status": "ok", "packs": []}
+        and before_run == _tree_md5(asset_run)
+        and not (asset_run / "assets").exists(),
+    )
 
 # —— 用户存档保护：不在 REGISTRY 的文件一个都不许出现在账本里 ——
 _write(d7, "subs.json", {"subs": []})

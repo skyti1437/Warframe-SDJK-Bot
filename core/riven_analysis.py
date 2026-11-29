@@ -28,7 +28,9 @@ import re
 from typing import Optional
 import unicodedata
 
+from .i18n import uses_tc_pack
 from .logging_compat import logger
+from .ui_messages import ui
 
 # ★ 2026-10 DE 取消紫卡倾向（Dev Workshop「Ammo Efficiency Changes & Riven Disposition
 #   Retirement」，forums topic 1529475）：所有紫卡共用同一组数值区间，等同倾向 1.2（4 点），
@@ -185,8 +187,17 @@ SPLICE_RECIPES: tuple = (
 )
 
 
+def stat_id_for_class(stat: str, cls: Optional[str]) -> str:
+    """同一速度词条在枪械和近战各有独立的 ID。"""
+    if cls and stat in {"fire_rate", "attack_speed"}:
+        return "attack_speed" if cls == "melee" else "fire_rate"
+    return stat
+
+
 def splice_recipes(cls: Optional[str] = None, stat: Optional[str] = None) -> list:
     """按武器类（rifle/shotgun/pistol/archgun/melee）与词条过滤融合配方；词条匹配原词条或融合词条。"""
+    if stat is not None:
+        stat = stat_id_for_class(stat, cls)
     return [
         r
         for r in SPLICE_RECIPES
@@ -353,6 +364,7 @@ def stat_range(
         (min, max)；负词条返回的是 magnitude 的区间（显示时再补负号）。
         基值缺失返回 (None, None)。
     """
+    stat_id = stat_id_for_class(stat_id, cls)
     base = _BASE.get(stat_id)
     if not base:
         return (None, None)
@@ -485,12 +497,9 @@ def splice_preview(
         result["missing_one"] = []
         return result
 
-    def normalize(sid):
-        return "attack_speed" if cls == "melee" and sid == "fire_rate" else sid
-
     try:
         entries = [
-            (normalize(sid), value, negative)
+            (stat_id_for_class(sid, cls), value, negative)
             for rows, negative in ((stats_pos or [], False), (stats_neg or [], True))
             for sid, value in rows
         ]
@@ -769,7 +778,30 @@ class RankInference:
     rank: int | None = None
     basis: tuple[str, ...] = ()
     candidates: tuple[tuple[int, float | None], ...] = ()
-    message: tuple[str, str] = ("", "")
+    reason: str = ""
+    details: tuple[tuple[str, str | int], ...] = ()
+
+    def message_for_locale(self, locale=None) -> str:
+        if not self.reason:
+            return ""
+        details = dict(self.details)
+        if self.reason == "riven.ocr.rank_drain_conflict":
+            mastery = details.pop("mastery_rank", None)
+            details["mastery"] = (
+                ui("riven.ocr.mastery_rank", locale, rank=mastery) if type(mastery) is int else ""
+            )
+            return ui("riven.ocr.rank_drain_conflict", locale, **details)
+        if self.reason == "riven.ocr.rank_pips_conflict":
+            return ui("riven.ocr.rank_pips_conflict", locale, **details)
+        if self.reason == "riven.ocr.rank_traits_conflict":
+            return ui("riven.ocr.rank_traits_conflict", locale, **details)
+        if self.reason == "riven.ocr.rank_ambiguous":
+            return ui("riven.ocr.rank_ambiguous", locale, **details)
+        raise ValueError(self.reason)
+
+    @property
+    def message(self) -> tuple[str, str]:
+        return self.message_for_locale("zh"), self.message_for_locale("en")
 
 
 def _drain_ranks(drain, color, equipped):
@@ -833,25 +865,19 @@ def infer_riven_rank(
         return RankInference(
             "conflict",
             basis=tuple(basis),
-            message=(
-                f"读图等级 {observed_rank} 与底部亮点数 {pips_count} 矛盾。请核对后手填等级。",
-                f"Read rank {observed_rank} disagrees with {pips_count} lit pips. Check and enter the rank.",
-            ),
+            reason="riven.ocr.rank_pips_conflict",
+            details=(("rank", observed_rank), ("pips", pips_count)),
         )
     if type(drain) is int and drain >= 0:
         ranks &= _drain_ranks(drain, str(drain_color or "").strip().casefold(), equipped)
         # 段位只用于提示用户区分数字来源。
         basis.append("drain")
         if not ranks:
-            mastery = f"、段位 {mastery_rank}" if type(mastery_rank) is int else ""
-            mastery_en = f" and Mastery Rank {mastery_rank}" if mastery else ""
             return RankInference(
                 "conflict",
                 basis=tuple(basis),
-                message=(
-                    f"容量 {drain} 与已读强化点或槽位颜色不一致。请核对右上角容量{mastery}，或手填等级。",
-                    f"Drain {drain} disagrees with the lit pips or slot color. Check the top-right drain{mastery_en}, or enter the rank.",
-                ),
+                reason="riven.ocr.rank_drain_conflict",
+                details=(("drain", drain), ("mastery_rank", mastery_rank)),
             )
 
     entries = [
@@ -894,10 +920,7 @@ def infer_riven_rank(
             return RankInference(
                 "conflict",
                 basis=tuple(basis),
-                message=(
-                    "词条数值与可行的强化等级不一致。请核对底部亮点、容量和词条数值，旧卡可补已知来源倾向。",
-                    "The trait values disagree with the possible ranks. Check the lit pips, drain and traits, or supply the known original disposition.",
-                ),
+                reason="riven.ocr.rank_traits_conflict",
             )
 
     remaining = sorted({rank for rank, _ in candidates})
@@ -908,10 +931,8 @@ def infer_riven_rank(
         "ambiguous",
         basis=tuple(basis),
         candidates=tuple(candidates),
-        message=(
-            f"可行强化等级为 {options}。请补卡底亮点数或手填等级，也可核对容量颜色和旧卡来源倾向。",
-            f"Possible upgrade ranks are {options}. Enter the rank or show the lit pips, slot drain color or known original disposition.",
-        ),
+        reason="riven.ocr.rank_ambiguous",
+        details=(("options", options),),
     )
 
 
@@ -1490,9 +1511,32 @@ _UPGRADE_PREVIEW = re.compile(
     rf"{_PREVIEW_VALUE}\s*(?:->|[→▶►▸➜➔⇒])\ufe0f?\s*{_PREVIEW_VALUE}", re.I
 )
 UPGRADE_PREVIEW_MESSAGE = (
-    "这是紫卡强化预览界面。请提供只显示一组数值的卡面，或手填目标强化等级与完整词条。",
-    "This is a Riven upgrade preview. Send a card showing one set of values, or enter the target rank and all traits manually.",
+    ui("riven.ocr.upgrade_preview", "zh"),
+    ui("riven.ocr.upgrade_preview", "en"),
 )
+
+
+def is_missing_polarity_note(note: str) -> bool:
+    return note.startswith(_source_note("riven.source.missing_polarity", line=""))
+
+
+_SOURCE_NOTE_KEYS = {
+    key: key
+    for key in (
+        "riven.ocr.upgrade_preview",
+        "riven.source.invalid_precision",
+        "riven.source.invalid_multiplier",
+        "riven.source.missing_polarity",
+        "riven.source.unparsed_trait",
+        "riven.source.unconfirmed_name",
+        "riven.source.missing_value",
+        "riven.source.invalid_value",
+    )
+}
+
+
+def _source_note(reason, **details):
+    return ui(_SOURCE_NOTE_KEYS[reason], None if uses_tc_pack() else "zh", **details)
 
 
 def has_upgrade_preview_lines(lines) -> bool:
@@ -1529,7 +1573,7 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
     notes: list = []
     decoded = decode_riven_lines(lines, exact, resolve=role_resolve or resolve)
     if has_upgrade_preview_lines([row["text"] for row in decoded["rows"]]):
-        return [], [], [UPGRADE_PREVIEW_MESSAGE[0]]
+        return [], [], [_source_note("riven.ocr.upgrade_preview")]
     if decoded.get("frame", {}).get("title_count", 0) > 1:
         notes.append("多区域标题：无法确认词条属于同一张卡")
     merged = merge_polarity_lines(decoded["lines"])
@@ -1543,7 +1587,7 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
             Decimal(m.group().replace(",", ".")) != Decimal(str(float(m.group().replace(",", "."))))
             for m in _NUM_RE.finditer(raw)
         ):
-            notes.append(f"数值精度无法保留：{raw}")
+            notes.append(_source_note("riven.source.invalid_precision", line=raw))
             continue
         m = _POL_RE.match(raw)
         if not m or not m.group(2).strip():
@@ -1557,7 +1601,7 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
                 try:
                     k2 = float((mm2.group(1) or mm2.group(2)).replace(",", "."))
                 except ValueError:
-                    notes.append(f"乘数读不出：{raw}")
+                    notes.append(_source_note("riven.source.invalid_multiplier", line=raw))
                     continue
                 name2 = _strip_name(raw)
                 sid2 = resolve(name2) if name2 else None
@@ -1614,7 +1658,14 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
                 )
             )
             structural = metadata or footer_integer or heading or legend or title or footer_ui
-            notes.append(f"{'无极性符号' if structural else '疑似词条未解析'}：{raw}")
+            notes.append(
+                _source_note(
+                    "riven.source.missing_polarity"
+                    if structural
+                    else "riven.source.unparsed_trait",
+                    line=raw,
+                )
+            )
             continue
         # 页脚后又出现数据，后续无标签数字重新保持未知。
         seen_footer = False
@@ -1639,7 +1690,7 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
             if sid2:
                 sid, skip_next = sid2, True
         if not sid:
-            notes.append(f"词条名认不出：{raw}")
+            notes.append(_source_note("riven.source.unconfirmed_name", line=raw))
             continue
         mm = _MULT_RE.search(_strip_parens(raw))
         k = None
@@ -1651,7 +1702,7 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
             try:
                 k = float((mm.group(1) or mm.group(2)).replace(",", "."))
             except ValueError:
-                notes.append(f"乘数读不出：{raw}")
+                notes.append(_source_note("riven.source.invalid_multiplier", line=raw))
                 continue
         if k is not None and sid.startswith("damage_vs_") and is_faction_mult(k):
             # ★ 2026-10-05 P0：乘数分支**仅**对 damage_vs_* 启用（与下面
@@ -1664,12 +1715,12 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
             # 普通数值读（旧实现按乘数换算成 |1−59|×100 = 5800%）。
             mn = _NUM_RE.search(_strip_parens(body))
             if not mn:
-                notes.append(f"无数值：{raw}")
+                notes.append(_source_note("riven.source.missing_value", line=raw))
                 continue
             try:
                 value = float(mn.group(0).replace(",", "."))
             except ValueError:
-                notes.append(f"数值读不出：{raw}")
+                notes.append(_source_note("riven.source.invalid_value", line=raw))
                 continue
             # ★ 0 级卡（未强化）的派系词条是「+5.8% / -2.3%」这种带 % 的小数值，
             #   满级假设 magnitude ≥ 11 不成立：带 % 的一定不是乘数；不带 % 的

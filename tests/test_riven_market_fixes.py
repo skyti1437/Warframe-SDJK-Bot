@@ -1522,6 +1522,60 @@ check(
 )
 
 
+async def _wr_price_checks():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from core.commands import market
+    from core.parser import parse
+
+    auctions = [
+        {**_cheap, "id": str(price), "buyout_price": price} for price in (499, 500, 1000, 1001)
+    ]
+    auctions[1]["starting_price"] = 200  # 一口价优先
+    auctions[2].update(buyout_price=None, starting_price=1000)
+    weapon = {"en": "Rubico", "zh": "绝路", "url_name": "rubico", "riven_type": "rifle"}
+    host = market.MarketCommands()
+    host.page_size = 12
+    host.client = SimpleNamespace(
+        resolve_riven_weapon=AsyncMock(return_value=weapon),
+        normalize_riven_stats=lambda stats, _: stats,
+        wm_riven_auctions=AsyncMock(return_value=auctions),
+    )
+    with (
+        patch.object(market, "riven_market_weapon", AsyncMock(return_value=weapon)),
+        patch.object(
+            market.fmt, "fmt_wr_auctions", wraps=market.fmt.fmt_wr_auctions
+        ) as format_card,
+    ):
+        for tokens, ids, label, upper in (
+            ("<=500p", {"499", "500"}, "≤500p", 500),
+            ("500p+", {"500", "1000", "1001"}, "≥500p", None),
+            ("500~1000p", {"500", "1000"}, "500–1000p", 1000),
+            ("1000p 绝路 >=500p", {"500", "1000"}, "500–1000p", 1000),
+        ):
+            query = tokens if "绝路" in tokens else f"绝路 {tokens}"
+            reply = await host._h_wr(parse(f"wr {query}"), None, "pc")
+            check(
+                f"wr 价格过滤与回显 {tokens}",
+                {row["id"] for row in format_card.call_args.args[1]} == ids
+                and any(label in line for line in reply.lines)
+                and host.client.wm_riven_auctions.await_args.kwargs["max_price"] == upper,
+            )
+        host.client.resolve_riven_weapon.reset_mock()
+        host.client.wm_riven_auctions.reset_mock()
+        reply = await host._h_wr(parse("wr 1000-500p 绝路"), None, "pc")
+        check(
+            "反向价格区间直接报错且不请求市场",
+            "1000p ≤ … ≤ 500p" in "\n".join(reply.lines)
+            and host.client.resolve_riven_weapon.await_count == 0
+            and host.client.wm_riven_auctions.await_count == 0,
+        )
+
+
+asyncio.run(_wr_price_checks())
+
+
 # ---------------------------------------------------------------------------
 # ⑬ 按 DE 的 parentName 谱系判断家族，验证词条逗号的 AND 语义和 require_negative。
 # ---------------------------------------------------------------------------

@@ -1431,10 +1431,8 @@ _pull_cmd_checks()
 
 def _background_result_checks():
     import asyncio
-    import tempfile
     from types import SimpleNamespace
     from unittest.mock import patch
-    from core import wiki_intro as wi
 
     async def healthy():
         return {"effect": "fresh"}
@@ -1521,23 +1519,15 @@ def _background_result_checks():
         )
 
     asyncio.run(cases())
-    with tempfile.TemporaryDirectory(prefix="wf-warm-status-") as folder:
-        with patch.object(wi, "_FILE", Path(folder) / "missing.json"):
-            wi._table.cache_clear()
-            obj = object.__new__(P.WarframeSDJK)
-            obj._warmup()
-            row = obj._background_status["warmup"]
-            check(
-                "真实wiki空表预热判降级，分段计时仍可用",
-                row["result"] == "degraded"
-                and "last_success" not in row
-                and next(s for s in row["segments"] if s["name"] == "wiki简介")["result"]
-                == "ValueError"
-                and all(s["wall_ms"] >= 0 and s["cpu_ms"] >= 0 for s in row["segments"]),
-            )
-        wi._table.cache_clear()
-        obj._warmup()
-        check("真实数据恢复后本地预热回到正常", obj._background_status["warmup"]["result"] == "ok")
+    obj = object.__new__(P.WarframeSDJK)
+    obj._warmup()
+    row = obj._background_status["warmup"]
+    check(
+        "可选 Wiki 包缺失时检索与伤害预热正常",
+        row["result"] == "ok"
+        and "last_success" in row
+        and all(s["wall_ms"] >= 0 and s["cpu_ms"] >= 0 for s in row["segments"]),
+    )
 
 
 _background_result_checks()

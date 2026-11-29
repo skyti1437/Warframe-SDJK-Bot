@@ -22,6 +22,7 @@ from core import __version__ as CORE_VERSION  # noqa: E402
 from core import __brand__ as BRAND  # noqa: E402
 from core import __brand_card__ as BRAND_CARD  # noqa: E402
 from core import render as R  # noqa: E402
+from core.ui_messages import ui  # noqa: E402
 
 FAILED: list[str] = []
 
@@ -271,7 +272,12 @@ check(
     not re.search(r"\{BRAND\}\s*[\d.]+", main_src),
     "发现写死的版本字面量（应引用 WATERMARK_VERSION）",
 )
-check("帮助卡标题用品牌常量", 'Reply(f"{BRAND} 指令一览"' in main_src, "未找到帮助卡标题")
+check(
+    "帮助卡标题用品牌常量",
+    'i18n.format_ui("help.title", brand=BRAND)' in main_src
+    and ui("help.title", "zh", brand=BRAND) == f"{BRAND} 指令一览",
+    "帮助卡标题应从品牌常量和语言模板生成",
+)
 check(
     "★ metadata.yaml 的 display_name == core.__brand__",
     any(

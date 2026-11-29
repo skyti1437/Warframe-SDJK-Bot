@@ -1,9 +1,11 @@
-Noto Sans CJK SC (subset) — NotoSansCJKsc-Subset-Regular.otf / NotoSansCJKsc-Subset-Bold.otf
+Noto Sans CJK SC
 
 Copyright © 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
 Original font: Noto Sans CJK SC Version 2.004 (https://github.com/notofonts/noto-cjk).
-Modification: subset to the glyphs used by this plugin (scripts/build_font_subset.py);
-no glyph outlines were altered. The Reserved Font Name is not used for the subset.
+The bundled NotoSansCJKsc-Subset-Regular.otf is subsetted and has hinting removed.
+The enhanced NotoSansCJKsc-Regular.otf and NotoSansCJKsc-Bold.otf are the full
+Simplified Chinese faces extracted from the original Noto Sans CJK collections.
+The Reserved Font Name is not used for the subset.
 
 -----------------------------------------------------------
 

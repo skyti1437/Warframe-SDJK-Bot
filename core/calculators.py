@@ -79,6 +79,54 @@ def valence_bonus(a_pct: float, b_pct: float) -> float:
     return min(val, VALENCE_CAP)
 
 
+_VALENCE_INPUTS = {
+    **VALENCE_ELEMENTS,
+    **{value: value for value in VALENCE_ELEMENTS.values()},
+    "electric": "electricity",
+    "fire": "heat",
+    "ice": "cold",
+    "poison": "toxin",
+}
+
+
+_ELEMENT_LANGUAGE_KEYS = {
+    "electricity": "DT_ELECTRICITY_NoIcon",
+    "heat": "DT_FIRE_NoIcon",
+    "cold": "DT_FREEZE_NoIcon",
+    "toxin": "DT_POISON_NoIcon",
+    "impact": "DT_IMPACT_NoIcon",
+    "magnetic": "DT_MAGNETIC_NoIcon",
+    "radiation": "DT_RADIATION_NoIcon",
+}
+
+
+def tc_element_name(value: str) -> str:
+    from .game_terms import language_term
+
+    key = _ELEMENT_LANGUAGE_KEYS.get(valence_element(value))
+    return language_term("/Lotus/Language/Game/" + key).text if key else ""
+
+
+def valence_element(value: str) -> str:
+    code = _VALENCE_INPUTS.get(value.casefold(), "")
+    if code or value.isascii():
+        return code
+    from . import i18n
+    from .game_terms import language_term
+
+    if not i18n.tc_commands():
+        return ""
+    for element, tag in _ELEMENT_LANGUAGE_KEYS.items():
+        result = language_term("/Lotus/Language/Game/" + tag, "tc")
+        if result.resolved_locale == "tc" and result.text == value:
+            return element
+    return ""
+
+
+def valence_label(value: str) -> str:
+    return _ELEM_CN.get(valence_element(value), value) if value not in VALENCE_ELEMENTS else value
+
+
 def valence_fusion(a_elem: str, a_pct: float, b_elem: str, b_pct: float) -> dict:
     """两把同种玄骸/信条武器融合的结果。
 
@@ -95,8 +143,8 @@ def valence_fusion(a_elem: str, a_pct: float, b_elem: str, b_pct: float) -> dict
     Raises:
         ValueError: 百分比不在 25~60 的合理区间时并未抛出，交由调用方提示。
     """
-    a_key = VALENCE_ELEMENTS.get(a_elem, "")
-    b_key = VALENCE_ELEMENTS.get(b_elem, "")
+    a_key = valence_element(a_elem)
+    b_key = valence_element(b_elem)
     if not a_key or not b_key:
         known = "、".join(sorted({k for k in VALENCE_ELEMENTS if len(k) == 1}))
         return {"error": f"无法识别元素：{a_elem}/{b_elem}（支持 {known}）"}

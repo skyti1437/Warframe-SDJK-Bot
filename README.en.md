@@ -30,7 +30,7 @@ Version history: [CHANGELOG.en.md](https://github.com/skyti1437/Warframe-SDJK-Bo
 2. Search for **Warframe SDJKBOT** in the AstrBot plugin market and install it. Or place this repository in `data/plugins/astrbot_plugin_warframe_sdjkbot/` and run `pip install -r requirements.txt` (only `httpx` and `pillow`).
 3. Reload the plugin and send `wfhelp`.
 
-Image cards work out of the box: the plugin bundles a Chinese font subset (the 6,763 GB2312 characters plus common symbols). For rare characters, open the admin panel → **Appearance** and download the full font (about 40 MB), or import any font you like. Fonts are stored in the plugin data directory and survive plugin updates.
+Image cards use a bundled SC Regular face covering 3,500 common Han characters and card vocabulary. Appearance can install the enhanced SC Regular and Bold pack (about 33.4 MB). User fonts live in the plugin data directory and survive updates. Wiki queries show structured cards from bundled data. The full Wiki introduction pack (about 5.58 MB) adds bilingual articles where available. Clickable links are sent separately.
 
 The 11-page admin panel needs AstrBot ≥ 4.24.1 and is visible only to dashboard admins (including **Command switches** and **Damage engine**). Choose Simplified Chinese or English on first setup. You can later set the interface language separately from the default card language. Appearance previews use the saved card language. Open **Command statistics** for 7-day and 30-day counts, outcomes and approximate handler latency.
 

@@ -14,10 +14,14 @@ AstrBot 插件市场（cloud.astrbot.app）的自动安全检查（LLM Guard）�
 
 from __future__ import annotations
 
+import ast
+import asyncio
+import os
 import re
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -113,6 +117,118 @@ check("write_path 落在注入的运行期目录内", str(w).startswith(str(tmp)
 r = P.read_path("rotations.json")  # 运行目录没有 → 回退包内种子
 check("read_path 缺文件时回退包内种子", r.exists() and str(r).startswith(str(P.PKG_DATA)), str(r))
 P.set_run_dir(None)
+
+from core import asset_packs as A  # noqa: E402
+from test_asset_packs import PACK, Fixture, chunks, pack  # noqa: E402
+
+asset_src = (ROOT / "core" / "asset_packs.py").read_text(encoding="utf-8")
+forbidden = {"subprocess", "eval", "exec", "system", "Popen", "pip_installer"}
+tree = ast.parse(asset_src)
+names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+names |= {
+    alias.name.split(".")[0]
+    for node in ast.walk(tree)
+    if isinstance(node, (ast.Import, ast.ImportFrom))
+    for alias in node.names
+}
+check("资产管理器没有执行或依赖安装通道", not names & forbidden, str(names & forbidden))
+
+
+async def _asset_boundaries():
+    with tempfile.TemporaryDirectory() as temp:
+        f = Fixture(Path(temp))
+        one, two = pack("1.0.0"), pack("2.0.0")
+        f.add(one, two)
+        sentinel = f.package / "sentinel.txt"
+        sentinel.write_bytes(b"read-only source")
+        before = {p: p.read_bytes() for p in f.package.rglob("*") if p.is_file()}
+        net = await f.manager.install_pack(PACK, version="1.0.0")
+        offline = await f.put(two[1])
+        rolled = await f.manager.rollback_pack(PACK)
+        check(
+            "资产安装、上传和回退完成，源码无写入，持久化仅在 assets/",
+            net.get("source") == "official"
+            and offline["source"] == "local"
+            and rolled["active_version"] == "1.0.0"
+            and {p: p.read_bytes() for p in f.package.rglob("*") if p.is_file()} == before
+            and {p.name for p in f.runtime.iterdir()} == {"assets"},
+        )
+
+        async def rejected(root, code):
+            manager = A.AssetPackManager(root, package_data=f.package)
+            try:
+                await manager.import_local_archive(PACK, chunks(two[1]))
+            except A.AssetPackError as exc:
+                return exc.code == code
+            return False
+
+        check(
+            "缺少官方根、根不存在及源码根时写入失败",
+            await rejected(None, "storage_unavailable")
+            and await rejected(f.root / "missing", "storage_unavailable")
+            and await rejected(f.package, "storage_unavailable"),
+        )
+        run = f.root / "linked-assets"
+        run.mkdir()
+        (run / "assets").symlink_to(f.package, target_is_directory=True)
+        (f.root / "linked-root").symlink_to(f.runtime, target_is_directory=True)
+        check(
+            "根或 assets 为符号链接时拒绝写入",
+            await rejected(run, "unsafe_storage")
+            and await rejected(f.root / "linked-root", "unsafe_storage"),
+        )
+        folder = f.folder
+        for name in ("active.json", "2.0.0", "2.0.0/tables/first.json"):
+            path = folder / name
+            held = path.with_name(path.name + ".held")
+            path.rename(held)
+            path.symlink_to(sentinel)
+            code = "version_conflict" if "/" in name else "unsafe_storage"
+            check(f"拒绝托管路径符号链接 {name}", await rejected(f.runtime, code))
+            path.unlink()
+            held.rename(path)
+        check("出界软链接未改动源码哨兵或发布清单", {p: p.read_bytes() for p in before} == before)
+
+
+asyncio.run(_asset_boundaries())
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import make_market_zip as market  # noqa: E402
+
+with tempfile.TemporaryDirectory() as temp:
+    checkout = Path(temp).resolve() / "checkout"
+    checkout.mkdir()
+    (checkout / "linked.zip").symlink_to(checkout / "inside.zip")
+    files = {"metadata.yaml": b"version: v1.3.6\n"}
+    args = ["make_market_zip.py", "--github-archive", "--public-checkout"]
+    old_cwd = Path.cwd()
+    try:
+        os.chdir(checkout)
+        with (
+            patch.object(market, "ROOT", checkout),
+            patch.object(market, "EXPECTED_STAGE_FILES", 1),
+            patch.object(market, "EXPECTED_MARKET_ENTRIES", 1),
+            patch.object(market, "_public_tree", return_value=("a" * 40, files)),
+            patch.object(market, "_git", return_value=b".git/info/attributes\n"),
+            patch.object(market, "_seed_problems", return_value=[]),
+            patch.object(market, "market_files", return_value=files),
+            patch.object(
+                market, "_publish_github", side_effect=lambda *a, **k: a[3].write_bytes(b"zip")
+            ) as publish,
+        ):
+            with patch.object(sys, "argv", [*args, "../market.zip"]):
+                check(
+                    "公开 checkout 接受解析后落在仓外的 ../market.zip",
+                    market.main() == 0 and (checkout.parent / "market.zip").is_file(),
+                )
+            before = publish.call_count
+            for output in ("linked.zip", "../checkout/inside.zip"):
+                with patch.object(sys, "argv", [*args, output]):
+                    check(f"公开 checkout 拒绝解析后落在仓内的 {output}", market.main() == 1)
+            check("仓内目标从未调用归档发布", publish.call_count == before)
+    finally:
+        os.chdir(old_cwd)
 
 # ---------------------------------------------------------------------------
 # 3. 插件身份三处一致（metadata.yaml / PLUGIN_NAME / @register）

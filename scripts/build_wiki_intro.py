@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "core" / "data" / "wiki_intro.json"
+OUT = ROOT / "kb_src/asset-packs/wiki-intro/wiki_intro.json"
 
 # 参与抽取的知识库文件 → 每条保留几行（卡片要「简短」；MOD 条目多、收紧）
 FILES: dict[str, int] = {
@@ -661,11 +661,15 @@ def main() -> int:
     )
     ap.add_argument("--dry-run", action="store_true", help="仅列出待迁移的获取字段")
     ap.add_argument("--check", action="store_true", help="检查现有获取字段是否已迁移")
+    ap.add_argument("--source", type=Path, default=OUT.parent, help="既有中文资料目录")
+    ap.add_argument("--out", type=Path, help="输出中文资料 JSON")
     args = ap.parse_args()
+    source = args.source / OUT.name
+    out = args.out or source
     if args.dry_run or args.check or args.repair_source_lines:
         directory = args.source_dict_dir or ROOT / "core/data/_cache"
         names, meta = load_source_names(directory)
-        data = json.loads(OUT.read_text(encoding="utf-8"))
+        data = json.loads(source.read_text(encoding="utf-8"))
         expected = data.get("_meta", {}).get("source_names", {})
         if any(expected.get(key) != meta[key] for key in ("en_sha256", "zh_sha256")):
             raise ValueError("迁移词表与现有 JSON 的官方语言表摘要不一致，拒绝写入")
@@ -686,7 +690,8 @@ def main() -> int:
         if args.check:
             return 1 if changes else 0
         if args.repair_source_lines and not args.dry_run and changes:
-            OUT.write_text(
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(
                 json.dumps(data, ensure_ascii=False, separators=(",", ": ")) + "\n",
                 encoding="utf-8",
             )
@@ -797,15 +802,16 @@ def main() -> int:
     args.identity_out.write_bytes(identity_bytes)
     runtime_data = compact_cards(full_data)
     runtime_data["_meta"]["identity_sha256"] = hashlib.sha256(identity_bytes).hexdigest()
-    OUT.write_text(
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
         json.dumps(runtime_data, ensure_ascii=False, separators=(",", ": ")) + "\n",
         encoding="utf-8",
     )
     print(f"完整资产身份旁挂件：{args.identity_out}")
 
-    size = OUT.stat().st_size
+    size = out.stat().st_size
     print(
-        f"\n写入 {OUT.relative_to(ROOT)}：{len(entries)} 个条目 / {len(index)} 键"
+        f"\n写入 {out}：{len(entries)} 个条目 / {len(index)} 键"
         f" / {len(uses)} 种材料，{size / 1024:.0f} KB"
     )
     for probe in ("托里德", "torid", "nekros prime", "膛线", "serration", "搬运者", "ash prime"):

@@ -177,10 +177,11 @@ check(
     any("不可用" in ln for ln in l2) and any("build_baro_history" in ln for ln in l2),
     str(l2),
 )
-t3, l3 = fmt.fmt_baro_predict(rows, "", 0, "")  # 不传 names_zh
+rows_en = [{key: value for key, value in r.items() if key != "name_cn"} for r in rows]
+t3, l3 = fmt.fmt_baro_predict(rows_en, "", 0, "", names_zh={})
 check(
     "缺中文映射时回落英文原名，不崩",
-    all(r["name"] in " ".join(l3) or True for r in rows) and len(l3) > 0,
+    bool(rows_en) and all(f"⟦w⟧{r['name']}⟦/w⟧" in "\n".join(l3) for r in rows_en),
 )
 
 print("\n=== 六、B11（2026-10-11）下次到访前推 + 静默同步 + 快照日期 ===")

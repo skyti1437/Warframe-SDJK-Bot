@@ -16,11 +16,11 @@ from PIL import Image, ImageFilter, ImageOps
 
 from . import loadout_ocr, riven_analysis
 from .commands.vision import VisionCommands
-from .i18n import L
 from .local_ocr import decode_image_data_url
 from .local_riven_ocr import analyze_raw, weapon_identity
 from .logging_compat import logger
 from .parser import RIVEN_STAT_ZH
+from .ui_messages import ui
 
 _REVERSE = {name: sid for sid, name in RIVEN_STAT_ZH.items()}
 _MASTERY = re.compile(r"(?:mastery[ _]rank|mr|段位|精通段位|等级需求)\s*:?\s*(\d+)(.*)", re.I)
@@ -434,10 +434,23 @@ async def transcribe(provider, image_url, prompt):
     return "".join(chunks) if finish == "stop" else ""
 
 
+REASON_MESSAGES = {
+    "provider_unavailable": "riven.ocr.provider_unavailable",
+    "read_failed": "riven.ocr.read_failed",
+    "upgrade_preview": "riven.ocr.upgrade_preview",
+    "multiple_cards": "riven.ocr.multiple_cards",
+    "unconfirmed": "riven.ocr.unconfirmed",
+}
+
+
+def reason_message(reason):
+    return ui(REASON_MESSAGES[reason])
+
+
 async def read(provider, image_url, validate, geometry_prompt):
     """每次校验走真实业务规则；整份采纳，争议结果不估价。"""
     if provider is None:
-        return None, "紫卡主读渠道不可用。"
+        return None, "provider_unavailable"
     observations = []
     for view in ("original", "enhanced", "geometry"):
         try:
@@ -453,11 +466,11 @@ async def read(provider, image_url, validate, geometry_prompt):
             )
         except Exception as exc:
             logger.warning("[sdjk] 紫卡单模型 OCR %s 失败：%s", view, type(exc).__name__)
-            return None, "紫卡 OCR 请求或图像处理失败，请稍后再试。"
+            return None, "read_failed"
         if obs.upgrade_preview:
-            return None, L(*riven_analysis.UPGRADE_PREVIEW_MESSAGE)
+            return None, "upgrade_preview"
         if obs.multiple:
-            return None, "画面中有多个完整紫卡，请仅保留要分析的一张卡。"
+            return None, "multiple_cards"
         if obs.data:
             validated = await validate(obs.data)
             if isinstance(validated, Fields):
@@ -480,5 +493,5 @@ async def read(provider, image_url, validate, geometry_prompt):
             return chosen.data, ""
     return (
         None,
-        "紫卡识别结果待核对。多次读取未能确认同一组完整词条，请裁出单张卡或按文字格式发送。",
+        "unconfirmed",
     )

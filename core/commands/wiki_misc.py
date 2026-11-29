@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 import json
 import re
 from pathlib import Path
@@ -16,12 +17,15 @@ from urllib.parse import quote as _quote
 from .. import calculators as calc
 from .. import damage_calc as dc
 from .. import damage_engine as de
-from .. import de_worldstate, matching, wiki_intro
+from .. import de_worldstate, i18n, matching, wiki_intro
 from .. import formatters as fmt
 from .. import search as search_engine
 from ..api_client import WarframeAPIError
-from ..i18n import L, is_en
+from ..game_terms import language_term, tc_name_matches, tc_query_english, term
+from ..ui_messages import ui
+from ..i18n import is_en
 from ..logging_compat import logger
+from ..parser import command_word
 from ..request_queue import QueueUnavailable
 from .base import Action, Reply, err_card
 
@@ -48,6 +52,8 @@ _HUIJI_WORDS = {"灰机", "灰机wiki", "huiji"}
 _CONCEPT_EN = {
     "扎里曼": "Zariman Ten Zero",
     "虚空裂隙": "Void Fissure",
+    "虚空裂缝": "Void Fissure",
+    "裂缝": "Void Fissure",
     "九重天": "Void Fissure",
     "钢铁之路": "The Steel Path",
     "氏族道场": "Clan Dojo",
@@ -249,19 +255,6 @@ _DMG_EN_EVO = {
     "magazine": "弹匣",
 }
 # 效价融合的英文元素写法 → 中文内部键（只在本命令的参数解析处认）
-_VALENCE_EN = {
-    "electricity": "电",
-    "electric": "电",
-    "heat": "火",
-    "fire": "火",
-    "cold": "冰",
-    "ice": "冰",
-    "toxin": "毒",
-    "poison": "毒",
-    "impact": "冲击",
-    "magnetic": "磁力",
-    "radiation": "辐射",
-}
 _VALENCE_NAME_EN = {
     "electricity": "Electricity",
     "heat": "Heat",
@@ -275,7 +268,7 @@ _VALENCE_NAME_EN = {
 
 def _valence_en(elem_zh: str) -> str:
     """中文元素键 → 英文元素名（认不出原样返回）。"""
-    key = calc.VALENCE_ELEMENTS.get(elem_zh, "")
+    key = calc.valence_element(elem_zh)
     return _VALENCE_NAME_EN.get(key, elem_zh)
 
 
@@ -394,6 +387,39 @@ _PLAY_EN = {
 }
 
 
+_PLAY_ROUTES = {
+    "仲裁": "arbitration",
+    "虚空裂缝": "fissures",
+    "裂缝": "fissures",
+    "突击": "sortie",
+    "执刑官猎杀": "archon",
+    "午夜电波": "nightwave",
+    "赏金": "bounty",
+    "入侵": "invasions",
+    "警报": "alerts",
+    "虚空风暴": "voidstorms",
+    "无尽回廊": "circuit",
+    "沉沦之地": "descendia",
+}
+
+_PLAY_TC = {
+    "虛空裂縫": "虚空裂缝",
+    "虛空裂隙": "虚空裂缝",
+    "鋼鐵之路": "钢铁之路",
+    "午夜電波": "午夜电波",
+    "虛空風暴": "虚空风暴",
+}
+
+
+def _tc_play_term(query, english):
+    if concept := _play_term(query) or _play_term(english) or _PLAY_TC.get(query):
+        return concept
+    matches = i18n.locale_view().command_aliases.get(command_word(query))
+    if matches:
+        return next((label for label, route in _PLAY_ROUTES.items() if matches[0] == route), "")
+    return ""
+
+
 @wiki_intro.cached_index
 def _play_terms() -> frozenset:
     terms = set(_PLAY_ACTIVITIES)
@@ -412,10 +438,24 @@ def _play_terms() -> frozenset:
 def _play_term(query: str) -> str:
     """玩法 / 任务类型词 → 用于 wiki 的中文词；不是返回空串。"""
     q = query.strip()
-    zh = _PLAY_EN.get(" ".join(q.lower().split()))
-    if zh:
-        return zh
-    return q if matching.normalize_name(q) in _play_terms() else ""
+    if matching.normalize_name(q) in _play_terms():
+        return q
+    return _PLAY_EN.get(" ".join(_CONCEPT_EN.get(q, q).lower().split()), "")
+
+
+def _wiki_tc_match(query):
+    matches = tc_name_matches(query)
+    if not matches:
+        return None
+    # 同一页可由多个 DE Mod 档位共用。只有名称及描述键相同时才合用。
+    view = i18n.locale_view()
+    pages = {
+        tuple(view.terms["asset", entity].get(field) for field in ("name", "description"))
+        for entity, _, _ in matches
+    }
+    if len(pages) != 1:
+        return None
+    return min(matches, key=lambda match: (len(match[0]), match[0]))
 
 
 class WikiMiscCommands:
@@ -425,16 +465,7 @@ class WikiMiscCommands:
     # wiki（资料）
     # ------------------------------------------------------------------
     def _wiki_intro_on(self) -> bool:
-        """wiki 卡片开关（默认开）。
-
-        卡片是**分层出图**的：遗物卡 / 部件反查卡 / 最小兜底卡只依赖
-        `relic_index.json`、`relic_inverse.json`；「简介卡」正文需要
-        `core/data/wiki_intro.json`（v1.0.7 起**随包分发**，市场版也有），
-        MOD 效果行的中文译文需要 `wiki_effect_zh.json`（同随包）。
-        若这两个文件被删/缺失：简介类条目退「最小卡」（一行说明 + 可点链接），
-        效果行回落英文原文 —— 都是防御性兜底，不是常态。
-        """
-        return bool(self.cfg.get("wiki_intro", True))
+        return bool((getattr(self, "cfg", None) or {}).get("wiki_intro", True))
 
     def _wiki_reply(
         self,
@@ -445,6 +476,8 @@ class WikiMiscCommands:
         *names: str,
         variants: list[str] | None = None,
         note: str = "",
+        card=None,
+        official_match=None,
     ) -> Reply:
         """wiki 结果统一出口：有简介数据 → 卡片 + 链接；没有 → 纯文本链接。
 
@@ -455,27 +488,75 @@ class WikiMiscCommands:
         ``note`` 是易混淆澄清（战甲黑话清单，见 ``wiki_clarify``），
         有就缀在卡片/文本末尾一行。
         """
-        _sep = L("、", ", ")
+        intro_on = self._wiki_intro_on()
+        if i18n.uses_tc_pack():
+            if not intro_on:
+                return Reply(raw_text=ui("wiki.search_link", url=url))
+            if card:
+                title, lines = card
+                return Reply(
+                    title,
+                    lines,
+                    extra_text=ui("wiki.search_link", url=url),
+                    footer=fmt.fmt_platform_footer(platform),
+                )
+            match = official_match or next(
+                (hit for name in (page_name, *names) if (hit := _wiki_tc_match(name))), None
+            )
+            if match:
+                entity, _, english = match
+                return self._wiki_official_reply(entity, url, platform, english=english)
+            return Reply(raw_text=ui("wiki.search_link", url=url))
+        _sep = ", " if is_en() else "、"
         var_line = (
-            L(f"变体：{'、'.join(variants)}", f"Variants: {', '.join(variants)}")
+            (f"Variants: {', '.join(variants)}" if is_en() else f"变体：{'、'.join(variants)}")
             if variants
             else ""
         )
         note_line = f"⚠️ {note}" if note else ""
-        link = L(f"🔗 wiki 链接：{url}", f"🔗 Wiki link: {url}")
-        search_hint = L(*_EN_WIKI_SEARCH_HINT) if url == _EN_WIKI_SEARCH else ""
+        link = f"🔗 Wiki link: {url}" if is_en() else f"🔗 wiki 链接：{url}"
+        search_hint = (
+            (_EN_WIKI_SEARCH_HINT[1] if is_en() else _EN_WIKI_SEARCH_HINT[0])
+            if url == _EN_WIKI_SEARCH
+            else ""
+        )
         if search_hint:
             link += "\n" + search_hint
         if alts:
-            link += L(f"\n同类候选：{'、'.join(alts)}", f"\nSimilar: {_sep.join(alts)}")
-        if self._wiki_intro_on():
-            card = wiki_intro.card_for(page_name, *names)
+            link += f"\nSimilar: {_sep.join(alts)}" if is_en() else f"\n同类候选：{'、'.join(alts)}"
+        if intro_on:
+            card = card or wiki_intro.card_for(page_name, *names)
             if card:
                 title, lines = card
+                title = wiki_intro.localized_title(title)
                 if var_line:
                     lines = [*lines, var_line]
                 if note_line:
                     lines = [*lines, note_line]
+                if not wiki_intro.available():
+                    manager = getattr(self, "asset_packs", None)
+                    state = (
+                        manager.snapshot_state(wiki_intro.PACK_ID) if manager else "not_installed"
+                    )
+                    if state == "downloading":
+                        status = (
+                            "Full Wiki introduction pack is downloading"
+                            if is_en()
+                            else "完整 Wiki 简介包正在下载"
+                        )
+                    elif state in ("not_installed", "storage_unavailable"):
+                        status = (
+                            "Full Wiki introduction pack is not installed"
+                            if is_en()
+                            else "完整 Wiki 简介包未安装"
+                        )
+                    else:
+                        status = (
+                            "Full Wiki introduction pack is unavailable"
+                            if is_en()
+                            else "完整 Wiki 简介包不可用"
+                        )
+                    lines = [*lines, f"※ {status}"]
                 return Reply(
                     title, lines, extra_text=link, footer=fmt.fmt_platform_footer(platform)
                 )
@@ -487,9 +568,11 @@ class WikiMiscCommands:
         if note_line:
             lines.append(note_line)
         if alts:
-            lines.append(L(f"同类候选：{'、'.join(alts)}", f"Similar: {_sep.join(alts)}"))
+            lines.append(
+                (f"Similar: {_sep.join(alts)}" if is_en() else f"同类候选：{'、'.join(alts)}")
+            )
         return Reply(
-            L("wiki 直达", "Wiki Link"),
+            ("Wiki Link" if is_en() else "wiki 直达"),
             lines,
             text_only=True,
             footer=fmt.fmt_platform_footer(platform),
@@ -513,19 +596,10 @@ class WikiMiscCommands:
             src, query = "huiji", " ".join(_toks[:-1])
         if not query:
             return err_card(
-                L("没有写关键词", "No keyword given"),
-                L(
-                    "按 wiki 关键词 的格式重发，例如「wiki 夜灵平原」",
-                    'Resend as "wiki <keyword>", e.g. "wiki Plains of Eidolon"',
-                ),
-                (
-                    L("用法", "Usage"),
-                    L(
-                        "wiki 关键词（本地词库优先，未命中给搜索链接）",
-                        "wiki <keyword> (local lexicon first; a search link if nothing matches)",
-                    ),
-                ),
-                title=L("wiki 直达", "Wiki Link"),
+                ui("wiki.no_keyword"),
+                ui("wiki.no_keyword_fix"),
+                (ui("common.usage"), ui("wiki.usage_text")),
+                title=ui("wiki.title"),
             )
         note = self.client.wiki_clarify(query)
         want_variant = matching.variant_intent_any(query)
@@ -533,29 +607,233 @@ class WikiMiscCommands:
         if src == "huiji" and not is_en():
             term = _PLAY_EN.get(" ".join(query.lower().split()), query)
             huiji_url = await self.client.wiki_search_link(term)
-        local = await asyncio.to_thread(
-            self._wiki_local_reply, query, src, huiji_url, platform, note, want_variant
+        if i18n.uses_tc_pack():
+            english = tc_query_english(query)
+            concept = _tc_play_term(query, english)
+            if concept and not want_variant:
+                return await asyncio.to_thread(
+                    self._wiki_local_reply,
+                    concept,
+                    src,
+                    huiji_url,
+                    platform,
+                    note,
+                    want_variant,
+                    concept_title=query,
+                )
+            match = await asyncio.to_thread(_wiki_tc_match, query)
+            if match:
+                _, _, english = match
+                return self._wiki_reply(
+                    english, _en_wiki_url(english, query), [], platform, official_match=match
+                )
+            if english != query:
+                return Reply(raw_text=ui("wiki.search_link", url=_en_wiki_url(english, query)))
+        manager = (
+            getattr(self, "asset_packs", None)
+            if self._wiki_intro_on() and not i18n.uses_tc_pack()
+            else None
         )
-        if local is not None:
-            return local
-        try:
-            item = await self.client.resolve_wm_item(query)
-        except WarframeAPIError:
-            item = None
-        return await asyncio.to_thread(
-            self._wiki_market_reply, item, query, src, huiji_url, platform, note, want_variant
-        )
-
-    def _wiki_local_reply(self, query, src, huiji_url, platform, note, want_variant):
-        hit = self.client.wiki_lookup(query)
-        if hit:
-            # 概念页 / 战甲外号页（wiki 段）：同样出卡片（用户口径：都要绘制），
-            # 卡片正文若知识库有该页条目就用，没有退最小卡
-            _pn, _url = _wiki_localize(
-                hit["title"], hit["url"], query, hit["title"], source=src, en=hit.get("en") or ""
+        view = await asyncio.to_thread(wiki_intro.load_view, manager) if manager else None
+        if manager is not None and view is None:
+            manager.schedule_auto_downloads((wiki_intro.PACK_ID,))
+        with wiki_intro.use_view(view) if manager is not None else nullcontext():
+            local = await asyncio.to_thread(
+                self._wiki_local_reply, query, src, huiji_url, platform, note, want_variant
             )
-            return self._wiki_reply(_pn, _url, [], platform, hit["title"], query, note=note)
+            if local is not None:
+                return local
+            try:
+                item = await self.client.resolve_wm_item(query)
+            except WarframeAPIError:
+                item = None
+            return await asyncio.to_thread(
+                self._wiki_market_reply, item, query, src, huiji_url, platform, note, want_variant
+            )
 
+    @staticmethod
+    def _wiki_tc_stat_label(value: str) -> str:
+        key = {
+            "primary": "wiki.stat_primary",
+            "secondary": "wiki.stat_secondary",
+            "melee": "wiki.stat_melee",
+            "rifle": "wiki.stat_rifle",
+            "shotgun": "wiki.stat_shotgun",
+            "pistol": "wiki.stat_pistol",
+            "warframe": "wiki.stat_warframe",
+            "common": "wiki.stat_common",
+            "uncommon": "wiki.stat_uncommon",
+            "rare": "wiki.stat_rare",
+            "legendary": "wiki.stat_legendary",
+            "arcane": "wiki.stat_arcane",
+            "primary arcane": "wiki.stat_primary_arcane",
+            "secondary arcane": "wiki.stat_secondary_arcane",
+            "melee arcane": "wiki.stat_melee_arcane",
+        }.get(str(value or "").casefold())
+        return ui(key) if key else str(value or "")
+
+    @classmethod
+    def _wiki_tc_structured_lines(cls, english: str) -> list[str]:
+        """按实体英文名提取随包结构化数值，全部使用官方 TC 词源与审校字段标签。"""
+        if not english:
+            return []
+        stat_key_map = {
+            "base_dmg": "damage",
+            "crit_chance": "crit_chance",
+            "crit_dmg": "crit_damage",
+            "status_chance": "status_chance",
+            "status_dmg": "status_damage",
+            "multishot": "multishot",
+            "fire_rate": "fire_rate",
+            "reload_pct": "reload_speed",
+            "magazine_pct": "magazine_capacity",
+            "status_duration": "status_duration",
+            "heavy_windup": "melee_heavy_attack_charge",
+            "heavy_dmg": "melee_heavy_attack_damage",
+            "punch_through": "punch_through",
+            "combo_duration": "combo_duration",
+            "initial_combo": "initial_combo",
+        }
+        for kind, lookup in (
+            ("mod", dc.find_mod_exact),
+            ("arcane", lambda q: dc.find_arcane(q, exact=True)),
+            ("weapon", dc.find_weapon_exact),
+        ):
+            row = lookup(english)
+            if not row:
+                continue
+            lines: list[str] = []
+            if kind == "weapon":
+                parts = [
+                    cls._wiki_tc_stat_label(x) for x in (row.get("category"), row.get("type")) if x
+                ]
+                if parts:
+                    lines.append(ui("wiki.field_category", value=" · ".join(parts)))
+                mastery = row.get("masteryReq", row.get("mastery_rank", row.get("mastery")))
+                if isinstance(mastery, (int, float)):
+                    lines.append(ui("wiki.field_mastery", value=mastery))
+                attack = next(iter(row.get("attacks") or []), {})
+                crit, mult, status, speed = (
+                    attack.get(k) for k in ("crit_chance", "crit_mult", "status_chance", "speed")
+                )
+                if crit is not None and mult is not None:
+                    lines.append(ui("wiki.field_crit", value=f"{crit:g}% ×{mult:g}"))
+                if status is not None:
+                    lines.append(ui("wiki.field_status", value=f"{status:g}%"))
+                if speed is not None and row.get("type") not in ("Melee",):
+                    lines.append(ui("wiki.field_fire_rate", value=speed))
+                return lines
+            rank = row.get("max_rank")
+            rank_line = rank is not None
+            if kind == "mod":
+                if compat := row.get("compat"):
+                    lines.append(ui("wiki.field_type", value=cls._wiki_tc_stat_label(compat)))
+                if polarity := row.get("polarity"):
+                    pol_key = {
+                        "madurai": "/Lotus/Language/TennoWay/Madurai",
+                        "vazarin": "/Lotus/Language/TennoWay/Vazarin",
+                        "naramon": "/Lotus/Language/TennoWay/Naramon",
+                        "zenurik": "/Lotus/Language/TennoWay/Zenurik",
+                        "unairu": "/Lotus/Language/TennoWay/Unairu",
+                        "umbra": "/Lotus/Language/Sacrifice/UmbraAvatarName",
+                    }.get(str(polarity).casefold())
+                    pol_disp = language_term(pol_key).text if pol_key else str(polarity).title()
+                    lines.append(ui("wiki.field_polarity", value=f"⟦pol:{polarity}⟧ {pol_disp}"))
+                base, maximum = row.get("base_drain"), row.get("drain_at_max")
+                if base is not None and maximum is not None and rank is not None:
+                    lines.append(
+                        ui(
+                            "wiki.field_requirements",
+                            value=ui(
+                                "wiki.mod_requirements", base=base, rank=rank, maximum=maximum
+                            ),
+                        )
+                    )
+                    rank_line = False
+            else:
+                lines.append(
+                    ui(
+                        "wiki.field_type",
+                        value=cls._wiki_tc_stat_label(row.get("type") or "Arcane"),
+                    )
+                )
+                if rarity := row.get("rarity"):
+                    lines.append(ui("wiki.field_rarity", value=cls._wiki_tc_stat_label(rarity)))
+            if rank_line:
+                lines.append(ui("wiki.field_max_rank", value=rank))
+            effects = row.get("effects") or {}
+            vals: list[str] = []
+            for key, sid in stat_key_map.items():
+                if isinstance(val := effects.get(key), (int, float)):
+                    spec, _, unit = wiki_intro._EFFECT_UNITS.get(key, ("+g", "%", "%"))
+                    vals.append(f"{fmt._tc_riven_stat_name(sid)} {format(val, spec)}{unit}")
+            for group in ("elements", "physical", "physical_convert"):
+                for elem, val in (effects.get(group) or {}).items():
+                    elem_disp = calc.tc_element_name(elem) or fmt._tc_riven_stat_name(
+                        f"{elem}_damage"
+                    )
+                    if group == "physical_convert":
+                        vals.append(ui("wiki.effect_convert", value=f"{val:g}", element=elem_disp))
+                    else:
+                        vals.append(f"{elem_disp} {val:+g}%")
+            if vals and rank is not None:
+                lines.append(ui("wiki.field_effect_rank", rank=rank, value="｜".join(vals)))
+            return lines
+        return []
+
+    def _wiki_official_reply(self, entity, url, platform, *, english: str = ""):
+        name = term(entity, "name")
+        description = term(entity, "description")
+        lines = self._wiki_tc_structured_lines(english)
+        if description.resolved_locale:
+            lines.append(
+                ui("wiki.field_desc", value=description.text) if lines else description.text
+            )
+        return Reply(
+            name.text,
+            lines,
+            extra_text=i18n.format_ui("wiki.search_link", url=url),
+            footer=fmt.fmt_platform_footer(platform),
+        )
+
+    def _wiki_local_reply(
+        self, query, src, huiji_url, platform, note, want_variant, *, concept_title=""
+    ):
+        hit = self.client.wiki_lookup(query)
+        canonical = hit["title"] if hit else query
+        play = _play_term(canonical) or (hit and _play_term(hit.get("en") or ""))
+        if hit:
+            page, url = _wiki_localize(
+                canonical, hit["url"], query, canonical, source=src, en=hit.get("en") or ""
+            )
+        elif play:
+            page, url = _wiki_localize(play, huiji_url, query, play, source=src)
+        if play and not want_variant:
+            card = wiki_intro.intro(play, canonical, query)
+            if not card:
+                lines = [ui("wiki.field_category", value=ui("wiki.kind_mode"))]
+                route_key = (
+                    _PLAY_ROUTES.get(play)
+                    if concept_title
+                    else {"仲裁": "arbitration", "虚空裂缝": "fissures", "裂缝": "fissures"}.get(
+                        play
+                    )
+                )
+                if route_key and (not concept_title or route_key in i18n.tc_commands()):
+                    cmd_disp = (
+                        i18n.tc_commands()[route_key].aliases[0]
+                        if concept_title
+                        else (
+                            {"arbitration": "arbitration", "fissures": "fissure"}[route_key]
+                            if is_en()
+                            else {"arbitration": "仲裁", "fissures": "裂缝"}[route_key]
+                        )
+                    )
+                    lines.append(ui("wiki.field_command", value=cmd_disp))
+                card = (concept_title or page, lines)
+            return self._wiki_reply(page, url, [], platform, play, query, note=note, card=card)
+        if hit:
+            return self._wiki_reply(page, url, [], platform, canonical, query, note=note)
         weapon = dc.find_weapon_alias(query)
         if weapon:
             english = weapon["name"]
@@ -565,6 +843,55 @@ class WikiMiscCommands:
                 name, f"https://warframe.huijiwiki.com/wiki/{page}", query, source=src, en=english
             )
             return self._wiki_reply(page_name, url, [], platform, name, english, note=note)
+
+        summary = (
+            wiki_intro.structured_card(query)
+            if self._wiki_intro_on() and not i18n.uses_tc_pack()
+            else None
+        )
+        if summary:
+            name = summary[0]
+            page = _quote(search_engine.wiki_title(name).replace(" ", "_"))
+            page_name, url = _wiki_localize(
+                name,
+                f"https://warframe.huijiwiki.com/wiki/{page}",
+                query,
+                source=src,
+                en=wiki_intro.structured_english_name(name),
+            )
+            long_card = wiki_intro.intro(query, name)
+            if long_card and (mod := dc.find_mod_exact(query)):
+                maximum = mod.get("drain_at_max")
+                if maximum is not None:
+                    long_card = (
+                        long_card[0],
+                        [*long_card[1], wiki_intro._field("满级容量", "Max Drain", maximum)],
+                    )
+            if long_card and is_en() and (arcane := dc.find_arcane(query, exact=True)):
+                lines = []
+                for line in long_card[1]:
+                    rank = re.match(r"◆ Effect \(Max Rank (\d+)\): ", line)
+                    if rank and (
+                        effects := wiki_intro._conditional_effects(arcane.get("effects", {}))
+                    ):
+                        line = rank[0] + "｜".join(effects)
+                    elif line.startswith("◆ Effect (Rank 0): "):
+                        levels = arcane.get("levels") or []
+                        if levels and (effects := wiki_intro._conditional_effects(levels[0])):
+                            line = "◆ Effect (Rank 0): " + "｜".join(effects)
+                    lines.append(line)
+                long_card = long_card[0], lines
+            return self._wiki_reply(
+                page_name,
+                url,
+                [],
+                platform,
+                query,
+                name,
+                note=note,
+                variants=None if want_variant else wiki_intro.variants(name),
+                card=long_card or summary,
+            )
 
         # 冷索引可能正由后台预热构建；查找与等待都留在线程里，避免阻塞消息循环。
         found = search_engine.search(query, limit=3)
@@ -599,22 +926,6 @@ class WikiMiscCommands:
                     title,
                     query,
                     variants=None if want_variant else wiki_intro.variants(base),
-                    note=note,
-                )
-            play = None if want_variant else _play_term(query)
-            if play:
-                _pn = play
-                if is_en():
-                    _pn, _url = _wiki_localize(play, "", query, source=src)
-                else:
-                    _pn, _url = _wiki_localize(play, huiji_url, query, source=src)
-                return self._wiki_reply(
-                    _pn,
-                    _url,
-                    [],
-                    platform,
-                    play,
-                    query,
                     note=note,
                 )
             # 中文官方术语（星球 / 地名 / 玩法：水星、火卫二、仲裁…）：检索没有精确命中时直接按术语出页，
@@ -705,15 +1016,10 @@ class WikiMiscCommands:
         link = _en_wiki_url("", query) if is_en() or src == "en" else huiji_url
         # 未收录时也把澄清带上（如「跑男」这种自带歧义的写法）
         r = err_card(
-            L(f"本地词库未收录「{query}」", f'"{query}" is not in the local lexicon'),
-            L(*_EN_WIKI_SEARCH_HINT)
-            if link == _EN_WIKI_SEARCH
-            else L(
-                "点下方链接前往维基搜索，或换官方中文／英文名重发",
-                "Open the link below to search the wiki, or resend with the official name",
-            ),
-            (L("提示", "Note"), note) if note else "",
-            title=L("wiki 直达", "Wiki Link"),
+            ui("wiki.not_indexed", query=query),
+            ui("wiki.search_en_hint") if link == _EN_WIKI_SEARCH else ui("wiki.search_link_fix"),
+            (ui("wiki.note_label"), note) if note else "",
+            title=ui("wiki.title"),
         )
         r.extra_text = link  # 链接必须是可点的纯文本
         return r
@@ -730,19 +1036,10 @@ class WikiMiscCommands:
         q = (parsed.content_str or "").strip()
         if not q:
             return err_card(
-                L("没有写要翻译的名称", "No name to translate"),
-                L(
-                    "按 翻译 名称 的格式重发，例如「翻译 腐蚀投射」",
-                    'Resend as "translate <name>", e.g. "translate Corrosive Projection"',
-                ),
-                (
-                    L("用法", "Usage"),
-                    L(
-                        "翻译 腐蚀投射 ／ 翻译 Corrosive Projection（中英双向；只查名称类词条）",
-                        "translate 腐蚀投射 / translate Corrosive Projection (Chinese-English both ways; names only)",
-                    ),
-                ),
-                title=L("名称翻译", "Name Translation"),
+                ui("translate.no_query"),
+                ui("translate.no_query_fix"),
+                (ui("common.usage"), ui("translate.usage_text")),
+                title=ui("translate.title"),
             )
         r = matching.bilingual_lookup(q)
 
@@ -756,20 +1053,12 @@ class WikiMiscCommands:
         if r["hits"]:
             return Reply(raw_text="\n".join(_fmt(r["hits"])))
         if r["candidates"]:
-            lines = [
-                L(
-                    f"未找到精确匹配「{q}」，相近候选：",
-                    f'No exact match for "{q}", close candidates:',
-                )
-            ] + _fmt(r["candidates"])
+            lines = [ui("translate.candidates", query=q)] + _fmt(r["candidates"])
             return Reply(raw_text="\n".join(lines))
         return err_card(
-            L(f"未找到「{q}」（未收录该名称）", f'"{q}" not found (name not indexed)'),
-            L(
-                "改用官方中文或英文全名再试",
-                "Try again with the full official Chinese or English name",
-            ),
-            title=L("名称翻译", "Name Translation"),
+            ui("translate.not_found", query=q),
+            ui("translate.not_found_fix"),
+            title=ui("translate.title"),
         )
 
     async def _h_valence(self, parsed, event, platform) -> Reply:
@@ -786,7 +1075,7 @@ class WikiMiscCommands:
             m = _re.fullmatch(r"([^\d]*)(\d+(?:\.\d+)?)%?", tok)
             if m and m.group(2):
                 _el = m.group(1).strip()
-                pairs.append((_VALENCE_EN.get(_el.lower(), _el), float(m.group(2))))
+                pairs.append((_el, float(m.group(2))))
 
         if len(pairs) >= 2:
             (e1, p1), (e2, p2) = pairs[0], pairs[1]
@@ -794,122 +1083,89 @@ class WikiMiscCommands:
             res = calc.valence_fusion(e1 or "火", p1, e2 or "火", p2)
             if "error" in res:
                 return err_card(
-                    L(
-                        res["error"],
-                        f"Unrecognised element: {e1}/{e2} (supported: electricity / heat / cold / toxin)",
-                    ),
-                    L(
-                        "元素写成：电 / 火 / 冰 / 毒 / 冲击 / 磁力 / 辐射，例如「武器融合 电60 火58」",
-                        "Write elements as electricity / heat / cold / toxin / impact / magnetic / radiation, "
-                        'e.g. "valence electricity60 heat58"',
-                    ),
-                    title=L("效价融合", "Valence Fusion"),
+                    ui("valence.unknown_element", e1=e1, e2=e2) if is_en() else res["error"],
+                    ui("valence.element_help"),
+                    title=ui("valence.title"),
                 )
-            # 没给元素时不硬编一个「火」，也不输出问号
-            if has_elem:
-                labels = [
-                    f"{(L(e, _valence_en(e) + ' ') if e else '—')}{p:g}%" for e, p in pairs[:2]
-                ]
-            else:
-                labels = [f"{p:g}%" for _, p in pairs[:2]]
+
+            def element_name(element):
+                if i18n.uses_tc_pack():
+                    return calc.tc_element_name(element)
+                if is_en():
+                    return _valence_en(element)
+                return calc.ELEM_ZH[calc.valence_element(element)]
+
+            # 没填元素时只显示加成数值。
+            labels = [
+                (f"{element_name(e) if e else '—'} " if has_elem else "") + f"{pct:g}%"
+                for e, pct in pairs[:2]
+            ]
             # 行文法：卡首答案「融合结果」→ 材料 / 元素 / 公式
-            _res = L(f"加成 {res['percent']:g}%", f"Bonus {res['percent']:g}%")
+            _res = ui("valence.bonus", v1=f"{res['percent']:g}")
             if res["percent"] < calc.VALENCE_CAP:
                 steps = calc.fusion_to_cap(res["percent"])
-                _res += L(
-                    f"｜到满值还需 {len(steps)} 次融合（用同数值材料）",
-                    f"｜{len(steps)} more fusions to the cap (using materials of equal value)",
-                )
+                key = "valence.steps.one" if is_en() and len(steps) == 1 else "valence.steps"
+                _res += ui(key, v1=len(steps))
             lines = [
-                L(f"◆ 融合结果：{_res}", f"◆ Fusion result: {_res}"),
-                L(f"◆ 融合材料：{' ＋ '.join(labels)}", f"◆ Materials: {' + '.join(labels)}"),
+                ui("valence.result", v1=_res),
+                ui("valence.materials", labels=ui("valence.material_separator").join(labels)),
             ]
-            # 没给元素时别硬编一个「火」，也别输出「?」
             if has_elem:
-                _same = len(res["options"]) == 1
+                choices = ui("valence.element_separator").join(map(element_name, res["options"]))
                 lines.append(
-                    L(
-                        f"◆ 元素：{' 或 '.join(res['options'])}（{res['note']}）",
-                        f"◆ Element: {' or '.join(_valence_en(o) for o in res['options'])} "
-                        + (
-                            "(same element, no choice needed)"
-                            if _same
-                            else "(pick either; elements never combine into composites)"
-                        ),
+                    ui(
+                        "valence.elements_same"
+                        if len(res["options"]) == 1
+                        else "valence.elements_choose",
+                        elements=choices,
                     )
                 )
             lines.append(
-                L(
-                    f"◆ 公式：结果 = 较高值 {max(p1, p2):g}% × 1.1"
-                    + (" → ≥58% 直接进位 60%" if res["percent"] >= 60 else ""),
+                ui(
+                    "valence.formula",
+                    percent=f"{max(p1, p2):g}",
+                    rounding=ui("valence.rounding") if res["percent"] >= 60 else "",
+                )
+                if i18n.uses_tc_pack()
+                else (
                     f"◆ Formula: result = higher value {max(p1, p2):g}% × 1.1"
-                    + (" → ≥58% rounds up to 60%" if res["percent"] >= 60 else ""),
+                    + (" → ≥58% rounds up to 60%" if res["percent"] >= 60 else "")
+                    if is_en()
+                    else f"◆ 公式：结果 = 较高值 {max(p1, p2):g}% × 1.1"
+                    + (" → ≥58% 直接进位 60%" if res["percent"] >= 60 else "")
                 )
             )
-            lines.append(
-                L(
-                    "※ 必须是同款武器（同一把 Kuva/Tenet/Coda，同系列不同名不行）",
-                    "※ Both must be the same weapon (the same Kuva/Tenet/Coda weapon; different weapons of one series do not work)",
-                )
-            )
-            lines.append(
-                L(
-                    "※ 只有受体会被保留：材料的催化剂 / Forma / 架式 Forma / 透镜"
-                    "都不转移，务必用投资多的那把当受体",
-                    "※ Only the receiver is kept: the material's Reactor / Forma / Stance Forma / Lens "
-                    "do not transfer, so always use the more invested weapon as the receiver",
-                )
-            )
-            lines.append(
-                L(
-                    "※ 满值判定：≥58% 即进位到 60%，所以材料 ≥52.8% 可一步满值",
-                    "※ Cap rule: ≥58% rounds up to 60%, so a material ≥52.8% reaches the cap in one step",
-                )
-            )
-            return Reply(L("效价融合", "Valence Fusion"), lines)
+            lines.append(ui("valence.item_note"))
+            lines.append(ui("valence.receiver_note"))
+            lines.append(ui("valence.cap_note"))
+            return Reply(ui("valence.title"), lines)
 
         if len(pairs) == 1:
             _e1, p1 = pairs[0]
             trace = calc.fusion_to_cap(p1)
             lines = [
-                L(
-                    f"◆ 共需：{len(trace)} 次融合（用同数值材料；材料数值越高可少几次）",
-                    f"◆ Total needed: {len(trace)} fusions (using materials of equal value; a higher material needs fewer)",
+                ui(
+                    "valence.total_steps.one"
+                    if is_en() and len(trace) == 1
+                    else "valence.total_steps",
+                    v1=len(trace),
                 ),
-                L(
-                    f"◆ 融合轨迹（从 {p1:g}% 到 60%）",
-                    f"◆ Fusion path (from {p1:g}% to 60%)",
-                ),
-                "· "
-                + (" → ".join(f"{x:g}%" for x in trace) or L("已是满值", "Already at the cap")),
+                ui("valence.path", v1=f"{p1:g}"),
+                "· " + (" → ".join(f"{x:g}%" for x in trace) or ui("valence.capped")),
             ]
-            lines.append(
-                L(
-                    "※ 材料 ≥58% 时受体无需再看自身数值，融合后直接 60%",
-                    "※ With a material ≥58% the receiver's own value no longer matters; the result is 60%",
-                )
-            )
-            return Reply(L("效价融合规划", "Valence Fusion Plan"), lines)
+            lines.append(ui("valence.instant_cap"))
+            return Reply(ui("valence.plan_title"), lines)
 
         return err_card(
-            L("没有给出可计算的数值", "No values to calculate"),
-            L("按上面的示例重发", "Resend following the examples above"),
-            L(
-                "· 武器融合 电60 火58　两把融合的结果与可选元素",
-                "· valence electricity60 heat58　result and element choice for two weapons",
-            ),
-            L(
-                "· 武器融合 44　　　　　从 44% 到 60% 需要融合几次",
-                "· valence 44　　　　　fusions needed from 44% to 60%",
-            ),
+            ui("valence.no_values"),
+            ui("valence.resend"),
+            ui("valence.example_pair"),
+            ui("valence.example_steps"),
             (
-                L("支持元素", "Supported elements"),
-                L(
-                    "电 / 火 / 冰 / 毒 / 冲击 / 磁力 / 辐射",
-                    "electricity / heat / cold / toxin / impact / magnetic / radiation",
-                ),
+                ui("valence.elements"),
+                ui("valence.element_list"),
             ),
-            title=L("效价融合", "Valence Fusion"),
+            title=ui("valence.title"),
         )
 
     async def _h_damage(self, parsed, event, platform) -> Reply:
@@ -941,25 +1197,25 @@ class WikiMiscCommands:
                 note = str(exc)
             else:
                 footer = fmt.fmt_platform_footer(
-                    platform, L("按所选配装计算", "Uses the selected loadout")
+                    platform, ui("damage.h_damage.uses_selected_loadout")
                 )
                 return self._damage_result(weapon, lines, footer, can_actions)
         reply = await asyncio.to_thread(self._damage_reply, parsed, can_actions=can_actions)
         if note:
-            reply.lines.insert(0, L(f"※ 内置估算 · {note}", f"※ Built-in estimate · {note}"))
+            reply.lines.insert(0, ui("scan.scanned_damage_result.built_in_estimate", note=note))
         return reply
 
     @staticmethod
     def _damage_result(weapon, lines, footer, can_actions):
-        name = weapon.get("name") if is_en() else weapon.get("zh") or weapon.get("name")
+        name = dc._zh_or_name(weapon)
         return Reply(
-            L("伤害计算", "Damage Calculator"),
+            ui("damage.damage_result.damage_calculator"),
             lines,
             footer=footer,
             actions=[
                 Action(
-                    L("换敌人复算", "Recalculate vs another enemy"),
-                    L(f"伤害 {name} 对 ", f"damage {name} vs "),
+                    ui("damage.damage_result.recalculate_vs_another_enemy"),
+                    ui("damage.damage_result.damage_vs", name=name),
                     mode="fill",
                 )
             ]
@@ -971,96 +1227,59 @@ class WikiMiscCommands:
         self, parsed, *, can_actions: bool = False, prepare_simulation: bool = False
     ) -> Reply | tuple[dict, dict]:
         """在线程解析；独立模拟回到调用者的事件循环提交。"""
-        _toks = _dmg_en_toks(parsed.content) if is_en() else parsed.content
-        spec, name_tokens = dc.parse_args(_toks, validate_mods=not prepare_simulation)
+        spec, name_tokens = dc.parse_args(parsed.content, validate_mods=not prepare_simulation)
         if spec["errors"]:
             return err_card(
-                L("；", ". ").join(spec["errors"]),
-                L("请核对装备名称和等级", "Check the equipment names and ranks"),
-                title=L("伤害计算", "Damage Calculator"),
+                ui("damage.damage_reply.value").join(spec["errors"]),
+                ui("damage.damage_reply.check_equipment_names_ranks"),
+                title=ui("damage.damage_result.damage_calculator"),
             )
         query = " ".join(name_tokens).strip()
         if not query:
             return Reply(
-                L("伤害计算", "Damage Calculator"),
-                L(
-                    [
-                        "◆ 用法：伤害 <武器名> [对 敌人名] [派系] [N级] [爆头] [加成项…]",
-                        *dc.TARGET_HELP_ZH,
-                        "◆ 示例",
-                        "· 步枪　伤害 布拉玛 对 重机枪手 100级 膛线 分裂膛室 地狱火 电90",
-                        "· 近战　伤害 空刃 对 重机枪手 100级 钢铁凤凰 异况超量 急进猛突 连击120",
-                        "◆ 配卡（三种写法可混用）",
-                        "· MOD 名　满级值，可整条配卡直接粘贴：膛线 / 分裂膛室 / 镀层分裂膛室 / 地狱火 / "
-                        "关键延迟 / 瞄准目标 …",
-                        "· 手写加成　基伤 / 多重 / 暴率 / 暴伤 / 爆头倍率 / 派系（%）",
-                        "· 元素　电 火 冰 毒（自动合成复合）｜冲击 穿刺 切割（只加同类型）",
-                        "· 其它手写　状态伤害N（只放大 DoT）｜基甲N（覆盖默认敌人基准甲）",
-                        "· 敌人名　枪兵 / 重机枪手 / 轰击者 / 船员 / 恐鸟 / 夜灵 …（常用 19 个，支持模糊）；"
-                        "给了就用它的真实基准甲/血/盾，并估算击杀所需命中次数",
-                        "◆ 异常（U36 后元素差异的主要来源）",
-                        "· 病毒N / 磁力N　1-10 层，对血 / 对盾加伤",
-                        "· 腐蚀N / 火剥甲　腐蚀N：剥甲 26%+6%×每层，满层 −80%｜火剥甲：−50%",
-                        "◆ 近战",
-                        "· 连击N / 重击 / 架势名　钢铁凤凰 / 猎鹰俯击 …：每段倍率+强制异常",
-                        "· 急进猛突 / 创口溃烂 / 异况超量 / 一击必杀 / 奋力一掷　按实际等级折算",
-                        "◆ 其它",
-                        "· 独立复算　距离N米 / 散布 / 关闭散布 / 剥甲N% / 元素剥甲N% / 连击档位N",
-                        "· 派系　G系 / C系 / I系 / 合一众 / 奥罗金 / 低语者 / 扎里曼 / 炽蛇军 / 科腐者 …",
-                        "· 赋能 <名> [等级]　如「赋能 主要·死首 5级」，省略按满级。内置估算计入已收录的常驻效果",
-                        "· 异常N　目标异常种类数",
-                        "· 镀层N / 满镀层　镀层类击杀堆叠按 N 层计入，如镀层 分裂膛室",
-                        "· 超宏N　内置估算可手填超宏池｜适应N　Sentient 适应 1–4 层",
-                        "· 灵化 / 基础形态　默认按原型算；加「灵化」切灵化形态",
-                        "· 副开火 / 蓄力 / 未蓄力 / 半自动 / 全自动　切到该形态的整套面板与范围段，选了才算",
-                        "· 开火N秒　设置输出窗口，内置估算按窗口取平均火焰层数",
-                        "· 空战 / 地面　Archgun 双部署：默认地面・大气；空战用空战面板",
-                        "· 进化 基伤/暴击/爆头…　灵化进化选项，可多次；改基础面板",
-                        "· 赤毒辐射60　赤毒/信条/终幕回响加成 25-60%，元素要写",
-                        "◆ 输出",
-                        "· 单次命中　对血/对盾（无暴击）→ 暴击与爆头期望（含暴击）",
-                        "· DPS　爆发/持续（均给含暴击与无暴击）",
-                    ],
-                    [
-                        "◆ Usage: damage <weapon> [vs <enemy>] [faction] [lvN] [headshot] [modifiers...]",
-                        *dc.TARGET_HELP_EN,
-                        "◆ Examples",
-                        "· Rifle　damage Bramma vs Heavy Gunner 100 Serration Split Chamber Hellfire electricity90",
-                        "· Melee　damage Dark Dagger vs Heavy Gunner 100 combo120",
-                        "◆ Build (the three styles can be mixed)",
-                        "· MOD names　max-rank values; a whole build can be pasted: Serration / Split Chamber / Hellfire / ...",
-                        "· Manual bonuses　basedmgN / multishotN / critchanceN / critdmgN / hsmultN / factionN (%), e.g. critchance150",
-                        "· Elements　electricity heat cold toxin (composites form automatically) | impact puncture slash (add to the same type only), e.g. electricity90",
-                        "· overguardN　Manual Overguard pool for the built-in estimate",
-                        "· Enemy name　the enemy after vs (about 19 common enemies, fuzzy matching). Shows estimated hits to kill using the target's base armor, health, and shields.",
-                        "◆ Status effects",
-                        "· viralN / magneticN　1-10 stacks, extra damage to health / shields",
-                        "· corrosiveN / strip　corrosiveN: armor strip 26%+6% per stack, -80% at full stacks | strip: Heat armor strip -50%",
-                        "◆ Melee",
-                        "· comboN / heavy attack (or heavy at the end) / stance name　each hit multiplier + forced status",
-                        "◆ Other",
-                        "· Standalone replay　distance=Nm / modelSpread=true / modelSpread=false / armourStrip=N% / elementalArmourStrip=N% / comboTier=N",
-                        "· Faction　grineer / corpus / infested / amalgam / orokin / sentient / narmer ...",
-                        "· steelpath / lvN / bare number　Steel Path | enemy level (a bare number is the level)",
-                        "· arcane <name> [rank]　e.g. arcane Primary Deadhead 5. Defaults to max rank",
-                        "· incarnon / base form　defaults to the base form; add incarnon to switch",
-                        "· alt fire / charged / uncharged / semi-auto / auto　switch to that fire mode's full panel, only calculated when chosen",
-                        "· fire Ns　Set the combat window. Built-in estimates average Heat stacks over that window.",
-                        "· aerial / ground　Archgun deployment: defaults to ground / atmosphere",
-                        "· evolve X　Incarnon evolution choice, repeatable",
-                        "· kuva-radiation60　Kuva / Tenet / Coda bonus 25-60%, the element must be written",
-                        "◆ Output",
-                        "· Single hit　vs health / shield (no crit) → expected crit and headshot (with crit)",
-                        "· DPS　burst / sustained (with and without crit)",
-                    ],
-                ),
+                ui("damage.damage_result.damage_calculator"),
+                [
+                    ui("damage.help.usage_damage_weapon_vs_enemy_faction_lvn_he"),
+                    *dc.target_help_lines(),
+                    ui("damage.help.examples"),
+                    ui("damage.help.rifle"),
+                    ui("damage.help.melee"),
+                    ui("damage.help.build_the_three_styles_can_be_mixed"),
+                    ui("damage.help.mod_names"),
+                    ui("damage.help.manual_bonuses"),
+                    ui("damage.help.elements"),
+                    ui("damage.help.overguardn"),
+                    ui("damage.help.enemy_name"),
+                    ui("damage.help.status_effects"),
+                    ui("damage.help.viraln_magneticn"),
+                    ui("damage.help.corrosiven_strip"),
+                    ui("damage.help.melee_2"),
+                    ui("damage.help.combon_heavy_attack_or_heavy_at_the_end_sta"),
+                    ui("damage.help.extra_15"),
+                    ui("damage.help.other"),
+                    ui("damage.help.standalone_replay"),
+                    ui("damage.help.faction"),
+                    *([ui("damage.help.english_18")] if i18n.current_lang() == "en" else []),
+                    ui("damage.help.arcane_name_rank"),
+                    ui("damage.help.extra_20"),
+                    ui("damage.help.extra_21"),
+                    ui("damage.help.extra_22"),
+                    ui("damage.help.incarnon_base_form"),
+                    ui("damage.help.alt_fire_charged_uncharged_semi_auto_auto"),
+                    ui("damage.help.fire_ns"),
+                    ui("damage.help.aerial_ground"),
+                    ui("damage.help.evolve_x"),
+                    ui("damage.help.kuva_radiation60"),
+                    ui("damage.help.output"),
+                    ui("damage.help.single_hit"),
+                    ui("damage.help.dps"),
+                ],
                 actions=[
                     Action(
-                        L("照示例发", "Send the example"),
-                        L(
-                            "伤害 布拉玛 对 重机枪手 100级 膛线 分裂膛室 地狱火 电90",
-                            "damage Bramma vs Heavy Gunner 100 Serration Split Chamber Hellfire electricity90",
-                        ),
+                        ui("damage.damage_reply.send_example"),
+                        i18n.tc_commands()["damage"].examples[-1]
+                        if i18n.uses_tc_pack()
+                        else ui("damage.damage_reply.damage_bramma_vs_heavy_gunner_serration"),
                         mode="fill",
                     )
                 ]
@@ -1071,7 +1290,7 @@ class WikiMiscCommands:
         try:
             weapon, alts = (None, []) if dc.is_variant_only(query) else dc.find_weapon(query)
             if weapon is None:
-                miss = L("、", ", ").join(spec.get("unknown") or []) or "—"
+                miss = ui("common.list_separator").join(spec.get("unknown") or []) or "—"
                 shown = query
                 if dc.is_variant_only(query):
                     # 只剩「Prime」这类变体词：武器名本体被当未识别词丢了 ⇒ 按原文词序拼回来显示
@@ -1079,17 +1298,11 @@ class WikiMiscCommands:
                     _keep = set(spec.get("unknown") or []) | set(name_tokens)
                     shown = " ".join(t for t in (parsed.content or []) if t in _keep) or query
                 return Reply(
-                    L("伤害计算", "Damage Calculator"),
+                    ui("damage.damage_result.damage_calculator"),
                     [
-                        L(
-                            f"◆ 原因：武器库里没找到「{shown}」",
-                            f'◆ Reason: "{shown}" was not found in the weapon library',
-                        ),
-                        L(f"◆ 没认出来的词：{miss}", f"◆ Unrecognised words: {miss}"),
-                        L(
-                            "※ ⚠ 怎么改：换英文名或完整中文名再试，例如「Kuva Bramma / 赤毒布拉玛」",
-                            '※ ⚠ How to fix: retry with the full official name, e.g. "Kuva Bramma"',
-                        ),
+                        ui("damage.damage_reply.reason_found_in_weapon_library", shown=shown),
+                        ui("damage.damage_reply.unrecognised_words", miss=miss),
+                        ui("damage.damage_reply.how_to_fix_retry_full_official"),
                     ],
                 )
             if prepare_simulation:
@@ -1101,27 +1314,19 @@ class WikiMiscCommands:
             )
         except Exception as exc:  # noqa: BLE001 - 绝不静默：群聊里没输出最难查
             logger.exception(f"[sdjk] 伤害计算失败：{exc!r}")
-            _mods = L("、", ", ").join(
-                (m.get("name") or m.get("zh") or "")
-                if is_en()
-                else (m.get("zh") or m.get("name") or "")
-                for m in spec.get("mods") or []
+            _mods = ui("common.list_separator").join(
+                (dc._zh_or_name(m) or "") for m in spec.get("mods") or []
             )
             return Reply(
-                L("伤害计算", "Damage Calculator"),
+                ui("damage.damage_result.damage_calculator"),
                 [
-                    L(
-                        "◆ 原因：计算出错（内部错误，详情已写入日志）",
-                        "◆ Reason: calculation error (internal error, details are in the log)",
+                    ui("damage.damage_reply.reason_calculation_error_internal_error_details"),
+                    ui(
+                        "damage.damage_reply.input_weapon_recognised_mods",
+                        query=query,
+                        value_2=_mods or ui("common.none"),
                     ),
-                    L(
-                        f"◆ 输入：武器 {query}｜已识别 MOD：{_mods or '无'}",
-                        f"◆ Input: weapon {query}｜recognised MODs: {_mods or 'None'}",
-                    ),
-                    L(
-                        "※ ⚠ 怎么改：换个写法重发；仍出错请把这条指令原文反馈给管理员",
-                        "※ ⚠ How to fix: resend with different wording; if it still fails, report the exact command to an admin",
-                    ),
+                    ui("damage.damage_reply.how_to_fix_resend_different_wording"),
                 ],
             )
 

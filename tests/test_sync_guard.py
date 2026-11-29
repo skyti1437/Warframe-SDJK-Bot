@@ -29,10 +29,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import re
 import sys
 import tempfile
 import time
+from contextlib import redirect_stdout
 from zipfile import ZipFile
 from pathlib import Path
 from unittest.mock import patch
@@ -514,11 +516,17 @@ if PKG.is_file() and (ROOT / ".git").exists():
     import package_release as P  # noqa: E402
 
     try:
-        exp = S.expected_stage(ROOT)
+        commit = S.candidate_sha(ROOT)
+        exp = S.expected_stage(ROOT, commit)
+        package_sha = S.head_tree(ROOT, commit)["dist/package_release.py"]
+        package_source = S._head_blobs(ROOT, [package_sha])[package_sha].decode("utf-8")
+        baseline = re.search(r"^EXPECTED_OSS_STAGE_FILES = (\d+)$", package_source, re.M)
+        assert baseline, f"{commit} 缺少开源 stage 文件数基线"
+        head_count = int(baseline[1])
         check(
-            f"★ 真实仓库：HEAD 的开源投影 == 基线 {P.EXPECTED_OSS_STAGE_FILES} 个文件",
-            len(exp) == P.EXPECTED_OSS_STAGE_FILES,
-            f"投影 {len(exp)} vs 基线 {P.EXPECTED_OSS_STAGE_FILES}",
+            f"★ 真实仓库：HEAD 的开源投影 == 同一提交的基线 {head_count} 个文件",
+            len(exp) == head_count,
+            f"投影 {len(exp)} vs 基线 {head_count}",
         )
         check(
             "投影里含 6 个变换产出（main.py/_conf_schema.json/README/metadata/"
@@ -689,6 +697,184 @@ if MK.is_file():
                 )
             else:
                 check("  拒绝超过体积上限的归档且保留已有输出", False)
+
+        archive_size = archive_path.stat().st_size
+        for budget, enforce, hard, code, warning in (
+            (archive_size, True, archive_size, True, False),
+            (archive_size - 1, False, archive_size, True, True),
+            (archive_size - 1, True, archive_size, False, True),
+            (archive_size, False, archive_size - 1, False, False),
+        ):
+            ledger = io.StringIO()
+            existing_zip.write_bytes(sentinel)
+            try:
+                with redirect_stdout(ledger), patch.object(M, "MAX_MARKET_BYTES", hard):
+                    M.make_github_archive(
+                        archive_input, existing_zip, budget=budget, enforce=enforce, top=0
+                    )
+            except ValueError:
+                result = False
+            else:
+                result = True
+            output = ledger.getvalue()
+            matches = [
+                (name, int(raw), int(compressed))
+                for name, raw, compressed in (
+                    line.split("\t") for line in output.splitlines()[2:] if "\t" in line
+                )
+            ]
+            actual_ledger = sorted(
+                (
+                    (entry.filename.partition("/")[2], entry.file_size, entry.compress_size)
+                    for entry in file_entries
+                ),
+                key=lambda item: (-item[2], item[0]),
+            )
+            check(
+                f"工程预算 {budget} / 严格 {enforce} / 硬限 {hard} 边界、ZipInfo 全账本和原子输出",
+                result is code
+                and ("工程预算超出 1 B" in output) is warning
+                and matches == actual_ledger
+                and f"ZIP {archive_size} B" in output
+                and existing_zip.read_bytes() == (archive_path.read_bytes() if code else sentinel),
+                output,
+            )
+
+        public_repo = Path(temp) / "public"
+        public_repo.mkdir()
+        required_runtime = {
+            "core/data/fonts/NotoSansCJKsc-Subset-Regular.otf",
+            "core/data/fonts/OFL.txt",
+            "core/data/wiki_effect_zh.json",
+            "core/data/asset_packs.json",
+            "core/asset_packs.py",
+            "core/game_terms.py",
+            "core/ui_messages.py",
+            "core/data/legacy_term_ids.json",
+            "core/data/rotations.json",
+            "core/data/de/acrichis_week.json",
+        }
+        public_files = {
+            **archive_input,
+            **{name: (ROOT / name).read_bytes() for name in required_runtime},
+        }
+        public_files["tests/test_asset_packs.py"] = (
+            ROOT / "tests/test_asset_packs.py"
+        ).read_bytes()
+        public_files["tests/test_multilang_core.py"] = (
+            ROOT / "tests/test_multilang_core.py"
+        ).read_bytes()
+        for n in range(M.EXPECTED_MARKET_ENTRIES - len(M.market_files(public_files))):
+            public_files[f"core/data/example-{n:03}.txt"] = b"zip ledger entry"
+        for n in range(M.EXPECTED_STAGE_FILES - len(public_files)):
+            public_files[f"tests/example-{n:03}.txt"] = b"export-ignore"
+        for name, data in public_files.items():
+            path = public_repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        M._git(public_repo, "init", "-q", "--template=")
+        M._git(public_repo, "add", "-f", "--all")
+        M._git(
+            public_repo,
+            "-c",
+            "user.name=Archive Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-qm",
+            "归档测试",
+        )
+        check("公开归档夹具的静态种子合规", not M._seed_problems(public_files))
+        public_sha = M._git(public_repo, "rev-parse", "HEAD").decode().strip()
+        # 刻意让工作树内容异于提交，公开入口只使用同一固定提交。
+        (public_repo / ".gitattributes").write_text("/core export-ignore\n", encoding="utf-8")
+        (public_repo / "main.py").write_bytes(b"uncommitted")
+        stdout = io.StringIO()
+        public_zip = Path(temp) / "public.zip"
+        with (
+            patch.object(M, "ROOT", public_repo),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    str(MK),
+                    "--github-archive",
+                    "--public-checkout",
+                    "--budget-bytes",
+                    "9500000",
+                    str(public_zip),
+                ],
+            ),
+            redirect_stdout(stdout),
+        ):
+            result = M.main()
+        output = stdout.getvalue()
+        check("公开 checkout 由真实临时 Git 提交打包", result == 0 and public_zip.is_file(), output)
+        if result == 0:
+            with ZipFile(public_zip) as z:
+                prefix = f"Warframe-SDJK-Bot-{public_sha}/"
+                entries = [i for i in z.infolist() if not i.is_dir()]
+                runtime = {i.filename.removeprefix(prefix): z.read(i) for i in entries}
+            ranking = sorted(
+                ((i.filename.removeprefix(prefix), i.file_size, i.compress_size) for i in entries),
+                key=lambda row: (-row[2], row[0]),
+            )
+            rows = [f"{name}\t{raw}\t{compressed}" for name, raw, compressed in ranking[:20]]
+            printed = [line for line in output.splitlines() if "\t" in line][1:]
+            check(
+                f"公开真实 ZIP 中 170 个运行文件逐字节正常，Top 20、{M.EXPECTED_STAGE_FILES} 文件和实际字节准确",
+                len(entries) == 170
+                and runtime == M.market_files(public_files)
+                and required_runtime <= runtime.keys()
+                and not {"tests/test_asset_packs.py", "tests/test_multilang_core.py"}
+                & runtime.keys()
+                and printed == rows
+                and f"{public_sha} | stage {M.EXPECTED_STAGE_FILES} | 市场 170 | ZIP {public_zip.stat().st_size} B"
+                in output
+                and public_zip.stat().st_size <= 16_000_000,
+                output,
+            )
+            before = public_zip.read_bytes()
+            with (
+                patch.object(M, "ROOT", public_repo),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        str(MK),
+                        "--github-archive",
+                        "--public-checkout",
+                        "--budget-bytes",
+                        str(len(before) - 1),
+                        "--enforce-budget",
+                        str(public_zip),
+                    ],
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                check_rc = M.main()
+            unsafe = public_repo / "main.py"
+            with (
+                patch.object(M, "ROOT", public_repo),
+                patch.object(
+                    sys, "argv", [str(MK), "--github-archive", "--public-checkout", str(unsafe)]
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                unsafe_rc = M.main()
+            check(
+                "公开 checkout 拒绝严格超限和仓内输出，已有内容逐字节保留",
+                check_rc != 0
+                and unsafe_rc != 0
+                and before == public_zip.read_bytes()
+                and unsafe.read_bytes() == b"uncommitted",
+            )
+        with patch.object(
+            sys, "argv", [str(MK), "--github-archive", "--public-checkout", str(public_zip)]
+        ):
+            check("私有构建树拒绝公开 checkout 模式", M.main() != 0)
 
         stage_dir = Path(temp) / "stage"
         stage_dir.mkdir()
@@ -967,6 +1153,7 @@ if _PR is not None:
                 {
                     "core/data/rotations.json": rot.read_bytes(),
                     "core/data/de/acrichis_week.json": acr.read_bytes(),
+                    "core/data/asset_packs.json": b'{"schema":1,"packs":[]}',
                 }
             )
 
@@ -981,6 +1168,24 @@ if _PR is not None:
             _a2 = _T2 / "a2.json"
             _a2.write_text(_STALE_ACR, encoding="utf-8")
             _mf = _market_seed_check(_r1, _a1)
+            _assets = {
+                "core/data/rotations.json": _r1.read_bytes(),
+                "core/data/de/acrichis_week.json": _a1.read_bytes(),
+                "core/data/asset_packs.json": b'{"schema":1,"packs":[{"pack_id":"broken"}]}',
+            }
+            check(
+                "市场静态校验阻断缺少发布清单或描述符非法",
+                len(_MMZ._seed_problems(_assets)) == 1
+                and "invalid_manifest" in _MMZ._seed_problems(_assets)[0]
+                and "asset_packs.json"
+                in _MMZ._seed_problems(
+                    {
+                        key: data
+                        for key, data in _assets.items()
+                        if key != "core/data/asset_packs.json"
+                    }
+                )[0],
+            )
             _mb = _market_seed_check(_r2, _a2)
             check(
                 "★ 种子闸门：镜像判据与真源一致（fresh/stale 两向）",

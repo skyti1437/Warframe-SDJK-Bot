@@ -24,13 +24,16 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import i18n
+from .game_terms import term
+from .ui_messages import ui
 from . import damage_calc as dc
 from .cache import TTLCache
-from .i18n import L, is_en
 from .portable_install import (
     PORTABLE_ASSETS,
     RUST_RUNTIME,
     RUST_STANDALONE_ASSETS,
+    InstallIssue,
     current_platform,
     download_file,
     download_inputs,
@@ -79,6 +82,29 @@ _BUILD_FIELDS = {"mods", "arcanes", "stance", "notes", "conditional", "arcane_te
 
 class EngineError(ValueError):
     """可以显示给用户的独立引擎错误。"""
+
+    def __init__(
+        self, message: str = "", *, detail_code: str = "engine_failed", diagnostic: str = ""
+    ):
+        super().__init__(message)
+        self.detail_code = detail_code
+        self.diagnostic = diagnostic
+
+
+def _installation_issue(exc: Exception) -> InstallIssue:
+    if isinstance(exc, InstallIssue):
+        return exc
+    if isinstance(exc, EngineError):
+        return InstallIssue(exc.detail_code, str(exc), diagnostic=exc.diagnostic)
+    if isinstance(exc, httpx.HTTPStatusError):
+        return InstallIssue("http_status", str(exc), status=exc.response.status_code)
+    if isinstance(exc, (asyncio.TimeoutError, httpx.TimeoutException)):
+        return InstallIssue("timeout", "安装操作超时")
+    if isinstance(exc, httpx.HTTPError):
+        return InstallIssue("http_failed", str(exc), error_type=type(exc).__name__)
+    if isinstance(exc, OSError):
+        return InstallIssue("io_failed", str(exc), diagnostic=exc.strerror or "")
+    return InstallIssue("invalid_data", str(exc) or type(exc).__name__)
 
 
 class EngineBuildError(EngineError):
@@ -174,7 +200,7 @@ def validate_benchmark_target(target):
         }
         <= target.keys()
     ):
-        raise EngineError(L("靶标参数有误", "Invalid benchmark target"))
+        raise EngineError(ui("engine.validate_benchmark_target.invalid_benchmark_target"))
 
 
 class PortableAnalysisOptions(_PortableOptions, total=False):
@@ -193,8 +219,8 @@ class PortableReplayOptions(_PortableOptions, total=False):
     forcedProcs: dict[str, float]
 
 
-def _field_error(label, zh, en):
-    return EngineError(L(f"{label} {zh}", f"{label} {en}"))
+def _field_error(label, message):
+    return EngineError(ui("engine.validation.field_error", label=label, message=message))
 
 
 def _bounded_number(value, *, low=0, high=None):
@@ -212,16 +238,12 @@ def _bounded_number(value, *, low=0, high=None):
 def _reject_custom_defense(values):
     if values.get("base_armor") is not None:
         raise _field_error(
-            L("基准护甲", "Base armor"),
-            "暂不支持手动覆盖",
-            "cannot be overridden in portable replay",
+            ui("engine.reject_custom_defense.base_armor"),
+            ui("engine.validation.override_unsupported"),
         )
     if values.get("overguard") is not None:
         raise EngineError(
-            L(
-                "超宏防护 暂不支持手动覆盖，可用「有超宏」按敌人原生数值缩放",
-                'Overguard cannot be overridden in portable replay. Use "overguard" to scale the native pool.',
-            )
+            ui("engine.reject_custom_defense.overguard_cannot_be_overridden_in_portable")
         )
 
 
@@ -232,63 +254,66 @@ def _validate_portable_context(values, *, analysis=False):
     scenario = values.get("scenario", {})
     if not isinstance(scenario, dict) or scenario.keys() - PortableCombatScenario.__optional_keys__:
         raise EngineError(
-            L("战斗条件含有未知选项或格式有误", "Unknown or malformed combat options")
+            ui("engine.validate_portable_context.unknown_or_malformed_combat_options")
         )
     for key, label in (
-        ("aiming", L("瞄准", "Aiming")),
-        ("heavyAttack", L("重击", "Heavy attack")),
-        ("incarnonCycle", L("灵化循环", "Incarnon cycle")),
-        ("cloaked", L("隐匿", "Cloaking")),
-        ("modelSpread", L("散布", "Spread modeling")),
+        ("aiming", ui("riven.build.aiming")),
+        ("heavyAttack", ui("riven.mode.heavy")),
+        ("incarnonCycle", ui("riven.mode.cycle")),
+        ("cloaked", ui("engine.validate_portable_context.cloaking")),
+        ("modelSpread", ui("engine.validate_portable_context.spread_modeling")),
     ):
         if key in scenario and type(scenario[key]) is not bool:
-            raise _field_error(label, "须为开启或关闭", "must be a boolean")
+            raise _field_error(label, ui("engine.validation.boolean"))
     for key, label in (
-        ("distance", L("距离", "Distance")),
-        ("nearestEnemyDistance", L("最近敌人距离", "Nearest enemy distance")),
-        ("detonationDelaySeconds", L("引爆延迟", "Detonation delay")),
+        ("distance", ui("engine.validate_portable_context.distance")),
+        ("nearestEnemyDistance", ui("engine.validate_portable_context.nearest_enemy_distance")),
+        ("detonationDelaySeconds", ui("engine.validate_portable_context.detonation_delay")),
     ):
         if key in scenario and not _bounded_number(scenario[key]):
-            unit = L("秒", "seconds") if key == "detonationDelaySeconds" else L("米", "meters")
-            raise _field_error(
-                label, f"须为有限非负数（{unit}）", f"must be a finite nonnegative number in {unit}"
+            unit = (
+                ui("engine.validate_portable_context.seconds")
+                if key == "detonationDelaySeconds"
+                else ui("engine.validate_portable_context.meters")
             )
+            raise _field_error(label, ui("engine.validation.nonnegative_value", unit=unit))
     if "detonationBatchSize" in scenario and (
         type(scenario["detonationBatchSize"]) is not int
         or not 1 <= scenario["detonationBatchSize"] <= 8
     ):
-        raise EngineError(
-            L("引爆批量须为 1–8 的整数", "Detonation batch size must be an integer from 1 to 8")
-        )
+        raise EngineError(ui("engine.validate_portable_context.detonation_batch_size_must_be_an"))
     if "comboTier" in scenario and (
         type(scenario["comboTier"]) is not int or not 0 <= scenario["comboTier"] <= 11
     ):
         raise _field_error(
-            L("连击档位", "Combo tier"), "须为 0–11 的整数", "must be an integer from 0 to 11"
+            ui("engine.validate_portable_context.combo_tier"), ui("engine.validation.combo_tier")
         )
     if "triggerPolicy" in scenario and scenario["triggerPolicy"] not in ("emergent", "assumed_max"):
-        raise EngineError(L("触发策略有误", "Invalid trigger policy"))
+        raise EngineError(ui("engine.validate_portable_context.invalid_trigger_policy"))
     state = scenario.get("combatState", {})
     if not isinstance(state, dict):
-        raise EngineError(L("战斗状态格式有误", "Combat state must be an object"))
+        raise EngineError(ui("engine.validate_portable_context.combat_state_must_be_an_object"))
     if "gaugeChargingHeadshots" in state and type(state["gaugeChargingHeadshots"]) is not bool:
         raise _field_error(
-            L("攒条全弱点", "Weak-point charge"), "须为开启或关闭", "must be a boolean"
+            ui("engine.validate_portable_context.weak_point_charge"),
+            ui("engine.validation.boolean"),
         )
     for key, label in (
-        ("armourStrip", L("剥甲比例", "Armor strip fraction")),
-        ("elementalArmourStrip", L("元素剥甲比例", "Elemental armor strip fraction")),
-        ("headshotChance", L("弱点命中率", "Weak-point hit chance")),
+        ("armourStrip", ui("engine.validate_portable_context.armor_strip_fraction")),
+        (
+            "elementalArmourStrip",
+            ui("engine.validate_portable_context.elemental_armor_strip_fraction"),
+        ),
+        ("headshotChance", ui("engine.validate_portable_context.weak_point_hit_chance")),
     ):
         if key in values and not _bounded_number(values[key], high=1):
-            raise _field_error(label, "须在 0–1 之间", "must be between 0 and 1")
+            raise _field_error(label, ui("engine.validation.unit_interval"))
     if "innateElementValue" in values and not _bounded_number(
         values["innateElementValue"], low=0.25, high=0.60
     ):
         raise _field_error(
-            L("固有元素数值", "Innate element value"),
-            "须为 0.25–0.60 的比例",
-            "must be a fraction between 0.25 and 0.60",
+            ui("engine.validate_portable_context.innate_element_value"),
+            ui("engine.validation.innate_value"),
         )
     if "exilus" in values:
         exilus = values["exilus"]
@@ -299,7 +324,9 @@ def _validate_portable_context(values, *, analysis=False):
             or exilus.keys() != {"path", "rank"}
             or not _ranked_equipment(exilus)
         ):
-            raise EngineError(L("扩展槽装备或等级有误", "Invalid Exilus equipment or rank"))
+            raise EngineError(
+                ui("engine.validate_portable_context.invalid_exilus_equipment_or_rank")
+            )
 
 
 def _ranked_equipment(item):
@@ -316,14 +343,12 @@ def _with_portable_options(request, options, contract):
     """合入内部已规范化字段，并保护武器、普通槽、目标和牌面等既有输入。"""
     options = {} if options is None else options
     if not isinstance(options, dict):
-        raise EngineError(L("引擎可选参数须为对象", "Engine options must be an object"))
+        raise EngineError(ui("engine.with_portable_options.engine_options_must_be_an_object"))
     _reject_custom_defense(options)
     if options.keys() - contract.__optional_keys__ or any(
         key in request and request[key] != value for key, value in options.items()
     ):
-        raise EngineError(
-            L("引擎可选参数与既定工况不符", "Engine options conflict with the request")
-        )
+        raise EngineError(ui("riven.build.engine_options_conflict_with_the_request"))
     merged = {**request, **options}
     _validate_portable_context(merged, analysis=contract is PortableAnalysisOptions)
     if "arcanes" in merged:
@@ -342,7 +367,7 @@ def _with_portable_options(request, options, contract):
             or len({row["path"] for row in arcanes}) != len(arcanes)
         ):
             raise EngineError(
-                L("赋能装备、等级或层数有误", "Invalid Arcane equipment, rank, or stacks")
+                ui("engine.with_portable_options.invalid_arcane_equipment_rank_or_stacks")
             )
     return merged
 
@@ -378,9 +403,7 @@ def weakpoint_target_option(tokens):
         if match := re.fullmatch(r"(?:弱点|weak[ -]?points?)\s*(\d+(?:\.\d+)?)\s*%", label):
             chance = float(match[1]) / 100
             if not _bounded_number(chance, high=1):
-                raise EngineError(
-                    L("弱点命中率须在 0–100% 之间", "Weak-point chance must be 0–100%")
-                )
+                raise EngineError(ui("engine.weakpoint_target_option.weak_point_chance_must_be"))
             return {"headshot": chance}, end
     return {}, 0
 
@@ -418,7 +441,7 @@ def portable_target_enemy(spec, enemies):
         paths = enemies.get(enemy["name"], ())
         if len(paths) == 1:
             return paths[0], {}
-        raise EngineError(L("该敌人暂无法精确匹配", "This enemy cannot be matched exactly"))
+        raise EngineError(ui("engine.portable_target_enemy.enemy_cannot_be_matched_exactly"))
 
     target, _ = _target(spec)
     stats = target["stats"]
@@ -462,27 +485,30 @@ def portable_damage_request(
     _reject_custom_defense(spec)
     if type(spec["level"]) is not int or spec["level"] < 0:
         raise _field_error(
-            L("敌人等级", "Enemy level"), "须为非负整数", "must be a nonnegative integer"
+            ui("engine.portable_damage_request.enemy_level"),
+            ui("engine.validation.nonnegative_integer"),
         )
     if type(spec["steel_path"]) is not bool:
-        raise _field_error(L("钢铁之路", "Steel Path"), "须为开启或关闭", "must be a boolean")
+        raise _field_error(ui("steel_path.title"), ui("engine.validation.boolean"))
     if not isinstance(spec["headshot"], bool) and not _bounded_number(spec["headshot"], high=1):
         raise _field_error(
-            L("弱点命中率", "Weak-point hit chance"), "须在 0–1 之间", "must be between 0 and 1"
+            ui("engine.validate_portable_context.weak_point_hit_chance"),
+            ui("engine.validation.unit_interval"),
         )
     if not _bounded_number(spec["fire_seconds"], low=0.1, high=600):
         raise _field_error(
-            L("窗口时长", "Combat window"), "须为 0.1–600 秒", "must be 0.1–600 seconds"
+            ui("engine.portable_damage_request.combat_window"),
+            ui("engine.validation.seconds_range"),
         )
     if type(fire_mode) is not int or fire_mode < 0:
-        raise EngineError(L("射击模式索引有误", "Invalid fire mode index"))
+        raise EngineError(ui("engine.portable_damage_request.invalid_fire_mode_index"))
     manual = combat_replay_options(spec.get("combat_options") or {})
     if options and "scenario" in manual and isinstance(options.get("scenario"), dict):
         scenario = manual.pop("scenario")
         if any(
             key in scenario and scenario[key] != value for key, value in options["scenario"].items()
         ):
-            raise EngineError(L("战斗条件重复且不一致", "Conflicting combat options"))
+            raise EngineError(ui("engine.portable_damage_request.conflicting_combat_options"))
         manual["scenario"] = {**scenario, **options["scenario"]}
         options = {key: value for key, value in options.items() if key != "scenario"}
     target = portable_target_fields(enemy, spec)
@@ -552,7 +578,7 @@ def _portable_download_base(name: str) -> str:
 
 async def portable_request(port, path, body=None, *, timeout=12.0):
     if type(port) is not int or not 0 < port < 65536:
-        raise EngineError(L("请核对独立引擎端口", "Check the standalone engine port"))
+        raise EngineError(ui("engine.portable_request.check_standalone_engine_port"))
     try:
         async with httpx.AsyncClient(
             timeout=timeout, follow_redirects=False, trust_env=False
@@ -562,28 +588,24 @@ async def portable_request(port, path, body=None, *, timeout=12.0):
             result = response.json()
     except (httpx.ConnectError, httpx.ConnectTimeout):
         raise EngineUnreachable(
-            L("独立引擎未运行或无法连接", "The standalone engine is offline or unreachable")
+            ui("riven.build.the_standalone_engine_is_offline_or_unreachable")
         ) from None
     except httpx.TimeoutException:
         raise EngineTimeout(
-            L(
-                "请求超时。首次计算较慢，结果可能仍在缓存中，请稍后重试。",
-                "Request timed out. The first calculation can take longer. Try again shortly for a cached result.",
-            )
+            ui("engine.portable_request.request_timed_out_first_calculation_can")
         ) from None
     except (httpx.HTTPError, ValueError):
         raise EngineError(
-            L(
-                "独立引擎响应异常，请重试",
-                "The standalone engine returned an invalid response. Try again.",
-            )
+            ui("riven.build.the_standalone_engine_returned_an_invalid_response")
         ) from None
     if not response.is_success or not isinstance(result, dict):
         error = result.get("error") if isinstance(result, dict) else None
         detail = error.get("message") if isinstance(error, dict) else ""
         detail = " ".join(str(detail or "").split())[:120]
-        message = L("暂时无法计算这组配装", "This loadout could not be calculated")
-        raise EngineBuildError(f"{message} · {detail}" if detail else message)
+        message = ui("engine.portable_request.loadout_could_be_calculated")
+        if detail and not i18n.uses_tc_pack():
+            message = f"{message} · {detail}"
+        raise EngineBuildError(message)
     return result
 
 
@@ -610,12 +632,9 @@ def catalog_equipment(item, names, label):
     rank = item.get("rank", item.get("max_rank"))
     if row and _ranked_equipment({"path": row["path"], "rank": rank}) and rank <= row["maxRank"]:
         return {"path": row["path"], "rank": rank}
-    name = item["name"] if is_en() else item.get("zh") or item["name"]
+    name = dc._zh_or_name(item)
     raise EngineError(
-        L(
-            f"引擎卡库无法确认{label}「{name}」及其等级",
-            f"The engine catalog cannot confirm {label} {name} at this rank",
-        )
+        ui("engine.catalog_equipment.engine_catalog_cannot_confirm_at_rank", label=label, name=name)
     )
 
 
@@ -648,22 +667,12 @@ def _fixed_inputs(weapon, spec, overrides, equipment):
         or spec.get("errors")
         or spec.get("enemy_miss")
     ):
-        raise EngineError(
-            L(
-                "这组装备或战斗条件暂未接入固定复算",
-                "These items or fight options are outside fixed replay",
-            )
-        )
+        raise EngineError(ui("engine.fixed_inputs.these_items_or_fight_options_outside"))
 
     if overrides is not None:
         slots = spec.get("confirmed_replay_slots")
         if slots is None:
-            raise EngineError(
-                L(
-                    "固定复算需要完整确认槽位和卡片等级",
-                    "Fixed replay requires confirmed slots and ranks",
-                )
-            )
+            raise EngineError(ui("engine.fixed_inputs.fixed_replay_requires_confirmed_slots_ranks"))
         items = slots
     else:
         items = enumerate(spec["mods"])
@@ -672,16 +681,14 @@ def _fixed_inputs(weapon, spec, overrides, equipment):
         if overrides is None and mod.get("compat") == "Stance":
             stance = _equipment_match(mod, equipment.get("stances", {}))
             if not stance or "stancePath" in options:
-                raise EngineError(
-                    L("请填写一张引擎支持的架势", "Specify a single supported stance")
-                )
+                raise EngineError(ui("engine.fixed_inputs.specify_single_supported_stance"))
             options["stancePath"] = stance["path"]
             continue
         if overrides is None and _equipment_match(mod, equipment.get("utilityMods", {})):
             if "exilus" in options:
-                raise EngineError(L("扩展槽最多一张 MOD", "Use at most one Exilus MOD"))
+                raise EngineError(ui("engine.fixed_inputs.use_at_most_one_exilus_mod"))
             options["exilus"] = catalog_equipment(
-                mod, equipment["utilityMods"], L("扩展槽", "Exilus MOD")
+                mod, equipment["utilityMods"], ui("riven.recommend.exilus_mod")
             )
             continue
         path = mod.get("_source_unique_name")
@@ -700,18 +707,14 @@ def _fixed_inputs(weapon, spec, overrides, equipment):
             if len(matched) == 1:
                 path = matched.pop()
         if not path or type(rank) is not int or not 0 <= rank <= mod["max_rank"]:
-            raise EngineError(
-                L("有 MOD 的身份或等级无法确认", "A MOD identity or rank is unconfirmed")
-            )
+            raise EngineError(ui("engine.fixed_inputs.mod_identity_or_rank_is_unconfirmed"))
         mods.append({"slot": len(mods) if overrides is None else slot, "path": path, "rank": rank})
     if len(mods) > 8 or len({row["path"] for row in mods}) != len(mods):
-        raise EngineError(
-            L("普通槽位最多八张且 MOD 不得重复", "Use up to eight distinct regular MODs")
-        )
+        raise EngineError(ui("engine.fixed_inputs.use_up_to_eight_distinct_regular"))
     if overrides is None:
         if spec.get("arcanes"):
             options["arcanes"] = [
-                catalog_equipment(arc, equipment.get("arcanes", {}), L("赋能", "Arcane"))
+                catalog_equipment(arc, equipment.get("arcanes", {}), ui("rank.category_arcane"))
                 for arc in spec["arcanes"]
             ]
         scenario = {}
@@ -719,9 +722,7 @@ def _fixed_inputs(weapon, spec, overrides, equipment):
             scenario["heavyAttack"] = True
         if spec.get("combo_hits"):
             if "comboTier" in (spec.get("combat_options") or {}):
-                raise EngineError(
-                    L("连击数和档位请选择一种", "Specify either combo hits or combo tier")
-                )
+                raise EngineError(ui("engine.fixed_inputs.specify_either_combo_hits_or_combo"))
             tier, _ = dc.combo_multiplier(spec["combo_hits"])
             scenario["comboTier"] = int(tier) - 1
         if scenario:
@@ -741,12 +742,7 @@ async def _portable_catalog(service, port, *, include_unavailable=False):
     async def fetch():
         result = await portable_request(port, "/api/catalog", timeout=8)
         if result.get("buildLabel") != PORTABLE_DATA or result.get("schemaVersion") != 3:
-            raise EngineError(
-                L(
-                    "本机独立引擎数据版本不匹配",
-                    "The local standalone engine data version does not match",
-                )
-            )
+            raise EngineError(ui("engine.fetch.local_standalone_engine_data_version_does"))
         catalog = {row["path"]: row for row in result["weapons"]}
         fields = (
             "path",
@@ -835,11 +831,13 @@ def _scan_slot_polarity(drain, raw, polarity):
         # 截图红槽按最近整数显示，当前上游按向上取整校验容量。
         return mismatch, math.ceil(raw * 1.25)
     raise ScanReplayUnconfirmed(
-        L("截图容量与引擎卡库不符", "Screenshot capacity disagrees with the engine catalog")
+        ui("engine.scan_slot_polarity.screenshot_capacity_disagrees_engine_catalog")
     )
 
 
 def _scan_replay_equipment(spec, equipment):
+    from . import loadout_ocr
+
     polarities = ["AP_UNIVERSAL"] * 8
     drains = {}
     for index, mod in spec["confirmed_replay_slots"]:
@@ -855,7 +853,7 @@ def _scan_replay_equipment(spec, equipment):
             continue
         if type(slot.get("rank")) is not int or slot["rank"] < 0:
             raise ScanReplayUnconfirmed(
-                L("扩展槽或赋能等级待核对", "Exilus or Arcane rank needs confirmation")
+                ui("engine.scan_replay_equipment.exilus_or_arcane_rank_needs_confirmation")
             )
         if kind == "exilus":
             name = slot.get("mod_name")
@@ -866,9 +864,13 @@ def _scan_replay_equipment(spec, equipment):
             rows = equipment.get("arcanes", {}).get(name, ())
         if len(rows) != 1 or slot["rank"] > rows[0]["maxRank"]:
             raise ScanReplayUnconfirmed(
-                L(
-                    f"引擎卡库无法确认「{slot['name']}」及其等级",
-                    f"The engine catalog could not confirm {name or slot['name']} at this rank",
+                ui(
+                    "engine.scan_replay_equipment.engine_catalog_could_confirm_at_rank",
+                    name=(
+                        loadout_ocr._slot_name(slot)
+                        if i18n.uses_tc_pack()
+                        else (slot["name"] if i18n.current_lang() == "zh" else name or slot["name"])
+                    ),
                 )
             )
         row = rows[0]
@@ -926,13 +928,22 @@ def _matches_scan_panel(observed, stats):
 
 
 def _scan_mode_label(row):
+    if i18n.uses_tc_pack():
+        from .riven_rating import mode_label
+
+        if row.get("isIncarnonForm"):
+            return mode_label("incarnon")
+        if row.get("isAlternateFire"):
+            return mode_label("alternate")
+        if row["index"] == 0:
+            return mode_label("base")
     if row.get("isIncarnonForm"):
-        return L("灵化形态", "Incarnon form")
+        return ui("riven.mode.incarnon")
     if row.get("isAlternateFire"):
-        return L("次要射击", "Alternate fire")
+        return ui("engine.scan_mode_label.alternate_fire")
     if row["index"] == 0:
-        return L("主射", "Primary fire")
-    return L(f"模式 {row['index'] + 1}", f"Mode {row['index'] + 1}")
+        return ui("engine.scan_mode_label.primary_fire")
+    return ui("engine.scan_mode_label.mode", value_1=row["index"] + 1)
 
 
 def _scan_mode_matches(mode, form):
@@ -966,10 +977,7 @@ def _scan_context_candidates(catalog_weapon, spec):
         key = f"tier{code.split('-', 1)[0]}"
         if key in explicit or code not in tiers.get(key, ()):
             raise ScanReplayUnconfirmed(
-                L(
-                    "进化编号无效或同一阶重复，格式如「进化 2-2」",
-                    'The evolution code is invalid or repeated for a tier. Use a code such as "evolve 2-2".',
-                )
+                ui("engine.scan_context_candidates.evolution_code_is_invalid_or_repeated")
             )
         explicit[key] = code
     alternatives = [
@@ -995,47 +1003,42 @@ def _scan_context_message(matches, modes, tiers, catalog_weapon, *, few_reads=Fa
             for option in tier["options"]
         }
         for code in fixed:
-            label = options.get(code, {}).get("labelEn" if is_en() else "label")
+            if i18n.uses_tc_pack():
+                path = catalog_weapon.get("path")
+                label = term(f"{path}/evolution/{code}", "name").text if path else ""
+            else:
+                label = options.get(code, {}).get(
+                    "label" if i18n.current_lang() == "zh" else "labelEn"
+                )
             confirmed.append(f"{code} {label}" if label and label != code else code)
         if confirmed:
-            line = L(
-                "面板可确认 " + "、".join(confirmed) + "，其余选项待核对",
-                "Panel matches " + ", ".join(confirmed) + "; other choices need confirmation",
+            line = ui(
+                "engine.scan_context_message.panel_matches_other_choices_need_confirmation",
+                value_1=ui("common.list_separator").join(confirmed),
             )
         else:
-            line = L(
-                "多套射击模式或进化的面板相同", "Several modes or evolution routes match the panel"
-            )
+            line = ui("engine.scan_context_message.several_modes_or_evolution_routes_match")
     elif few_reads:
-        line = L(
-            "面板可用数值不足，暂不能反推射击模式或进化",
-            "Too few usable panel stats to infer the mode or evolutions",
-        )
+        line = ui("engine.scan_context_message.too_few_usable_panel_stats_to")
     else:
-        line = L(
-            "面板与引擎候选对不上，射击模式或进化待核对",
-            "Panel stats disagree with the engine candidates",
-        )
+        line = ui("engine.scan_context_message.panel_stats_disagree_engine_candidates")
     samples = matches[0][1] if matches else {key: values[0] for key, values in tiers.items()}
     if samples:
-        example = " ".join(f"进化 {code}" for code in samples.values())
-        example_en = " ".join(f"evolve {code}" for code in samples.values())
+        example = " ".join(dc.evolution_command(code) for code in samples.values())
         example_mode = matches[0][0] if matches else modes[0]
         if example_mode.get("isIncarnonForm"):
-            mode, mode_en = " 灵化", " incarnon"
+            form = "incarnon"
         elif example_mode.get("isAlternateFire"):
-            mode, mode_en = " 副开火", " alt fire"
+            form = "alt_fire"
         else:
-            mode, mode_en = " 基础形态", " base form"
-        line += L(
-            f"。确认实际路线后可用「识卡伤害{mode} {example}」",
-            f'. After verifying your choices, use "scandamage{mode_en} {example_en}"',
+            form = "base"
+        line += ui(
+            "engine.scan_context_message.verifying_your_choices_use_scandamage",
+            mode=" " + dc.form_command(form),
+            example=example,
         )
     elif len(modes) != 1:
-        line += L(
-            "。可加「基础形态」「副开火」或「灵化」确认模式",
-            '. Specify "base form", "alt fire" or "incarnon" to confirm the mode',
-        )
+        line += ui("engine.scan_context_message.specify_base_form_alt_fire_or")
     return ScanReplayUnconfirmed(line)
 
 
@@ -1044,7 +1047,7 @@ async def _resolve_scan_context(service, port, request, catalog_weapon, spec):
     requested_modes = [m for m in modes if _scan_mode_matches(m, spec.get("form"))]
     if not requested_modes:
         raise ScanReplayUnconfirmed(
-            L("所选射击模式不可用", "The selected fire mode is unavailable")
+            ui("engine.resolve_scan_context.selected_fire_mode_is_unavailable")
         )
     if len(explicit) == len(tiers) and len(requested_modes) == 1:
         return (
@@ -1069,10 +1072,7 @@ async def _resolve_scan_context(service, port, request, catalog_weapon, spec):
     probe_modes = [mode for mode in modes if mode["index"] in observed_indices]
     if len(probe_modes) * math.prod(map(len, alternatives)) > 48:
         raise ScanReplayUnconfirmed(
-            L(
-                "进化候选较多，请直接填写已选进化",
-                "Specify your evolutions to narrow the candidate set",
-            )
+            ui("engine.resolve_scan_context.specify_your_evolutions_to_narrow_candidate")
         )
     probe = {
         **request,
@@ -1098,10 +1098,7 @@ async def _resolve_scan_context(service, port, request, catalog_weapon, spec):
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:
                     raise ScanReplayUnconfirmed(
-                        L(
-                            "面板核对超时，请手填进化后复算",
-                            "Panel matching timed out; specify your evolutions",
-                        )
+                        ui("engine.fetch.panel_matching_timed_out_specify_your")
                     )
                 try:
                     result = await _finish_compute(
@@ -1114,10 +1111,7 @@ async def _resolve_scan_context(service, port, request, catalog_weapon, spec):
                     )
                 except EngineError as exc:
                     raise ScanReplayUnconfirmed(
-                        L(
-                            "自动面板核对暂不可用，可手填已选模式和进化复算",
-                            "Panel matching is temporarily unavailable. Specify your mode and evolutions to recalculate.",
-                        )
+                        ui("engine.fetch.panel_matching_is_temporarily_unavailable_specify")
                     ) from exc
                 if (
                     result.get("buildLabel") != PORTABLE_DATA
@@ -1125,10 +1119,7 @@ async def _resolve_scan_context(service, port, request, catalog_weapon, spec):
                     or (result.get("incarnonChoices") or {}) != route
                 ):
                     raise ScanReplayUnconfirmed(
-                        L(
-                            "引擎返回的进化与候选不符",
-                            "The engine returned a different evolution route",
-                        )
+                        ui("engine.fetch.engine_returned_different_evolution_route")
                     )
                 stats = result.get("moddedStats") or {}
                 if mode in panel_modes and _matches_scan_panel(panel, stats):
@@ -1164,7 +1155,7 @@ async def _best_scan_replay(port, request, routes, drains):
         result = await _finish_compute(portable_request(port, "/api/simulate", body))
         if (result.get("incarnonChoices") or {}) != route:
             raise ScanReplayUnconfirmed(
-                L("引擎回放与选定的进化不符", "The replay differs from the selected evolutions")
+                ui("engine.best_scan_replay.replay_differs_selected_evolutions")
             )
         window, validation = validate_fixed_replay(result, body)
         actual = {slot["slot"]: slot["drain"] for slot in validation["assignments"]}
@@ -1172,7 +1163,7 @@ async def _best_scan_replay(port, request, routes, drains):
             actual[8] = result["exilus"]["drain"]
         if actual != drains:
             raise ScanReplayUnconfirmed(
-                L("回放容量与截图不一致", "Replay capacity differs from the screenshot")
+                ui("engine.best_scan_replay.replay_capacity_differs_screenshot")
             )
         if best is None or window["windowDps"] > best[0]:
             best = window["windowDps"], body, result
@@ -1196,10 +1187,7 @@ async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
             catalog_weapon = find_catalog_weapon(data, weapon)
             if not catalog_weapon:
                 raise EngineError(
-                    L(
-                        "该武器或敌人暂无法精确匹配",
-                        "This weapon or enemy cannot be matched exactly",
-                    )
+                    ui("engine.portable_fixed_lines.weapon_or_enemy_cannot_be_matched")
                 )
             source = catalog_weapon["path"]
             mode = None
@@ -1229,10 +1217,7 @@ async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
                 matched = [mode for mode in modes if _scan_mode_matches(mode, form)]
                 if len(matched) != 1:
                     raise EngineError(
-                        L(
-                            "所选攻击模式不可用或不唯一",
-                            "The selected attack mode is unavailable or ambiguous",
-                        )
+                        ui("engine.portable_fixed_lines.selected_attack_mode_is_unavailable_or")
                     )
                 (mode,) = matched
                 if route:
@@ -1244,7 +1229,7 @@ async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
                 result = await _finish_compute(portable_request(port, "/api/simulate", request))
                 if overrides is not None and result.get("incarnonChoices"):
                     raise EngineError(
-                        L("截图的进化选择未确认", "Incarnon choices are unconfirmed in the scan")
+                        ui("engine.portable_fixed_lines.incarnon_choices_unconfirmed_in_scan")
                     )
         return _fixed_reply(
             result,
@@ -1258,18 +1243,22 @@ async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
             scan_capacity=scan_capacity,
             optimized_codes=optimized_codes,
         )
+    except EngineUnreachable as exc:
+        if not service.portable_installed():
+            raise EngineUnreachable(ui("engine.local_runtime_missing")) from exc
+        raise
     except EngineError:
         raise
     except (KeyError, TypeError, ValueError):
         raise EngineError(
-            L("本次未能算出配装伤害，请重试", "Could not estimate loadout damage. Try again.")
+            ui("engine.portable_fixed_lines.could_estimate_loadout_damage_try_again")
         ) from None
 
 
 def validate_fixed_replay(result, request, *, require_build_label=True):
     def mod_identity(row):
         if type(row.get("rank")) is not int:
-            raise EngineError(L("MOD 回放等级无效", "Invalid Mod rank in replay"))
+            raise EngineError(ui("engine.mod_identity.invalid_mod_rank_in_replay"))
         return row["slot"], row["path"], row["rank"]
 
     given = {mod_identity(row) for row in request["mods"]}
@@ -1283,7 +1272,7 @@ def validate_fixed_replay(result, request, *, require_build_label=True):
             or any(equipped.get(key) != exilus[key] for key in ("path", "rank"))
             or ("exilus" in special and special["exilus"] != equipped.get("slotPolarity"))
         ):
-            raise EngineError(L("扩展槽回放与配装不符", "Exilus slot does not match the build"))
+            raise EngineError(ui("engine.validate_fixed_replay.exilus_slot_does_match_build"))
         if equipped.get("catalogJoined"):
             given.add((8, exilus["path"], exilus["rank"]))
     arcanes = request.get("arcanes") or []
@@ -1294,7 +1283,7 @@ def validate_fixed_replay(result, request, *, require_build_label=True):
         or type(row.get("rank")) is not int
         for row in reported
     ):
-        raise EngineError(L("赋能回放与配装不符", "Arcanes do not match the build"))
+        raise EngineError(ui("engine.validate_fixed_replay.arcanes_do_match_build"))
     active = [row for row in reported if row["applied"]]
     by_identity = {(row.get("path"), row.get("rank")): row for row in active}
     if (
@@ -1315,22 +1304,28 @@ def validate_fixed_replay(result, request, *, require_build_label=True):
             for arc in arcanes
         )
     ):
-        raise EngineError(L("赋能回放与配装不符", "Arcanes do not match the build"))
+        raise EngineError(ui("engine.validate_fixed_replay.arcanes_do_match_build"))
     if (
         request.get("stancePath")
         and (result["selection"].get("stance") or {}).get("path") != request["stancePath"]
     ):
-        raise EngineError(L("架势回放与配装不符", "The stance does not match the build"))
+        raise EngineError(ui("engine.validate_fixed_replay.stance_does_match_build"))
     route = result.get("incarnonChoices") or {}
     if any(
         route.get(tier) != choice for tier, choice in request.get("incarnonChoices", {}).items()
     ):
-        raise EngineError(L("进化回放与配装不符", "Evolutions do not match the build"))
+        raise EngineError(ui("engine.validate_fixed_replay.evolutions_do_match_build"))
     scenario = request.get("scenario") or {}
-    returned = result["selection"].get("scenario") or result.get("scenario") or {}
-    if scenario.get("modelSpread") and returned.get("modelSpread") is not True:
+    selected_scenario = result["selection"].get("scenario") or {}
+    response_scenario = result.get("scenario") or {}
+    returned = selected_scenario or response_scenario
+    spread = scenario.get("modelSpread", False)
+    used_spread = [
+        row["modelSpread"] for row in (selected_scenario, response_scenario) if "modelSpread" in row
+    ]
+    if any(used is not spread for used in (used_spread or [False])):
         raise EngineError(
-            L("当前独立引擎未确认散布计算", "The standalone engine did not confirm spread modeling")
+            ui("engine.validate_fixed_replay.standalone_engine_did_confirm_spread_modeling")
         )
     for key in ("distance", "nearestEnemyDistance", "heavyAttack", "comboTier", "aiming"):
         if (
@@ -1338,7 +1333,7 @@ def validate_fixed_replay(result, request, *, require_build_label=True):
             and returned.get(key, False if key == "aiming" else None) != scenario[key]
         ):
             raise EngineError(
-                L("独立引擎回放的战斗条件不符", "Standalone replay used different combat options")
+                ui("engine.validate_fixed_replay.standalone_replay_different_combat_options")
             )
     given_defense = request.get("enemyEnhancements", {})
     used_defense = result.get("enemyEnhancements") or {}
@@ -1346,10 +1341,7 @@ def validate_fixed_replay(result, request, *, require_build_label=True):
         "shieldOverride"
     ) or used_defense.get("noOverguard", True) != given_defense.get("noOverguard", True):
         raise EngineError(
-            L(
-                "独立引擎未确认目标护盾或超宏设置",
-                "The standalone engine did not confirm shields or Overguard",
-            )
+            ui("engine.validate_fixed_replay.standalone_engine_did_confirm_shields_or")
         )
     validation = result["loadoutValidation"]
     assignments = validation["assignments"]
@@ -1357,10 +1349,7 @@ def validate_fixed_replay(result, request, *, require_build_label=True):
     window = result.get("benchmarkTimeline")
     if window is None:
         raise EngineError(
-            L(
-                "独立引擎暂未算出此攻击的 DPS",
-                "DPS unavailable for this attack in the standalone engine",
-            )
+            ui("engine.validate_fixed_replay.dps_unavailable_attack_in_standalone_engine")
         )
     context = window["context"]
     dps = window["windowDps"]
@@ -1377,15 +1366,10 @@ def validate_fixed_replay(result, request, *, require_build_label=True):
         or context["steelPath"] != request["steelPath"]
         or result["selection"]["fireMode"] != request["fireMode"]
         or (result.get("headshotMix") or {}).get("chance", 0) != request["headshotChance"]
-        or type(dps) not in (int, float)
-        or not math.isfinite(dps)
-        or dps < 0
+        or not _bounded_number(dps)
     ):
         raise EngineError(
-            L(
-                "暂时无法按所选的配装和敌人计算伤害",
-                "Could not estimate damage with the selected build and enemy",
-            )
+            ui("engine.validate_fixed_replay.could_estimate_damage_selected_build_enemy")
         )
     return window, validation
 
@@ -1433,7 +1417,7 @@ def _panel_damage_lines(damage_types, total, multishot, *, show_empty_groups=Fal
         if kind not in amounts:
             continue
         amount = amounts[kind]
-        label = L("其他伤害", "Other damage") if kind == "other" else dc._ty(kind)
+        label = ui("riven.build.other_damage") if kind == "other" else dc._ty(kind)
         if kind in _PANEL_PHYSICAL_TYPES:
             parts = physical
         elif kind in _PANEL_ELEMENTAL_TYPES:
@@ -1444,9 +1428,9 @@ def _panel_damage_lines(damage_types, total, multishot, *, show_empty_groups=Fal
 
     lines = []
     for label, parts, show_empty in (
-        (L("物理", "Physical"), physical, show_empty_groups),
-        (L("元素", "Elemental"), elemental, show_empty_groups),
-        (L("特殊", "Special"), special, False),
+        (ui("riven.build.panel_physical"), physical, show_empty_groups),
+        (ui("riven.build.panel_elemental"), elemental, show_empty_groups),
+        (ui("riven.build.panel_special"), special, False),
     ):
         if parts:
             group_share = sum(amount for _, amount in parts) / total
@@ -1468,22 +1452,22 @@ def weapon_panel_lines(stats, *, show_empty_groups=False, melee=False):
     damage, crit, multiplier, status, rate, multishot = values
     radial = stats.get("damageComponent") == "radial"
     label = (
-        L("范围爆炸伤害（单次命中）", "Explosion damage per hit") if radial else L("伤害", "Damage")
+        ui("engine.weapon_panel_lines.explosion_damage_per_hit") if radial else ui("lich.damage")
     )
     rate_label = dc.attack_rate_label(melee)
-    rate_text = L(f"{rate_label} {rate:.2f}/秒", f"{rate_label} {rate:.2f}/s")
+    rate_text = ui("engine.weapon_panel_lines.value", rate_label=rate_label, rate=f"{rate:.2f}")
     if not melee:
-        rate_text += L(f" · 多重射击 {multishot:.2f}", f" · Multishot {multishot:.2f}")
+        rate_text += ui("engine.weapon_panel_lines.multishot", multishot=f"{multishot:.2f}")
     return [
-        L("◆ 武器面板", "◆ Weapon stats"),
-        L(
-            f"· {label} {damage:,.1f} · 暴击几率 {crit:.1%} · 暴击倍率 ×{multiplier:.2f}",
-            f"· {label} {damage:,.1f} · Critical chance {crit:.1%} · Critical multiplier ×{multiplier:.2f}",
+        ui("riven.build.weapon_stats"),
+        ui(
+            "engine.weapon_panel_lines.critical_chance_critical_multiplier",
+            label=label,
+            damage=f"{damage:,.1f}",
+            crit=f"{crit:.1%}",
+            multiplier=f"{multiplier:.2f}",
         ),
-        L(
-            f"· 触发几率 {status:.1%} · {rate_text}",
-            f"· Status chance {status:.1%} · {rate_text}",
-        ),
+        ui("engine.weapon_panel_lines.status_chance", status=f"{status:.1%}", rate_text=rate_text),
         *_panel_damage_lines(
             stats.get("damageTypes"),
             damage,
@@ -1491,6 +1475,14 @@ def weapon_panel_lines(stats, *, show_empty_groups=False, melee=False):
             show_empty_groups=show_empty_groups,
         ),
     ]
+
+
+def _equipment_label(row):
+    if i18n.uses_tc_pack():
+        return dc._zh_or_name({"path": row.get("path"), "name": row.get("nameEn")})
+    if i18n.current_lang() == "zh" and row.get("nameZh"):
+        return row["nameZh"]
+    return row.get("nameEn")
 
 
 def _fixed_reply(
@@ -1509,109 +1501,94 @@ def _fixed_reply(
     from .portable_riven import enemy_label, evolution_lines
 
     window, validation = validate_fixed_replay(result, request)
-    name = weapon["name"] if is_en() else weapon.get("zh") or weapon["name"]
+    name = dc._zh_or_name(weapon)
     target = target_label or enemy_label(request["enemy"], enemy["name"], enemy.get("zh"))
     defense = " · ".join(portable_defense_labels(enemy, request.get("enemyEnhancements", {})))
-    difficulty = L("钢铁之路", "Steel Path") if request["steelPath"] else L("普通", "Normal")
+    difficulty = ui("steel_path.title") if request["steelPath"] else ui("subscription.rule.normal")
     chance = request["headshotChance"]
-    hit = L(f"弱点 {chance:.0%}", f"Weak points {chance:.0%}") if chance else L("躯干", "Body")
+    hit = (
+        ui("engine.fixed_reply.weak_points", chance=f"{chance:.0%}")
+        if chance
+        else ui("damage.card_lines.body_2")
+    )
     secs = window["windowSeconds"]
     melee = weapon.get("category") == "Melee"
     if melee and request.get("scenario", {}).get("heavyAttack"):
-        mode_label = L("重击", "Heavy attack")
+        mode_label = ui("riven.mode.heavy")
     elif melee and _scan_mode_matches(mode or {"index": 0}, "base"):
-        mode_label = L("平砍", "Neutral attack")
+        mode_label = ui("engine.fixed_reply.neutral_attack")
     else:
-        mode_label = _scan_mode_label(mode) if mode else L("主射", "Primary fire")
+        mode_label = _scan_mode_label(mode) if mode else ui("engine.scan_mode_label.primary_fire")
     lines = [
         f"◆ {name} · {mode_label}",
-        f"· {target} Lv{request['level']} · {difficulty} · {hit} · {defense}",
-        L("· 独立引擎", "· Standalone engine"),
-        L(
-            f"◆ {secs:g} 秒平均 DPS　{window['windowDps']:,.1f}",
-            f"◆ Average DPS over {secs:g} s　{window['windowDps']:,.1f}",
+        ui(
+            "engine.fixed_reply.target",
+            target=target,
+            level=request["level"],
+            difficulty=difficulty,
+            hit=hit,
+            defense=defense,
+        ),
+        ui("engine.fixed_reply.standalone_engine"),
+        ui(
+            "engine.fixed_reply.average_dps_over",
+            secs=f"{secs:g}",
+            value_2=f"{window['windowDps']:,.1f}",
         ),
     ]
     lines.extend(combat_condition_lines(request))
     if context == "panel":
-        lines.append(
-            L(
-                "· 射击模式与进化按截图面板核对",
-                "· Mode and evolutions matched to the screenshot panel",
-            )
-        )
+        lines.append(ui("engine.fixed_reply.mode_evolutions_matched_to_screenshot_panel"))
     elif context == "optimized":
         codes = ", ".join(optimized_codes)
         lines.append(
-            L(
-                f"· 面板无法区分的进化按当前目标选最高窗口 DPS · {codes}",
-                f"· Same-panel evolutions selected by highest window DPS on this target · {codes}",
-            )
+            ui("engine.fixed_reply.same_panel_evolutions_selected_by_highest", codes=codes)
         )
     elif context == "explicit":
-        lines.append(
-            L("· 射击模式或进化按指令设定", "· Mode or evolutions specified in the command")
-        )
+        lines.append(ui("engine.fixed_reply.mode_or_evolutions_specified_in_command"))
     cap = validation["capacity"]
     limit = validation["capacityLimit"]
     if not validation["valid"] and scan_capacity is None:
-        lines.append(
-            L(
-                "※ 默认极性下超容量，实际装配需核对",
-                "※ Over capacity with default polarities. Confirm your installed slots.",
-            )
-        )
+        lines.append(ui("engine.fixed_reply.over_capacity_default_polarities_confirm_your"))
     lines.extend(
         (
-            L(
-                f"· 截图容量 {scan_capacity[0]}/{scan_capacity[1]}",
-                f"· Screenshot capacity {scan_capacity[0]}/{scan_capacity[1]}",
+            ui(
+                "engine.fixed_reply.screenshot_capacity",
+                value_1=scan_capacity[0],
+                value_2=scan_capacity[1],
             )
             if scan_capacity is not None
-            else L(
-                f"· 默认极性容量 {cap}/{limit}", f"· Capacity with default polarities {cap}/{limit}"
-            ),
-            L(f"· 攻击 {window['shots']} 次", f"· {window['shots']} attacks")
+            else ui("engine.fixed_reply.capacity_default_polarities", cap=cap, limit=limit),
+            ui("engine.fixed_reply.attacks", shots=window["shots"])
             if melee
-            else L(
-                f"· 开火 {window['shots']} 次 · 装填 {window['reloads']} 次",
-                f"· {window['shots']} shots · {window['reloads']} reloads",
+            else ui(
+                "engine.fixed_reply.shots_reloads", shots=window["shots"], reloads=window["reloads"]
             ),
         )
     )
-    names = {
-        row["path"]: (row.get("nameEn") if is_en() else row.get("nameZh")) or row["nameEn"]
-        for row in result["selection"]["mods"]
-    }
+    names = {row["path"]: _equipment_label(row) for row in result["selection"]["mods"]}
     for row in sorted(validation["assignments"], key=lambda mod: mod["slot"]):
         if row["slot"] >= 8:
             continue
         name = names[row["path"]]
-        lines.append(L(f"· {name} · 等级 {row['rank']}", f"· {name} · Rank {row['rank']}"))
+        lines.append(ui("engine.fixed_reply.rank", name=name, rank=row["rank"]))
     for label, rows in (
-        (L("扩展槽", "Exilus"), [result["exilus"]] if result.get("exilus") else []),
-        (L("赋能", "Arcane"), result.get("arcanes") or []),
+        (ui("riven.build.exilus_label"), [result["exilus"]] if result.get("exilus") else []),
+        (ui("rank.category_arcane"), result.get("arcanes") or []),
         (
-            L("架势", "Stance"),
+            ui("riven.build.stance_label"),
             [result["selection"]["stance"]]
             if (result["selection"].get("stance") or {}).get("rank") is not None
             else [],
         ),
     ):
         for row in rows:
-            name = (row.get("nameZh") if not is_en() else None) or row.get("nameEn") or label
-            lines.append(
-                L(
-                    f"· {label} {name} · {row['rank']} 级",
-                    f"· {label} {name} · Rank {row['rank']}",
-                )
-            )
+            name = _equipment_label(row) or label
+            lines.append(ui("engine.fixed_reply.rank_2", label=label, name=name, rank=row["rank"]))
     lines.extend(weapon_panel_lines(result.get("moddedStats"), melee=melee))
     lines.extend(evolution_lines(catalog_weapon, result.get("incarnonChoices")))
     if result.get("unsupported") or window.get("unsupported"):
-        lines.append(
-            L("※ 部分效果未计入伤害", "※ Some effects were excluded from the damage estimate")
-        )
+        lines.append(ui("engine.fixed_reply.some_effects_were_excluded_damage_estimate"))
     return lines
 
 
@@ -1619,22 +1596,22 @@ def combat_condition_lines(request):
     scenario = request.get("scenario") or {}
     parts = []
     if scenario.get("aiming"):
-        parts.append(L("瞄准", "Aiming"))
+        parts.append(ui("riven.build.aiming"))
     if scenario.get("heavyAttack"):
-        parts.append(L("重击", "Heavy attack"))
+        parts.append(ui("riven.mode.heavy"))
     if (tier := scenario.get("comboTier")) is not None:
-        parts.append(L(f"连击 ×{tier + 1}", f"Combo ×{tier + 1}"))
+        parts.append(ui("engine.combat_condition_lines.combo", value_1=tier + 1))
     if (distance := scenario.get("distance")) is not None:
-        parts.append(L(f"距离 {distance:g} 米", f"Distance {distance:g} m"))
+        parts.append(ui("riven.build.combat_distance", distance=f"{distance:g}"))
     if (distance := scenario.get("nearestEnemyDistance")) is not None:
-        parts.append(L(f"最近敌人 {distance:g} 米", f"Nearest enemy {distance:g} m"))
+        parts.append(ui("riven.build.nearest_enemy_distance", distance=f"{distance:g}"))
     if "modelSpread" in scenario:
         parts.append(
-            L("散布开启", "Spread on") if scenario["modelSpread"] else L("散布关闭", "Spread off")
+            ui("riven.build.spread_on") if scenario["modelSpread"] else ui("riven.build.spread_off")
         )
     for key, label in (
-        ("armourStrip", L("剥甲", "Armor strip")),
-        ("elementalArmourStrip", L("元素剥甲", "Elemental armor strip")),
+        ("armourStrip", ui("engine.combat_condition_lines.armor_strip")),
+        ("elementalArmourStrip", ui("engine.combat_condition_lines.elemental_armor_strip")),
     ):
         if request.get(key):
             parts.append(f"{label} {request[key]:.0%}")
@@ -1657,9 +1634,7 @@ def engine_url(value: str) -> str:
         ):
             raise ValueError
     except ValueError:
-        raise EngineError(
-            L("请填写有效的 HTTP 或 HTTPS 服务地址", "Use a valid HTTP or HTTPS service URL")
-        ) from None
+        raise EngineError(ui("engine.engine_url.use_valid_http_or_https_service")) from None
     return url
 
 
@@ -1668,12 +1643,7 @@ def _id(name: str) -> str:
 
 
 def _unsupported():
-    return EngineError(
-        L(
-            "这组手填增益或战斗条件暂未接入完整模拟，可切回内置估算",
-            "These manual bonuses or fight options are unavailable in Simulation. Use Built-in Estimate.",
-        )
-    )
+    return EngineError(ui("engine.unsupported.these_manual_bonuses_or_fight_options"))
 
 
 def check_options(spec: dict, overrides: dict | None, *, portable=False, weapon=None) -> None:
@@ -1719,9 +1689,15 @@ def _target(spec: dict) -> tuple[dict, str]:
         armor = base.get("base_armor") if enemy else dc.DEFAULT_BASE_ARMOR.get(faction, 0)
     hp = float(base.get("base_health") or 700)
     name = base.get("name") or f"{faction} test target"
-    label = (base.get("zh") or name) if not is_en() else name
     if not enemy:
-        label = L(f"{faction} 合成靶（基准血量 700）", f"{faction} test target (700 base health)")
+        label = ui(
+            "engine.target.test_target_base_health",
+            faction=dc.faction_label(faction) if i18n.uses_tc_pack() else faction,
+        )
+    elif i18n.uses_tc_pack():
+        label = dc._zh_or_name(base)
+    else:
+        label = (base.get("zh") or name) if i18n.current_lang() == "zh" else name
     body = [
         {"name": "body", "multiplier": 1.0},
         {
@@ -1772,10 +1748,7 @@ def simulation_request(weapon: dict, spec: dict) -> tuple[dict, str]:
         raise _unsupported()
     if name.startswith(("Kuva ", "Tenet ", "Coda ")) and not spec.get("lich_bonus"):
         raise EngineError(
-            L(
-                "完整模拟需要已确认的效价种类和数值",
-                "Simulation requires a confirmed valence element and value",
-            )
+            ui("engine.simulation_request.simulation_requires_confirmed_valence_element_value")
         )
     ids = []
     for mod in spec["mods"]:
@@ -1789,7 +1762,7 @@ def simulation_request(weapon: dict, spec: dict) -> tuple[dict, str]:
         # 识卡装着但等级不明的赋能只留在 loadout_slots，手写指令按卡库等级。
         rank = arc.get("rank", arc.get("max_rank"))
         if rank is None:
-            raise EngineError(L("赋能等级未确认", "Unconfirmed Arcane rank"))
+            raise EngineError(ui("engine.simulation_request.unconfirmed_arcane_rank"))
         arcane.append(_id(arc["name"]))
         arcane_rank.append(rank)
     form = spec.get("form")
@@ -1797,7 +1770,7 @@ def simulation_request(weapon: dict, spec: dict) -> tuple[dict, str]:
         raise _unsupported()
     _reject_custom_defense({"overguard": spec.get("overguard")})
     if (spec.get("combat_options") or {}).get("weaponAiming"):
-        raise EngineError(L("瞄准工况需使用便携引擎", "Aiming requires the portable engine"))
+        raise EngineError(ui("engine.simulation_request.aiming_requires_portable_engine"))
     target, label = simulation_target_fields(spec)
     req = {
         "weapon": _id(name),
@@ -1817,7 +1790,7 @@ def simulation_request(weapon: dict, spec: dict) -> tuple[dict, str]:
     valence = spec.get("lich_bonus")
     if valence:
         if not valence.get("element"):
-            raise EngineError(L("效价元素未指定", "Specify the valence element"))
+            raise EngineError(ui("engine.simulation_request.specify_valence_element"))
         req.update(valence_element=valence["element"], valence_bonus=valence["pct"] / 100)
     return req, label
 
@@ -1834,31 +1807,39 @@ async def _request(cfg: dict, path: str, body: dict | None = None, timeout=12.0)
                 else c.post(url + path, json=body, headers=headers)
             )
         data = reply.json()
+    except httpx.TimeoutException:
+        raise EngineError(ui("engine.request.timeout"), detail_code="request_timeout") from None
     except (httpx.HTTPError, ValueError):
         raise EngineError(
-            L(
-                "完整模拟服务无法连接或响应无效",
-                "Simulation service unreachable or returned invalid data",
-            )
+            ui("engine.request.simulation_service_unreachable_or_returned_invalid"),
+            detail_code="request_unreachable",
         ) from None
     if reply.status_code == 401:
-        raise EngineError(L("完整模拟令牌未通过验证", "Simulation service rejected the token"))
-    if reply.status_code == 404 and path in {SEARCH_PATH, SEARCH_META_PATH}:
         raise EngineError(
-            L("请更新所连引擎以启用配卡搜索", "Update the connected engine to enable build search")
+            ui("engine.request.simulation_service_rejected_token"),
+            detail_code="request_token_rejected",
         )
+    if reply.status_code == 404 and path in {SEARCH_PATH, SEARCH_META_PATH}:
+        raise EngineError(ui("engine.request.update_connected_engine_to_enable_build"))
     if not isinstance(data, dict) or not reply.is_success or data.get("ok") is not True:
         if reply.status_code == 400 and isinstance(data, dict):
+            if i18n.uses_tc_pack():
+                raise EngineBuildError(
+                    ui("engine.request.simulation_rejected_build_tc"), detail_code="build_rejected"
+                )
             # 引擎的拒绝原因只用于诊断，不能释放响应中的令牌或任意长文本。
             error = str(data.get("error") or "")[:150]
             if token:
                 error = error.replace(token, "…")
+            diagnostic = " ".join(error.split())[:120]
             raise EngineBuildError(
-                L("完整模拟拒绝配装", "Simulation rejected the build")
-                + " · "
-                + " ".join(error.split())[:120]
+                ui("engine.request.simulation_rejected_build") + " · " + diagnostic,
+                detail_code="build_rejected",
+                diagnostic=diagnostic,
             )
-        raise EngineError(L("完整模拟服务暂时不可用", "Simulation service unavailable"))
+        raise EngineError(
+            ui("engine.request.simulation_service_unavailable"), detail_code="request_unavailable"
+        )
     return data
 
 
@@ -1872,7 +1853,8 @@ def _version(data: dict) -> dict:
         or not _REVISION.fullmatch(revision)
     ):
         raise EngineError(
-            L("服务身份或版本回执不匹配", "Unexpected service or missing engine version")
+            ui("engine.version.unexpected_service_or_missing_engine_version"),
+            detail_code="service_version_invalid",
         )
     return {"version": version, "data_revision": revision}
 
@@ -1895,8 +1877,32 @@ async def _finish_compute(request):
         raise
 
 
-async def _run_simulation(cfg: dict, request: dict):
-    return await _finish_compute(_request(cfg, "/api/simulate", request, timeout=32.0))
+def _invalid_simulation_field(field):
+    return EngineError(
+        ui("engine.simulation_lines.simulation_returned_incomplete_damage_data"),
+        detail_code="invalid_simulation_" + str(field),
+    )
+
+
+async def _run_simulation(cfg: dict, request: dict, *, require_damage=False):
+    result = await _finish_compute(_request(cfg, "/api/simulate", request, timeout=32.0))
+    rating = "score" in result or "score_runs" in result
+    for field in ("dps", "kills"):
+        if (require_damage or not rating or field in result) and not _bounded_number(
+            result.get(field)
+        ):
+            raise _invalid_simulation_field(field)
+    if rating:
+        for field in ("score", "duration"):
+            if not _bounded_number(result.get(field)):
+                raise _invalid_simulation_field(field)
+        if not result["duration"]:
+            raise _invalid_simulation_field("duration")
+        if "score_runs" in result:
+            runs = result["score_runs"]
+            if not isinstance(runs, list) or any(not _bounded_number(value) for value in runs):
+                raise _invalid_simulation_field("score_runs")
+    return result
 
 
 async def search_request(host, cfg, path, body):
@@ -1922,7 +1928,7 @@ async def simulation_session(host, event=None, *, managed=True, wait_timeout=Non
 
     async def notify(position):
         await send_queue_position(
-            event, getattr(host, "_messaging", None), L("完整模拟", "Simulation"), position
+            event, getattr(host, "_messaging", None), ui("engine.notify.simulation"), position
         )
 
     async with service.simulations.slot(notify, wait_timeout=wait_timeout):
@@ -1936,65 +1942,69 @@ async def simulate(host, weapon: dict, spec: dict, overrides: dict | None = None
     check_options(spec, overrides)
     req, label = simulation_request(weapon, spec)
     async with simulation_session(host, event) as cfg:
-        return await _run_simulation(cfg, req), req, label
+        return await _run_simulation(cfg, req, require_damage=True), req, label
 
 
 async def simulation_lines(host, weapon, spec, overrides=None, *, event=None):
     try:
         result, req, target = await simulate(host, weapon, spec, overrides, event=event)
-        dps, kills = float(result["dps"]), float(result["kills"])
+        dps, kills = result["dps"], result["kills"]
     except (EngineError, QueueUnavailable) as exc:
-        return [L("◆ 完整模拟不可用", "◆ Simulation unavailable"), f"· {exc}"], False
-    except (ValueError, TypeError, KeyError):
-        return [
-            L("◆ 完整模拟回执缺少伤害数据", "◆ Simulation returned incomplete damage data")
-        ], False
-    name = (weapon.get("zh") or weapon["name"]) if not is_en() else weapon["name"]
-    shot = L("重击", "heavy attack") if req["form"] == "heavy" else L("默认攻击", "default attack")
+        return [ui("engine.simulation_lines.simulation_unavailable"), f"· {exc}"], False
+    name = dc._zh_or_name(weapon)
+    shot = (
+        ui("engine.simulation_lines.heavy_attack")
+        if req["form"] == "heavy"
+        else ui("engine.simulation_lines.default_attack")
+    )
     enemy = spec.get("enemy")
     shield = dc.target_shield_override(enemy, spec.get("shield_mode"))
     defense = " · ".join(
         dc.defense_labels(enemy, not req["custom_enemies"][0]["stats"]["overguard"], shield)
     )
-    difficulty = L("钢铁之路", "Steel Path") if req["steel_path"] else L("普通", "Normal")
+    difficulty = ui("steel_path.title") if req["steel_path"] else ui("subscription.rule.normal")
     lines = [
-        L(f"◆ {name}｜完整模拟", f"◆ {name} | Simulation"),
-        L(
-            f"· 目标 {target} {req['level']} 级 · {difficulty} · {shot} · {defense}",
-            f"· {target} Lv {req['level']} · {difficulty} · {shot} · {defense}",
+        ui("engine.simulation_lines.simulation", name=name),
+        ui(
+            "engine.simulation_lines.lv",
+            target=target,
+            level=req["level"],
+            difficulty=difficulty,
+            shot=shot,
+            defense=defense,
         ),
-        L(
-            f"· {req['duration']:g} 秒 × {req['runs']} 轮｜平均 DPS {dps:,.1f}｜平均击杀 {kills:,.2f}",
-            f"· {req['duration']:g}s × {req['runs']} runs | mean DPS {dps:,.1f} | mean kills {kills:,.2f}",
+        ui(
+            "engine.simulation_lines.runs_mean_dps_mean_kills",
+            duration=f"{req['duration']:g}",
+            runs=req["runs"],
+            dps=f"{dps:,.1f}",
+            kills=f"{kills:,.2f}",
         ),
     ]
     for arc, arc_id, rank in zip(spec["arcanes"], req["arcane"], req["arcane_rank"]):
-        shown = arc["name"] if is_en() else arc.get("zh") or arc["name"]
-        lines.append(L(f"· {shown} {rank} 级", f"· {shown} rank {rank}"))
+        shown = dc._zh_or_name(arc)
+        lines.append(ui("engine.simulation_lines.rank", shown=shown, rank=rank))
         if arc_id == "melee_exposure":
-            lines.append(
-                L(
-                    "※ 此版引擎按四层常驻计算近战·暴露",
-                    "※ This engine models Melee Exposure at four permanent stacks.",
-                )
-            )
+            lines.append(ui("engine.simulation_lines.engine_models_melee_exposure_at_four"))
     if spec.get("loadout_slots"):
         for s in spec["loadout_slots"]:
             if s["kind"] == "arcane" and s["state"] == "installed" and s["rank"] is None:
                 raw = s["name"]
-                en = (dc.find_arcane(raw) or {}).get("name", raw)
+                arcane = dc.find_arcane(raw)
+                display = (
+                    dc._zh_or_name(arcane or {})
+                    if i18n.uses_tc_pack()
+                    else (raw if i18n.current_lang() == "zh" else (arcane or {}).get("name", raw))
+                )
                 lines.append(
-                    L(
-                        f"※ {raw}等级未知，本次仅模拟已确认配装",
-                        f"※ {en} rank is unknown. Confirmed equipment only.",
+                    ui(
+                        "engine.simulation_lines.rank_is_unknown_confirmed_equipment",
+                        raw=display,
                     )
                 )
         if spec.get("simulation_panel_uncertain"):
             lines.append(
-                L(
-                    "※ 原图面板还有差值，模拟使用已确认槽位和引擎基础数据",
-                    "※ Screenshot stats differ. Simulation uses the confirmed slots and engine base stats.",
-                )
+                ui("engine.simulation_lines.screenshot_stats_differ_simulation_uses_confirmed")
             )
     return lines, True
 
@@ -2005,6 +2015,14 @@ class _ManagedHealth:
     failures: int = 0
     restart_after: float = 0
     port: int | None = None
+
+
+_INSTALL_PHASE_MESSAGES = {
+    "download": "engine.install.download",
+    "build": "engine.install.build",
+    "verify": "engine.install.verify",
+    "start": "engine.install.start",
+}
 
 
 class EngineService:
@@ -2023,7 +2041,7 @@ class EngineService:
         self.portable_release = self.root / PORTABLE_TAG
         self.token = None
         self.closed = False
-        self.error = ""
+        self._install_error = None
         self.lock = asyncio.Lock()
         self.simulations = RequestQueue(workers=1, max_waiting=4)
         self.riven_build_cache = TTLCache(maxsize=32)
@@ -2031,6 +2049,24 @@ class EngineService:
         self.portable_catalog = TTLCache(maxsize=2)
         self.portable_scan_context = TTLCache(maxsize=24)
         self.replays = RequestQueue(workers=1, max_waiting=2)
+
+    @property
+    def error(self) -> str:
+        if self._install_error is None:
+            return ""
+        phase, issue = self._install_error
+        if phase == "prerequisites":
+            return ui("engine.install.prerequisites")
+        detail = str(issue)
+        detailed = {"zh": True}.get(i18n.locale_spec().id, False)
+        if phase == "portable":
+            if detailed:
+                return ui("engine.install.portable_failed", detail=detail)
+            return ui("engine.install.portable_failed_summary")
+        label = ui(_INSTALL_PHASE_MESSAGES[phase])
+        if detailed:
+            return ui("engine.install.phase_failed_detail", phase=label, detail=detail)
+        return ui("engine.install.phase_failed", phase=label)
 
     @property
     def binary(self) -> Path:
@@ -2042,6 +2078,14 @@ class EngineService:
         ).is_file()
 
     def status(self, cfg=None) -> dict:
+        phase, issue = self._install_error or ("", None)
+        error = {
+            "code": "engine.install." + phase if phase else None,
+            "params": {},
+            "detail_code": issue.detail_code if issue else None,
+            "detail_params": issue.params if issue else {},
+            "diagnostic": issue.diagnostic if issue else "",
+        }
         if portable_port(cfg):
             return {
                 "source_url": PORTABLE_SOURCE_URL,
@@ -2050,6 +2094,7 @@ class EngineService:
                 "started": self.portable_child is not None
                 and self.portable_child.returncode is None,
                 "error": self.error,
+                "install_error": error,
                 "release": PORTABLE_FINGERPRINT,
                 "build": PORTABLE_DATA,
                 "backend": "portable",
@@ -2064,6 +2109,7 @@ class EngineService:
             "running": self.task is not None and not self.task.done(),
             "started": self.child is not None and self.child.returncode is None,
             "error": self.error,
+            "install_error": error,
             "release": RELEASE,
         }
 
@@ -2080,14 +2126,14 @@ class EngineService:
             if not isinstance(result, dict):
                 raise ValueError("missing response")
         except asyncio.TimeoutError:
-            raise EngineError(L("配卡搜索超时", "Build search timed out")) from None
+            raise EngineError(ui("engine.search_request.build_search_timed_out")) from None
         except (ValueError, OSError, KeyError):
             raise EngineError(
-                L("本机引擎搜索服务不可用", "Managed build search is unavailable")
+                ui("engine.search_request.managed_build_search_is_unavailable")
             ) from None
         if result.get("ok") is False:
             raise EngineBuildError(
-                L("完整引擎拒绝搜索输入", "Engine rejected the search input")
+                ui("engine.search_request.engine_rejected_search_input")
                 + " · "
                 + " ".join(str(result.get("error") or "").split())[:120]
             )
@@ -2100,7 +2146,7 @@ class EngineService:
             return {
                 **data,
                 "version": data.get("engineFingerprint")
-                or L("服务未上报指纹", "Fingerprint unavailable"),
+                or ui("engine.check.fingerprint_unavailable"),
                 "data_revision": data["buildLabel"],
             }
         async with self.lock:
@@ -2116,7 +2162,7 @@ class EngineService:
     def install(self, cfg: dict) -> dict:
         if port := portable_port(cfg):
             if not self.closed and (self.task is None or self.task.done()):
-                self.error = ""
+                self._install_error = None
                 self._installing_port = port
                 self.task = asyncio.create_task(self._install_portable(cfg, port))
             return self.status(cfg)
@@ -2125,9 +2171,9 @@ class EngineService:
         if os.name != "posix" or not all(
             shutil.which(cmd) for cmd in ("git", "bash", "cargo", "rustc")
         ):
-            self.error = "自动部署需要在插件主机准备 Git、Bash 和 Rust 1.97 或更新版本"
+            self._install_error = ("prerequisites", None)
             return self.status()
-        self.error = ""
+        self._install_error = None
         self._installing_port = 0
         self.task = asyncio.create_task(self._install(cfg))
         return self.status()
@@ -2166,8 +2212,9 @@ class EngineService:
                         if not bundle.is_file():
                             asset = portable_asset()
                             if asset is None:
-                                raise ValueError(
-                                    "当前平台暂无匹配的公开运行包，支持 Linux x86_64 / arm64 与 macOS arm64"
+                                raise InstallIssue(
+                                    "platform_unsupported",
+                                    "当前平台暂无匹配的公开运行包，支持 Linux x86_64 / arm64 与 macOS arm64",
                                 )
                             name, expected, size = asset
                             bundle = Path(tmp) / name
@@ -2179,13 +2226,19 @@ class EngineService:
                                 expected,
                             )
                             if received != size:
-                                raise ValueError("引擎运行包字节数不一致")
+                                raise InstallIssue(
+                                    "bundle_size_mismatch",
+                                    "引擎运行包字节数不一致",
+                                    actual=received,
+                                    expected=size,
+                                )
                         inputs, remaining = await asyncio.to_thread(
                             unpack, bundle, dest, expected, PORTABLE_FINGERPRINT, PORTABLE_DATA
                         )
                         if upgrade and installed_runtime(dest) != RUST_RUNTIME:
-                            raise ValueError(
-                                "请换用纯 Rust 运行包，或移走本地 portable-runtime.zip 后重新下载"
+                            raise InstallIssue(
+                                "rust_bundle_required",
+                                "请换用纯 Rust 运行包，或移走本地 portable-runtime.zip 后重新下载",
                             )
                         if inputs:
                             await asyncio.wait_for(
@@ -2193,14 +2246,22 @@ class EngineService:
                             )
                     command = portable_command(dest, "--probe")
                     raw = await self._run(dest, *command, input_bytes=b"", timeout=25)
-                    probe = json.loads(raw)
+                    try:
+                        probe = json.loads(raw)
+                    except (ValueError, TypeError) as exc:
+                        raise InstallIssue("probe_invalid", "运行包探针回执不是合法 JSON") from exc
                     if (
                         not isinstance(probe, dict)
                         or probe.get("ok", command[0] == sys.executable) is not True
                         or probe.get("engineFingerprint") != PORTABLE_FINGERPRINT
                         or probe.get("buildLabel") != PORTABLE_DATA
                     ):
-                        raise ValueError("运行包探针的版本不符")
+                        raise InstallIssue(
+                            "probe_version_mismatch",
+                            "运行包探针的版本不符",
+                            fingerprint=PORTABLE_FINGERPRINT,
+                            build=PORTABLE_DATA,
+                        )
                     async with self.lock:
                         if self.portable_release.exists():
                             await self._discard_child("portable_child")
@@ -2224,11 +2285,11 @@ class EngineService:
             KeyError,
             zipfile.BadZipFile,
         ) as exc:
-            self.error = f"完整模拟引擎安装未完成（{exc}）"
+            self._install_error = ("portable", _installation_issue(exc))
 
     async def _portable_health(self, port, *, require_fingerprint):
         value = await portable_request(port, "/api/health", timeout=0.8)
-        message = L("本机独立引擎版本不匹配", "The local standalone engine version does not match")
+        message = ui("engine.portable_health.local_standalone_engine_version_does_match")
         if ("buildLabel" in value and value["buildLabel"] != PORTABLE_DATA) or (
             "schemaVersion" in value and value["schemaVersion"] != 3
         ):
@@ -2256,9 +2317,15 @@ class EngineService:
     async def ensure_portable(self, port):
         async with self.lock:
             if self.closed:
-                raise EngineError(L("引擎正在关闭", "The engine is shutting down"))
+                raise EngineError(
+                    ui("engine.ensure_portable.engine_is_shutting_down"),
+                    detail_code="manager_closing",
+                )
             if self._configured_port is not None and port != self._configured_port:
-                raise EngineError(L("完整模拟设置已更新", "Full simulation settings have changed"))
+                raise EngineError(
+                    ui("engine.ensure_portable.full_simulation_settings_have_changed"),
+                    detail_code="settings_changed",
+                )
             if not self.portable_installed():
                 return
             if self.portable_child is not None and self.portable_child_port != port:
@@ -2270,7 +2337,12 @@ class EngineService:
                 try:
                     command = portable_command(self.portable_release, "--port", str(port))
                 except ValueError as exc:
-                    raise EngineError(str(exc)) from exc
+                    if not isinstance(exc, InstallIssue):
+                        exc = InstallIssue("manifest_invalid", "独立引擎运行包清单无效")
+                    message = {"zh": str(exc)}.get(i18n.locale_spec().id) or ui(
+                        "engine.ensure_portable.invalid_runtime"
+                    )
+                    raise EngineError(message, detail_code=exc.detail_code) from exc
                 with (self.root / "install.log").open("ab") as log:
                     proc = await asyncio.create_subprocess_exec(
                         *command,
@@ -2292,7 +2364,7 @@ class EngineService:
             )
 
     async def _install(self, cfg: dict):
-        phase = "下载引擎源码"
+        phase = "download"
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(prefix="install-", dir=self.root) as tmp:
@@ -2303,9 +2375,9 @@ class EngineService:
                     dest, "git", "fetch", "--depth=1", "--no-tags", REPO + ".git", RELEASE
                 )
                 await self._run(dest, "git", "checkout", "--quiet", "--detach", RELEASE)
-                phase = "编译引擎"
+                phase = "build"
                 await self._run(dest, "bash", "build.sh", timeout=1200)
-                phase = "验证引擎版本"
+                phase = "verify"
                 raw = await self._run(
                     dest,
                     str(dest / f"target/release/{NAME}"),
@@ -2314,16 +2386,14 @@ class EngineService:
                 _version(json.loads(raw)["response"])
                 if not self.installed():
                     dest.rename(self.release)
-            phase = "启动本机引擎"
+            phase = "start"
             local_cfg = dict(cfg)
             if engine_url(str(local_cfg.get("damage_engine_url") or DEFAULT_URL)) != DEFAULT_URL:
                 # 已有服务的令牌只用于该服务。同机部署固定使用回环地址。
                 local_cfg = {"damage_engine_url": DEFAULT_URL}
             await self.check(local_cfg)
-        except EngineError as exc:
-            self.error = f"{phase}失败（{exc}）"
         except (ValueError, OSError, asyncio.TimeoutError, KeyError) as exc:
-            self.error = f"{phase}失败（{type(exc).__name__}）"
+            self._install_error = (phase, _installation_issue(exc))
 
     async def _run(self, cwd, *args, timeout=90, input_bytes=None):
         with (self.root / "install.log").open("ab") as log:
@@ -2344,7 +2414,9 @@ class EngineService:
                 if proc.returncode is None:
                     await self._stop(proc)
             if proc.returncode:
-                raise ValueError("引擎构建子进程失败")
+                raise InstallIssue(
+                    "process_failed", "引擎构建子进程失败", returncode=proc.returncode
+                )
         return out
 
     @staticmethod
@@ -2364,7 +2436,9 @@ class EngineService:
             return
         async with self.lock:
             if self.closed:
-                raise EngineError("伤害引擎管理器正在关闭")
+                raise EngineError(
+                    ui("engine.ensure_running.manager_closing"), detail_code="manager_closing"
+                )
             token = cfg.get("damage_engine_token") or ""
             if self.child is not None and token != self.token:
                 await self._discard_child("child")
@@ -2426,14 +2500,15 @@ class EngineService:
             await self._discard_child(name)
         if now() < health.restart_after:
             raise EngineError(
-                L("引擎重启冷却中，请稍后重试", "Engine restart pending, retry shortly")
+                ui("engine.ensure_healthy.engine_restart_pending_retry_shortly"),
+                detail_code="restart_pending",
             )
         health.restart_after = now() + 5
         try:
             child = await spawn()
         except OSError:
             raise EngineError(
-                L("本机独立引擎无法启动", "Cannot start the managed engine")
+                ui("engine.ensure_healthy.cannot_start_managed_engine"), detail_code="start_failed"
             ) from None
         setattr(self, name, child)
         deadline = now() + startup_timeout if startup_timeout else None
@@ -2445,7 +2520,8 @@ class EngineService:
                     return
                 await asyncio.sleep(interval)
             raise EngineError(
-                L("本机独立引擎启动检查失败", "Managed engine failed its startup check")
+                ui("engine.ensure_healthy.managed_engine_failed_startup_check"),
+                detail_code="startup_check_failed",
             )
         except BaseException:
             await self._discard_child(name)

@@ -57,19 +57,26 @@ class OCRConflict(ValueError):
     """配置已由另一请求修改；调用方应重新读取修订号。"""
 
 
+class _OCRCheckError(ValueError):
+    def __init__(self, code: str, message: str, **params):
+        super().__init__(message)
+        self.code = code
+        self.params = params
+
+
 def checked_models(directory: Path) -> dict[str, str]:
     """只读本地文件，缺件或哈希不符立即拒绝。"""
     paths = {}
     for name, expected in MODEL_HASHES.items():
         path = directory / name
         if not path.is_file():
-            raise ValueError(f"缺少本地模型：{name}")
+            raise _OCRCheckError("model_missing", f"缺少本地模型：{name}", model=name)
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(MIB), b""):
                 digest.update(chunk)
         if digest.hexdigest() != expected:
-            raise ValueError(f"本地模型 SHA-256 不符：{name}")
+            raise _OCRCheckError("model_digest", f"本地模型 SHA-256 不符：{name}", model=name)
         paths[name] = str(path)
     return paths
 
@@ -230,6 +237,8 @@ class LocalRivenOCR:
                 "models_found": False,
                 "engines": [{"id": "rapidocr", "label": "RapidOCR"}],
                 "state": "invalid_config",
+                "code": "ocr.invalid_config",
+                "params": {},
                 "message": "本地 OCR 配置读取失败，请检查配置文件",
             }
 
@@ -282,19 +291,25 @@ class LocalRivenOCR:
 
     def _settings(self, engine, python, model_dir):
         if engine != "rapidocr":
-            raise ValueError("本地 OCR 仅支持 rapidocr")
-        paths = []
-        for value, label in ((python, "解释器"), (model_dir, "模型目录")):
-            if not isinstance(value, str) or not value or "\0" in value:
-                raise ValueError(f"{label}必须是绝对路径")
+            raise _OCRCheckError("invalid_engine", "本地 OCR 仅支持 rapidocr", engine="rapidocr")
+        settings = {"engine": engine}
+        for key, value, label in (
+            ("python", python, "解释器"),
+            ("model_dir", model_dir, "模型目录"),
+        ):
+            if (
+                not isinstance(value, str)
+                or not value
+                or "\0" in value
+                or not Path(value).is_absolute()
+            ):
+                raise _OCRCheckError(key + "_absolute_path", f"{label}必须是绝对路径")
             path = Path(value)
-            if not path.is_absolute():
-                raise ValueError(f"{label}必须是绝对路径")
             # 解释器可以位于已有独立 venv；模型不得写进发行源码目录。
-            if label == "模型目录" and path.resolve().is_relative_to(self.plugin_root):
-                raise ValueError("模型目录不能位于插件源码目录内")
-            paths.append(str(path.absolute()))
-        return {"engine": engine, "python": paths[0], "model_dir": paths[1]}
+            if key == "model_dir" and path.resolve().is_relative_to(self.plugin_root):
+                raise _OCRCheckError("model_in_source", "模型目录不能位于插件源码目录内")
+            settings[key] = str(path.absolute())
+        return settings
 
     async def save(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
@@ -308,11 +323,24 @@ class LocalRivenOCR:
             data.update(settings, enabled=False, check_ok=None, revision=data["revision"] + 1)
             self._write(data)
         await self._stop_active()
-        return {**self.status(), "state": "saved", "message": "配置已保存，请检查通过后启用"}
+        return {
+            **self.status(),
+            "state": "saved",
+            "code": "ocr.saved",
+            "params": {},
+            "message": "配置已保存，请检查通过后启用",
+        }
 
     async def check(self, engine, python, model_dir) -> dict:
         if self._closed:
-            return {**self.status(), "ok": False, "state": "closed", "message": "本地 OCR 已关闭"}
+            return {
+                **self.status(),
+                "ok": False,
+                "state": "closed",
+                "code": "ocr.closed",
+                "params": {},
+                "message": "本地 OCR 已关闭",
+            }
         start = self._read()
         task = None
         try:
@@ -323,9 +351,13 @@ class LocalRivenOCR:
             # 取消shield，实际检查由本层明确取消一次，并等它的finally回收完进程。
             result = await asyncio.wait_for(asyncio.shield(task), timeout=CHECK_TIMEOUT)
         except asyncio.TimeoutError:
-            result = {"ok": False, "state": "check_timeout", "message": "本地 OCR 检查超时"}
-        except (ValueError, OSError) as exc:
-            result = {"ok": False, "state": "check_failed", "message": str(exc)}
+            result = self._failure("check_timeout", "本地 OCR 检查超时")
+        except _OCRCheckError as exc:
+            result = self._failure(exc.code, str(exc), exc.params)
+        except OSError as exc:
+            result = self._failure("check_io", str(exc))
+        except ValueError as exc:
+            result = self._failure("check_failed", str(exc))
         finally:
             if task is not None:
                 try:
@@ -348,6 +380,7 @@ class LocalRivenOCR:
                     persisted = True
             if persisted and not result["ok"]:
                 await self._stop_active()
+        result.pop("status", None)
         return {**self.status(), **result, "check_persisted": persisted}
 
     def _cancel_check_once(self, task):
@@ -363,7 +396,7 @@ class LocalRivenOCR:
     async def _check_settings(self, settings):
         python = Path(settings["python"])
         if not python.is_file() or not os.access(python, os.X_OK):
-            raise ValueError("本地 OCR 解释器不存在或不可执行")
+            raise _OCRCheckError("python_unavailable", "本地 OCR 解释器不存在或不可执行")
         probe = (
             "import sys,json,importlib.metadata as m;"
             "print(json.dumps({'python':list(sys.version_info[:3]),"
@@ -404,24 +437,45 @@ class LocalRivenOCR:
             collect = asyncio.create_task(self._collect(process))
             output, _ = await asyncio.wait_for(asyncio.shield(collect), timeout=8)
             if process.returncode != 0:
-                raise ValueError("解释器元数据检查失败，请安装要求版本的独立本地 OCR 依赖")
+                raise _OCRCheckError(
+                    "metadata_failed",
+                    "解释器元数据检查失败，请安装要求版本的独立本地 OCR 依赖",
+                )
             try:
                 metadata = json.loads(output)
-                if tuple(metadata["python"]) < (3, 10):
-                    raise ValueError("本地 OCR 解释器需要 Python ≥3.10")
-                if metadata["versions"] != DEPENDENCIES:
-                    raise ValueError("本地 OCR 依赖版本需 rapidocr 3.10.0 / onnxruntime 1.31.1")
-            except (KeyError, TypeError, json.JSONDecodeError) as exc:
-                raise ValueError("本地 OCR 解释器元数据无效") from exc
+                version = metadata["python"]
+                versions = metadata["versions"]
+                if (
+                    not isinstance(version, list)
+                    or len(version) != 3
+                    or not all(type(part) is int for part in version)
+                    or not isinstance(versions, dict)
+                ):
+                    raise TypeError
+            except (KeyError, TypeError, ValueError) as exc:
+                raise _OCRCheckError("metadata_invalid", "本地 OCR 解释器元数据无效") from exc
+            if tuple(version) < (3, 10):
+                raise _OCRCheckError(
+                    "python_version", "本地 OCR 解释器需要 Python ≥3.10", minimum="3.10"
+                )
+            if versions != DEPENDENCIES:
+                required = " / ".join(f"{name} {version}" for name, version in DEPENDENCIES.items())
+                raise _OCRCheckError(
+                    "dependency_versions", f"本地 OCR 依赖版本需 {required}", required=required
+                )
         finally:
             await self._complete_cleanup(cleanup())
         await asyncio.to_thread(checked_models, Path(settings["model_dir"]))
         resources = await asyncio.to_thread(resource_snapshot)
         if not resources["ok"]:
-            raise ValueError(resources["message"])
+            raise _OCRCheckError(
+                "resource_floor", resources["message"], min_ram=256, min_total=1024
+            )
         return {
             "ok": True,
             "state": "checked",
+            "code": "ocr.checked",
+            "params": {},
             "message": "本地 OCR 检查通过",
             "resources": resources,
         }
@@ -453,6 +507,8 @@ class LocalRivenOCR:
         return {
             **self.status(),
             "state": "enabled" if enabled else "disabled",
+            "code": "ocr.enabled" if enabled else "ocr.disabled",
+            "params": {},
             "message": "本地 OCR 已启用" if enabled else "本地 OCR 已关闭",
         }
 
@@ -467,7 +523,7 @@ class LocalRivenOCR:
                     return b"".join(chunks)
                 size += len(chunk)
                 if size > MAX_OUTPUT_BYTES:
-                    raise ValueError("本地 OCR 子进程输出超限")
+                    raise _OCRCheckError("output_limit", "本地 OCR 子进程输出超限")
                 chunks.append(chunk)
 
         tasks = [asyncio.create_task(read_limited(s)) for s in (process.stdout, process.stderr)]
@@ -546,8 +602,15 @@ class LocalRivenOCR:
                 self._active = None
 
     @staticmethod
-    def _failure(state, message):
-        return {"ok": False, "state": state, "status": "local_error", "message": message}
+    def _failure(state, message, params=None):
+        return {
+            "ok": False,
+            "state": state,
+            "status": "local_error",
+            "code": "ocr." + state,
+            "params": params or {},
+            "message": message,
+        }
 
     def _try_run_slot(self):
         """跨管理器/热重载实例也只允许一个模型进程，不等待运行席位。"""
@@ -670,7 +733,10 @@ class LocalRivenOCR:
         except asyncio.TimeoutError:
             return failure("timeout", "本地 OCR 识别超时，请稍后重试或改用文字输入")
         except (OSError, ValueError, ConnectionError) as exc:
-            return failure("worker_error", f"本地 OCR 识别失败：{exc}")
+            return {
+                **failure("worker_error", f"本地 OCR 识别失败：{exc}"),
+                "diagnostic": str(exc)[:300],
+            }
         finally:
             try:
                 await self._stop_active()

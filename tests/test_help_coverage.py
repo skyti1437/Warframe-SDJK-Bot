@@ -335,6 +335,21 @@ check(
     f"英文帮助列出 {len(P.SHORT_COMMAND_ALIASES_EN)} 个新入口",
     set(P.SHORT_COMMAND_ALIASES_EN.values()) <= en_heads,
 )
+check(
+    "简中帮助分别列出 WM 成交价排行和 DE 紫卡排行",
+    {"排行 [类别] / 市场排行", "倾向 / 紫卡排行"} <= {label for label, _ in topic["市场与紫卡"]},
+)
+check(
+    "英文帮助分别列出 WM 成交价排行和 DE 紫卡排行",
+    {"rank [category]", "dispo / rank riven"}
+    <= {label for label, _ in en_topic["Market and Rivens"]},
+)
+check(
+    "rivenrank 与紫卡排行使用同一预设",
+    P.parse("rivenrank").preset_id == P.parse("紫卡排行").preset_id == "riven",
+)
+for _alias in ("ducats", "ducat", "primejunk", "junk"):
+    check(f"{_alias} 分档参数解析", P.parse(f"{_alias} silver").command == "ducats")
 
 print()
 if FAILED:

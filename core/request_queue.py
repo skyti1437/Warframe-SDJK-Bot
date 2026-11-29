@@ -6,7 +6,7 @@ import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
 
-from .i18n import L
+from .ui_messages import ui
 from .logging_compat import logger
 
 
@@ -41,9 +41,7 @@ class RequestQueue:
 
     def _check_open(self) -> None:
         if self._closed:
-            raise QueueUnavailable(
-                L("队列正在关闭，请稍后再试", "Queue is shutting down. Try again shortly.")
-            )
+            raise QueueUnavailable(ui("queue.closing"))
 
     @asynccontextmanager
     async def slot(self, notify=None, *, room=None, key=None, wait_timeout=None):
@@ -65,12 +63,7 @@ class RequestQueue:
                     remaining = deadline - loop.time()
                     if remaining <= 0:
                         self._waiters.discard(waiter)
-                        raise QueueUnavailable(
-                            L(
-                                "排队超时，请稍后重试",
-                                "Queue wait timed out. Try again shortly.",
-                            )
-                        )
+                        raise QueueUnavailable(ui("queue.timeout"))
                     timer = loop.call_later(
                         remaining,
                         lambda fut=waiter: None if fut.done() else fut.set_result(False),
@@ -87,9 +80,7 @@ class RequestQueue:
         try:
             if self._waiting or not can_start():
                 if len(self._waiting) >= self.max_waiting:
-                    raise QueueUnavailable(
-                        L("排队已满，请稍后再试", "Queue is full. Try again shortly.")
-                    )
+                    raise QueueUnavailable(ui("queue.full"))
                 ticket = key if key is not None else object()
                 self._waiting.append(ticket)
                 self.wake()
@@ -122,10 +113,7 @@ async def send_queue_position(event, bridge, label: str, position: int) -> None:
     plain_result = getattr(event, "plain_result", None)
     if not callable(send) or not callable(plain_result):
         return
-    text = L(
-        f"⏳ {label}已排队，入队时第 {position} 位，轮到后自动处理",
-        f"⏳ {label} queued at position {position}. It will start automatically.",
-    )
+    text = ui("queue.position", label=label, position=position)
 
     async def deliver():
         literal = getattr(bridge, "send_literal", None)

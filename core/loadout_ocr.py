@@ -33,6 +33,9 @@ from pathlib import Path
 from typing import Optional
 
 from . import damage_calc as dc
+from . import i18n
+from .game_terms import language_term
+from .ui_messages import ui
 from . import paths
 from . import pips as pips_engine
 
@@ -255,12 +258,7 @@ def _panel_conflict_reasons(panel: dict) -> list[dict[str, str]]:
             previous = seen.setdefault((field, side), number)
             if not math.isclose(previous, number, rel_tol=1e-9, abs_tol=1e-9):
                 conflicts.add(field)
-    labels = {value: key for key, value in _PANEL_LABEL_FIELDS.items()}
-    labels["total"] = "总伤害"
-    return [
-        {"code": "panel_conflict", "message": f"面板{labels.get(field, field)}同指标读数存在冲突"}
-        for field in sorted(conflicts)
-    ]
+    return [{"code": "panel_conflict", "field": field} for field in sorted(conflicts)]
 
 
 def _unique_damage_rows(rows: list) -> list:
@@ -1527,7 +1525,15 @@ def _slot_arcane(checked: dict, texts: list[dict], primary: dict, image_url: str
         for field in ("name", "zh")
         if rec.get(field)
     }
+    if i18n.uses_tc_pack():
+        for box in texts:
+            if rec := dc.find_arcane(box["text"], exact=True):
+                aliases[_norm(box["text"])] = rec
+        for arcane in primary.get("arcanes") or ():
+            if rec := dc.find_arcane(arcane.get("name") or "", exact=True):
+                aliases[_norm(arcane.get("name"))] = rec
     named = [b for b in texts if _norm(b["text"]) in aliases]
+    checked["raw_ocr"] = tuple(b["text"] for b in named)
     if not named:
         checked["observed_occupied"] = any(
             _inside_slot(a, checked) for a in primary.get("arcanes") or []
@@ -1539,6 +1545,7 @@ def _slot_arcane(checked: dict, texts: list[dict], primary: dict, image_url: str
                 checked.update(state="locked", reason="arcane_lock_observed")
         return
     records = {aliases[_norm(b["text"])]["name"] for b in named}
+    checked["name_candidates"] = tuple(sorted(records))
     checked["observed_occupied"] = True
     if len(records) != 1 or checked.get("visual_mark"):
         checked["reason"] = "arcane_name_unconfirmed"
@@ -1614,6 +1621,7 @@ def verify_coordinate_slots(
         rank_pixels = tile.get("rank_observation", {})
         color = tile.get("capacity_badge", {}).get("color")
         name_boxes = _slot_name_boxes(local)
+        checked["raw_ocr"] = tuple(box["text"] for box in name_boxes)
         name_hits = [match_mod(box["text"]) for box in name_boxes]
         names = [(rec, how) for rec, how in name_hits if rec]
         anchored = [(entry, rec, how) for entry, rec, how in entries if _inside_slot(entry, tile)]
@@ -1621,6 +1629,9 @@ def verify_coordinate_slots(
         for _, rec, how in anchored:
             if rec and how == "精确" and any(other["name"] == rec["name"] for other, _ in names):
                 name_candidates[rec["name"]] = rec
+        checked["name_candidates"] = tuple(
+            rec.get("_source_unique_name") or rec["name"] for rec in name_candidates.values()
+        )
         narrow = capacity_by_id.get(tile["id"])
         focused = (
             _slot_text_boxes(capacity_boxes or [], narrow)
@@ -1681,7 +1692,12 @@ def verify_coordinate_slots(
         ):
             checked["reason"] = "mod_name_disagrees"
             continue
-        checked.update(state="installed", name=rec.get("zh") or rec["name"], mod_name=rec["name"])
+        checked.update(
+            state="installed",
+            name=rec.get("zh") or rec["name"],
+            mod_name=rec["name"],
+            game_ref=rec.get("_source_unique_name"),
+        )
         reads = {
             source: sorted(
                 {
@@ -1838,12 +1854,15 @@ def verify_upgrade_slots(
             checked["reason"] = "state_disagrees_with_equipment"
             continue
         checked["name"] = name
+        checked["raw_ocr"] = (name,)
         if kind == "arcane":
             arcane = dc.find_arcane(name)
             if not arcane or row.get("drain") is not None:
                 checked["reason"] = "arcane_name_unconfirmed"
                 continue
             aliases = {_norm(arcane.get("zh")), _norm(arcane["name"])} - {""}
+            if i18n.uses_tc_pack():
+                aliases.add(_norm(dc._zh_or_name(arcane)))
             if _norm(name) not in aliases or not any(
                 _norm(entry.get("name")) in aliases for entry in arcanes
             ):
@@ -1884,6 +1903,8 @@ def verify_upgrade_slots(
             checked["reason"] = "wrong_slot_kind"
             continue
         aliases = {_norm(rec.get("zh")), _norm(rec["name"])} - {""}
+        if i18n.uses_tc_pack():
+            aliases.add(_norm(dc._zh_or_name(rec)))
         matches = [
             entry
             for entry in entries_by_name.get(rec["name"], [])
@@ -1905,7 +1926,10 @@ def verify_upgrade_slots(
                     break
         else:
             checked.update(
-                state="installed", name=rec.get("zh") or rec["name"], mod_name=rec["name"]
+                state="installed",
+                name=rec.get("zh") or rec["name"],
+                mod_name=rec["name"],
+                game_ref=rec.get("_source_unique_name"),
             )
             observed_drain = row.get("drain")
             drain = (
@@ -2137,6 +2161,8 @@ def match_mod(query: str) -> tuple[Optional[dict], str]:
     norm_map = mods_payload()["index"]
     if q in norm_map:
         return norm_map[q], "精确"
+    if resolved := dc._tc_equipment(query, norm_map):
+        return resolved, "精确"
     hits = {id(v): v for k, v in norm_map.items() if q in k}
     if len(hits) == 1:
         return next(iter(hits.values())), "子串"
@@ -2349,9 +2375,15 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
     rev = {}
     for _k, _zh in {**PHYS_ZH, **ELEM_ALL_ZH}.items():
         rev.setdefault(str(_zh), _k)
-    base_dmg: dict[str, float] = {}
+    physical_rows: dict[str, float] = {}
     elem_rows: list[tuple[str, float]] = []
     unmatched: list[tuple[str, float]] = []  # 行名认不出但有数值的行（★不许静默丢）
+    tc = i18n.uses_tc_pack()
+    locale = None if tc else "zh"
+
+    def type_name(kind):
+        return dc._ty(kind) if tc else (PHYS_ZH | ELEM_ALL_ZH).get(kind, kind)
+
     notes: list[str] = []  # 反推过程的非致命事件，随 note 上卡面
     for row in panel.get("damage_rows") or []:
         if not isinstance(row, (list, tuple)) or len(row) < 2:
@@ -2370,16 +2402,8 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
         if not left:
             continue
         if key in ("impact", "puncture", "slash"):
-            _pm = totals.get("physical") or {}
-            pm = float(_pm.get(key) or 0.0) if isinstance(_pm, dict) else 0.0
-            if right:
-                # 右列（MOD 后）反推基础 —— **必须用右列**：左列是 UI 的
-                # 基础显示值（截断、且不含灵化进化对基础面板的平坦加成，
-                # 实测拉特昂 Prime EVO II +6 基伤：左 9 实际 9.6）。
-                # right/(1+基伤MOD)(1+物理MOD) = 含进化的有效基础
-                base_dmg[key] = float(right) / (bd_m * (1 + pm / 100.0))
-            else:
-                base_dmg[key] = float(left) / (bd_m * (1 + pm / 100.0))
+            # 右列含 MOD 和进化，左列的基础显示可能已截断。
+            physical_rows[key] = float(right or left)
         elif key not in ("true", "void"):
             elem_rows.append((key, float(left)))
     lib_dmg = weapon.get("damage") or {}
@@ -2390,6 +2414,30 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
     inc = _incarnon_forms().get(str(weapon.get("uniqueName") or "").lower())
     inc_dmg = (inc or {}).get("damage") or {}
     inc_total = float(inc_dmg.get("total") or 0.0)
+    if conversion := totals.get("physical_convert"):
+        # 转换在基伤和物理 MOD 之后发生，逆推时先撤回转换。
+        # 行不全时保留原有按总计和库内比例反推的路径。
+        required = {kind for kind in PHYS_ZH if lib_dmg.get(kind) or inc_dmg.get(kind)} | set(
+            conversion
+        )
+        if len(conversion) == 1 and required <= physical_rows.keys():
+            kind, pct = next(iter(conversion.items()))
+            fraction = pct / 100
+            if 0 <= fraction < 1:
+                moved = sum(physical_rows.values()) * fraction
+                physical_rows[kind] -= moved
+                physical_rows = {
+                    key: value / (1 - fraction) for key, value in physical_rows.items()
+                }
+            if not 0 <= fraction < 1 or any(value < 0 for value in physical_rows.values()):
+                physical_rows.clear()
+        else:
+            physical_rows.clear()
+    physical_mods = totals.get("physical") or {}
+    base_dmg = {
+        kind: value / (bd_m * (1 + float(physical_mods.get(kind) or 0.0) / 100))
+        for kind, value in physical_rows.items()
+    }
 
     # ★★ 2026-10-09 物理行串行纠正：模型偶发把相邻两行的行名与数值对错位
     #   （实测拉特昂 Prime：面板「冲击 9▸25.4 / 穿刺 72▸203.5」被读成
@@ -2418,9 +2466,7 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
                 _moved = [k for k in _ks if _cand[k] != _phys_read[k]]
                 base_dmg.update(_cand)
                 notes.append(
-                    "面板"
-                    + "/".join(PHYS_ZH[k] for k in _moved)
-                    + "行的数值疑似串行（按库内伤害构成对调后吻合），已纠正"
+                    ui("scan.panel.reordered", locale, types="/".join(type_name(k) for k in _moved))
                 )
                 break
 
@@ -2442,20 +2488,39 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
             _scale = _anchors[len(_anchors) // 2]
             _lo, _hi = _anchors[0], _anchors[-1]
             if _hi - _lo > 0.02 * max(_hi, _lo):
-                notes.append(f"各行反推锚不一致（{_lo:.3f}~{_hi:.3f}），按中位锚 {_scale:.3f} 补全")
+                notes.append(
+                    ui(
+                        "scan.panel.inconsistent_anchor",
+                        locale,
+                        low=f"{_lo:.3f}",
+                        high=f"{_hi:.3f}",
+                        scale=f"{_scale:.3f}",
+                    )
+                )
             for k in _missing:
                 base_dmg[k] = _lib_phys[k] * _scale
             notes.append(
-                "面板"
-                + "、".join(PHYS_ZH[k] for k in _missing)
-                + "行未读到（行名被遮挡或漏读），已按库内比例补全 "
-                + "、".join(f"{PHYS_ZH[k]} {_lib_phys[k] * _scale:.1f}" for k in _missing)
+                ui(
+                    "scan.panel.estimated_types",
+                    locale,
+                    types="、".join(type_name(k) for k in _missing),
+                    amounts="、".join(
+                        f"{type_name(k)} {_lib_phys[k] * _scale:.1f}" for k in _missing
+                    ),
+                )
             )
     if unmatched:
         notes.append(
-            "面板行 "
-            + "、".join(f"「{lb}」{v:g}" for lb, v in unmatched)
-            + " 行名未能归属类型（图标遮挡？），已按库内分布对账"
+            ui(
+                "scan.panel.unmatched_type",
+                locale,
+                rows="、".join(
+                    ui("scan.observation.raw", text=_display_ocr((label,))) + f" {value:g}"
+                    if tc
+                    else f"「{label}」{value:g}"
+                    for label, value in unmatched
+                ),
+            )
         )
     if base_dmg:
         ips_total = sum(v for k, v in base_dmg.items() if k in ("impact", "puncture", "slash"))
@@ -2475,8 +2540,12 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
                 # 这是「总计」行（行名被模型挂错了），跳过 —— 上卡面说明：
                 # 该元素改按 MOD 推算，别让用户以为面板那一行被采信了
                 notes.append(
-                    f"面板「{ELEM_ALL_ZH.get(key, key)}」行读数 {row_v:g} ≈ 总计，"
-                    "疑似误抄总计，该元素按 MOD 推算"
+                    ui(
+                        "scan.panel.total_used_as_type",
+                        locale,
+                        type=type_name(key),
+                        value=f"{row_v:g}",
+                    )
                 )
                 continue
             pct = float(composed.get(key) or 0.0) / 100.0
@@ -2504,8 +2573,12 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
             #   热病打击 Prime；上面的锚定补全 + 本防线双保险）。
             if e0 > 0 and not float(lib_dmg.get(key) or 0.0) and not float(inc_dmg.get(key) or 0.0):
                 notes.append(
-                    f"反解出幻影自带{ELEM_ALL_ZH.get(key, key)} {e0:g}"
-                    "（库内/灵化库均无此自带元素）→ 判 0"
+                    ui(
+                        "scan.panel.unmodeled_innate_type",
+                        locale,
+                        type=type_name(key),
+                        value=f"{e0:g}",
+                    )
                 )
                 continue
             if e0 > 0:
@@ -2560,8 +2633,13 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
                 _flat += max(_vals)  # choose_one：取该档最高（执法者两选项同为 +100）
         if _flat > 0 and abs((base_total - lib_total) - _flat) <= 0.05 * max(lib_total, 1.0):
             notes.append(
-                f"反推基础 {base_total:g} ＝ 库内 {lib_total:g} ＋ 灵化进化 +{_flat:g}"
-                "（与 evolutions 数据吻合，已计入）"
+                ui(
+                    "scan.panel.base_and_evolution",
+                    locale,
+                    total=f"{base_total:g}",
+                    base=f"{lib_total:g}",
+                    bonus=f"{_flat:g}",
+                )
             )
     diffs = [abs(base_total - lib_total) / max(lib_total, 1.0)]
     if cc_p is not None:
@@ -2608,8 +2686,7 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
                 w2["fireRate"] = float(inc["fireRate"])
             dc.set_form_cadence(w2, inc)  # 点射 / 蓄力随灵化形态（b6 批）
             return w2, (
-                "灵化形态：基础数值取自灵化库（英文 wiki），MOD 正常叠算，面板校验保持开启"
-                + ("；" + _extra if _extra else "")
+                ui("scan.panel.incarnon_catalog", locale) + ("；" + _extra if _extra else "")
             )
 
     w2 = dict(weapon)
@@ -2642,11 +2719,7 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
     if is_lich:
         # 赤毒/信条/终幕：回响加成 25-60% 连续随机、只能从面板反推，
         # 反推基础天然已含 —— 标注提醒实际值以游戏内为准
-        return w2, (
-            "灵化/回响武器：基础数据从面板反推（含回响加成与进化加成，"
-            "回响为 25-60% 随机值，实际以游戏内为准），"
-            "MOD 按实际等级正常叠算一次" + ("；" + _extra if _extra else "")
-        )
+        return w2, (ui("scan.panel.valence_inferred", locale) + ("；" + _extra if _extra else ""))
     # 物理构成与库内（普通形态）同比例、且没有反推出自带元素 ⇒ 这是普通形态
     # 带灵化进化的面板（进化只平坦抬基伤/暴击），不是灵化形态 —— 别标错
     _phys_now = {k: base_dmg[k] for k in PHYS_ZH if base_dmg.get(k)}
@@ -2656,13 +2729,11 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
         and not any(k not in PHYS_ZH and v > 0 for k, v in base_dmg.items())
     )
     if _evo_only:
-        _base_note = "普通形态（含灵化进化加成）：基础数据从面板反推，MOD 按实际等级正常叠算一次"
+        _base_note = ui("scan.panel.base_inferred", locale)
     elif is_inc:
-        _base_note = (
-            "灵化形态：基础数据从面板反推（含自带元素与灵化进化加成），MOD 按实际等级正常叠算一次"
-        )
+        _base_note = ui("scan.panel.incarnon_inferred", locale)
     else:
-        _base_note = "特殊形态：基础数据从面板反推，MOD 按实际等级正常叠算一次"
+        _base_note = ui("scan.panel.special_inferred", locale)
     if is_inc and not _evo_only and inc:
         dc.set_form_cadence(w2, inc)  # 面板是灵化形态 ⇒ 点射 / 蓄力随灵化（b6 批）
     return w2, _base_note + ("；" + _extra if _extra else "")
@@ -2677,30 +2748,6 @@ _PANEL_SCALARS = ("attack_speed", "crit_chance", "crit_damage", "status_chance")
 # ---------------------------------------------------------------------------
 # 主分析
 # ---------------------------------------------------------------------------
-_ADD_FIELDS = (
-    "base_dmg",
-    "multishot",
-    "crit_chance",
-    "crit_dmg",
-    "fire_rate",
-    "magazine_pct",
-    "reload_pct",
-    "status_chance",
-    "status_dmg",
-    "heavy_dmg",
-    "faction_dmg",
-    "headshot_bonus",
-    "initial_combo",
-    "punch_through",
-    "crit_chance_heavy",
-    "throw_dmg",
-    # v1.9 新机制（漏了就会像「急进猛突 rank3」那样什么都不显示）
-    "crit_per_combo",
-    "status_per_combo",
-    "dmg_per_status",
-)
-
-
 def drain_branch(rec: dict, rank: Optional[int], drain: Optional[int]) -> str:
     """由 (基础容量, 等级, 卡面容量) 反查**极性分支**，返回可读说明。
 
@@ -3224,61 +3271,22 @@ def analyze_layout(ocr: dict, pips_rows: Optional[list] = None) -> dict:
 
 
 def _mod_totals(mods: list[dict]) -> dict:
-    """按当前槽位顺序汇总已识别 MOD 的数值效果。"""
-    totals: dict = {k: 0.0 for k in _ADD_FIELDS}
-    totals.update(
-        {
-            "elements": {},
-            "physical": {},
-            "uncalc": [],
-            "no_rank": [],
-            "throw_max_stacks": 0,
-            # 派系卡（灭亡/歼灭类）按派系分桶：{派系名: 百分比}（2026-10-06 同
-            # damage_calc 口径：不再折进通用 faction_dmg 打任意派系都生效）
-            "faction_dmg_of": {},
-        }
-    )
+    """保留识卡诊断字段，数值按伤害指令的同一套规则折算。"""
+    totals = dc.empty_mod_effects()
+    totals.update(notes=[], uncalc=[], no_rank=[])
+    active = []
     for item in mods:
         if not item.get("found"):
             continue
         eff = item["effect"]
-        rank = item["rank"]
-        if rank is None and item.get("calculable"):
+        if item["rank"] is None and item.get("calculable"):
             totals["no_rank"].append(item.get("zh") or item["raw"])
         elif not eff:
             totals["uncalc"].append(item.get("zh") or item["raw"])
-        for key in _ADD_FIELDS:
-            if key == "faction_dmg" and eff.get("faction_of"):
-                continue  # 派系卡走 faction_dmg_of 分桶，不进通用桶
-            if eff.get(key):
-                totals[key] += float(eff[key])
-        # 斩铁：「重击时 x2」→ 重击的暴击几率加成额外再吃一份
-        _hm = float(eff.get("heavy_crit_mult") or 1.0)
-        if _hm > 1.0:
-            totals["crit_chance_heavy"] += float(eff.get("crit_chance") or 0.0) * (_hm - 1.0)
-        if eff.get("throw_max_stacks"):
-            totals["throw_max_stacks"] = max(
-                int(totals["throw_max_stacks"]), int(eff["throw_max_stacks"])
-            )
-        # 派系卡按派系分桶（倍率写法 x1.55 与百分比写法都折成百分点）
-        _fac_of = str(eff.get("faction_of") or "")
-        if _fac_of:
-            _fac_pct = (
-                (float(eff["faction_mul"]) - 1) * 100
-                if eff.get("faction_mul")
-                else float(eff.get("faction_dmg") or 0.0)
-            )
-            if _fac_pct:
-                totals["faction_dmg_of"][_fac_of] = (
-                    totals["faction_dmg_of"].get(_fac_of, 0.0) + _fac_pct
-                )
-        for el, val in (eff.get("elements") or {}).items():
-            if el in ("impact", "puncture", "slash"):
-                # 数据层历史双写：物理类型只走 physical 通道，防重复折算
-                continue
-            totals["elements"][el] = totals["elements"].get(el, 0.0) + float(val)
-        for el, val in (eff.get("physical") or {}).items():
-            totals["physical"][el] = totals["physical"].get(el, 0.0) + float(val)
+        active.append({**item, "effects": eff})
+    dc.apply_mod_effects(totals, active)
+    totals["elements"] = totals.pop("singles")
+    totals["fire_rate"] = totals.pop("fire_rate_pct")
     return totals
 
 
@@ -3430,7 +3438,9 @@ def analyze(
         method = "unmatched"
         if weapon:
             query = out["weapon_query"]
-            if dc._norm(query) in dc._name_index():
+            if dc._norm(query) in dc._name_index() or (
+                i18n.uses_tc_pack() and dc.find_weapon_exact(query) is weapon
+            ):
                 method = "exact"
             elif any(f in dc._name_index() for f in dc.matching.expand_variants(query)):
                 method = "variant_equivalent"
@@ -3440,6 +3450,8 @@ def analyze(
             "raw": copy.deepcopy(ocr.get("weapon")),
             "query": out["weapon_query"],
             "canonical": weapon.get("name") if weapon else None,
+            "entity_id": weapon.get("uniqueName") if weapon else None,
+            "candidates": [row.get("uniqueName") or row.get("name") for row in alts],
             "method": method,
         }
         if weapon is None:
@@ -3525,6 +3537,7 @@ def analyze(
                 {
                     "name": rec.get("name"),
                     "zh": rec.get("zh"),
+                    "game_ref": rec.get("_source_unique_name"),
                     "compat": rec.get("compat"),
                     "max_rank": rec.get("max_rank"),
                     "base_drain": rec.get("base_drain"),
@@ -4344,12 +4357,7 @@ def to_damage_spec(
         text = " ".join(" ".join(line.split()) for line in effects.get("conditional") or [])
         spec["arcanes"].append({**arcane, "rank": rank, "effects": effects, "text": text})
     if spec["arcanes"]:
-        spec["notes"].append(
-            dc.L(
-                "装填和弱点倍率等可确认的赋能常驻数值已计入。触发和叠层效果未计入",
-                "Verified passive Arcane stats such as reload and weak-point multiplier are included. Triggers and stacks are excluded.",
-            )
-        )
+        spec["notes"].append(ui("scan.to_damage_spec.verified_passive_arcane_stats_such_as"))
     if isinstance(quality, dict) and not quality.get("calculation_allowed"):
         spec["builtin_calculation_allowed"] = False
     if any(
@@ -4524,9 +4532,11 @@ def _confirm_bundled_panel(an, spec, *, cond_crit):
     an["builtin_panel_weapon"] = modeled
     an["calc_panel"] = calc
     an["checks"] = classified
-    mode = dc.L("主射", "Primary fire") if form == "base" else dc.L("灵化形态", "Incarnon form")
+    mode = (
+        ui("engine.scan_mode_label.primary_fire") if form == "base" else ui("riven.mode.incarnon")
+    )
     proven = " · " + ", ".join(common) if common else ""
-    an["panel_base"] = dc.L(f"已按截图核对 {mode}{proven}", f"Matched screenshot: {mode}{proven}")
+    an["panel_base"] = ui("scan.confirm_bundled_panel.matched_screenshot", mode=mode, proven=proven)
 
 
 def _bundled_scan_dps(result):
@@ -4572,9 +4582,8 @@ def calculate_bundled_scan(spec, weapon):
         if score is None or not math.isfinite(score):
             return {
                 "ok": False,
-                "error": dc.L(
-                    "当前内置模型无法比较这组进化",
-                    "The bundled model could not compare these evolutions",
+                "error": ui(
+                    "scan.calculate_bundled_scan.bundled_model_could_compare_these_evolutions"
                 ),
             }
         if best is None or score > best[0] and not math.isclose(score, best[0], rel_tol=1e-9):
@@ -4588,14 +4597,11 @@ def calculate_bundled_scan(spec, weapon):
     chosen = ", ".join(code for code in route if code not in context["matched_codes"])
     if chosen:
         result["notes"].append(
-            dc.L(
-                f"面板未区分的进化按随包可计算输出并列选取 {chosen}",
-                f"Same-panel evolutions tied in the bundled model; used {chosen}",
-            )
+            ui("scan.calculate_bundled_scan.same_panel_evolutions_tied_in_bundled", chosen=chosen)
             if ties > 1
-            else dc.L(
-                f"面板未区分的进化按随包可计算输出选最高 {chosen}",
-                f"Same-panel evolutions selected by highest bundled output: {chosen}",
+            else ui(
+                "scan.calculate_bundled_scan.same_panel_evolutions_selected_by_highest",
+                chosen=chosen,
             )
         )
     return result
@@ -4612,32 +4618,12 @@ def _mapped_damage_spec(
         spec.update(faction=faction, enemy=None)
     t = an.get("totals") or {}
     spec["form"] = "keep"  # 面板已从截图反推（可能就是灵化形态）→ 不再套形态数据
-    spec.update(
-        {
-            "level": int(level),
-            "base_dmg": float(t.get("base_dmg") or 0.0),
-            "multishot": float(t.get("multishot") or 0.0),
-            "crit_chance": float(t.get("crit_chance") or 0.0),
-            "crit_dmg": float(t.get("crit_dmg") or 0.0),
-            "faction_dmg": float(t.get("faction_dmg") or 0.0),
-            "status_chance": float(t.get("status_chance") or 0.0),
-            "status_dmg": float(t.get("status_dmg") or 0.0),
-            "headshot_bonus": float(t.get("headshot_bonus") or 0.0),
-            "crit_chance_heavy": float(t.get("crit_chance_heavy") or 0.0),
-            "throw_dmg": float(t.get("throw_dmg") or 0.0),
-            "throw_max_stacks": int(t.get("throw_max_stacks") or 0),
-            "heavy_dmg": float(t.get("heavy_dmg") or 0.0),
-            "initial_combo": float(t.get("initial_combo") or 0.0),
-            "punch_through": float(t.get("punch_through") or 0.0),
-            "crit_per_combo": float(t.get("crit_per_combo") or 0.0),
-            "status_per_combo": float(t.get("status_per_combo") or 0.0),
-            "dmg_per_status": float(t.get("dmg_per_status") or 0.0),
-            "singles": {k: float(v) for k, v in (t.get("elements") or {}).items()},
-            "physical": {k: float(v) for k, v in (t.get("physical") or {}).items()},
-            # 派系卡分桶 → calculate 按最终派系取用（与 parse_args 同构）
-            "faction_dmg_of": [[f, float(p)] for f, p in (t.get("faction_dmg_of") or {}).items()],
-        }
-    )
+    spec["level"] = int(level)
+    for key in dc.empty_mod_effects():
+        if key in t:
+            spec[key] = copy.deepcopy(t[key])
+    spec["notes"].extend(t.get("notes") or ())
+    spec["singles"] = dict(t.get("elements") or {})
     # 反推路径的基础是「把 MOD 除回去」的净基础（v1.11 修正：此前误把 MOD
     # 再零化一次，导致反推路径 MOD 一次都没算、参考伤害只有面板的 ~1/18）。
     # 正确语义 = 净基础 + MOD 正常叠算一次 —— 与灵化库直采路径完全一致，
@@ -4663,7 +4649,9 @@ def _mapped_damage_spec(
             arcanes=an["arcanes"],
         )
     w = an.get("weapon") or {}
-    if not w.get(FIRE_RATE_FROM_PANEL):
+    if w.get(FIRE_RATE_FROM_PANEL):
+        spec["fire_rate_mod_pct"] = 0.0
+    else:
         spec["fire_rate_pct"] = float(t.get("fire_rate") or 0.0)
         # totals.fire_rate 来自 MOD 库值（卡面的步枪值）⇒ 全部算「射速 MOD」部分，
         # 弓/弩由 calculate 翻倍（面板终值分支不进这里，不会重复翻倍）
@@ -4886,12 +4874,14 @@ def _note_en(text: str) -> str:
     return text
 
 
-def _mod_en_names(an: dict) -> dict:
-    """卡片中文显示名 -> 英文名（用于 totals 里按中文名收集的清单）。"""
+def _mod_summary_names(an: dict) -> dict:
+    """用已匹配记录显示汇总中的 MOD，保留质检所用原始名称。"""
+    if i18n.current_lang() == "zh":
+        return {}
     return {
-        str(m.get("zh")): str(m.get("name"))
-        for m in an.get("mods") or []
-        if m.get("zh") and m.get("name")
+        str(item["zh"]): (_mod_display_name(item) if i18n.uses_tc_pack() else str(item["name"]))
+        for item in an.get("mods") or ()
+        if item.get("zh") and item.get("name")
     }
 
 
@@ -4954,6 +4944,265 @@ def _effect_text_en(eff: dict, *, melee: bool = False) -> str:
     return ", ".join(bits)
 
 
+def _slot_label(slot_id):
+    special = {
+        "stance": "riven.build.stance_label",
+        "exilus": "scan.card_lines.exilus",
+        "arcane": "rank.category_arcane",
+    }
+    if slot_id in special:
+        return ui(special[slot_id])
+    _, row, column = slot_id.split("-")
+    if i18n.current_lang() == "zh":
+        row = "上" if row == "1" else "下"
+    return ui("scan.card_lines.row_slot", number=row, column=column)
+
+
+def _slot_name(slot):
+    raw = slot.get("name") or ""
+    name = slot.get("mod_name") or slot.get("name_en") or raw
+    if i18n.uses_tc_pack():
+        record = {"name": name, "path": slot.get("game_ref")}
+        if slot["kind"] == "arcane":
+            return dc._zh_or_name(dc.find_arcane(name, exact=True) or record)
+        return dc._zh_or_name(dc.find_mod_exact(name) or record)
+    if i18n.current_lang() == "zh":
+        return raw
+    return slot.get("name_en") or slot.get("mod_name") or raw
+
+
+def _display_ocr(values):
+    return ui("common.list_separator").join(
+        re.sub(r"[\x00-\x1f\x7f\u2028\u2029]+", " ", value)[:40] for value in values[:3]
+    )
+
+
+def _panel_type_name(kind, zh):
+    if i18n.uses_tc_pack():
+        return dc._ty(kind)
+    return zh if i18n.current_lang() == "zh" else _en_ty(kind)
+
+
+def _weapon_line(weapon):
+    category = weapon.get("category") or ""
+    name = weapon["name"]
+    mastery = weapon.get("masteryReq", 0)
+    if i18n.uses_tc_pack():
+        key = _CATEGORY_TERMS.get(category)
+        return ui(
+            "scan.weapon.heading",
+            name=dc._zh_or_name(weapon),
+            category=language_term(key).text if key else ui("term.missing"),
+            mastery=mastery,
+        )
+    if i18n.current_lang() == "zh":
+        return ui(
+            "scan.weapon.heading_names",
+            name=weapon.get("zh") or name,
+            english=name,
+            category=CATEGORY_ZH.get(category, category),
+            mastery=mastery,
+        )
+    return ui("scan.weapon.heading", name=name, category=category, mastery=mastery)
+
+
+_CATEGORY_TERMS = {
+    "Primary": "/Lotus/Language/Menu/SigninRewardPrefix_Primary",
+    "Secondary": "/Lotus/Language/Menu/SigninRewardPrefix_Secondary",
+    "Melee": "/Lotus/Language/Items/MeleeCategoryName",
+    "Arch-Gun": "/Lotus/Language/Items/ArchwingGun",
+    "Arch-Melee": "/Lotus/Language/Items/ArchwingMelee",
+}
+
+
+def _mod_display_name(item):
+    if i18n.uses_tc_pack():
+        if item.get("name_incomplete"):
+            return ui(
+                "scan.observation.unconfirmed_raw", text=_display_ocr((item.get("raw") or "",))
+            )
+        return dc._zh_or_name(item)
+    if item.get("name_incomplete"):
+        return item.get("raw")
+    return dc._zh_or_name(item)
+
+
+def _card_rank_text(item, *, compact):
+    if not i18n.uses_tc_pack():
+        if i18n.current_lang() == "zh":
+            return _rank_text(item)
+        return _rank_text_en(item, compact=compact)
+    drain = item.get("drain")
+    rank, maximum = item.get("rank"), item.get("max_rank")
+    head = ui(
+        "scan.rank.supplied" if (item.get("base_drain") or 0) < 0 else "scan.rank.capacity",
+        drain=abs(int(drain)) if drain is not None else "?",
+    )
+    if rank is None:
+        return head + " · " + ui("scan.card_lines.rank_unconfirmed")
+    if maximum:
+        return ui("scan.rank.capacity_rank_max", capacity=head, rank=rank, maximum=maximum)
+    return ui("scan.rank.capacity_rank", capacity=head, rank=rank)
+
+
+_SCAN_STAT_IDS = {
+    "base_dmg": "melee_damage",
+    "heavy_dmg": "melee_heavy_attack_damage",
+    "multishot": "multishot",
+    "crit_chance": "crit_chance",
+    "crit_dmg": "crit_damage",
+    "status_chance": "status_chance",
+    "status_dmg": "status_damage",
+    "magazine_pct": "magazine_capacity",
+    "reload_pct": "reload_speed",
+    "headshot_bonus": "weakpoint_damage",
+    "punch_through": "punch_through",
+    "initial_combo": "initial_combo",
+}
+
+
+def _tc_effect_text(effects, *, melee):
+    from .formatters import _stat_name
+
+    bits = []
+    for key, sid in _SCAN_STAT_IDS.items():
+        if value := effects.get(key):
+            unit = "" if key in {"punch_through", "initial_combo"} else "%"
+            bits.append(f"{_stat_name(sid, 'melee' if melee else '')} {value:+g}{unit}")
+    if rate := effects.get("fire_rate"):
+        bits.append(f"{dc.attack_rate_label(melee)} {rate:+g}%")
+    for group in ("elements", "physical"):
+        for key, value in (effects.get(group) or {}).items():
+            if group != "elements" or key not in PHYS_ZH:
+                bits.append(f"{dc._ty(key)} {value:+g}%")
+    return ui("common.list_separator").join(bits)
+
+
+_QUALITY_MESSAGES = {
+    "weapon_missing": "scan.quality.weapon_missing",
+    "weapon_name_unconfirmed": "scan.quality.weapon_name_unconfirmed",
+    "mods_missing": "scan.quality.mods_missing",
+    "mods_overread": "scan.quality.mods_overread",
+    "equipment_unconfirmed": "scan.quality.equipment_unconfirmed",
+    "pips_unmatched_row": "scan.quality.pips_unmatched_row",
+    "unknown_mod": "scan.quality.unknown_mod",
+    "rank_unknown": "scan.quality.rank_unknown",
+    "slot_rank_unknown": "scan.quality.slot_rank_unknown",
+    "mod_name_incomplete": "scan.quality.mod_name_incomplete",
+    "riven_uncalculated": "scan.quality.riven_uncalculated",
+    "mods_underread": "scan.quality.mods_underread",
+    "panel_structure": "scan.quality.panel_structure",
+    "slot_binding_unknown": "scan.quality.slot_binding_unknown",
+    "visible_slot_unread": "scan.quality.visible_slot_unread",
+    "layout_coverage_unknown": "scan.quality.layout_coverage_unknown",
+    "inventory_in_loadout": "scan.quality.inventory_in_loadout",
+}
+_CHECK_MESSAGES = {
+    "总伤害": "scan.check.total",
+    "伤害分项合计": "scan.check.damage_sum",
+    "行和×多重": "scan.check.rows_multishot",
+    "行和×多重（含进化显示差额）": "scan.check.rows_evolution",
+    "总伤害行": "scan.check.total_row",
+}
+_CHECK_NOTE_MESSAGES = {
+    "总计采用已核对的进化显示口径": "scan.check_note.evolution",
+    "伤害行未完整对应总计，可能漏行或串行；请核对原图": "scan.check_note.incomplete",
+}
+_NOTE_MESSAGES = {
+    "姿态/光环等级由提供容量反推": "scan.note.stance_rank",
+    "槽位极性匹配（容量减半）": "scan.note.polarity_match",
+    "没读到卡片容量数字": "scan.note.drain_unread",
+    "库中缺少该卡容量元数据": "scan.note.drain_unavailable",
+    "容量与数字颜色没有兼容等级": "scan.note.rank_conflict",
+    "豆数超过该卡等级上限": "scan.note.rank_above_max",
+    "辅助槽容量存在多个等级解，未取得独立豆子证据，等级未确定": "scan.note.rank_ambiguous",
+    "没读到武器名": "scan.note.weapon_unread",
+    "⚠ 面板总伤没读到，伤害行无法交叉验证 —— 数字可能有误，请自行核对": "scan.note.total_unread",
+}
+
+
+_PANEL_FIELDS_EN_TC = {
+    "total": ("total damage", "總傷害"),
+    "attack_speed": ("attack speed or fire rate", "攻擊速度或射速"),
+    "crit_chance": ("critical chance", "暴擊率"),
+    "crit_damage": ("critical multiplier", "暴擊倍率"),
+    "status_chance": ("status chance", "觸發機率"),
+    "range": ("range", "範圍"),
+    "slam_damage": ("slam damage", "震地傷害"),
+    "slide_damage": ("slide attack damage", "滑行攻擊傷害"),
+    "combo_duration": ("combo duration", "連擊持續時間"),
+    "follow_through": ("follow through", "傷害穿透係數"),
+    "multishot": ("multishot", "多重射擊"),
+    "magazine": ("magazine", "彈匣"),
+    "ammo_pickup": ("ammo pickup", "彈藥拾取"),
+    "ammo_max": ("maximum ammo", "最大彈藥"),
+    "accuracy": ("accuracy", "精準度"),
+    "reload": ("reload time", "裝填時間"),
+}
+_PANEL_FIELDS_ZH = {value: key for key, value in _PANEL_LABEL_FIELDS.items()} | {"total": "总伤害"}
+
+
+def _conflict_field(field):
+    localized = _PANEL_FIELDS_EN_TC.get(field)
+    locale = i18n.locale_spec().id
+    if label := {"zh": _PANEL_FIELDS_ZH.get(field, field)}.get(locale):
+        return label
+    if localized:
+        return localized[i18n.uses_tc_pack()]
+    if kind := next(
+        (
+            key
+            for key, label in _DAMAGE_LABELS.items()
+            if label == field and key in PHYS_ZH | ELEM_ALL_ZH
+        ),
+        None,
+    ):
+        return _panel_type_name(kind, field)
+    if i18n.uses_tc_pack() or not re.search(r"[\u3400-\u9fff]", field):
+        return field
+    return "an unrecognized stat"
+
+
+def _quality_message(reason):
+    code = reason["code"]
+    if code == "panel_conflict":
+        return ui("scan.panel_conflict.field", field=_conflict_field(reason["field"]))
+    if i18n.uses_tc_pack():
+        return ui(_QUALITY_MESSAGES.get(code, "scan.quality.panel_structure"))
+    original = reason["message"]
+    return original if i18n.current_lang() == "zh" else _REASON_EN.get(original, original)
+
+
+def _display_note(note):
+    if i18n.uses_tc_pack():
+        return ui(_NOTE_MESSAGES.get(note, "scan.quality.review"))
+    return note if i18n.current_lang() == "zh" else _note_en(note)
+
+
+def _check_label(label):
+    if i18n.uses_tc_pack():
+        if stat := _CHECK_STATS.get(label):
+            from .formatters import _stat_name
+
+            return _stat_name(stat)
+        return ui(_CHECK_MESSAGES.get(label, "scan.check.other"))
+    return label if i18n.current_lang() == "zh" else _CHECK_LABEL_EN.get(label, label)
+
+
+def _check_note(note):
+    if i18n.uses_tc_pack():
+        return ui(_CHECK_NOTE_MESSAGES.get(note, "scan.quality.review"))
+    return note if i18n.current_lang() == "zh" else _CHECK_NOTE_EN.get(note, note)
+
+
+_CHECK_STATS = {
+    "暴击几率": "crit_chance",
+    "暴击伤害": "crit_damage",
+    "触发几率": "status_chance",
+    "多重射击": "multishot",
+}
+
+
 def card_lines(
     an: dict,
     *,
@@ -4966,12 +5215,10 @@ def card_lines(
     行文法（2026-10-11 卡片改版）：卡首 KV（武器 / 识别 / 折算加成 / 参考）→ 武器面板 →
     卡片表（名称｜容量与等级｜效果）→ 面板校验表 → ⚠ 警示与注脚（≤3 行）。
     """
-    from . import i18n
     from .formatters import dps_removal_label, limit_notes
 
-    L = i18n.L
-    en = i18n.is_en()
-    _names_en = _mod_en_names(an) if en else {}
+    locale = i18n.current_lang()
+    mod_names = _mod_summary_names(an)
     lines: list[str] = []
     w = an.get("weapon")
     melee = (w or {}).get("category") == "Melee"
@@ -4979,45 +5226,36 @@ def card_lines(
     if w:
         displayed = an.get("builtin_panel_weapon") or w
         dmg = displayed.get("damage") or {}
-        parts = L("、", ", ").join(
-            L(
-                f"{label}{float(dmg.get(k) or 0):g}",
-                f"{_en_ty(k)} {float(dmg.get(k) or 0):g}",
+        parts = ui("common.list_separator").join(
+            ui(
+                "scan.card_lines.value",
+                label=_panel_type_name(k, label),
+                value_2=f"{float(dmg.get(k) or 0):g}",
             )
             for k, label in {**PHYS_ZH, **ELEM_ALL_ZH}.items()
             if float(dmg.get(k) or 0) > 0
         )
-        cat = CATEGORY_ZH.get(w.get("category") or "", w.get("category") or "")
-        if en:
-            lines.append(
-                f"◆ Weapon: {w['name']}｜{w.get('category') or ''}｜MR{w.get('masteryReq', 0)}"
-            )
-        else:
-            lines.append(
-                f"◆ 武器：{w.get('zh') or w['name']}（{w['name']}）｜{cat}｜MR{w.get('masteryReq', 0)}"
-            )
+        lines.append(_weapon_line(w))
         _cc = float(displayed.get("criticalChance") or 0) * 100
         _cm = float(displayed.get("criticalMultiplier") or 1)
         _sc = float(displayed.get("procChance") or 0) * 100
         panel_rows.append(
-            L(
-                f"· 基础　{parts}（计 {float(dmg.get('total') or 0):g}）"
-                f"｜暴击 {_cc:g}%"
-                f"×{_cm:g}"
-                f"｜触发 {_sc:g}%",
-                f"· Base　{parts} (total {float(dmg.get('total') or 0):g})"
-                f"｜Crit {_cc:g}%"
-                f" x{_cm:g}"
-                f"｜Status {_sc:g}%",
+            ui(
+                "scan.card_lines.base_total_crit_status",
+                parts=parts,
+                value_2=f"{float(dmg.get('total') or 0):g}",
+                cc=f"{_cc:g}",
+                cm=f"{_cm:g}",
+                sc=f"{_sc:g}",
             )
         )
         if an.get("panel_base"):
-            panel_rows.append(L(f"· 面板　{an['panel_base']}", f"· Panel　{an['panel_base']}"))
+            panel_rows.append(ui("scan.card_lines.panel", panel_base=an["panel_base"]))
     else:
         lines.append(
-            L(
-                f"◆ 武器：未能识别（读到的是「{an.get('weapon_query') or '空'}」）",
-                f'◆ Weapon: not recognized (read as "{an.get("weapon_query") or "empty"}")',
+            ui(
+                "scan.card_lines.weapon_recognized_read_as",
+                value_1=an.get("weapon_query") or ui("scan.observation.unread"),
             )
         )
 
@@ -5026,10 +5264,14 @@ def card_lines(
         _wz = (w or {}).get("zh") or (w or {}).get("name")
         _wn = (w or {}).get("name") or (w or {}).get("zh")
         lines.append(
-            L(
-                f"· 武器名称经代码子串匹配：「{an.get('weapon_query')}」→「{_wz}」，请核对原图",
-                f'· Weapon name matched by substring: "{an.get("weapon_query")}" → "{_wn}", '
-                "please check the original image",
+            ui(
+                "scan.card_lines.weapon_name_matched_by_substring_please",
+                value_1=an.get("weapon_query"),
+                wz=(
+                    dc._zh_or_name(w or {})
+                    if i18n.uses_tc_pack()
+                    else (_wz if i18n.current_lang() == "zh" else _wn)
+                ),
             )
         )
 
@@ -5042,93 +5284,69 @@ def card_lines(
     bad = [c for c in checks if not c["ok"]]
     verdict = ""
     panel_derived = bool((an.get("weapon") or {}).get("_panel_derived"))
-    check_label = L(
-        "反推自洽" if panel_derived else "面板校验",
-        "Self-consistency check" if panel_derived else "Panel check",
+    check_label = (
+        ui("scan.card_lines.self_consistency_check")
+        if panel_derived
+        else ui("scan.card_lines.panel_check")
     )
     if checks:
-        verdict = f"｜{check_label} " + L(
-            "可比项目吻合" if not bad else f"{len(bad)} 项对不上",
-            "all comparable items match" if not bad else f"{len(bad)} mismatched",
+        verdict = f"｜{check_label} " + (
+            ui("scan.card_lines.all_comparable_items_match")
+            if not bad
+            else ui("scan.card_lines.mismatched", value_1=len(bad))
         )
 
     _n_mods = len(an.get("mods") or [])
-    cap = L(
-        f"｜容量 {an['capacity']}" if an.get("capacity") else "",
-        f"｜Capacity {an['capacity']}" if an.get("capacity") else "",
-    )
+    cap = ui("scan.card_lines.capacity", capacity=an["capacity"]) if an.get("capacity") else ""
     lines.append(
-        L(f"◆ 识别：{_n_mods} 张卡{cap}{verdict}", f"◆ Scan: {_n_mods} mods{cap}{verdict}")
+        ui(
+            "scan.card_lines.scan_mods.one"
+            if _n_mods == 1 and locale == "en"
+            else "scan.card_lines.scan_mods",
+            n_mods=_n_mods,
+            cap=cap,
+            verdict=verdict,
+        )
     )
     quality = an.get("quality") or {}
     if quality and not quality.get("calculation_allowed", quality["snapshot_safe"]):
         lines.append(
-            L(
-                "◆ 识卡状态：已确认槽位，原图面板或赋能等级待核对",
-                "◆ Scan status: slots confirmed; screenshot stats or Arcane rank still need review",
-            )
+            ui("scan.card_lines.scan_status_slots_confirmed_screenshot_stats")
             if simulation_ready
-            else L(
-                "◆ 识卡状态：结果未确认，本次不生成识卡伤害记录",
-                "◆ Scan Status: result unconfirmed; no scan damage record is generated this time",
-            )
+            else ui("scan.card_lines.scan_status_result_unconfirmed_no_scan")
         )
         for reason in quality["reasons"] + quality.get("layout_reasons", []):
-            _msg = reason["message"]
-            if en:
-                _msg = _REASON_EN.get(_msg, _msg)
-            lines.append(L(f"· 待核对：{_msg}", f"· To verify: {_msg}"))
+            _msg = _quality_message(reason)
+            lines.append(ui("scan.card_lines.to_verify", msg=_msg))
     if checks:
-        lines.append(
-            L(
-                "· 面板校验仅比较可用数值，不代表图像识别完整无误",
-                "· The panel check only compares usable values; it does not prove the scan is complete and correct",
-            )
-        )
+        lines.append(ui("scan.card_lines.panel_check_compares_usable_values_it"))
         if panel_derived:
-            lines.append(
-                L(
-                    "· 基础由同一截图面板反推，数值吻合仅证自洽，不是独立识别验证",
-                    "· Base was derived from the same screenshot panel; a match only shows "
-                    "self-consistency, not independent verification",
-                )
-            )
+            lines.append(ui("scan.card_lines.base_derived_same_screenshot_panel_match"))
 
     slot_rows = (an.get("layout") or {}).get("physical_slots") or []
     if slot_rows:
         states = {
-            "installed": L("已装", "Installed"),
-            "empty": L("空槽", "Empty"),
-            "locked": L("已锁", "Locked"),
-            "unknown": L("待核对", "Unconfirmed"),
+            "installed": ui("scan.card_lines.installed"),
+            "empty": ui("riven.build.empty"),
+            "locked": ui("scan.card_lines.locked"),
+            "unknown": ui("scan.card_lines.unconfirmed"),
         }
-        special = {
-            "stance": L("架势", "Stance"),
-            "exilus": L("扩展", "Exilus"),
-            "arcane": L("赋能", "Arcane"),
-        }
-        lines.append(L("◆ 逐槽核对", "◆ Slot verification"))
+        lines.append(ui("scan.card_lines.slot_verification"))
         for row in slot_rows:
-            key = row["id"]
-            if key in special:
-                label = special[key]
-            else:
-                _, number, column = key.split("-")
-                label = L(
-                    ("上" if number == "1" else "下") + column, f"Row {number}, slot {column}"
-                )
+            label = _slot_label(row["id"])
             name = row.get("name") if row["state"] == "installed" else None
             if name:
-                if en:
-                    name = row.get("name_en") or row.get("mod_name") or name
+                name = _slot_name(row)
                 rank = row.get("rank")
                 status = f"{name}　" + (
-                    L(f"{rank}级", f"Rank {rank}")
+                    ui("market.orders.rank_value", rank=rank)
                     if rank is not None
-                    else L("等级待核对", "Rank unconfirmed")
+                    else ui("scan.card_lines.rank_unconfirmed")
                 )
             else:
                 status = states[row["state"]]
+                if i18n.uses_tc_pack() and row["state"] == "unknown" and row.get("raw_ocr"):
+                    status += " · " + ui("scan.observation.raw", text=_display_ocr(row["raw_ocr"]))
             lines.append(f"· {label}　{status}")
 
     slotted_arcane = next(
@@ -5141,59 +5359,93 @@ def card_lines(
             continue
         evidence = arcane.get("_rank_evidence") or {}
         rank = evidence.get("rank") if evidence.get("source") == "arcane_diamond_pixels" else None
+        if i18n.uses_tc_pack():
+            record = dc.find_arcane(name, exact=True)
+            name = dc._zh_or_name(record) if record else ui("scan.observation.raw", text=name)
         _ok_rank = isinstance(rank, int) and 0 <= rank <= 5
-        level = L(
-            f"{rank}级" if _ok_rank else "等级未确认",
-            f"Rank {rank}" if _ok_rank else "rank unconfirmed",
+        level = (
+            ui("market.orders.rank_value", rank=rank)
+            if _ok_rank
+            else ui("scan.card_lines.rank_unconfirmed_2")
         )
         lines.append(
-            L(
-                f"· 赋能：{name}（{level}，条件加成未计入）",
-                f"· Arcane: {name} ({level}, conditional bonuses not counted)",
-            )
+            ui("scan.card_lines.arcane_conditional_bonuses_counted", name=name, level=level)
         )
     totals = an.get("totals") or {}
     bits: list[str] = []
+    from .formatters import _stat_name
+
     for key, label, label_en in _CARD_STAT_LABELS:
         if totals.get(key):
             if melee and key == "fire_rate":
                 label, label_en = "攻击速度", "Attack speed"
-            bits.append(L(f"{label}{totals[key]:+g}%", f"{label_en} {totals[key]:+g}%"))
+            bits.append(
+                ui(
+                    "scan.card_lines.value_2",
+                    label=(
+                        dc.attack_rate_label(melee)
+                        if key == "fire_rate"
+                        else _stat_name(_SCAN_STAT_IDS[key], "melee" if melee else "")
+                    )
+                    if i18n.uses_tc_pack()
+                    else (label if i18n.current_lang() == "zh" else label_en),
+                    value_2=f"{totals[key]:+g}",
+                )
+            )
     if totals.get("crit_chance_heavy"):
         bits.append(
-            L(
-                f"重击时暴击率再+{totals['crit_chance_heavy']:g}%",
-                f"+{totals['crit_chance_heavy']:g}% extra Critical Chance on heavy attacks",
+            ui(
+                "scan.card_lines.extra_critical_chance_on_heavy_attacks",
+                crit_chance_heavy=f"{totals['crit_chance_heavy']:g}",
             )
         )
     if totals.get("throw_dmg"):
         _st = totals.get("throw_max_stacks")
         bits.append(
-            L(
-                f"投掷伤害+{totals['throw_dmg']:g}%/层" + (f"（最多{int(_st)}层）" if _st else ""),
-                f"Throw Damage +{totals['throw_dmg']:g}% per stack"
-                + (f" (max {int(_st)} stacks)" if _st else ""),
+            ui(
+                "scan.card_lines.throw_damage_per_stack",
+                throw_dmg=f"{totals['throw_dmg']:g}",
+                value_2=ui("scan.card_lines.throw_stack_limit", stacks=int(_st)) if _st else "",
             )
         )
     for el, val in (totals.get("elements") or {}).items():
-        bits.append(L(f"{ELEM_ALL_ZH.get(el, el)}{val:+g}%", f"{_en_ty(el)} {val:+g}%"))
+        bits.append(
+            ui(
+                "scan.card_lines.value_3",
+                value_1=(_panel_type_name(el, ELEM_ALL_ZH.get(el, el))),
+                val=f"{val:+g}",
+            )
+        )
     for el, val in (totals.get("physical") or {}).items():
-        bits.append(L(f"{PHYS_ZH.get(el, el)}{val:+g}%", f"{_en_ty(el)} {val:+g}%"))
+        bits.append(
+            ui(
+                "scan.card_lines.value_3",
+                value_1=(_panel_type_name(el, PHYS_ZH.get(el, el))),
+                val=f"{val:+g}",
+            )
+        )
     if bits:
         lines.append(
-            L(
-                "◆ 按已确认等级折算的加成：" + "、".join(bits),
-                "◆ Confirmed MOD bonuses: " + ", ".join(bits),
+            ui(
+                "scan.card_lines.confirmed_mod_bonuses",
+                value_1=ui("common.list_separator").join(bits),
             )
         )
     combined = totals.get("combined") or {}
     if combined:
         lines.append(
-            L(
-                "◆ 合成后元素："
-                + "、".join(f"{ELEM_ALL_ZH.get(k, k)}{v:+g}%" for k, v in combined.items()),
-                "◆ Combined Elements: "
-                + ", ".join(f"{_en_ty(k)} {v:+g}%" for k, v in combined.items()),
+            ui(
+                "scan.card_lines.combined_elements",
+                value_1=(
+                    "、".join((f"{ELEM_ALL_ZH.get(k, k)}{v:+g}%" for k, v in combined.items()))
+                    if i18n.current_lang() == "zh"
+                    else ", ".join(
+                        (
+                            f"{_panel_type_name(k, ELEM_ALL_ZH.get(k, k))} {v:+g}%"
+                            for k, v in combined.items()
+                        )
+                    )
+                ),
             )
         )
 
@@ -5201,82 +5453,86 @@ def card_lines(
     if ref:
         # FACTION_ZH 的值形如「Grineer（G系）」，嵌进括号里会套娃，先去括号
         fac_zh = re.sub(r"（.*?）", "", dc.FACTION_ZH.get(ref["faction"], ref["faction"]))
-        hit = L("单次命中", "per hit") if melee else L("单发", "per shot")
+        hit = ui("scan.card_lines.per_hit") if melee else ui("scan.card_lines.per_shot")
         lines.append(
-            L(
-                f"◆ 参考（{fac_zh}"
-                f" {ref['level']}级·身体，无剥甲/异常层数）：{hit} {ref['health']:.0f}"
-                f"｜暴击期望 ×{ref['crit_exp']:.2f}"
-                f" → {ref['health'] * ref['crit_exp']:.0f}",
-                f"◆ Reference: {ref['faction']} Lv {ref['level']}, body"
-                " (no armor strip or status stacks)"
-                f"｜{hit} {ref['health']:.0f} ×{ref['crit_exp']:.2f} crit expectation"
-                f" → {ref['health'] * ref['crit_exp']:.0f}",
+            ui(
+                "scan.card_lines.reference_lv_body_no_armor_strip",
+                fac_zh=dc.faction_label(ref["faction"])
+                if i18n.uses_tc_pack()
+                else (fac_zh if i18n.current_lang() == "zh" else ref["faction"]),
+                level=ref["level"],
+                hit=hit,
+                health=f"{ref['health']:.0f}",
+                crit_exp=f"{ref['crit_exp']:.2f}",
+                value_6=f"{ref['health'] * ref['crit_exp']:.0f}",
             )
         )
         hv = ref.get("heavy")
         if hv:
             extra = ""
-            extra_en = ""
             if hv.get("crit_cc") is not None:
-                extra = f"，暴击 {hv['crit_cc'] * 100:.0f}%"
-                extra_en = f", crit {hv['crit_cc'] * 100:.0f}%"
+                extra = ui("scan.card_lines.heavy_crit", crit=f"{hv['crit_cc'] * 100:.0f}")
             if hv.get("initial_combo"):
                 # 初始连击是下限，不与连击数相加（wiki Melee；damage_calc 同口径）
-                extra += f"，初始连击 {hv['initial_combo']} 为下限"
-                extra_en += f", initial combo {hv['initial_combo']} is a floor"
+                extra += ui("scan.card_lines.heavy_combo_floor", combo=hv["initial_combo"])
             lines.append(
-                L(
-                    f"　重击（{hv['combo_hits']} 连击{extra}）："
-                    f"{hv['health']:.0f}｜含暴击 {hv['health_crit']:.0f}",
-                    f"　Heavy attack ({hv['combo_hits']}-hit combo{extra_en}): "
-                    f"{hv['health']:.0f}｜with crit {hv['health_crit']:.0f}",
+                ui(
+                    "scan.card_lines.heavy_attack_hit_combo_crit",
+                    combo_hits=hv["combo_hits"],
+                    extra=extra,
+                    health=f"{hv['health']:.0f}",
+                    health_crit=f"{hv['health_crit']:.0f}",
                 )
             )
         tw = ref.get("throw")
         if tw:
             lines.append(
-                L(
-                    f"　投掷（连续 {tw['stacks']}/{tw['max_stacks']} 层"
-                    f"，×{tw['mult']:.1f}）：{tw['health']:.0f}"
-                    f"｜含暴击 {tw['health_crit']:.0f}",
-                    f"　Throw ({tw['stacks']}/{tw['max_stacks']} consecutive stacks"
-                    f", x{tw['mult']:.1f}): {tw['health']:.0f}"
-                    f"｜with crit {tw['health_crit']:.0f}",
+                ui(
+                    "scan.card_lines.throw_consecutive_stacks_crit",
+                    stacks=tw["stacks"],
+                    max_stacks=tw["max_stacks"],
+                    mult=f"{tw['mult']:.1f}",
+                    health=f"{tw['health']:.0f}",
+                    health_crit=f"{tw['health_crit']:.0f}",
                 )
             )
         _modes = ref.get("modes") or []
         if _modes:
             # 识卡卡面只给摘要：完整各段走「伤害」指令，免得这一页太长
-            _top3 = L("、", ", ").join(
-                L(f"{m['name']}{m['total']:g}", f"{m['name']} {m['total']:g}") for m in _modes[:3]
+            _top3 = ui("common.list_separator").join(
+                ui(
+                    "scan.card_lines.value_4",
+                    name=(dc._seg_name(m["name"]) if i18n.uses_tc_pack() else m["name"]),
+                    total=f"{m['total']:g}",
+                )
+                for m in _modes[:3]
             )
             lines.append(
-                L(
-                    f"　另有 {len(_modes)} 段独立判定：{_top3}…（用「伤害」指令可看每段明细）",
-                    f"　{len(_modes)} more separate segments: {_top3}… "
-                    '(use the "damage" command for per-segment details)',
+                ui(
+                    "scan.card_lines.more_separate_segments_use_damage_command",
+                    value_1=len(_modes),
+                    top3=_top3,
                 )
             )
 
     if panel_rows:
-        lines.append(L("◆ 武器面板", "◆ Weapon Panel"))
+        lines.append(ui("scan.card_lines.weapon_panel"))
         lines += panel_rows
 
     # —— 卡片表：名称｜容量与等级｜效果｜拆下后 DPS / 变化 ——
     en_pairs: list[str] = []
     if an.get("mods"):
-        heading = L(f"◆ 卡片（{len(an['mods'])} 张）", f"◆ Mods ({len(an['mods'])})")
-        headers = L("　卡片　容量与等级　效果", "　Mod　Capacity & Rank　Effect")
+        heading = ui("scan.card_lines.mods", value_1=len(an["mods"]))
+        headers = ui("scan.card_lines.mod_capacity_rank_effect")
         if comparison:
             name, full, without = comparison
             label = {
-                "practical": L("整套实战 DPS", "Full-build practical DPS"),
-                "sustained": L("整套持续 DPS", "Full-build sustained DPS"),
-                "burst": L("整套爆发 DPS", "Full-build burst DPS"),
+                "practical": ui("scan.card_lines.full_build_practical_dps"),
+                "sustained": ui("scan.card_lines.full_build_sustained_dps"),
+                "burst": ui("scan.card_lines.full_build_burst_dps"),
             }[name]
             heading += f" · {label} {full:,.1f}"
-            headers += L("　拆下后 DPS / 变化", "　DPS without / %")
+            headers += ui("scan.card_lines.dps_without")
         lines.extend((heading, headers))
     for index, item in enumerate(an.get("mods") or []):
         if not item.get("found"):
@@ -5285,67 +5541,55 @@ def card_lines(
                 # 不要混进「库中未收录」里（那会让人以为是我们缺数据）。
                 r = item.get("rank")
                 lines.append(
-                    L(
-                        f"· {item.get('raw')}　　裂罅紫卡（词缀随机，数值无法核算）"
-                        + (f"，等级按豆子 {r} 级" if r is not None else ""),
-                        f"· {item.get('raw')}　　Riven Mod (random stats, values cannot be calculated)"
-                        + (f", rank {r} from the pips" if r is not None else ""),
+                    ui(
+                        "scan.card_lines.riven_mod_random_stats_values_cannot",
+                        value_1=item.get("raw"),
+                        value_2=(
+                            ui("scan.card_lines.riven_rank_from_pips", rank=r)
+                            if r is not None
+                            else ""
+                        ),
                     )
                 )
             else:
-                lines.append(
-                    L(
-                        f"· {item.get('raw')}　　⚠ 库中未收录，已忽略",
-                        f"· {item.get('raw')}　　⚠ Not in database, ignored",
-                    )
-                )
+                lines.append(ui("scan.card_lines.in_database_ignored", value_1=item.get("raw")))
             continue
-        name = (
-            item.get("raw")
-            if item.get("name_incomplete")
-            else dc._zh_or_name(item)
-            if en
-            else item.get("zh") or item.get("name")
-        )
+        name = _mod_display_name(item)
         en_name = item.get("name") or ""
-        tail = (
-            _effect_text_en(item.get("effect") or {}, melee=melee)
-            if en
-            else _effect_text(item.get("effect") or {}, melee=melee)
-        )
+        if i18n.uses_tc_pack():
+            tail = _tc_effect_text(item.get("effect") or {}, melee=melee)
+        else:
+            formatter = _effect_text if locale == "zh" else _effect_text_en
+            tail = formatter(item.get("effect") or {}, melee=melee)
         if tail:
             eff = tail
         elif item.get("rank") is None:
-            eff = L("⚠ 等级未确认，未折算", "⚠ Rank unconfirmed, values not calculated")
+            eff = ui("scan.card_lines.rank_unconfirmed_values_calculated")
         elif not item.get("calculable"):
-            eff = L("数值未折算", "values not converted")
+            eff = ui("scan.card_lines.values_converted")
         else:
             eff = ""
         # 英文名不进表格（名称列过宽会让整张表放弃列对齐）：统一进卡尾「英文名对照」注脚
         # （英文模式名称列本身就是英文名，不需要对照）
-        if not en and en_name and en_name != name:
+        if locale == "zh" and en_name and en_name != name:
             en_pairs.append(f"{name} {en_name}")
-        rank = _rank_text_en(item, compact=comparison is not None) if en else _rank_text(item)
+        rank = _card_rank_text(item, compact=comparison is not None)
         if comparison:
             eff = (eff or "—") + "　" + dps_removal_label(full, without.get(index), decimals=1)
         lines.append(f"· {name}　{rank}　{eff}".rstrip("　"))
         if item.get("note"):  # 备注（姿态卡 / 槽位极性匹配…）作为从属行缩进在该卡之下
-            lines.append(f"　{_note_en(item['note']) if en else item['note']}")
+            if shown := _display_note(item["note"]):
+                lines.append(f"　{shown}")
 
     # —— 面板校验表 ——
     if checks:
-        lines.append(
-            L(
-                f"◆ {check_label}（识别值 vs 本地推算）",
-                f"◆ {check_label} (scanned vs local calculation)",
-            )
-        )
-        lines.append(L("　项目　识别值　本地推算　结果", "　Item　Scanned　Calculated　Result"))
-        _match, _mismatch = L("吻合", "Match"), L("⚠ 对不上", "⚠ Mismatch")
+        lines.append(ui("scan.card_lines.scanned_vs_local_calculation", check_label=check_label))
+        lines.append(ui("scan.card_lines.item_scanned_calculated_result"))
+        _match, _mismatch = ui("scan.card_lines.match"), ui("scan.card_lines.mismatch")
         for c in checks:
             got, want = float(c["panel"]), float(c["calc"])
-            _lab = _CHECK_LABEL_EN.get(c["label"], c["label"]) if en else c["label"]
-            _unit = _CHECK_UNIT_EN.get(c["unit"], c["unit"]) if en else c["unit"]
+            _lab = _check_label(c["label"])
+            _unit = c["unit"] if locale == "zh" else _CHECK_UNIT_EN.get(c["unit"], c["unit"])
             # 相对差 <0.1% 视为完全吻合（游戏显示舍入造成的小数残差，
             # 如 总伤 1488.3 vs 1488.24 —— 差 0.004%，如实显示相等）
             if c["ok"] and abs(got - want) <= abs(want) * 0.001:
@@ -5356,71 +5600,84 @@ def card_lines(
                     + (f"　{_match}" if c["ok"] else f"　{_mismatch}")
                 )
         for c in _tips:
-            _lab = _CHECK_LABEL_EN.get(c["label"], c["label"]) if en else c["label"]
-            _note = _CHECK_NOTE_EN.get(c["note"], c["note"]) if en else c["note"]
+            _lab = _check_label(c["label"])
+            _note = _check_note(c["note"])
             lines.append(f"· {_lab}　{float(c['panel']):g}　{float(c['calc']):.0f}　{_note}")
     if comparison:
+        comp_ref = an.get("ref") or {}
+        comp_default = dc.default_target()
+        comp_fac = comp_ref.get("faction") or comp_default["faction"]
+        comp_lv = comp_ref.get("level") or comp_default["level"]
+        comp_enemy = comp_ref.get("enemy") or comp_default["enemy"]
+        target_parts = [dc.faction_label(comp_fac)]
+        if isinstance(comp_enemy, dict) and comp_enemy.get("name"):
+            target_parts.append(dc._zh_or_name(comp_enemy))
+        target_parts.append(ui("bounty.level_single", level=comp_lv))
         lines.append(
-            L(
-                "※ 内置估算 · G系 100 级 · 躯干。每行只拆这一张，比较已计入的效果。— 表示暂无法估算。",
-                "※ Built-in estimate · Grineer Lv100 · Body. Each row removes only that mod. "
-                "Only modeled effects are counted. — means unavailable.",
+            ui(
+                "scan.card_lines.built_in_estimate_target",
+                target=" ".join(p for p in target_parts if p),
             )
         )
     if en_pairs:
         lines.append("※ 英文名对照：" + "、".join(en_pairs))
     if bad:
         lines.append(
-            L(
-                "※ ⚠ 武器进化或截图外的增益可能影响面板",
-                "※ ⚠ Weapon evolutions or buffs outside the screenshot may affect the panel",
-            )
+            ui("scan.card_lines.weapon_evolutions_or_buffs_outside_screenshot")
             if quality.get("layout_complete")
-            else L(
-                "※ ⚠ 可能漏读了卡片，或某张卡的等级推断有误",
-                "※ ⚠ A card may have been missed, or a card's rank may be inferred wrongly",
-            )
+            else ui("scan.card_lines.card_may_have_been_missed_or")
         )
     if totals.get("no_rank"):
         lines.append(
-            L(
-                "※ ⚠ 等级无法确定的卡：" + "、".join(totals["no_rank"]) + "（未折算加成）",
-                "※ ⚠ Cards with undetermined rank: "
-                + ", ".join(_names_en.get(x, x) for x in totals["no_rank"])
-                + " (bonuses not calculated)",
+            ui(
+                "scan.card_lines.cards_undetermined_rank_bonuses_calculated",
+                value_1=ui("common.list_separator").join(
+                    mod_names.get(name)
+                    or (ui("scan.observation.raw", text=name) if i18n.uses_tc_pack() else name)
+                    for name in totals["no_rank"]
+                ),
             )
         )
     if totals.get("uncalc"):
         lines.append(
-            L(
-                "※ 以下卡无数值或暂不支持，未计入：" + "、".join(totals["uncalc"]),
-                "※ These cards have no values or are unsupported, not counted: "
-                + ", ".join(_names_en.get(x, x) for x in totals["uncalc"]),
+            ui(
+                "scan.card_lines.these_cards_have_no_values_or",
+                value_1=ui("common.list_separator").join(
+                    mod_names.get(name)
+                    or (ui("scan.observation.raw", text=name) if i18n.uses_tc_pack() else name)
+                    for name in totals["uncalc"]
+                ),
             )
         )
     if an.get("unknown"):
         lines.append(
-            L(
-                "※ 库中未收录的名称：" + "、".join(an["unknown"]),
-                "※ Names not in database: " + ", ".join(an["unknown"]),
+            ui(
+                "scan.card_lines.names_in_database",
+                value_1=ui("common.list_separator").join(
+                    ui("scan.observation.raw", text=_display_ocr((name,)))
+                    if i18n.uses_tc_pack()
+                    else name
+                    for name in an["unknown"]
+                ),
             )
         )
     if an.get("alts"):
         lines.append(
-            L(
-                "※ 近似武器：" + "、".join(v.get("zh") or v.get("name", "") for v in an["alts"]),
-                "※ Similar weapons: " + ", ".join(dc._zh_or_name(v) or "" for v in an["alts"]),
+            ui(
+                "scan.card_lines.similar_weapons",
+                value_1=(
+                    "、".join((v.get("zh") or v.get("name", "") for v in an["alts"]))
+                    if i18n.current_lang() == "zh"
+                    else ", ".join((dc._zh_or_name(v) or "" for v in an["alts"]))
+                ),
             )
         )
     for note in an.get("notes") or []:
-        lines.append(f"※ {_note_en(note) if en else note}")
+        if shown := _display_note(note):
+            lines.append(f"※ {shown}")
     for err in an.get("errors") or []:
-        lines.append(f"※ ⚠ {_note_en(err) if en else err}")
+        if shown := _display_note(err):
+            lines.append(f"※ ⚠ {shown}")
 
-    lines.append(
-        L(
-            "※ 等级按截图中的强化刻度与容量核对。",
-            "※ MOD ranks are checked against the upgrade pips and drain shown in the screenshot.",
-        )
-    )
+    lines.append(ui("scan.card_lines.mod_ranks_checked_against_upgrade_pips"))
     return limit_notes(lines)

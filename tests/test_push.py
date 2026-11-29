@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import sys
 import tempfile
 import time
@@ -732,7 +733,7 @@ class C5Client(FakeClient):
             return {"expiry": "e0", "items": [{"name": "旧宝库包"}]}
         return {"expiry": "e1", "items": [{"name": "Banshee Prime 组合包"}]}
 
-    async def calendar(self, platform):
+    async def calendar(self, platform, *, raise_on_error=False):
         today = fmt_mod._now().astimezone(timezone.utc).date().isoformat()
         evs = [] if self.stage == 0 else [{"name": "敲山震虎"}]
         return {"season": "S1", "yearIteration": 1, "days": [{"date": today, "events": evs}]}
@@ -4118,6 +4119,54 @@ async def t_bounty_unavailable_backoff():
         )
 
 
+async def t_event_fetch_failure_backoff():
+    from unittest.mock import AsyncMock, patch
+
+    for event, method, response, keys in (
+        ("钢路侵袭", "steel_path_incursions", {"nodes": ["节点甲"]}, {"sp_incursions"}),
+        ("阿耶兑换", "prime_vault", {"expiry": "旧货单"}, {"pv_key"}),
+        (
+            "1999日历",
+            "calendar",
+            {
+                "days": [{"date": push_mod.utc_today(), "events": []}],
+                "season": "S1",
+                "yearIteration": 1,
+            },
+            {"cal_season", "cal_day"},
+        ),
+        ("电波", "nightwave", {"activeChallenges": [{"id": "old"}]}, {"nw_ids"}),
+    ):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "baseline.json"
+            daemon, store, client, sent, _, _ = _zmk(state_path=state)
+            await store.add(_zsub("g1", event, once=False))
+            fetch = AsyncMock(side_effect=[response, OSError("取数失败"), {}, response])
+            with patch.object(client, method, fetch, create=True):
+                await daemon.tick()
+                baseline = copy.deepcopy(daemon._last)
+                written = state.read_bytes()
+                check(
+                    f"{event} 正常取数写入完整基线",
+                    (daemon._tick_ok, daemon._tick_fail) == (1, 0) and set(baseline["pc"]) == keys,
+                )
+                for streak, failure in enumerate(("取数异常", "空回执"), 1):
+                    await daemon.tick()
+                    check(
+                        f"{event} {failure}计失败、指数退避并保留全部基线",
+                        (daemon._tick_ok, daemon._tick_fail, daemon._fail_streak) == (0, 1, streak)
+                        and daemon.next_delay() == 45 * 2**streak
+                        and daemon._last == baseline
+                        and state.read_bytes() == written,
+                    )
+                await daemon.tick()
+                check(
+                    f"{event} 恢复同一快照时退避复位且不重复推送",
+                    (daemon._tick_ok, daemon._tick_fail, daemon._fail_streak) == (1, 0, 0)
+                    and not sent,
+                )
+
+
 async def t_partial_bounty_cancel_after_restart():
     from core.push import _bounty_parts_text
 
@@ -4561,8 +4610,148 @@ asyncio.run(t_legacy_complete_cursor())
 asyncio.run(t_bounty_retry_across_rounds())
 asyncio.run(t_partial_bounty_cancel_after_restart())
 asyncio.run(t_bounty_unavailable_backoff())
+asyncio.run(t_event_fetch_failure_backoff())
 asyncio.run(t_shared_bounty_poll())
 asyncio.run(t_poll_send_timeout())
+
+
+async def s2_normalized_push_facts():
+    from core import de_worldstate as dw, formatters as fmt, i18n
+
+    daemon, _, client, _, _, _ = _zmk()
+    subs = [
+        _zsub("s2", kind, once=False, lang="en")
+        for kind in ("电波", "活动", "警报", "入侵", "赏金")
+    ]
+    path = "/Lotus/Types/Challenges/Seasons/Daily/SeasonDailyAimGlide"
+    ally = "/Lotus/Types/Challenges/Vania/VaniaDestroyBackpacksVeryHard"
+    bounty = {"node": "SolNode852", "challenge": ally, "parameters": {"COUNT": 7, "ALLY": "Lettie"}}
+    bounty_tag = "HexSyndicate"
+    expiry = _zfut()
+    fixture_nw = {"activeChallenges": [{"id": "previous", "title": "Previous"}]}
+    with i18n.use_lang("en"):
+        normalized = {
+            "nightwave": (
+                dw._parse_nightwave({"ActiveChallenges": [{"Challenge": path, "_id": "daily"}]}),
+                dw.community_nightwave({"activeChallenges": [{"id": "1SeasonDailyAimGlide"}]}),
+            ),
+            "alerts": (
+                dw._parse_alerts(
+                    {
+                        "Alerts": [
+                            {
+                                "_id": "alert",
+                                "MissionInfo": {
+                                    "descText": "/Lotus/Language/Alerts/TennoUnitedAlert",
+                                    "location": "SolNode74",
+                                    "missionType": "MT_EXTERMINATION",
+                                    "missionReward": {"credits": 50000},
+                                },
+                            }
+                        ]
+                    }
+                ),
+                dw.community_alerts(
+                    [
+                        {
+                            "id": "alert",
+                            "mission": {
+                                "node": "SolNode74",
+                                "description": "Tenno United Alert",
+                                "type": "Exterminate",
+                                "reward": {"credits": 50000},
+                            },
+                        }
+                    ],
+                    dw._node_name,
+                ),
+            ),
+            "goals": (
+                dw._parse_goals(
+                    {
+                        "Goals": [
+                            {"Tag": "HeatFissure", "Expiry": expiry, "Reward": {"credits": 50000}}
+                        ]
+                    },
+                    0,
+                ),
+                dw.community_goals(
+                    [
+                        {
+                            "tag": "HeatFissure",
+                            "description": "Thermia Fractures",
+                            "expiry": expiry,
+                            "rewards": [{"credits": 50000}],
+                        }
+                    ],
+                    dw._node_name,
+                    0,
+                ),
+            ),
+            "invasions": (
+                dw._parse_invasions(
+                    {
+                        "Invasions": [
+                            {
+                                "_id": "inv",
+                                "Node": "SolNode74",
+                                "Faction": "FC_GRINEER",
+                                "DefenderFaction": "FC_CORPUS",
+                                "AttackerReward": {"credits": 50000},
+                            }
+                        ]
+                    }
+                ),
+                dw.community_invasions(
+                    [
+                        {
+                            "id": "inv",
+                            "node": "SolNode74",
+                            "attacker": {"factionKey": "grineer", "reward": {"credits": 50000}},
+                            "defender": {"factionKey": "corpus"},
+                        }
+                    ],
+                    dw._node_name,
+                ),
+            ),
+        }
+        # Both source projections share the same English presentation fields.
+        for index in (0, 1):
+            daemon._last.clear()
+            client.data.update(
+                nightwave=fixture_nw,
+                alerts=[],
+                goals=[{"tag": "previous", "name": "Previous event"}],
+                invasions=[{"id": "previous", "node": "Previous node"}],
+                bounty={"expiry": _zfut(30), "bounties": {bounty_tag: [bounty]}},
+            )
+            assert not await daemon._snapshot_diff("pc", subs)
+            facts = fmt.oracle_bounty_facts(bounty)
+            client.data.update({kind: values[index] for kind, values in normalized.items()})
+            client.data["bounty"] = {
+                "expiry": expiry,
+                "bounties": {bounty_tag: [bounty]},
+            }
+            pushes = {kind: text for kind, _, text in await daemon._snapshot_diff("pc", subs)}
+            activity = client.data["goals"][0]
+            alert = client.data["alerts"][0]["mission"]
+            challenge = client.data["nightwave"]["activeChallenges"][0]
+            cases = (
+                ("电波", (challenge["title"], challenge["desc"], "1000 Standing")),
+                ("活动", (activity["name"], activity["desc"], "50,000 Credits")),
+                ("警报", (alert["node"], alert["desc"], "50000 Credits")),
+                ("入侵", ("Grineer", "Corpus", "50,000 Credits")),
+                ("赏金", (facts["node"], facts["mission"], facts["name"], facts["desc"])),
+            )
+            for kind, expected in cases:
+                check(
+                    f"S2 推送消费同一事实 {index}/{kind}",
+                    all(item in pushes.get(kind, "") for item in expected),
+                    pushes,
+                )
+
+
+asyncio.run(s2_normalized_push_facts())
 
 if FAILED:
     print(f"共 {len(FAILED)} 项失败：{FAILED}")

@@ -16,10 +16,13 @@ from .. import baro
 from .. import formatters as fmt
 from .. import paths as core_paths
 from .. import i18n, wiki_intro
-from ..i18n import L
-from ..parser import FISSURE_FILTER_HELP, fissure_tier_hint, parse_fissure_filter
+from ..parser import fissure_tier_hint, locale_filter, parse_fissure_filter
+from ..render import CardPage, CardSemantics
+from ..ui_messages import ui
 from .base import Reply
-from .dun import _en_rule_toks
+
+
+_BARO_PREDICT_TC = frozenset({"預測", "预測", "預测"})
 
 
 class DailyCommands:
@@ -42,7 +45,9 @@ class DailyCommands:
         title, lines = fmt.fmt_cetus(*cycles)
         sources = dict.fromkeys(filter(None, map(self._worldstate_source, cycles)))
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, L("；", "; ").join(sources))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, ui("common.section_separator").join(sources)),
         )
 
     @staticmethod
@@ -141,7 +146,9 @@ class DailyCommands:
             dict.fromkeys(self._worldstate_source(r) for r in res if self._worldstate_source(r))
         )
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, L("；", "; ").join(sources))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, ui("common.section_separator").join(sources)),
         )
 
     @staticmethod
@@ -154,16 +161,17 @@ class DailyCommands:
     async def _h_fissures(self, parsed, event, platform) -> Reply:
         content = parsed.content_str
         _shown = " ".join(x for x in (parsed.preset, content) if x)
-        if i18n.is_en():  # 英文筛选词并入中文内部键（只在本命令的参数解析处认）
-            content = " ".join(_en_rule_toks("裂隙", [str(t) for t in (parsed.content or [])]))
         if parsed.preset:
-            content = (parsed.preset + " " + content).strip()
+            content = (
+                (getattr(parsed, "preset_id", None) or parsed.preset) + " " + content
+            ).strip()
         flt = parse_fissure_filter(content) if content else None
         # ★ 2026-10-03：查询侧与「蹲」共用同一解析器（有意支持 T1–T6），
         #   档位写法越界同样当场提示（不静默）。
         _t_hint = fissure_tier_hint(content) if content else ""
         page_hint = (parsed.page or 1) > 1
         data = await self.client.fissures(platform)
+        semantic = CardPage("fissures", "fissure", "VOID FISSURES")
         title, lines = fmt.fmt_fissures(
             data,
             flt=flt.match if flt else None,
@@ -171,39 +179,30 @@ class DailyCommands:
             page_size=self.page_size,
             all_rows=True,
             reserved_lines=bool(_t_hint) + page_hint,
+            semantic=semantic,
         )
         if _t_hint:
-            lines.append(
-                L(
-                    _t_hint,
-                    "※ Fissure tiers only support T1-T6 "
-                    "(T1=Lith, T2=Meso, T3=Neo, T4=Axi, T5=Requiem, T6=Omnia)",
-                )
-            )
-        if flt and lines and ("没有进行中的裂隙" in lines[0] or "No active fissures" in lines[0]):
-            lines.append(
-                L(
-                    FISSURE_FILTER_HELP,
-                    "※ Available filter words: steel / storm / normal / void ｜ tier lith...omnia (T1-T6) ｜"
-                    " mission type (survival / defense / disruption ...) ｜ node or planet name;"
-                    " space = AND, comma = OR",
-                )
-            )
+            lines.append(ui("fissure.tier_range_hint"))
+        if flt and semantic.total == 0:
+            lines.append(ui("fissure.filter_help"))
         if page_hint:
             # ★ 2026-10-11：裂隙是整表一张卡（all_rows），-N 翻页无效 —— 明说，不静默
-            lines.append(
-                L(
-                    "※ 裂隙使用单卡展示，无需翻页",
-                    "※ Fissures use a single card; no paging needed",
-                )
+            lines.append(ui("fissure.single_card_note"))
+        extra = (
+            ui(
+                "fissure.filter_footer",
+                filter=flt.describe() if not i18n.is_en() else _shown,
             )
-        extra = L(f"筛选：{flt.describe()}", f"Filter: {_shown}") if flt else ""
+            if flt
+            else ""
+        )
         return Reply(
             title,
             lines,
             footer=fmt.fmt_platform_footer(
                 platform, "｜".join(filter(None, (extra, self._worldstate_source(data))))
             ),
+            semantic=CardSemantics((semantic,)),
         )
 
     async def _h_sortie(self, parsed, event, platform) -> Reply:
@@ -227,7 +226,12 @@ class DailyCommands:
         非官方 —— DE 不公布下期库存），口径写在卡面上。
         """
         toks = [str(t).lower() for t in (parsed.content or [])]
-        if any(t in ("预测", "predict") for t in toks):
+        if any(
+            t in {"预测", "predict"}
+            or t in _BARO_PREDICT_TC
+            or locale_filter("voidtrader", "operation", t) == "predict"
+            for t in toks
+        ):
             # ★ 2026-10-11：下次到访优先用 worldstate 的 Activation（DE 官方排期）；
             #   静默次数按快照后已发生的到访数同步（baro.missed_visits）。
             try:
@@ -248,23 +252,18 @@ class DailyCommands:
             return Reply(
                 title,
                 lines,
-                footer=fmt.fmt_platform_footer(
-                    platform, L("wiki 历史统计", "wiki visit history stats")
-                ),
+                footer=fmt.fmt_platform_footer(platform, ui("baro.history_source")),
             )
         data = await self.client.void_trader(platform)
-        title, lines = fmt.fmt_void_trader(data)
+        semantic = CardPage("voidtrader", "baro", "VOID TRADER")
+        title, lines = fmt.fmt_void_trader(data, semantic=semantic)
         if baro.visits():
-            lines.append(
-                L(
-                    f"※ 想看下期可能卖什么：发「奸商 预测」"
-                    f"（基于 wiki 的 {len(baro.visits())} 次到访统计）",
-                    f'※ Want to know what he may sell next time? Send "baro predict" '
-                    f"(based on {len(baro.visits())} visits recorded on the wiki)",
-                )
-            )
+            lines.append(ui("baro.forecast_hint", value_1=f"{len(baro.visits())}"))
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data))
+            title,
+            lines,
+            semantic=CardSemantics((semantic,)),
+            footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data)),
         )
 
     async def _h_dailydeals(self, parsed, event, platform) -> Reply:
@@ -283,9 +282,14 @@ class DailyCommands:
 
     async def _h_invasions(self, parsed, event, platform) -> Reply:
         inv = await self.client.invasions(platform)
-        title, lines = fmt.fmt_invasions(inv, page=parsed.page)
+        semantic = CardPage("invasions", "invasion", "INVASIONS")
+        title, lines = fmt.fmt_invasions(inv, page=parsed.page, semantic=semantic)
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(inv))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, self._worldstate_source(inv)),
+            semantic=CardSemantics((semantic,)),
+            page_position=semantic.page_position,
         )
 
     async def _h_nightwave(self, parsed, event, platform) -> Reply:
@@ -297,15 +301,25 @@ class DailyCommands:
 
     async def _h_news(self, parsed, event, platform) -> Reply:
         data = await self.client.news(platform)
-        title, lines = fmt.fmt_news(data)
+        semantic = CardPage("news", "news", "") if i18n.uses_tc_pack() else None
+        title, lines = fmt.fmt_news(data, semantic=semantic)
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data)),
+            semantic=CardSemantics((semantic,)) if semantic else None,
         )
 
     async def _h_synth(self, parsed, event, platform) -> Reply:
         data = await self.client.synth_targets(platform)
-        title, lines = fmt.fmt_synth_targets(data)
-        return Reply(title, lines, footer=fmt.fmt_platform_footer(platform))
+        semantic = CardPage("synthtargets", "synthesis", "SIMARIS TARGETS")
+        title, lines = fmt.fmt_synth_targets(data, semantic=semantic)
+        return Reply(
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform),
+            semantic=CardSemantics((semantic,)),
+        )
 
     async def _h_construction(self, parsed, event, platform) -> Reply:
         data = await self.client.construction(platform)
@@ -315,11 +329,7 @@ class DailyCommands:
             lines,
             footer=fmt.fmt_platform_footer(
                 platform,
-                self._worldstate_source(data)
-                or L(
-                    "数据源：DE worldState（ProjectPct / Goals）",
-                    "Source: DE worldState (ProjectPct / Goals)",
-                ),
+                self._worldstate_source(data) or ui("construction.source"),
             ),
         )
 
@@ -335,9 +345,13 @@ class DailyCommands:
 
     async def _h_events(self, parsed, event, platform) -> Reply:
         data = await self.client.events(platform)
-        title, lines = fmt.fmt_events(data)
+        semantic = CardPage("events", "events", "") if i18n.uses_tc_pack() else None
+        title, lines = fmt.fmt_events(data, semantic=semantic)
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data)),
+            semantic=CardSemantics((semantic,)) if semantic else None,
         )
 
     async def _h_conclave(self, parsed, event, platform) -> Reply:
@@ -358,12 +372,15 @@ class DailyCommands:
         """
         vault = await self.client.prime_vault(platform)
         trigger = (parsed.command_raw or "").strip()
+        semantic = CardPage("primevault", "redemption", "PRIME VAULT")
         if trigger in ("出库", "御品") or (i18n.is_en() and trigger.lower() == "primevault"):
             # ★ 2026-10-16（维护者要求）：本期出库遗物连同全部部件一起列（参考 warframe.market 重生页）
+            from ..drops import varzia_item_key
+
             relics = {
-                it["name"]: wiki_intro.relic_rewards(it["name"])
+                key: wiki_intro.relic_rewards(key)
                 for it in (vault or {}).get("items") or []
-                if it.get("kind") == "relic"
+                if it.get("kind") == "relic" and (key := varzia_item_key(it))
             }
             # 部件按杜卡德价值上色，价格与「遗物」卡同源（WM 杜卡德榜单，有缓存）；不可用时不染色
             prices: dict = {}
@@ -372,11 +389,18 @@ class DailyCommands:
                     prices = await self.client.ducats_price_map()
                 except Exception:  # noqa: BLE001
                     prices = {}
-            title, lines = fmt.fmt_prime_vault_list(vault, relic_parts=relics, prices=prices)
+            semantic.variant = "relic_parts"
+            title, lines = fmt.fmt_prime_vault_list(
+                vault, relic_parts=relics, prices=prices, semantic=semantic
+            )
         else:
-            title, lines = fmt.fmt_prime_vault(vault, page=parsed.page)
+            title, lines = fmt.fmt_prime_vault(vault, page=parsed.page, semantic=semantic)
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(vault))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, self._worldstate_source(vault)),
+            semantic=CardSemantics((semantic,)),
+            page_position=semantic.page_position,
         )
 
     async def _h_clanrewards(self, parsed, event, platform) -> Reply:
@@ -388,7 +412,13 @@ class DailyCommands:
 
     async def _h_flashsales(self, parsed, event, platform) -> Reply:
         sales = await self.client.flash_sales(platform)
-        title, lines = fmt.fmt_flash_sales(sales, page=parsed.page)
+        theme = "DAILY DEALS" if i18n.locale_spec().id == "en" else "WARFRAME.MARKET"
+        semantic = CardPage("flashsales", "bundles", theme)
+        title, lines = fmt.fmt_flash_sales(sales, page=parsed.page, semantic=semantic)
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(sales))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, self._worldstate_source(sales)),
+            semantic=CardSemantics((semantic,)) if semantic.page_position else None,
+            page_position=semantic.page_position,
         )

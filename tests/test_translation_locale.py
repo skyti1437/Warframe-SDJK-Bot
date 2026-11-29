@@ -228,6 +228,15 @@ for _enemy_fixture in (
     )
 
 
+import os  # noqa: E402
+
+if os.environ.get("SDJK_AUDIT_PACKS"):
+    from asset_pack_cases import fixture_payloads
+
+    _zh, english = fixture_payloads()
+    output = english_intro_output(english.decode("utf-8"))
+    check("真包英文输出不含国服叫法", not any(term in output for term in BANNED))
+
 scanned = 0
 for p in targets:
     rel = p.relative_to(ROOT).as_posix()
@@ -383,6 +392,177 @@ check(
 )
 check("arbi Grineer 保持英文", _arb_faction({"factionNameZh": "Grineer"}) == "Grineer")
 check("arbi 中系派系原样保留", _arb_faction({"factionNameZh": "奥罗金"}) == "奥罗金")
+
+
+def term_fallback_contract():
+    from unittest.mock import patch
+
+    from core import i18n
+    from core.game_terms import language_term, term
+
+    spec = i18n.LocaleSpec("tc", "tc", "zh-TW", "繁體中文", (), ("tc",), "zh-hant", "en")
+    wrapped = "/lotus/storeitems/types/test/item"
+    blueprint = "/lotus/types/test/blueprint"
+    template = "/Lotus/Language/Items/BlueprintAndItem"
+    view = i18n.LocaleView(
+        spec,
+        "locale-tc",
+        "1.0.1",
+        {
+            ("asset", wrapped): {"name": "/Test/Template"},
+            ("asset", "/lotus/types/test/item"): {"name": "/Test/Second"},
+            ("asset", blueprint): {"name": "/Test/Template", "blueprint_result": "/Test/Result"},
+            ("asset", "/lotus/types/test/indexed-en"): {"name": "/Test/English"},
+        },
+        {},
+        {},
+        frozenset(),
+        term_values={
+            "/Test/Template": ("測試 |COUNT|", "client_tc", "Test |COUNT|", "client_en"),
+            "/Test/Second": ("備用道具", "client_tc", "Spare Item", "client_en"),
+            "/Test/Result": ("道具", "client_tc", "Item", "client_en"),
+            "/Test/English": ("", "client_tc", "Indexed Name", "client_en"),
+            template: ("|ITEM| 藍圖", "client_tc", "|ITEM| Blueprint", "client_en"),
+        },
+        term_sources={"client_tc": "fixture", "client_en": "fixture", "base_en": "fixture"},
+        base_names={"/lotus/types/test/base": "Pack Base"},
+    )
+    registry = i18n.LocaleRegistry((*i18n.registry().specs.values(), spec), (view,))
+    with i18n.use_registry(registry), i18n.use_lang("tc"):
+        target = term(wrapped, "name", parameters={"COUNT": 0})
+        check(
+            "绑定目标语模板，记录词键和来源",
+            (
+                target.text,
+                target.resolved_locale,
+                target.source,
+                target.source_key,
+            )
+            == ("測試 0", "tc", "client_tc", "/Test/Template"),
+        )
+        second = term(wrapped, "name")
+        check(
+            "缺参后继续查同资产的第二键形",
+            (
+                second.text,
+                second.resolved_locale,
+                second.source_key,
+            )
+            == ("備用道具", "tc", "/Test/Second"),
+        )
+        bp = term(blueprint, "name")
+        check(
+            "查完目标语的蓝图结果，再查英文",
+            (
+                bp.text,
+                bp.resolved_locale,
+                bp.source_key,
+                bp.related_source_keys,
+            )
+            == ("道具 藍圖", "tc", template, ("/Test/Result",)),
+        )
+        for path, value, source in (
+            ("/lotus/types/test/indexed-en", "Indexed Name", "client_en"),
+            ("/lotus/storeitems/types/test/base", "Pack Base", "base_en"),
+            ("/lotus/types/items/miscitems/orokincell", "Orokin Cell", "name_en.json"),
+            (
+                "/lotus/types/recipes/warframerecipes/citrineprimeblueprint",
+                "Citrine Prime Blueprint",
+                "legacy_term_ids.json",
+            ),
+        ):
+            english = term(path, "name", "en")
+            fallback = term(path, "name")
+            check(
+                "英文地基一致 " + value,
+                (fallback.text, fallback.resolved_locale, fallback.source) == (value, "en", source)
+                and (english.text, english.source_key) == (fallback.text, fallback.source_key),
+            )
+        missing = term("asset:/lotus/no_such_asset", "name")
+        check(
+            "未知身份返回空文本和明确缺失状态",
+            (missing.text, missing.resolved_locale, missing.source, missing.fallback_reason)
+            == ("", None, "missing", "missing_name"),
+        )
+        unbound = language_term("/Lotus/Language/Relics/VoidProjectionName")
+        check(
+            "未绑定模板给出缺参原因",
+            unbound.text == ""
+            and unbound.resolved_locale is None
+            and unbound.fallback_reason == "missing_parameters",
+        )
+        original = term("/lotus/types/test/raw", "name", official_en="Reviewed Original")
+        check(
+            "带来源的英文原文位于英文地基末尾",
+            (original.text, original.source) == ("Reviewed Original", "official_en"),
+        )
+        raw = {
+            "PrimeVaultTraders": [
+                {
+                    "Manifest": [
+                        {"ItemType": wrapped},
+                        {"ItemType": "/lotus/types/test/indexed-en"},
+                        {"ItemType": "/lotus/types/test/really-missing"},
+                    ]
+                }
+            ]
+        }
+        vault = W._parse_prime_vault(raw, 0)
+        check(
+            "货单命中目标语或英文地基均不计缺名",
+            [item["name"] for item in vault["items"][:2]] == ["備用道具", "Indexed Name"]
+            and vault["unnamed"] == [vault["items"][2]["name"]],
+        )
+        # 同键目标语模板不可用时，允许独立的英文绑定直接命中。
+        with patch.object(W, "_load_file", return_value={}), i18n.use_lang("en"):
+            old = term("/lotus/types/test/indexed-en", "name")
+            check("英文模式直接消费已核验英文绑定", old.text == "Indexed Name")
+
+
+term_fallback_contract()
+
+
+def protocol3_term_contract():
+    from io import BytesIO
+
+    from test_asset_packs import french_locale
+    from core import i18n
+    from core.asset_packs import PackSnapshot, validate_manifest
+    from core.game_terms import term
+
+    row, _, members = french_locale()
+    descriptor = validate_manifest({"schema": 1, "packs": [row]})["locale-fr", "1.0.0"]
+    snapshot = PackSnapshot("1.0.0", {key: BytesIO(raw) for key, raw in members.items()})
+    view = i18n._decode_locale("locale-fr", snapshot, descriptor)
+    with i18n.use_registry(i18n.locale_registry((view,))), i18n.use_lang("francais"):
+        local = term("MT_SURVIVAL", "name")
+        fallback = term("/lotus/types/s5/fallback", "name")
+        missing = term("/lotus/types/s5/missing", "name")
+        check(
+            "协议 3 按目标 ID 查表，保留独立英文回落和明确缺失",
+            (
+                local.text,
+                local.resolved_locale,
+                local.source,
+                fallback.text,
+                fallback.source,
+                missing.resolved_locale,
+                missing.display(),
+            )
+            == (
+                "Survie",
+                "fr",
+                "fr_fixture",
+                "English fallback",
+                "en_fixture",
+                None,
+                "Nom indisponible",
+            )
+            and i18n.locale_view("en") is None,
+        )
+
+
+protocol3_term_contract()
 
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")

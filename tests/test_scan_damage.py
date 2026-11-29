@@ -732,6 +732,91 @@ def _confirmed_dps_scan_fixture(names=None, rank=0):
     return fields
 
 
+async def _confirmed_scan_effect_checks():
+    comet = dc.find_mod_exact("Comet Rounds")
+    chamber = dc.find_mod_exact("Galvanized Chamber")
+    rank = comet["max_rank"]
+    host = _ScanHost("lazy")
+    host.ocr = _confirmed_dps_scan_fixture([(comet["name"], comet["base_drain"] + rank)], rank)
+    await _scan(host)
+    _, weapon, cached = next(iter(host._last_scan.values()))
+    expected, _ = dc.parse_args([weapon["name"], comet["name"]])
+    reference = dc.calculate(expected, weapon)
+    baseline = dc.calculate(dc.parse_args([weapon["name"]])[0], weapon)
+    with patch.object(dc, "card_lines", wraps=dc.card_lines) as card:
+        await _damage(host)
+        actual = card.call_args.args[2]
+    check(
+        "十槽识卡物理转换与手填配卡的直伤和类型分布完全一致",
+        len(cached["loadout_slots"]) == 10
+        and cached["physical_convert"] == expected["physical_convert"] == {"impact": 20}
+        and actual["health"] == reference["health"]
+        and actual["per_type_health"] == reference["per_type_health"]
+        and actual["per_type_health"] != baseline["per_type_health"],
+    )
+    changed_base = {"impact": 20, "puncture": 30, "slash": 50, "total": 100}
+    displayed = lo._panel_damage_types({**weapon, "damage": changed_base}, expected)
+    derived, _ = lo._panel_base_weapon(
+        weapon,
+        {"damage_rows": [[dc.TYPE_ZH[kind], value] for kind, value in displayed.items()]},
+        cached,
+    )
+    check(
+        "含物理转换的面板反推先复原基础，避免下一次结算重复转换",
+        derived is not None
+        and derived["damage"] == changed_base
+        and lo._panel_damage_types(derived, cached) == displayed,
+    )
+
+    for rank, static, per_stack in ((0, 7.3, 2.7), (10, 80, 30)):
+        host = _ScanHost("lazy")
+        host.ocr = _confirmed_dps_scan_fixture(
+            [(chamber["name"], chamber["base_drain"] + rank)], rank
+        )
+        await _scan(host)
+        _, _, cached = next(iter(host._last_scan.values()))
+        original = copy.deepcopy(cached)
+        values = []
+        with patch.object(dc, "card_lines", wraps=dc.card_lines) as card:
+            for option, stacks in (("镀层0", 0), ("镀层2", 2), ("满镀层", 5), ("", 0)):
+                reply = await _damage(host, f"识卡伤害 {option} 基伤100")
+                assert not _denied(reply)
+                spec, result = card.call_args.args[1:3]
+                check(
+                    f"镀层膛室 {rank} 级 {stacks} 层按原等级折算并保留手填基伤",
+                    cached["loadout_slots"][0]["rank"] == rank
+                    and spec["base_dmg"] == 100
+                    and abs(result["multishot_total"] - (1 + (static + per_stack * stacks) / 100))
+                    < 1e-9
+                    and bool(result["galv_applied"]) == bool(stacks),
+                )
+                values.append((result["per_trigger_health"], result["dps"]))
+        check(
+            f"镀层膛室 {rank} 级的扳机伤害和 DPS 随层数增长，默认复算回到零层",
+            all(
+                zero < partial < full and zero == reset
+                for zero, partial, full, reset in zip(*values)
+            )
+            and cached == original,
+        )
+        host.cfg["damage_engine_mode"] = "simulation"
+        with (
+            patch.object(de, "_request", AsyncMock()) as remote,
+            patch.object(dc, "card_lines", wraps=dc.card_lines) as card,
+        ):
+            reply = await _damage(host, "识卡伤害 满镀层 基伤100")
+            result = card.call_args.args[2]
+        check(
+            "外部模拟启用时，明确指定镀层仍走支持该工况的内置估算",
+            remote.await_count == 0
+            and any("内置估算" in line for line in reply.lines)
+            and (result["per_trigger_health"], result["dps"]) == values[2],
+        )
+
+
+asyncio.run(_confirmed_scan_effect_checks())
+
+
 async def _dps_comparison_checks():
     print("⑬ 识卡首图：已确认配装逐张复算，同工况与同指标")
     host = _ScanHost("lazy")
@@ -1771,6 +1856,134 @@ async def _manual_portable_round_trips():
 
 
 asyncio.run(_manual_portable_round_trips())
+
+
+async def s2_english_feedback():
+    from core import riven_ocr_reader
+    from core.commands.wiki_misc import WikiMiscCommands
+    from core.ui_messages import ui
+
+    host = WikiMiscCommands()
+    with use_lang("en"):
+        messages = {}
+        for reason, word in (
+            ("provider_unavailable", "unavailable"),
+            ("read_failed", "failed"),
+            ("multiple_cards", "multiple"),
+            ("unconfirmed", "confirm"),
+        ):
+            message = riven_ocr_reader.reason_message(reason)
+            messages[reason] = message
+            check(
+                f"S2 紫卡 OCR {reason}",
+                word in message.casefold() and not re.search(r"[\u3400-\u9fff]", message),
+                message,
+            )
+        conflicts = lo._panel_conflict_reasons(
+            {
+                "total": "125",
+                "crit_chance": "12",
+                "damage_rows": [["总伤害", "250"], ["暴击几率", "25"]],
+            }
+        )
+        assert {item["field"] for item in conflicts} == {"total", "crit_chance"}
+        texts = {reason["field"]: lo._quality_message(reason) for reason in conflicts}
+        check(
+            "S2 配卡 OCR 冲突保留各字段",
+            texts
+            == {
+                "total": "Conflicting panel values for total damage",
+                "crit_chance": "Conflicting panel values for critical chance",
+            }
+            and len({*messages.values(), texts["total"]}) == 5,
+            texts,
+        )
+        with TemporaryDirectory() as root:
+            engine = de.EngineService(Path(root))
+            await engine.close()
+            with patch.object(engine, "installed", return_value=True):
+                try:
+                    await engine.ensure_running({})
+                except de.EngineError as exc:
+                    check(
+                        "S2 伤害引擎关闭中英文诊断",
+                        str(exc) == "The damage engine manager is shutting down",
+                    )
+                else:
+                    raise AssertionError("closed manager accepted a request")
+            engine = de.EngineService(Path(root))
+            host.damage_engine = engine
+            weapon = dc.find_weapon_exact("Braton")
+            spec, _ = dc.parse_args(["Braton"])
+            with patch.object(
+                de, "_portable_catalog", AsyncMock(side_effect=de.EngineUnreachable("offline"))
+            ):
+                try:
+                    await de.portable_fixed_lines(host, 18764, weapon, spec)
+                except de.EngineUnreachable as exc:
+                    check("S2 伤害引擎未安装英文诊断", "not installed" in str(exc))
+                else:
+                    raise AssertionError("offline runtime accepted a request")
+            with patch.object(de.httpx, "AsyncClient", side_effect=de.httpx.ReadTimeout("probe")):
+                try:
+                    await de._request({}, "/healthz", timeout=0.1)
+                except de.EngineError as exc:
+                    check(
+                        "S2 伤害引擎超时英文诊断",
+                        str(exc) == "Simulation service request timed out",
+                    )
+                else:
+                    raise AssertionError("simulated timeout accepted")
+            try:
+                await engine._ensure_healthy(
+                    "child",
+                    AsyncMock(side_effect=de.EngineError("offline")),
+                    AsyncMock(side_effect=OSError("fixture")),
+                    attempts=1,
+                    interval=0,
+                )
+            except de.EngineError as exc:
+                check("S2 伤害引擎启动失败英文诊断", str(exc) == "Cannot start the managed engine")
+            else:
+                raise AssertionError("simulated spawn failure accepted")
+            await engine.close()
+        reply = await host._h_damage(parse("damage"), None, "pc")
+        for number in (15, 20, 21, 22):
+            expected = ui(f"damage.help.extra_{number}", "en")
+            check(
+                f"S2 伤害帮助 extra_{number}",
+                expected in reply.lines and not re.search(r"[\u3400-\u9fff]", expected),
+            )
+        assert len(reply.lines) == len(set(reply.lines))
+        spec, names = dc.parse_args("Braton galv3 adaptation2 overguard5000 status4".split())
+        check(
+            "S2 伤害帮助的英文参数可解析",
+            names == ["Braton"]
+            and (spec["galv_stacks"], spec["adapt"], spec["status_types"]) == (3, 2, 4),
+        )
+        spec, _ = dc.parse_args(["Braton", "maxgalv"])
+        check("S2 满镀层英文参数可解析", spec["galv_stacks"] == -1)
+
+        single = await host._h_valence(parse("valence heat53"), None, "pc")
+        multiple = await host._h_valence(parse("valence heat50"), None, "pc")
+        single_text, multiple_text = "\n".join(single.lines), "\n".join(multiple.lines)
+        check(
+            "S2 效价融合英文单数与复数",
+            bool(re.search(r"\b1 fusion\b", single_text))
+            and bool(re.search(r"\b[2-9] fusions\b", multiple_text)),
+            (single_text, multiple_text),
+        )
+
+        pair = await host._h_valence(parse("valence electricity45 heat52"), None, "pc")
+        body = "\n".join(pair.lines)
+        check(
+            "S2 双材料到满值剩一次用英文单数",
+            "1 more fusion " in body and "1 more fusions" not in body,
+            body,
+        )
+
+
+asyncio.run(s2_english_feedback())
 
 print()
 if FAILED:

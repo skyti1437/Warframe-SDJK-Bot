@@ -117,6 +117,8 @@ class LocalOCRInstaller:
     def status(self) -> dict:
         return {
             **self._job,
+            "code": "ocr.install." + self._job.get("reason_code", self._job["state"]),
+            "params": self._job.get("params", {}),
             "running": self._task is not None and not self._task.done(),
             "recommended_python": str(self.runtime / "bin" / "python")
             if self._job["state"] == "succeeded"
@@ -201,6 +203,8 @@ class LocalOCRInstaller:
                 "state": "failed",
                 "progress": 0,
                 "message": f"冻结清单不可用：{exc}",
+                "reason_code": "invalid_manifest",
+                "diagnostic": str(exc),
             }
             return {**self.status(), "accepted": False, "reason": "invalid_manifest"}
         self._job = {
@@ -423,6 +427,7 @@ class LocalOCRInstaller:
                         state="downloading",
                         progress=int(index * 65 / len(files)),
                         message=f"校验/准备冻结资源：{entry['filename']}",
+                        params={"file": entry["filename"]},
                     )
                     await self._asset(client, kind, entry)
             await asyncio.wait_for(self._runtime(manifest, digest), 300)
@@ -445,7 +450,7 @@ class LocalOCRInstaller:
                 message="资源准备或隔离环境安装超时（单件90秒、安装300秒、整项900秒）；配置未改变",
             )
         except Exception as exc:  # noqa: BLE001 - 后台任务错误必须进入可观察状态
-            self._job.update(state="failed", message=f"准备失败：{exc}")
+            self._job.update(state="failed", message=f"准备失败：{exc}", diagnostic=str(exc)[:300])
 
     async def close(self):
         self._closed = True

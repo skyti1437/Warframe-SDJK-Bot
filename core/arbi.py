@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -30,7 +31,7 @@ from typing import Optional
 from . import paths
 from .api_client import WarframeAPIError
 from .display_time import format_time
-from .i18n import L
+from .ui_messages import ui
 
 BASE = "https://arbi.wf.wiki/data/"
 MEASURED_FILE = "arb_ratings.json"  # core/data 下的实测种子（构建期生成，不联网）
@@ -193,10 +194,7 @@ TYPE_ALIAS = {"回收": "资源回收"}
 #   范围与 scripts/build_arb_ratings.py::TIERS 一致（F 放宽到 <450 为维护者 10-16 口径）。
 #   「＜」用全角：半角 < 会被 QQ Markdown 正文的 HTML 保护拦下，整卡退回纯文字。
 TIER_RANGE = "S≥800 / A+≥700 / A≥600 / A-≥450 / F＜450（每小时生息）"
-TIER_NOTE = (
-    "※ 评级：arbi.wf.wiki 官方 tierlist 优先，官方未评级的节点用「社区实测中位数」补；"
-    f"评分范围 {TIER_RANGE}"
-)
+TIER_NOTE = ui("arbi.rating_note", "zh")
 TYPES_STR = (
     "生存 / 防御 / 镜像防御 / 拦截 / 挖掘 / 叛逃 / 回收 / 中断 / "
     "歼灭 / 捕获 / 虚空洪流 / 虚空覆涌 / 虚空决战 / 联结生存 / 元素转换"
@@ -281,9 +279,7 @@ def next_efficient(sched: dict, tier_of: dict, from_idx: int):
 
 def _validate_schedule(sched) -> None:
     def invalid(field):
-        return WarframeAPIError(
-            L(f"仲裁排期数据源格式异常（{field}）", f"Invalid arbitration schedule data ({field})")
-        )
+        return WarframeAPIError(ui("arbi.invalid_data", field=field))
 
     if not isinstance(sched, dict):
         raise invalid("schedule")
@@ -351,11 +347,7 @@ def schedule_end(sched: dict) -> float:
 def expired_hint(sched: dict) -> str:
     """排期表到期时给用户看的提示。"""
     end = format_time(schedule_end(sched), "%Y-%m-%d %H:%M")
-    return L(
-        f"仲裁排期表已于 {end} 到期，数据源 arbi.wf.wiki 尚未更新；为避免显示错误场次，暂停推算",
-        f"The arbitration schedule expired on {end} and arbi.wf.wiki has not updated yet; "
-        "projection is paused to avoid showing wrong slots",
-    )
+    return ui("arbi.schedule_expired", end=end)
 
 
 def next_switch(ts: Optional[float] = None, sched: Optional[dict] = None) -> float:
@@ -425,6 +417,100 @@ async def current(client, ts: Optional[float] = None) -> dict:
 # ---------------------------------------------------------------------------
 # 订阅规则（蹲 仲裁 <筛选>）
 # ---------------------------------------------------------------------------
+_TASK_IDS = dict(
+    zip(
+        (name for name in TYPES if name != "回收"),
+        (
+            "survival",
+            "defense",
+            "mirror_defense",
+            "interception",
+            "excavation",
+            "defection",
+            "salvage",
+            "disruption",
+            "exterminate",
+            "capture",
+            "void_flood",
+            "void_cascade",
+            "void_armageddon",
+            "conjunction_survival",
+            "alchemy",
+            "hijack",
+            "pursuit",
+            "sabotage",
+            "assassination",
+            "mobile_defense",
+            "rescue",
+            "sabotage",
+        ),
+        strict=True,
+    )
+)
+_TASK_IDS["回收"] = "salvage"
+_TASK_ALIASES = {
+    **_TASK_IDS,
+    **{key: key for key in _TASK_IDS.values()},
+    **{key.replace("_", " "): key for key in _TASK_IDS.values()},
+    "infested salvage": "salvage",
+    "extermination": "exterminate",
+}
+_RATING_ALIASES = {**RATING, "efficient": RATING["高效"], "legendary": RATING["传奇"]}
+
+
+def mission_id(value: str) -> str:
+    key = value.casefold().strip()
+    if hit := _TASK_ALIASES.get(key):
+        return hit
+    from .parser import tc_filter
+
+    return tc_filter("arbitration", "task", value) or ""
+
+
+def parse_filter(words, *, allow_ratings=True):
+    """查询、排期和订阅共用任务与评级选择。"""
+    from .parser import tc_filter
+
+    tasks, ratings, unknown = set(), (), []
+    today = False
+    items = [
+        word.strip()
+        for value in words
+        for word in value.replace("，", ",").split(",")
+        if word.strip()
+    ]
+    i = 0
+    while i < len(items):
+        raw = items[i]
+        key = raw.casefold()
+        pair = " ".join(items[i : i + 2]).casefold()
+        if i + 1 < len(items) and (task := mission_id(pair)):
+            tasks.add(task)
+            i += 2
+            continue
+        # 旧盘可见「高效」或「传奇」后直接连接的 ASCII 备注。
+        if allow_ratings and (mixed := re.fullmatch(r"(高效|传奇)([a-z][a-z0-9_-]*)", key)):
+            key = mixed[1]
+            unknown.append(raw[len(key) :])
+        if task := mission_id(key):
+            tasks.add(task)
+        elif allow_ratings and (
+            rating_key := (
+                key if key in _RATING_ALIASES else tc_filter("arbitration", "rating", raw)
+            )
+        ):
+            if not ratings:
+                ratings = _RATING_ALIASES[rating_key]
+        elif allow_ratings and (
+            key in ("今天", "今日", "today") or tc_filter("arbitration", "day", raw) == "today"
+        ):
+            today = True
+        else:
+            unknown.append(raw)
+        i += 1
+    return tasks, ratings, today, unknown
+
+
 def parse_rule(rule: str) -> tuple[set[str], tuple[str, ...], list[str]]:
     """拆分订阅规则 → (类型词, 评级集合, 不认识的词)。
 
@@ -441,22 +527,26 @@ def parse_rule(rule: str) -> tuple[set[str], tuple[str, ...], list[str]]:
             ratings = RATING[w]
         elif w in TYPES:
             types.add(TYPE_ALIAS.get(w, w))
+        elif task := mission_id(w):
+            types.add(next(name for name, value in _TASK_IDS.items() if value == task))
         else:
             unknown.append(w)
     return types, ratings, unknown
 
 
-def match_rule(rule: str, sl: dict) -> bool:
+def match_rule(rule: str | dict, sl: dict) -> bool:
     """当前场次是否命中订阅筛选（**空规则 = 全推**）。
 
     语义与仲裁查询指令一致：写了类型就必须类型匹配，写了评级就必须评级匹配，
-    两个都写则同时满足（AND）。不认识的词**不阻塞**（否则用户拼错就永远收不到，
-    比漏筛更糟）—— 订阅时另有提示（见 main._h_dun）。
+    两个都写则同时满足（AND）。仅包含未知词的条件不会匹配。
     """
-    types, ratings, _unknown = parse_rule(rule)
+    if isinstance(rule, dict):
+        types, ratings, unknown = rule["tasks"], rule["ratings"], rule.get("unknown", ())
+    else:
+        types, ratings, _, unknown = parse_filter([rule])
     if not types and not ratings:
-        return True
-    if types and sl.get("mission") not in types:
+        return not unknown
+    if types and mission_id(sl.get("mission") or "") not in types:
         return False
     if ratings and sl.get("tier") not in ratings:
         return False

@@ -23,7 +23,9 @@ from functools import lru_cache, wraps
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import i18n, paths
+from . import drops, i18n, paths
+from .game_terms import game_label, language_term, term
+from .ui_messages import ui
 
 DATA_DIR = Path(__file__).resolve().parent / "data" / "de"
 
@@ -144,6 +146,20 @@ def nodes_zh() -> dict:
     return _load("nodes_zh.json") or {}
 
 
+@path_table_index("nodes_en.json", "nodes_zh.json")
+def node_display_keys(english, chinese) -> dict[str, str]:
+    """按官方中英全名和星区反查节点键。"""
+    out = {}
+    for table in (english, chinese):
+        if not isinstance(table, dict):
+            continue
+        for key, info in table.items():
+            if isinstance(info, dict) and info.get("name") and info.get("system"):
+                shown = f"{info['name']} ({info['system']})"
+                out.setdefault(shown.casefold(), key)
+    return out
+
+
 # 缓存与源表同寿命。_load 清缓存后换表，下一次查询重建索引。
 _SOL_NODE_INDEX: tuple[dict, dict[str, str], dict[tuple[str, str], str]] | None = None
 
@@ -169,6 +185,33 @@ def _sol_node_index(table: dict) -> tuple[dict, dict[str, str], dict[tuple[str, 
     cached = (table, first_by_name, first_by_planet)
     _SOL_NODE_INDEX = cached
     return cached
+
+
+def _node_label_key(value: str) -> str:
+    return " ".join(value.casefold().replace("-", " ").split())
+
+
+@path_table_index("nodes_en.json", "nodes_zh.json", "solNodes.json")
+def _source_node_keys(english, chinese, legacy):
+    names = {}
+    for key, row in english.items():
+        names.setdefault((_node_label_key(row["name"]), row["system"].casefold()), key)
+        if local := chinese.get(key, {}).get("name"):
+            names.setdefault((_node_label_key(local), row["system"].casefold()), key)
+    for key, row in legacy.items():
+        value = row.get("value") or ""
+        match = _PLANET_RE.search(value)
+        if match:
+            system = _REGION_ALIASES.get(match[1], match[1]).casefold()
+            names.setdefault((_node_label_key(value[: match.start()]), system), key)
+    return names
+
+
+def source_node_key(node: str, region: str) -> str:
+    """掉落来源仅接受同节点同星区的绑定。"""
+    return _source_node_keys().get(
+        (_node_label_key(node), _REGION_ALIASES.get(region, region).casefold()), ""
+    )
 
 
 def node_key_of(mission: str, planet: str) -> str:
@@ -214,7 +257,8 @@ def mission_type(key: str) -> str:
     优先用 ``mission_types_zh.json``（由 DE ExportMissionTypes + 官方简中词表生成），
     它才是游戏内显示的那一套；旧表 ``missionTypes.json`` 是英文原值，仅作兜底。
     """
-    zh = (_load("mission_types_zh.json") or {}).get(key)
+    localized = term(key, "name").text if i18n.locale_view() and key.startswith("MT_") else ""
+    zh = localized or (_load("mission_types_zh.json") or {}).get(key)
     if zh:
         return zh
     v = (_load("missionTypes.json") or {}).get(key)
@@ -245,6 +289,30 @@ def __mission_type_by_name_for(_lang: str) -> dict[str, str]:
     return out
 
 
+_MISSION_NAME_ALIAS = {
+    "exterminate": "MT_EXTERMINATION",
+    "assassinate": "MT_ASSASSINATION",
+}
+
+
+def mission_type_display(name: str, *, official_en="") -> str:
+    """从官方任务类型（可能已本地化）复原同一任务的稳定代码。"""
+    if name.startswith("MT_"):
+        return term(name, "name", official_en=official_en).display()
+    view = i18n.locale_view()
+    if not view:
+        return name
+    norm = name.casefold().strip()
+    key = _mission_code_by_name().get(norm) or _MISSION_NAME_ALIAS.get(norm)
+    if key:
+        return term(key, "name", official_en=official_en).display()
+    for (namespace, code), fields in view.terms.items():
+        if namespace == "mission" and (source := fields.get("name")):
+            if norm in {text.casefold() for text in view.term_values[source][::2]}:
+                return term(code, "name", official_en=official_en).display()
+    return official_en or ui("term.missing")
+
+
 def mission_type_zh_by_name(name: str) -> str:
     """英文任务类型名 -> 官方简中（查不到返回空串，调用方自己兜底）。"""
     return _mission_type_by_name().get((name or "").strip().lower(), "")
@@ -266,7 +334,7 @@ def fissure_tier(modifier: str) -> tuple[str, int]:
     return (modifier or "?", 0)
 
 
-def language_text(key: str) -> tuple[str, str]:
+def language_text(key: str, *, exact: bool = False) -> tuple[str, str]:
     """languages.json 查询：完整路径或裸键精确匹配（不做模糊，避免错配多语言串）。"""
     if not key:
         return "", ""
@@ -274,7 +342,7 @@ def language_text(key: str) -> tuple[str, str]:
     hit = table.get(key)
     if hit is None:
         hit = table.get(key.lower())  # DE 给的键多为驼峰，表键是小写
-    if hit is None and "/" in key:
+    if hit is None and not exact and "/" in key:
         hit = table.get(key.rstrip("/").rsplit("/", 1)[-1])
     if isinstance(hit, dict):
         return hit.get("value", ""), hit.get("desc", "")
@@ -358,10 +426,16 @@ def language_text_zh(key: str) -> str:
         中文串；查不到返回空串（调用方自己决定回落到英文还是美化路径）。
         `[PH] …` 占位符视为查不到（见 :func:`_is_placeholder`）。
     """
+    if i18n.locale_view() and key and key.casefold().startswith("/lotus/language/"):
+        return _clean_lang_text(language_term(key).text)
+    return _language_text_for(key, "en" if i18n.is_en() else "zh")
+
+
+def _language_text_for(key: str, lang: str) -> str:
     if not key:
         return ""
-    table = _load("languages_zh.json") or {}
-    ext = _load("zh_ext.json") or {}  # 构建期提取的补充表（见 scripts/build_zh_ext.py）
+    table = _load_file(f"languages_{lang}.json") or {}
+    ext = (_load_file("zh_ext.json") or {}) if lang == "zh" else {}
     # 候选顺序：完整路径 → 小写 →（兼容位）裸尾段。命中即返回**非占位符**的值。
     cands = [key, key.lower()]
     if "/" in key:
@@ -425,7 +499,18 @@ def __challenge_table_for(_lang: str) -> dict:
 
 def challenge_zh(path: str) -> dict:
     """挑战资产路径 -> ``{"name", "desc", "count"}``（官方简中，已解析）。"""
-    return _challenge_table().get(path) or {}
+    row = _challenge_table().get(path) or {}
+    if i18n.locale_view() and path:
+        params = {"COUNT": row["count"]} if row.get("count") is not None else None
+        return dict(
+            row,
+            **{
+                field: term(f"challenge:{path}", field, parameters=params).text
+                or row.get(field, "")
+                for field in ("name", "desc")
+            },
+        )
+    return row
 
 
 _STRIP_STORE = re.compile(r"/StoreItems(?=/)", re.I)
@@ -435,26 +520,41 @@ _CREDIT_PATH = re.compile(r"^(\d[\d,]*)\s*Credits?$", re.I)
 #   /Lotus/Language/PrimePacks/MPVBansheeSinglePackName
 # （DE 在语言键里去掉了 "Prime" 中缀，必须显式还原，否则这些包会被整条跳过）
 _PRIME_PACK_RE = re.compile(r"^(MPV)(.+?)(Prime)?(SinglePack|DualPack)$")
+# DE ExportBundles 的 name 绑定。部分包装路径与语言键分属不同命名空间。
+_PRIME_PACK_KEYS = {
+    "MPVIctusPrimeSentAccessories": "PrimePacks/MPVIctusPrimeSentinelName",
+    "MPVVayasPrimeAccessories": "PrimeStore/MPVVayasPrimeAccessoriesName",
+    "MPVAviaPrimeArmorSet": "Primes/MPVPrimeAviaArmorName",
+    "MPVVervSentrexSentAccessories": "PrimePacks/MPVVervSentrexSentinelName",
+    "PrimeColorPackA": "Bundles/PrimeColorPackAName",
+    "MPVIridosArmorSet": "PrimeStore/MPVIridosArmorSetName",
+    "MPVVoidTraceBundle": "PrimeStore/MPVVoidTraceBundleName",
+}
 
 
 def _prime_pack_name(path: str) -> Optional[str]:
     tail = (path or "").rstrip("/").rsplit("/", 1)[-1]
+    if tail and "/packages/" in path.casefold() and (key := _PRIME_PACK_KEYS.get(tail)):
+        if name := language_text_zh(f"/Lotus/Language/{key}"):
+            return name
     if not tail.startswith("MPV"):
         return None
     cands = [tail, tail.replace("Prime", "")]
     m = _PRIME_PACK_RE.match(tail)
     if m:
         cands.insert(0, f"{m.group(1)}{m.group(2)}{m.group(4)}")
-    for c in cands:
-        for suf in ("Name", ""):
-            hit = language_text_zh(f"/Lotus/Language/PrimePacks/{c}{suf}")
-            if hit:
-                return hit
-    return None
+    keys = [f"/Lotus/Language/PrimePacks/{c}{suf}" for c in cands for suf in ("Name", "")]
+    if i18n.is_en():
+        hits = [language_term(key) for key in dict.fromkeys(keys)]
+        for lang in dict.fromkeys((i18n.current_lang(), "en")):
+            if hit := next((hit for hit in hits if hit.resolved_locale == lang), None):
+                return _clean_lang_text(hit.text)
+        return None
+    return next((hit for key in keys if (hit := language_text_zh(key))), None)
 
 
 # ★ 手工译名补漏：DE 导出表里确实没有的字符串（2026-09-18 起逐条登记）。
-#   按**资产路径尾段**（小写）匹配，对 /StoreItems 前缀变体免疫。
+#   在已登记的完整资产路径上匹配，对 /StoreItems 前缀变体免疫。
 #   放在官方词库之后、英文回退之前 —— DE 将来在导出里补了官方译名，
 #   官方值会自动优先，这里的条目自然让位（留着不碍事）。
 MANUAL_ITEM_NAMES = {
@@ -487,7 +587,9 @@ _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 def credits_text(amount: int) -> str:
     """现金数额：``50,000 现金`` / ``50,000 Credits``。"""
-    return i18n.L(f"{amount:,} 现金", f"{amount:,} Credits")
+    from .formatters import format_currency
+
+    return format_currency("credits", amount)
 
 
 def _blueprint_synth(path: str) -> Optional[str]:
@@ -498,13 +600,11 @@ def _blueprint_synth(path: str) -> Optional[str]:
     `/Lotus/Language/Items/OrokinCatalyst`，两边路径对不上，只能按尾段找。
     只接受**官方中文**基名：英文基名（如 `Orokin Catalyst`）拼上「蓝图」是硬编。
     """
-    if not path.endswith(_ITEM_BLUEPRINT_MARK):
-        return None
     base = path[: -len(_ITEM_BLUEPRINT_MARK)]
     tail = base.rstrip("/").rsplit("/", 1)[-1]
     if not tail:
         return None
-    suffix = i18n.L(_ITEM_BLUEPRINT_SUFFIX, " Blueprint")
+    suffix = ui("item.blueprint_suffix")
     _key, zh = _card_lang_by_tail(tail)
     if zh:
         return zh + suffix
@@ -522,9 +622,29 @@ def item_name_opt_ex(path: str) -> tuple[Optional[str], bool]:
     """
     if not path:
         return (None, False)
-    synth = _blueprint_synth(path)
-    if synth:
-        return (synth, True)
+    if path.casefold().endswith(_ITEM_BLUEPRINT_MARK.casefold()):
+        key = _STRIP_STORE.sub("", path).casefold()
+        if key.startswith("/lotus/language/"):
+            resolved = language_term(path)
+            return (resolved.text if resolved.resolved_locale else None, False)
+        if i18n.is_en():
+            if (resolved := term(path, "name")).resolved_locale:
+                return (resolved.text, False)
+        elif name := official_item_zh(path):
+            return (name, False)
+        elif (resolved := term(path, "name", "en", official_only=True)).resolved_locale:
+            return (resolved.text, False)
+        english, _ = language_text(key, exact=True)
+        if english and key.startswith("/lotus/types/recipes/"):
+            if synth := _blueprint_synth(path):
+                return (synth, True)
+        if key in (
+            "/lotus/types/keys/mummyquestkeyblueprint",
+            "/lotus/types/keys/mummyquest/mummyquestkeyblueprint",
+        ):
+            manual = MANUAL_ITEM_NAMES_EN if i18n.is_en() else MANUAL_ITEM_NAMES
+            return (manual[key.rsplit("/", 1)[-1]], False)
+        return (english or None, False)
     return (_item_name_raw(path), False)
 
 
@@ -560,23 +680,37 @@ def _item_name_raw(path: str) -> Optional[str]:
     """官方词库 -> 英文名 -> 路径美化（不含「蓝图」合成）。"""
     if not path:
         return None
-    name = official_item_zh(path)
-    if name:
-        return name
-    pack = _prime_pack_name(path)
-    if pack:
-        return pack
+    if i18n.is_en() and path.casefold().startswith("/lotus/language/"):
+        resolved = language_term(path)
+        return resolved.text if resolved.resolved_locale else None
     tail = path.rstrip("/").rsplit("/", 1)[-1]
-    manual = MANUAL_ITEM_NAMES_EN if i18n.is_en() else MANUAL_ITEM_NAMES
-    if tail.lower() in manual:
-        return manual[tail.lower()]
     m = _CREDIT_PATH.match(tail)
+    if cash := _credits_asset(path):
+        return cash
+    if i18n.is_en():
+        resolved = term(path, "name")
+        if resolved.resolved_locale == i18n.current_lang():
+            return resolved.text
+        # 同一组合包可能另有独立的客户端语言键。
+        if pack := _prime_pack_name(path):
+            return pack
+        if resolved.resolved_locale:
+            return resolved.text
+    else:
+        if name := official_item_zh(path):
+            return name
+        if pack := _prime_pack_name(path):
+            return pack
     if m:
         return credits_text(int(m.group(1).replace(",", "")))
     # 内融核心捆包（UncommonFusionBundle 等）变体很多但官方统称「内融核心」
     if tail.lower().endswith("fusionbundle"):
-        return language_text_zh("/Lotus/Language/Items/FusionBundle") or i18n.L("内融核心", "Endo")
-    en, _ = language_text(path)
+        if i18n.uses_tc_pack():
+            return language_term("/Lotus/Language/Game/Marker_FusionBundle").text
+        return language_text_zh("/Lotus/Language/Items/FusionBundle") or (
+            "Endo" if i18n.is_en() else "内融核心"
+        )
+    en, _ = language_text(path, exact=i18n.is_en())
     if en:
         m2 = _CREDIT_PATH.match(en)
         if m2:
@@ -619,6 +753,29 @@ def faction_name(code: str) -> str:
     Returns:
         显示用派系名。
     """
+    if code and code.casefold() == "crossfire":
+        return (
+            "Crossfire"
+            if i18n.current_lang() == "en"
+            else game_label(
+                "/Lotus/Language/Missions/MissionName_Crossfire", "多方交战", "Crossfire"
+            )
+        )
+    if i18n.uses_tc_pack() and code:
+        if code.casefold() == "infested":
+            code = "FC_INFESTATION"
+        if not code.startswith("FC_"):
+            key = code.strip().casefold()
+            code = _COMMUNITY_FACTION_CODE.get(key, code)
+            if not code.startswith("FC_"):
+                ids = [
+                    name
+                    for name, record in (_load_file("factionsData_en.json") or {}).items()
+                    if isinstance(record, dict) and record.get("value", "").casefold() == key
+                ]
+                if len(ids) == 1:
+                    code = ids[0]
+        return term(f"faction:{code}", "name").display()
     if code in _FACTION_CN:
         return _FACTION_CN[code]
     v = (_load("factionsData.json") or {}).get(code)
@@ -627,7 +784,43 @@ def faction_name(code: str) -> str:
     return code
 
 
+_SORTIE_BOSS_KEYS = {
+    "HYENA": "BossTheHyena",
+    "KELA": "BossKelaDeThaym",
+    "VOR": "BossCaptainVor",
+    "RUK": "BossGeneralSargasRuk",
+    "HEK": "BossCouncilorVayHek",
+    "KRIL": "BossLieutenantLechKril",
+    "TYL": "BossTylRegor",
+    "JACKAL": "BossTheJackal",
+    "ALAD": "BossAladV",
+    "AMBULAS": "BossAmbulas",
+    "NEF": "NefAnyoName",
+    "RAPTOR": "BossTheRaptor",
+    "PHORID": "BossPhorid",
+    "LEPHANTIS": "BossLephantis",
+    "INFALAD": "BossInfestedAladV",
+}
+_SORTIE_MODIFIER_KEYS = {
+    "LOW_ENERGY": "EnergyReduction",
+    "EXIMUS": "Eximus",
+    "HAZARD_RADIATION": "ExtremeRadiation",
+    "HAZARD_MAGNETIC": "Magnetic",
+    "HAZARD_FOG": "Fog",
+    "HAZARD_FIRE": "Fire",
+    "HAZARD_ICE": "Ice",
+    "HAZARD_COLD": "ExtremeCold",
+    "ARMOR": "DoubleArmor",
+    "SHIELDS": "DoubleShields",
+}
+
+
 def sortie_boss(code: str) -> str:
+    if i18n.uses_tc_pack():
+        key = _SORTIE_BOSS_KEYS.get(code.removeprefix("SORTIE_BOSS_"))
+        return (
+            language_term(f"/Lotus/Language/Bosses/{key}").display() if key else ui("term.missing")
+        )
     v = (_load("sortieData.json") or {}).get("bosses", {}).get(code)
     if isinstance(v, dict):
         return v.get("name", code)
@@ -635,6 +828,15 @@ def sortie_boss(code: str) -> str:
 
 
 def sortie_modifier(code: str) -> str:
+    if i18n.uses_tc_pack():
+        if not code:
+            return ""
+        key = _SORTIE_MODIFIER_KEYS.get(code.removeprefix("SORTIE_MODIFIER_"))
+        return (
+            language_term(f"/Lotus/Language/Sorties/SOModifier{key}").display()
+            if key
+            else ui("term.missing")
+        )
     return (_load("sortieData.json") or {}).get("modifierTypes", {}).get(code, code)
 
 
@@ -721,52 +923,133 @@ PLANET_CN = {
 }
 
 
+# 区域身份来自 ExportRegions 的区域语言键。Lua 与 Deimos 的同名
+# Locations 键分别指 Cervantes 与火卫一的空战节点。
+_REGION_LANGUAGE_KEYS = {
+    "Mercury": "Locations/Mercury",
+    "Venus": "Locations/Venus",
+    "Earth": "Locations/Earth",
+    "Mars": "Locations/Mars",
+    "Phobos": "Locations/Phobos",
+    "Ceres": "Locations/Ceres",
+    "Jupiter": "Locations/Jupiter",
+    "Europa": "Locations/Europa",
+    "Saturn": "Locations/Saturn",
+    "Uranus": "Locations/Uranus",
+    "Neptune": "Locations/Neptune",
+    "Pluto": "Locations/Pluto",
+    "Sedna": "Locations/Sedna",
+    "Eris": "Locations/Eris",
+    "Deimos": "InfestedMicroplanet/SolarMapDeimosName",
+    "Lua": "Locations/Moon",
+    "Void": "Locations/Void",
+    "Kuva Fortress": "Locations/Fortress",
+    "Zariman": "Zariman/ZarimanRegionName",
+    "Duviri": "Locations/Duviri",
+    "Höllvania": "1999/1999MapName",
+    "Sanctum Anatomica": "Entrati/SolarMapEntratiLabsShortcut",
+    "Dark Refractory, Deimos": "TauPrequel/TauPrequelFinal/TauRegion",
+    "Earth Proxima": "Locations/Earth_SPACE",
+    "Venus Proxima": "Locations/Venus_SPACE",
+    "Ceres Proxima": None,
+    "Jupiter Proxima": "Locations/Jupiter_SPACE",
+    "Saturn Proxima": "Locations/Saturn_SPACE",
+    "Uranus Proxima": "Locations/Uranus_SPACE",
+    "Neptune Proxima": "Locations/Neptune_SPACE",
+    "Pluto Proxima": "Locations/Pluto_SPACE",
+    "Veil Proxima": "Locations/DeepSpace_SPACE",
+    "Derelict": "Locations/Derelict",
+    "Conclave": "Locations/Conclave",
+    "Dojo": "Locations/Dojo",
+    "Sanctuary": "Locations/RelayStationSanctuary",
+}
+_REGION_ALIASES = {"Veil": "Veil Proxima", "Sanctum": "Sanctum Anatomica"}
+_REGION_DISPLAY_ZH = {
+    "Höllvania": "霍瓦尼亚",
+    "Sanctum": "解剖圣所",
+    "Sanctum Anatomica": "解剖圣所",
+    "Dark Refractory, Deimos": "深溯池，火卫二",
+    "Derelict": "遗迹船",
+    "Conclave": "武形秘仪",
+    "Dojo": "道场",
+    "Sanctuary": "圣殿",
+    **{
+        f"{planet} Proxima": f"{name}比邻星域"
+        for planet, name in PLANET_CN.items()
+        if f"{planet} Proxima" in _REGION_LANGUAGE_KEYS
+    },
+}
+
+
 def planet_name(planet_en: str) -> str:
-    """星球显示名：中文模式查 PLANET_CN，英文模式原样（官方英文）。"""
+    """通过显式区域身份显示星区，保留既有简中别名。"""
+    if i18n.uses_tc_pack() and (
+        key := _REGION_LANGUAGE_KEYS.get(_REGION_ALIASES.get(planet_en, planet_en))
+    ):
+        return language_term("/Lotus/Language/" + key, official_en=planet_en).text
     if i18n.is_en():
         return planet_en
-    return PLANET_CN.get(planet_en, planet_en)
+    return PLANET_CN.get(planet_en, _REGION_DISPLAY_ZH.get(planet_en, planet_en))
 
 
 _PLANET_RE = re.compile(r"\(([^)]+)\)\s*$")
+_NODE_KEY_RE = re.compile(r"(?:SolNode|EventNode|ClanNode|SettlementNode|HubNode)\d+.*")
+_TC_NODE_NAME_UNAVAILABLE = "節點名稱暫缺"
+
+
+def legacy_node_field(node_key: str, field: str) -> tuple[str, str]:
+    """由旧节点表读取同键的英文名称或区域。"""
+    info = sol_node(node_key)
+    value = (info.get("value") or "").strip()
+    match = _PLANET_RE.search(value)
+    if field == "system":
+        return (match[1].strip() if match else "", "solNodes.json")
+    if match:
+        value = value[: match.start()].strip()
+    return ("" if _NODE_KEY_RE.fullmatch(value) else value, "solNodes.json")
+
+
+def _localized_node_parts(node_key: str) -> tuple[str, str]:
+    """为英文及繁中卡面分别提供节点名和星区。"""
+    name = term(f"node:{node_key}", "name")
+    system = term(f"node:{node_key}", "system").text
+    if name.resolved_locale:
+        label = (
+            planet_name(name.text) if name.source == "solNodes.json" and not system else name.text
+        )
+    else:
+        label = _TC_NODE_NAME_UNAVAILABLE if i18n.uses_tc_pack() else "Node name unavailable"
+    return label, system
 
 
 def _node_name(node_key: str) -> str:
-    """节点显示名，优先用**官方中文节点表**。
-
-    ``nodes_zh.json`` 来自 DE 官方本地化导出（ExportRegions_zh），里面
-    ``奥布山谷 / 夜灵平野 / 神王塔`` 这类才是官方译名；而 ``solNodes.json``
-    的 value 是英文原值（``Orb Vallis (Venus)``），只能汉化括号里的星球。
-    官方表里没有的 key 再回落到 solNodes 的老逻辑。
-
-    Args:
-        node_key: DE 节点 key，如 ``SolNode129``。
-
-    Returns:
-        ``节点名（星球）`` 形式的显示名。
-    """
+    """分别查节点和星区。当前客户端未收录的历史节点沿用同键英文原名。"""
+    if not node_key:
+        return ""
+    if i18n.is_en():
+        label, system = _localized_node_parts(node_key)
+        if not system:
+            return label
+        if i18n.uses_tc_pack():
+            return ui("cycles.phase", phase=label, state=system)
+        return f"{label} ({system})"
     zh = nodes_zh().get(node_key)
     if zh and zh.get("name"):
-        sysname = zh.get("system") or ""
-        if not sysname:
-            return zh["name"]
-        return i18n.L(f"{zh['name']}（{sysname}）", f"{zh['name']} ({sysname})")
+        return f"{zh['name']}（{zh['system']}）" if zh.get("system") else zh["name"]
     info = sol_node(node_key)
     name = info.get("value") or node_key
-    if node_key.endswith("HUB"):  # 中继站/中枢不带敌派后缀
+    if _NODE_KEY_RE.fullmatch(name):
+        label = "节点名称暂缺"
+        if system := legacy_node_field(node_key, "system")[0]:
+            return ui("cycles.phase", phase=label, state=planet_name(system))
+        return label
+    if node_key.endswith("HUB"):
         return name
-    suffix = ""
-    if i18n.is_en():
-        return name + suffix  # 英文模式：solNodes 原文「Node (Planet)」即官方英文
     if name.strip() in PLANET_CN:
-        # ★ 2026-10-11：活动节点（EventNode35 = "Earth"）的值是**无括号**的星球名，
-        #   旧逻辑只汉化括号里的星球 ⇒ 卡面露英文「Earth」。
         return PLANET_CN[name.strip()]
-    m = _PLANET_RE.search(name)
-    if m and m.group(1).strip() in PLANET_CN:
-        planet = PLANET_CN[m.group(1).strip()]
-        name = name[: m.start()].rstrip() + f"（{planet}）"
-    return name + suffix
+    if (m := _PLANET_RE.search(name)) and m[1].strip() in PLANET_CN:
+        return name[: m.start()].rstrip() + f"（{PLANET_CN[m[1].strip()]}）"
+    return name
 
 
 def _prettify(path: str) -> str:
@@ -797,16 +1080,9 @@ def _fmt_left(ms_left: int) -> str:
     90 分钟、相隔 60 分钟，前一批已过期 8 分钟）。负值一律返回「已结束」，
     由调用方决定过滤（`_parse_void_storms` 已过滤）或标注。
     """
-    if ms_left <= 0:
-        return i18n.L("已结束", "Ended")
-    secs = ms_left // 1000
-    h, rem = divmod(secs, 3600)
-    m, s = divmod(rem, 60)
-    if h:
-        return f"{h}h {m}m"
-    if m:
-        return f"{m}m {s}s"
-    return f"{s}s"
+    from .formatters import format_countdown
+
+    return format_countdown(ms_left / 1000, "source")
 
 
 def earth_cycle(cetus: dict) -> dict:
@@ -1077,20 +1353,109 @@ def _parse_synth(raw: dict) -> list[dict]:
     return out
 
 
+@lru_cache(maxsize=1)
+def _fissure_mission_names() -> dict[str, tuple[str, str]]:
+    """索引官方任务代码、稳定名称和社区兼容名称。"""
+    en_types = _load("mission_types_en.json") or {}
+    zh_types = _load_file("mission_types_zh.json") or {}
+    legacy = _load("missionTypes.json") or {}
+    names = {}
+    for code in dict.fromkeys((*en_types, *legacy)):
+        old = legacy.get(code, {}).get("value", "")
+        en = en_types.get(code) or old or code
+        zh = zh_types.get(code) or en
+        for alias in (code, en, zh, old):
+            if alias:
+                names.setdefault(alias.casefold(), (zh, en))
+    zh_nodes = _load_file("nodes_zh.json") or {}
+    for key, node in (_load("nodes_en.json") or {}).items():
+        if en := node.get("type"):
+            zh = (zh_nodes.get(key) or {}).get("type") or en
+            names.setdefault(en.casefold(), (zh, en))
+            names.setdefault(zh.casefold(), (zh, en))
+    for alias, canonical in {
+        "遭遇战": "skirmish",
+        "assassinate": "assassination",
+        "营救": "rescue",
+        "感染打捞": "infested salvage",
+        "炼金": "alchemy",
+        "虚空级联": "void cascade",
+    }.items():
+        if canonical in names:
+            names.setdefault(alias, names[canonical])
+    return names
+
+
+def fissure_mission(node: str, *reported: str) -> tuple[str, str]:
+    """返回当前语言任务名与稳定英文键，只有缺值或泛称时才补节点模式。"""
+    names = _fissure_mission_names()
+    for value in reported:
+        value = value.strip() if isinstance(value, str) else ""
+        if value and value.casefold() not in {"mt_railjack", "railjack"}:
+            match = names.get(value.casefold())
+            zh, en = match or (value, value)
+            if i18n.uses_tc_pack():
+                official_en = en if match else sol_node(node).get("type") or ""
+                if official_en.casefold() != en.casefold():
+                    official_en = ""
+                return _fissure_mission_tc(value, en, official_en=official_en), en
+            localized = (
+                term(value, "name").text if i18n.locale_view() and value.startswith("MT_") else ""
+            )
+            return localized or (en if i18n.is_en() else zh), en
+    en = ((_load("nodes_en.json") or {}).get(node) or {}).get("type") or sol_node(node).get(
+        "type", ""
+    )
+    zh, en = names.get(en.casefold(), (en, en))
+    if i18n.uses_tc_pack():
+        return _fissure_mission_tc("", en, official_en=en), en
+    return (en if i18n.is_en() else zh), en
+
+
+def _fissure_mission_tc(reported: str, canonical: str, *, official_en: str) -> str:
+    if not canonical:
+        return ""
+    direct = {
+        "skirmish": "/Lotus/Language/Missions/MissionName_Railjack",
+        "volatile": "/Lotus/Language/Missions/MissionName_RailjackVolatile",
+        "mirror defense": "/Lotus/Language/Missions/MissionName_DualDefense",
+        "conjunction survival": "/Lotus/Language/Missions/MissionName_VoidEclipse",
+        "salvage": "/Lotus/Language/Missions/MissionName_Purify",
+        "infested salvage": "/Lotus/Language/Missions/MissionName_Purify",
+    }
+    if key := direct.get(canonical.casefold()):
+        return language_term(key, official_en=official_en).display()
+    code = reported if reported.startswith("MT_") else _export_mission_code(canonical.casefold())
+    english = "" if official_en.startswith("MT_") else official_en
+    return term(f"mission:{code or canonical}", "name", official_en=english).display()
+
+
+@lru_cache(maxsize=256)
+def _export_mission_code(english: str) -> str:
+    matches = [
+        code
+        for code, value in (_load_file("mission_types_en.json") or {}).items()
+        if value.casefold() == english
+    ]
+    return matches[0] if len(matches) == 1 else ""
+
+
 def _parse_fissures(raw: dict) -> list[dict]:
     out = []
     for src, is_storm in (("ActiveMissions", False), ("VoidStorms", True)):
         for m in raw.get(src) or []:
             tier, tier_num = fissure_tier(m.get("Modifier") or m.get("ActiveMissionTier") or "")
+            node = m.get("Node") or ""
+            code = m.get("MissionType") or ""
+            mission, mission_key = fissure_mission(node, code)
             out.append(
                 {
                     "id": _oid(m.get("_id")),
-                    "node": _node_name(m.get("Node", "")),
-                    "nodeKey": m.get("Node", ""),
-                    # ★ 2026-10-11：VoidStorms 条目**不带** MissionType（实测），
-                    #   旧写法恒为空 ⇒ 裂隙卡上九重天行没有任务类型；回落节点表的类型。
-                    "missionType": mission_type(m.get("MissionType", ""))
-                    or sol_node(m.get("Node", "")).get("type", ""),
+                    "node": _node_name(node),
+                    "nodeKey": node,
+                    "missionType": mission,
+                    "missionKey": mission_key,
+                    "missionCode": code,
                     "tier": tier,
                     "tierNum": tier_num,
                     "isHard": bool(m.get("Hard")),
@@ -1113,7 +1478,7 @@ def node_level(key: str) -> str:
 
 def level_text(lv: str) -> str:
     """敌人等级区间：``33-35级`` / ``Lv 33-35``。"""
-    return i18n.L(f"{lv}级", f"Lv {lv}")
+    return ui("common.level", level=lv)
 
 
 # 执刑官猎杀三个阶段的敌人等级 —— **wiki `Archon Hunt` 原文**（Rules 节）：
@@ -1209,6 +1574,8 @@ def _parse_void_trader(entry: dict, now_ms: int) -> dict:
     if "Baro" in character or "Teel" in character:
         # DE 源给的是「Baro'Ki Teel」（官方拼写彩蛋），统一成常用名
         character = "Baro Ki'Teer"
+    if i18n.uses_tc_pack():
+        character = language_term("/Lotus/Language/G1Quests/VoidTraderName").text
     return {
         "id": _oid(entry.get("_id")),
         "character": character,
@@ -1244,42 +1611,129 @@ def _parse_daily_deals(raw: dict) -> list[dict]:
     return out
 
 
+def _event_identity(source, asset_id="", language_key="", parameters=None):
+    return {
+        "asset_id": asset_id,
+        "language_key": language_key,
+        "parameters": dict(parameters or {}),
+        "source": source,
+    }
+
+
+def _script_parameters(row):
+    raw = row.get("parameters") or row.get("params") or {}
+    if isinstance(raw, dict):
+        return dict(raw)
+    if not isinstance(raw, (list, tuple)):
+        return {}
+    return {
+        entry["n"]: entry["v"]
+        for entry in raw
+        if isinstance(entry, dict) and "n" in entry and "v" in entry
+    }
+
+
+def _bind_script_text(text, parameters):
+    for slot, value in parameters.items():
+        text = text.replace(f"|{slot}|", str(value))
+    return text
+
+
+def _nightwave_metadata():
+    return (_load_file("nightwave_zh.json") or {}).get("challenges") or {}
+
+
+def _nightwave_keys(path):
+    base = f"/Lotus/Language/NightwaveChallenges/Challenge_{path.rsplit('/', 1)[-1]}"
+    return base + "_Name", base + "_Description"
+
+
+def nightwave_text(path: str) -> tuple[str, str]:
+    """活动资产键对应的英文标题和描述模板。"""
+    english = _load_file("languages_en.json") or {}
+    name, description = _nightwave_keys(path)
+    return english.get(name) or "", english.get(description) or ""
+
+
+def _nightwave_challenge(path, source, row):
+    meta = _nightwave_metadata().get(path) or {}
+    title_key, desc_key = _nightwave_keys(path) if path else ("", "")
+    params = _script_parameters(row)
+    count = row.get("required", meta.get("required"))
+    if count is not None:
+        params.setdefault("COUNT", count)
+    title = desc = ""
+    title_source = desc_source = "client"
+    if path and i18n.uses_tc_pack():
+        name_result = language_term(title_key)
+        desc_result = term(desc_key, "text", parameters=params)
+        title = name_result.text if name_result.resolved_locale else ""
+        desc = desc_result.text if desc_result.resolved_locale else ""
+    elif path and i18n.is_en():
+        title, desc = nightwave_text(path)
+    elif path:
+        title, desc = meta.get("name") or "", meta.get("desc") or ""
+    if not title:
+        title = row.get("title") or language_text(path)[0] or _prettify(path)
+        title_source = source if row.get("title") else "asset"
+    if not desc:
+        desc = row.get("desc") or row.get("description") or ""
+        desc_source = source if desc else ""
+    if i18n.current_lang() != "zh":
+        desc = _bind_script_text(desc, params)
+    return {
+        "id": _oid(row.get("id") or row.get("_id")),
+        "title": re.sub(r"^Season (Daily|Weekly) (Permanent )?", "", title),
+        "desc": desc,
+        "standing": row.get("standing") or row.get("reputation") or meta.get("standing"),
+        "required": params.get("COUNT"),
+        "path": path,
+        "isDaily": bool(
+            row.get("isDaily") or row.get("Daily") or row.get("IsDaily") or "/Daily/" in path
+        ),
+        "isElite": bool(
+            row.get("isElite")
+            or row.get("Elite")
+            or row.get("IsElite")
+            or "Elite" in title
+            or "/WeeklyHard/" in path
+        ),
+        "activation": row.get("activation") or _iso_of(row, "Activation"),
+        "expiry": row.get("expiry") or _iso_of(row, "Expiry"),
+        "title_source": title_source,
+        "desc_source": desc_source,
+        "description_key": desc_key,
+        **_event_identity(source, path, title_key, params),
+    }
+
+
 def _parse_nightwave(season: dict) -> dict:
-    zh = (_load("nightwave_zh.json") or {}).get("challenges") or {}
-    challenges = []
-    for ch in season.get("ActiveChallenges") or []:
-        path = ch.get("Challenge", "")
-        meta = zh.get(path) or {}
-        name, _ = language_text(path)
-        title = meta.get("name") or name or _prettify(path)
-        title = re.sub(r"^Season (Daily|Weekly) (Permanent )?", "", title)
-        challenges.append(
-            {
-                "id": _oid(ch.get("_id")),
-                "title": title,
-                "desc": meta.get("desc", ""),
-                "standing": meta.get("standing"),
-                "required": meta.get("required"),
-                "path": path,
-                "isDaily": bool(ch.get("Daily") or ch.get("IsDaily")),
-                # ★ 2026-10-11：精英周常的资产路径在 `/WeeklyHard/` 下（如
-                #   `.../Seasons/WeeklyHard/SeasonWeeklyHardKuvaSurvivalNoCapsules`），DE 不给 Elite 字段、
-                #   中文标题也不含 "Elite" ⇒ 旧判据恒假，7000 声望的精英项混在普通周常里。
-                "isElite": bool(ch.get("Elite") or ch.get("IsElite"))
-                or "Elite" in title
-                or "/WeeklyHard/" in path,
-                "activation": _iso_of(ch, "Activation"),
-                "expiry": _iso_of(ch, "Expiry"),
-            }
-        )
     return {
         "id": _oid(season.get("_id")),
         "season": season.get("Season"),
         "phase": season.get("Phase"),
         "activation": _iso_of(season, "Activation"),
         "expiry": _iso_of(season, "Expiry"),
-        "activeChallenges": challenges,
+        "activeChallenges": [
+            _nightwave_challenge(ch.get("Challenge") or "", "de", ch)
+            for ch in season.get("ActiveChallenges") or []
+        ],
     }
+
+
+def community_nightwave(value):
+    by_tail = {}
+    for path in _nightwave_metadata():
+        by_tail.setdefault(path.rsplit("/", 1)[-1].casefold(), []).append(path)
+    rows = []
+    for row in value.get("activeChallenges") or []:
+        path = row.get("asset_id") or row.get("path") or row.get("uniqueName") or ""
+        if not path:
+            tail = re.sub(r"^\d+", "", str(row.get("id") or "")).casefold()
+            matches = by_tail.get(tail) or []
+            path = matches[0] if len(matches) == 1 else ""
+        rows.append(_nightwave_challenge(path, "community", row))
+    return dict(value, activeChallenges=rows, source="community")
 
 
 # 2026-11-09 快照中按警报 ID 对拍 DE 的 descText 与社区接口的英文 description。
@@ -1291,7 +1745,53 @@ _ALERT_TITLES_EN = {
 _ALERT_KEYS_BY_TITLE = {text.casefold(): key for key, text in _ALERT_TITLES_EN.items()}
 
 
-def _alert_title(key: str) -> str:
+# DE 客户端 44.1.4 词表中已核实的文本，补齐冻结繁中包缺少的键。
+_EVENT_TEXT_TC = {
+    "/Lotus/Language/Alerts/TennoUnitedAlert": "Tenno 聯合警報",
+    "/Lotus/Language/Alerts/LotusGiftDesc": "Lotus 的賞賜",
+    "/Lotus/Language/TauPrologue/EventAlertTitle": "偵測到月肉體源點",
+    "/Lotus/Language/G1Quests/HeatFissuresEventDesc": "封印奧布山谷的裂縫",
+    "/Lotus/Language/GameModes/RecurringGhoulAlertDesc": "幫助 Konzu 消滅平野上的 Grineer 屍鬼",
+}
+
+# 简中随包词表缺少这两条说明。按 44.1.4 同键客户端原文审校补齐。
+_EVENT_TEXT_ZH = {
+    "/Lotus/Language/G1Quests/HeatFissuresEventDesc": "封印奥布山谷的裂缝",
+    "/Lotus/Language/GameModes/RecurringGhoulAlertDesc": "帮助 Konzu 消灭平野上的 Grineer 尸鬼",
+}
+
+
+def _credits_asset(path):
+    if "/types/pickups/credits/" in path.casefold():
+        if match := _CREDIT_PATH.fullmatch(path.rstrip("/").rsplit("/", 1)[-1]):
+            return credits_text(int(match[1].replace(",", "")))
+    return ""
+
+
+def _reward_facts(reward):
+    reward = reward if isinstance(reward, dict) else {}
+    pairs = []
+    known = set()
+    for item in reward.get("countedItems") or []:
+        if isinstance(item, dict) and (path := item.get("ItemType")):
+            count = item.get("ItemCount")
+            pairs.append((path, int(count) if isinstance(count, (int, float)) and count > 0 else 1))
+            known.add(path)
+    for item in reward.get("items") or []:
+        path = item.get("ItemType") if isinstance(item, dict) else item
+        count = item.get("ItemCount") if isinstance(item, dict) else 1
+        if isinstance(path, str) and path and path not in known:
+            pairs.append((path, int(count) if isinstance(count, (int, float)) and count > 0 else 1))
+    return {
+        "credits": reward.get("credits"),
+        "items": [p for p, _ in pairs],
+        "counts": [c for _, c in pairs],
+    }
+
+
+def _alert_title(key: str, parameters=None) -> str:
+    if i18n.uses_tc_pack() and key:
+        return _tc_event_text(key, "", parameters)[0] or _ALERT_TITLES_EN.get(key, "")
     text = language_text_zh(key)
     if text or not i18n.is_en():
         return text
@@ -1299,6 +1799,18 @@ def _alert_title(key: str) -> str:
     if en and not _is_placeholder(en):
         return _clean_lang_text(en)
     return _ALERT_TITLES_EN.get(key, "")
+
+
+def tc_alert_rewards(reward: dict) -> list[str]:
+    """按警报奖励路径取官方显示名，数量来自同一条奖励记录。"""
+    names = []
+    counts = reward.get("counts") or []
+    for index, path in enumerate(reward.get("items") or []):
+        result = term(path, "name")
+        name = _credits_asset(path) or (result.text if result.resolved_locale else _prettify(path))
+        count = counts[index] if index < len(counts) else 1
+        names.append(f"{name} ×{count}" if count > 1 else name)
+    return names
 
 
 def _parse_alerts(raw: dict) -> list[dict]:
@@ -1315,16 +1827,18 @@ def _parse_alerts(raw: dict) -> list[dict]:
     for a in raw.get("Alerts") or []:
         mission = a.get("MissionInfo") or a.get("Mission") or {}
         reward = mission.get("missionReward") or mission.get("Reward") or {}
-        items = reward.get("items") or reward.get("countedItems") or []
-        # ★ 2026-10-16：countedItems 带 ItemCount（如活动资源 ×50），与路径成对保留；
-        #   旧实现只取 ItemType，数量被丢（入侵 / 其他段都保留了，唯独警报漏）。
-        pairs = [
-            (it.get("ItemType"), it.get("ItemCount")) if isinstance(it, dict) else (it, None)
-            for it in items
-        ]
-        pairs = [(p, c) for p, c in pairs if p]
-        paths = [p for p, _ in pairs]
-        counts = [int(c) if isinstance(c, (int, float)) and c > 0 else 1 for _, c in pairs]
+        reward = _reward_facts(reward)
+        paths = reward["items"]
+        source = raw.get("source", "de")
+        key = mission.get("descText") or ""
+        params = _script_parameters(mission) or _script_parameters(a)
+        title = _bind_script_text(_alert_title(key, params), params)
+        title_source = "client" if title else ""
+        if not title and (original := mission.get("description")):
+            localized = _community_text(original)
+            if i18n.is_en() or i18n.uses_tc_pack() or localized != original:
+                title = localized
+                title_source = source
         out.append(
             {
                 "id": _oid(a.get("_id")),
@@ -1338,17 +1852,11 @@ def _parse_alerts(raw: dict) -> list[dict]:
                     "faction": faction_name(mission.get("faction", "")),
                     "min_level": mission.get("minEnemyLevel"),
                     "max_level": mission.get("maxEnemyLevel"),
-                    "desc": _alert_title(mission.get("descText") or ""),
-                    "reward": {
-                        "credits": reward.get("credits"),
-                        # 兼容字段：旧卡面/推送只认 item —— 先给 prettify 兜底
-                        # （WM 不可用时也不至于是裸路径）；客户端拿到 item_names 后
-                        # 会覆盖成中文名。
-                        "item": _prettify(paths[0]) if paths else None,
-                        "items": paths,
-                        "counts": counts,
-                    },
+                    "desc": title,
+                    "title_source": title_source,
+                    "reward": dict(reward, item=_prettify(paths[0]) if paths else None),
                 },
+                **_event_identity(source, mission.get("asset_id") or key, key, params),
             }
         )
     return out
@@ -1394,30 +1902,47 @@ def _parse_invasions(raw: dict) -> list[dict]:
             reward = inv.get(reward_key) or {}
             if isinstance(reward, list):  # 无奖励时 DE 给 [] 而不是 {}
                 reward = {}
-            items = reward.get("countedItems") or []
+            facts = _reward_facts(reward)
             parts: list[str] = []
-            for it in items:
-                name, _synth = item_name_opt_ex(it.get("ItemType", ""))
+            for path, cnt in zip(facts["items"], facts["counts"]):
+                name, _synth = item_name_opt_ex(path)
                 if name is None:
-                    name = _prettify(it.get("ItemType", ""))
+                    name = _prettify(path)
                 elif _synth:
                     synth.append(name)
-                cnt = it.get("ItemCount") or 1
                 if not name:
                     continue
                 parts.append(f"{name}" + (f" ×{cnt}" if cnt > 1 else ""))
             credits = reward.get("credits")
             if credits:
-                parts.append(f"{credits:,} 现金")
+                parts.append(credits_text(credits))
             code = inv.get(faction_key, "")
             # 同时留一份原始代码：显示层要按平台（国际服/国服）换译名体系
-            return {"faction": faction_name(code), "faction_code": code, "items": parts}
+            return {
+                "faction": faction_name(code),
+                "faction_code": code,
+                "items": parts,
+                "reward": facts,
+            }
 
+        key = inv.get("LocTag") or ""
+        params = _script_parameters(inv)
+        source = raw.get("source", "de")
+        localized = _tc_event_text(key, "", params)[0] if i18n.uses_tc_pack() else text_cn(key)
+        original = inv.get("description") or ""
         out.append(
             {
                 "id": _oid(inv.get("_id")),
                 "node": _node_name(inv.get("Node", "")),
-                "desc": text_cn(inv.get("LocTag", "")) or _prettify(inv.get("LocTag", "")),
+                "desc": _bind_script_text(localized or original or _prettify(key), params),
+                "desc_source": "client"
+                if localized
+                else source
+                if original
+                else "asset"
+                if key
+                else "",
+                **_event_identity(source, inv.get("asset_id") or key, key, params),
                 "attacker": _side("Faction", "AttackerReward"),
                 "defender": _side("DefenderFaction", "DefenderReward"),
                 "attacker_pct": at_pct,
@@ -1465,7 +1990,12 @@ def _parse_news(raw: dict) -> list[dict]:
     out = []
     for e in raw.get("Events") or []:
         msgs = {m.get("LanguageCode"): m.get("Message") for m in e.get("Messages") or []}
-        text = _news_message(msgs)
+        provenance = {}
+        if i18n.uses_tc_pack():
+            text, actual = _tc_news_message(msgs)
+            provenance = {"message_language": actual, "message_source": "de"}
+        else:
+            text = _news_message(msgs)
         if not text:
             continue
         out.append(
@@ -1476,10 +2006,122 @@ def _parse_news(raw: dict) -> list[dict]:
                 "date": _iso_of(e, "Date"),
                 "priority": bool(e.get("Priority")),
                 "community": bool(e.get("Community")),
+                **provenance,
             }
         )
     out.sort(key=lambda n: (n["date"], n["priority"]), reverse=True)
     return out
+
+
+def _tc_news_message(messages, original=""):
+    for language in ("tc", "zh-hant", "zh-tw", "en"):
+        raw = messages.get(language)
+        if not isinstance(raw, str) or not (raw := raw.strip()):
+            continue
+        if raw.startswith("/Lotus/Language/"):
+            localized = term(raw, "text")
+            if localized.resolved_locale:
+                return localized.text, localized.resolved_locale
+        else:
+            return raw, "en" if language == "en" else "tc"
+    return original.strip(), "unknown"
+
+
+def _tc_event_text(value: str, upstream_language: str, parameters=None) -> tuple[str, str]:
+    if value.startswith("/Lotus/Language/"):
+        resolved = term(value, "text", parameters=parameters)
+        if resolved.resolved_locale == "tc":
+            return resolved.text, "tc"
+        if value in _EVENT_TEXT_TC:
+            return _EVENT_TEXT_TC[value], "tc"
+        return (resolved.text, resolved.resolved_locale) if resolved.resolved_locale else ("", "")
+    return value.strip(), upstream_language if value.strip() else ""
+
+
+_GOAL_KEYS = {
+    "HeatFissure": (
+        "/Lotus/Language/G1Quests/HeatFissuresEventName",
+        "/Lotus/Language/G1Quests/HeatFissuresEventDesc",
+    ),
+    "GhoulEmergence": (
+        "/Lotus/Language/GameModes/RecurringGhoulAlert",
+        "/Lotus/Language/GameModes/RecurringGhoulAlertDesc",
+    ),
+    "WaterFight": ("/Lotus/Language/Alerts/TacAlertWaterFight", ""),
+    "RoadToTauEvent": (
+        "/Lotus/Language/TauPrologue/RoadToTauEventName",
+        "/Lotus/Language/TauPrologue/RoadToTauShortEventDesc",
+    ),
+}
+
+
+def _goal_text(tag, title, description, source, parameters, *, title_key="", description_key=""):
+    key, desc_key = _GOAL_KEYS.get(tag, ("", ""))
+    key = title_key or key
+    desc_key = description_key or desc_key
+    if title.startswith("/Lotus/Language/"):
+        key = title
+    if description.startswith("/Lotus/Language/"):
+        desc_key = description
+    title_source = desc_source = source
+    original = (title if key != title else "", description if desc_key != description else "")
+    if i18n.uses_tc_pack():
+        name, name_language = _tc_event_text(key, "", parameters)
+        desc, desc_language = _tc_event_text(desc_key, "", parameters)
+        if name:
+            title_source = "client"
+        else:
+            name, name_language = _tc_event_text(
+                original[0], "en" if source == "community" else "unknown"
+            )
+        if desc:
+            desc_source = "client"
+        else:
+            desc, desc_language = _tc_event_text(
+                original[1], "en" if source == "community" else "unknown"
+            )
+        if not name:
+            name = desc or _prettify(tag) or ui("term.missing")
+            name_language = desc_language if desc else ""
+            title_source = desc_source if desc else "asset"
+    else:
+        if source == "de":
+            name = text_cn(title or key)
+            desc = text_cn(description or desc_key)
+            title_source = "client" if key and name else "asset"
+            desc_source = "client" if desc_key and desc else ""
+            raw_name = name or desc or _prettify(tag) or ("Event" if i18n.is_en() else "活动")
+            name = (_load("events_zh.json") or {}).get(raw_name) or raw_name
+        else:
+            name, desc = _community_text(title), _community_text(description)
+            if i18n.is_en() or tag == "RoadToTauEvent":
+                if localized_title := text_cn(key):
+                    name, title_source = localized_title, "client"
+                if localized_desc := text_cn(desc_key):
+                    desc, desc_source = localized_desc, "client"
+        if not i18n.is_en() and desc_key:
+            if localized_desc := language_text_zh(desc_key):
+                desc, desc_source = localized_desc, "client"
+            elif desc_key in _EVENT_TEXT_ZH and not _CJK_RE.search(desc or ""):
+                desc, desc_source = _EVENT_TEXT_ZH[desc_key], "reviewed"
+        lang = i18n.current_lang()
+        name_language, desc_language = lang, lang if desc else ""
+    name = _bind_script_text(name, parameters)
+    desc = _DT_TAG_SUB.sub("", _bind_script_text(desc, parameters)).strip()
+    if name and desc.startswith(name):
+        desc = desc[len(name) :].strip(" ：:")
+        if source == "de":
+            desc = desc.split("获取地点")[0].strip()
+    return {
+        "name": name,
+        "desc": desc,
+        "name_language": name_language,
+        "desc_language": desc_language,
+        "title_source": title_source,
+        "desc_source": desc_source if desc else "",
+        "description_key": desc_key,
+        **_event_identity(source, key or tag, key, parameters),
+    }
 
 
 def community_news(rows: list) -> list[dict]:
@@ -1494,9 +2136,15 @@ def community_news(rows: list) -> list[dict]:
             for code, value in (translations.items() if isinstance(translations, dict) else ())
             if isinstance(value, str)
         }
-        if not msgs.get("en", "").strip() and isinstance(row.get("message"), str):
+        provenance = {}
+        if i18n.uses_tc_pack():
+            original = row.get("message")
+            message, actual = _tc_news_message(msgs, original if isinstance(original, str) else "")
+            provenance = {"message_language": actual, "message_source": "community"}
+        elif not msgs.get("en", "").strip() and isinstance(row.get("message"), str):
             msgs["en"] = row["message"]
-        message = _news_message(msgs)
+        if not i18n.uses_tc_pack():
+            message = _news_message(msgs)
         if message:
             out.append(
                 dict(
@@ -1505,6 +2153,7 @@ def community_news(rows: list) -> list[dict]:
                     date=row.get("date") or "",
                     priority=bool(row.get("priority")),
                     community=bool(row.get("community") or row.get("isCommunity")),
+                    **provenance,
                 )
             )
     out.sort(key=lambda n: (n.get("date") or "", bool(n.get("priority"))), reverse=True)
@@ -1523,6 +2172,32 @@ _PROJECT_KEYS = [
     ("利刃豺狼舰队", "Razorback Armada", "Corpus", "利刃豺狼舰队"),
     ("未知项目", "", "", ""),
 ]
+
+
+_PROJECT_LANG_KEYS = {
+    "Balor Fomorian": (
+        "/Lotus/Language/G1Quests/FomorianRevengeBattleName",
+        "/Lotus/Language/Menu/Profile_SabotageEvent",
+    ),
+    "Razorback Armada": (
+        "/Lotus/Language/Menu/CorpusRazorbackProject",
+        "/Lotus/Language/Menu/CorpusRazorbackProject",
+    ),
+}
+
+
+def _construction_project_name(en: str, zh: str) -> str:
+    if i18n.uses_tc_pack():
+        pair = _PROJECT_LANG_KEYS.get(en)
+        return language_term(pair[0]).text if pair else ui("term.missing")
+    return en or zh if i18n.is_en() else zh
+
+
+def _construction_project_event(en: str, event: str) -> str:
+    if i18n.uses_tc_pack():
+        pair = _PROJECT_LANG_KEYS.get(en)
+        return language_term(pair[1]).text if pair else ui("term.missing")
+    return _PROJECT_EVENT_EN.get(event, event) if i18n.is_en() else event
 
 
 def _parse_construction(raw: dict) -> dict:
@@ -1544,11 +2219,17 @@ def _parse_construction(raw: dict) -> dict:
             continue  # 进度为 0 的项没有展示价值
         projects.append(
             {
-                "name": i18n.L(name, en or name),
+                "name": _construction_project_name(en, name)
+                if en or i18n.current_lang() == "zh"
+                else ui("construction.unnamed_project", number=i + 1),
                 "en": en,
                 "faction": faction,
-                "event": i18n.L(event, _PROJECT_EVENT_EN.get(event, event)),
+                "event": _construction_project_event(en, event)
+                if en or i18n.current_lang() == "zh"
+                else ui("construction.unnamed_event"),
                 "pct": val,
+                "project_number": i + 1,
+                "source": "de",
             }
         )
 
@@ -1570,7 +2251,8 @@ def _parse_construction(raw: dict) -> dict:
             continue
         assaults.append(
             {
-                "name": hit[0],
+                "name": _construction_project_name(hit[1], hit[0]),
+                "en": hit[1],
                 "victim": _node_name(g.get("VictimNode") or ""),
                 "health": float(g.get("HealthPct") or 0),
                 "expiry": _iso(_ms(g.get("Expiry"))),
@@ -1643,11 +2325,16 @@ def _parse_void_storms(raw: dict, now_ms: int) -> list[dict]:
         if end and end <= now_ms:
             continue  # 已结束：用户看卡时已不可玩
         left_ms = (end or now_ms) - now_ms
+        code = s.get("MissionType") or ""
+        mission, mission_key = fissure_mission(node, code)
         out.append(
             {
                 "node": node,
+                "nodeKey": node,
                 "nodeCn": _node_name(node) if node else "?",
-                "missionType": sol_node(node).get("type", ""),
+                "missionType": mission,
+                "missionKey": mission_key,
+                "missionCode": code,
                 "tier": VOIDSTORM_TIER_CN.get(
                     s.get("ActiveMissionTier", ""), s.get("ActiveMissionTier", "")
                 ),
@@ -1669,32 +2356,30 @@ def _parse_goals(raw: dict, now_ms: int) -> list[dict]:
     条目并标记 ``ended``，由显示层写「已结束」。
     """
     out = []
-    zh_override = _load("events_zh.json") or {}
     for g in raw.get("Goals") or []:
         end = _ms(g.get("Expiry"))
         grace = _ms(g.get("GracePeriod"))
         if end and end < now_ms and (not grace or grace < now_ms):
             continue
-        desc_zh = text_cn(g.get("Desc") or "")
-        tip_zh = text_cn(g.get("ToolTip") or "")
-        raw_name = desc_zh or tip_zh or _prettify(g.get("Tag") or "") or "活动"
-        name = zh_override.get(raw_name) or raw_name
-        # 描述：优先 ToolTip（更完整），去掉 <DT_xxx> 标记与换行
-        desc = _DT_TAG_SUB.sub("", tip_zh or "").strip()
-        if desc.startswith(name):
-            desc = desc[len(name) :].strip(" ：:")
-            desc = desc.split("获取地点")[0].strip()
+        text = _goal_text(
+            g.get("Tag") or "",
+            g.get("Desc") or "",
+            g.get("ToolTip") or "",
+            "de",
+            _script_parameters(g),
+        )
         rw = g.get("Reward") or {}
+        reward = _reward_facts(rw)
         rewards = [item_name(i) for i in (rw.get("items") or [])]
         for ci in rw.get("countedItems") or []:
             rewards.append(f"{item_name(ci.get('ItemType', ''))} ×{ci.get('ItemCount', '')}")
+        if reward["credits"]:
+            rewards.append(credits_text(reward["credits"]))
         rewards = [r for r in rewards if r and r != "?"]
         out.append(
             {
-                "name": name,
                 "tag": g.get("Tag") or "",
                 "faction": faction_name(g.get("Faction") or "") if g.get("Faction") else "",
-                "desc": desc,
                 "node": _node_name(g.get("Node") or "") if g.get("Node") else "",
                 "count": g.get("Count"),
                 "goal": g.get("Goal"),
@@ -1704,6 +2389,8 @@ def _parse_goals(raw: dict, now_ms: int) -> list[dict]:
                 "timeLeft": _fmt_left((end or now_ms) - now_ms),
                 "_endMs": end or 0,
                 "rewards": rewards,
+                "reward": reward,
+                **text,
             }
         )
     # 进行中的排前面，其余按剩余时间
@@ -1712,28 +2399,97 @@ def _parse_goals(raw: dict, now_ms: int) -> list[dict]:
     return out
 
 
+_CONCLAVE_CHALLENGE_KEYS = {
+    "GameModeWins": "GameModeWins",
+    "GameModeComplete": "GameModeComplete",
+    "OtherChallengeCompleteANY": "OtherChallengeCompleteANY",
+    "MatchCompleteEASY": "GameModeWins",
+    "FlagCaptureMEDIUM": "FlagCapture",
+    "KillsStreakHARD": "KillStreak",
+    "KillsHeadShotsEASY": "KillsHeadShots",
+    "KillsPrimaryEASY": "KillsPrimary",
+    "KillsPowerHARD": "KillsPower_AtOnce",
+    "SpeedballStealsHARD": "SpeedballStealsHARD",
+}
+
+_CONCLAVE_MODE_KEYS = {
+    "PVPMODE_SPEEDBALL": "SB_Title",
+    "PVPMODE_LUNARO": "SB_Title",
+    "PVPMODE_CAPTURETHEFLAG": "CTF_Title",
+    "PVPMODE_TEAMDEATHMATCH": "TDM_Title",
+    "PVPMODE_TEAMANNIHILATION": "TDM_Title",
+    "PVPMODE_DEATHMATCH": "DM_Title",
+    "PVPMODE_ANNIHILATION": "DM_Title",
+}
+
+
+def _conclave_tc_mode(code: str) -> str:
+    if key := _CONCLAVE_MODE_KEYS.get(code):
+        return language_term("/Lotus/Language/Game/" + key).text
+    return ui("conclave.mode_all" if code == "PVPMODE_ALL" else "conclave.mode_any")
+
+
+def _conclave_language_key(path):
+    ref = path.rsplit("/", 1)[-1].removeprefix("PVPTimedChallenge")
+    key = _CONCLAVE_CHALLENGE_KEYS.get(ref)
+    return f"/Lotus/Language/Challenges/Challenge_PVPTimedChallenge_{key}_Desc" if key else ""
+
+
+def _conclave_asset_path(value):
+    title = str(value or "").replace(" ", "")
+    if title.startswith("/Lotus/PVPChallengeTypes/"):
+        return title
+    return "/Lotus/PVPChallengeTypes/" + title if title.startswith("PVPTimedChallenge") else ""
+
+
+def _conclave_tc_challenge(path: str, value) -> str:
+    ref = path.rsplit("/", 1)[-1].removeprefix("PVPTimedChallenge")
+    if key := _conclave_language_key(path):
+        return term(
+            key,
+            "text",
+            parameters={"ScriptParamValue": value},
+        ).display()
+    if ref in {"SpeedballGoalsEASY", "WeeklyStandardSet"}:
+        return ui("conclave.challenge_" + ("goals" if ref == "SpeedballGoalsEASY" else "weekly"))
+    return ui("term.missing")
+
+
 def _parse_conclave(raw: dict, now_ms: int) -> list[dict]:
     """武形秘仪每日/每周挑战。"""
     out = []
     for c in raw.get("PVPChallengeInstances") or []:
         ref = c.get("challengeTypeRefID") or ""
         en, _ = language_text(ref)
-        val = None
-        for p in c.get("params") or []:
-            if p.get("n") == "ScriptParamValue":
-                val = p.get("v")
-                break
+        params = _script_parameters(c)
+        val = params.get("ScriptParamValue")
         cat = (c.get("Category") or "").upper()
         out.append(
             {
-                "mode": pvp_mode_name(c.get("PVPMode", "")),
-                "text": conclave_text(en) if en else _prettify(ref),
-                "value": val,
-                "cat": i18n.L("每周", "Weekly") if "WEEKLY" in cat else i18n.L("每日", "Daily"),
+                "id": _oid(c.get("_id")),
+                **_event_identity("de", ref, _conclave_language_key(ref), params),
+                "desc_source": "client" if _conclave_language_key(ref) or en else "asset",
+                "mode_code": c.get("PVPMode") or "",
+                "mode": _conclave_tc_mode(c.get("PVPMode", ""))
+                if i18n.uses_tc_pack()
+                else pvp_mode_name(c.get("PVPMode", "")),
+                "text": _conclave_tc_challenge(ref, val)
+                if i18n.uses_tc_pack()
+                else conclave_text(en)
+                if en
+                else _prettify(ref),
+                "value": None
+                if i18n.uses_tc_pack()
+                and ref.rsplit("/", 1)[-1].removeprefix("PVPTimedChallenge")
+                in _CONCLAVE_CHALLENGE_KEYS
+                else val,
+                "cat": ui(
+                    "conclave.category_weekly" if "WEEKLY" in cat else "conclave.category_daily"
+                ),
                 "expiry": _iso_of(c, "endDate"),
             }
         )
-    out.sort(key=lambda x: (x["cat"], x["mode"]))
+    out.sort(key=lambda x: (x["cat"] != ui("conclave.category_daily"), x["mode"]))
     return out
 
 
@@ -1746,9 +2502,12 @@ def _vault_kind(path: str) -> str:
       ``sentinel``       守护与守护武器
       ``/Projections/``  遗物
       ``/Packages/``     组合包 / 饰品套装
-      其余               飞船装饰（摇头娃娃）、披饰等
+      其他有效资产路径    飞船装饰（摇头娃娃）、披饰等
+      缺失或无效路径      身份待确认
     """
-    p = (path or "").lower()
+    if not re.fullmatch(r"/Lotus(?:/[\w-][\w.-]*)+", path, re.IGNORECASE):
+        return "unknown"
+    p = path.lower()
     if "/powersuits/" in p:
         return "frame"
     if "/weapons/" in p:
@@ -1781,14 +2540,31 @@ def _parse_prime_vault(raw: dict, now_ms: int) -> dict:
     def _rows(src: list) -> list[dict]:
         out = []
         for it in src or []:
-            path = it.get("ItemType", "")
-            nm = item_name_opt(path)
+            it = it if isinstance(it, dict) else {}
+            raw_path = it.get("ItemType")
+            path = raw_path.strip() if isinstance(raw_path, str) else ""
+            kind = _vault_kind(path)
+            relic = drops.relic_asset_identity(path) if kind == "relic" else {}
+            if relic:
+                from .formatters import relic_asset_name
+
+                nm = relic_asset_name(relic["era"], relic["category"])
+            elif kind == "relic":
+                nm = term(path, "name").text
+            elif kind == "unknown":
+                nm = None
+            else:
+                nm = item_name_opt(path)
             if not nm:
                 # ★ 2026-10-11：词表没有的条目（如新组合包 MPVProteaPrimeSinglePack —— DE 简中
                 #   词表与 browse.wf 镜像都还没有 PrimePacks/MPVProteaSinglePackName）**不再丢弃**：
                 #   用路径美化名 +「（未收录）」显示，并计数给卡面注脚（旧写法 continue
                 #   让 2026-10-11 实测 9 件（本期 2 + 常驻 7）静默消失，可兑换总数少算）。
-                nm = i18n.L(f"{_prettify(path)}（未收录）", f"{_prettify(path)} (unlisted)")
+                nm = (
+                    ui("term.missing")
+                    if kind in {"relic", "unknown"}
+                    else ui("resurgence.unlisted", name=_prettify(path))
+                )
                 unnamed.append(nm)
             price = it.get("PrimePrice")
             prime = True
@@ -1799,14 +2575,18 @@ def _parse_prime_vault(raw: dict, now_ms: int) -> dict:
                 {
                     "name": nm,
                     "path": path,
-                    "kind": _vault_kind(path),
+                    "kind": kind,
+                    **({"relic_key": None, **relic} if kind == "relic" else {}),
                     "prime": int(price if price is not None else 1),
                     "prime_currency": prime,
                 }
             )
         return out
 
-    items = _rows(pv.get("Manifest"))
+    manifest = pv.get("Manifest")
+    if not isinstance(manifest, list):
+        raise ValueError("DE 阿耶货单缺失或格式错误")
+    items = _rows(manifest)
     evergreen = _rows(pv.get("EvergreenManifest"))
     # —— 下一期 ——
     # ★ 坑：``ScheduleInfo`` 是**历史 + 未来的完整排期表**（实测 55 条，
@@ -1980,8 +2760,18 @@ def _job_names() -> dict:
 # DE 不下发「当前是哪一档」⇒ 卡面**不写死任务名**（改「深矿（钢铁之路）」），
 # 并在注脚说明轮换；奖励仍列钢铁版三表合并（对未知轮换是超集，见 build_nokko_sp_pool.py）。
 def _solaris_supplement_job(entry: dict) -> dict:
-    """社区观测补档：英文模式换成官方英文地名（NokkoColony/LocationName）。"""
-    job = dict(entry)
+    """社区观测补档：英文与繁中模式换成官方地名与钢铁之路名称（NokkoColony/LocationName）。"""
+    job = dict(
+        entry,
+        **{key: value for key, value in _event_identity("community").items() if key not in entry},
+    )
+    if i18n.uses_tc_pack():
+        place = language_term("/Lotus/Language/NokkoColony/LocationName").text
+        hard = language_term("/Lotus/Language/Labels/HardMode").text
+        name = ui("bounty.solaris_sp_name", place=place, hard=hard)
+        job["jobType"] = name
+        job["_jobName"] = name
+        return job
     if i18n.is_en():
         place = language_text_zh("/Lotus/Language/NokkoColony/LocationName") or "Deepmines"
         job["jobType"] = f"{place} (Steel Path)"
@@ -2036,22 +2826,55 @@ def adapt_community_syndicate_missions(rows: list[dict]) -> list[dict]:
         region = regions.get(key)
         jobs = syndicate.get("jobs") or []
         for job in jobs:
+            if any(
+                job.get("jobTypeKey") == entry["jobTypeKey"] for entry in SOLARIS_SUPPLEMENT_JOBS
+            ):
+                job.update(_solaris_supplement_job(job))
+                continue
             table = job.get("uniqueName") or job.get("rewardTable") or ""
             job["rewardTable"] = table
             identity = str(job.get("id") or "").lower()
-            matches = []
-            if region:
-                narmer = "narmer" in table.lower()
-                for path, meta in _job_meta().items():
-                    tail = path.rsplit("/", 1)[-1]
+            explicit = job.get("jobTypePath") or job.get("jobType") or ""
+            path = explicit if isinstance(explicit, str) and explicit.startswith("/") else ""
+            meta_by_path = _job_meta()
+            if not path and region:
+                table_name = table.rsplit("/", 1)[-1]
+                narmer = None
+                if "narmer" in table.casefold():
+                    narmer = True
+                elif re.fullmatch(r"(?:[a-z]+)?tier[a-z]table[a-c]rewards", table_name, re.I):
+                    narmer = False
+                matches = []
+                for candidate in meta_by_path:
+                    tail = candidate.rsplit("/", 1)[-1]
                     suffix = identity[len(tail) :] if identity.startswith(tail) else ""
-                    if region in path and ("/narmer/" in path) == narmer and suffix.isdecimal():
-                        matches.append(meta)
-            meta = matches[0] if len(matches) == 1 else {}
+                    branch_matches = narmer is None or ("/narmer/" in candidate) == narmer
+                    if region in candidate and branch_matches and suffix.isdecimal():
+                        matches.append(candidate)
+                if len(matches) == 1:
+                    path = matches[0]
+            meta = {}
+            if path:
+                job["jobTypePath"] = path
+                job["jobTypeKey"] = path.rsplit("/", 1)[-1]
+                job["isNarmer"] = "/narmer/" in path.casefold()
+                meta = _localized_job(path, meta_by_path.get(path.casefold()) or {})
             job["_jobName"] = meta.get("name") or job.get("_jobName") or job.get("type") or ""
             if key == "EntratiSyndicate" and re.search(r"VaultBountyTier[ABC]", table, re.I):
                 job["_jobName"] = ""
             job["_jobDesc"] = meta.get("desc") or job.get("_jobDesc") or ""
+            job.update(
+                _event_identity(
+                    "community",
+                    path,
+                    job.get("language_key") or (f"bounty:{path}" if path else ""),
+                    _script_parameters(job),
+                )
+            )
+            job["title_source"] = "client" if meta.get("name") else "community"
+            job["desc_source"] = (
+                "client" if meta.get("desc") else "community" if job["_jobDesc"] else ""
+            )
             # final 来自已匹配官方任务的遭遇战代码，不能从英文名称猜类型。
             job["_jobFinal"] = list(meta.get("final") or job.get("_jobFinal") or [])
         if key == "SolarisSyndicate":
@@ -2077,6 +2900,18 @@ def adapt_community_syndicate_missions(rows: list[dict]) -> list[dict]:
     return result
 
 
+def _localized_job(path: str, row: dict) -> dict:
+    if not path or not i18n.locale_view():
+        return row
+    english = (_load_file("bounty_jobs_en.json") or {}).get(path.casefold()) or {}
+    localized = dict(row)
+    for field in ("name", "desc"):
+        result = term(f"bounty:{path}", field, official_en=english.get(field) or "")
+        if result.resolved_locale:
+            localized[field] = result.text
+    return localized
+
+
 def _parse_syndicate_missions(raw: dict) -> list[dict]:
     out = []
 
@@ -2092,12 +2927,18 @@ def _parse_syndicate_missions(raw: dict) -> list[dict]:
             # 它才是“这一档该用哪个池”的权威依据：Entrati 的 job 顺序与 Tier 并不一致，
             # 100-100 档的 Tier 也与 40-60 档相同，靠位置索引推断必然错位。
             reward_table = (j.get("rewards", "") or "").rsplit("/", 1)[-1]
-            _meta = _job_meta().get(raw_jt.lower()) or {}
+            _meta = _localized_job(raw_jt, _job_meta().get(raw_jt.lower()) or {})
             jobs.append(
                 {
+                    **_event_identity(
+                        "de", raw_jt, f"bounty:{raw_jt}" if raw_jt else "", _script_parameters(j)
+                    ),
+                    "title_source": "client" if _meta.get("name") else "asset",
+                    "desc_source": "client" if _meta.get("desc") else "",
                     "jobType": _prettify(raw_jt),
                     "jobTypeKey": jt_tail,
-                    "isNarmer": "/Narmer/" in raw_jt,
+                    "jobTypePath": raw_jt,
+                    "isNarmer": "/narmer/" in raw_jt.casefold(),
                     "enemyLevels": [j.get("minEnemyLevel"), j.get("maxEnemyLevel")],
                     "standingStages": j.get("xpAmounts") or [],
                     "masteryReq": j.get("masteryReq"),
@@ -2206,14 +3047,28 @@ def _conquest_text(raw: str, kind: str) -> tuple[str, str]:
     tail = raw.rstrip("/").rsplit("/", 1)[-1]
     tail = _CONQUEST_CODE_ALIAS.get(tail, tail)
     line = "LabConquest" if kind == "CT_LAB" else "HexConquest"
-    for base in (
+    candidates = (
         f"MissionVariant_{line}_{tail}",
         f"Condition_{tail}",
         f"PersonalMod_{tail}",
         f"MissionVariant_HexConquest_{tail}",
         f"MissionVariant_LabConquest_{tail}",
         tail,
-    ):
+    )
+    if i18n.uses_tc_pack():
+        official = []
+        for base in candidates:
+            key = f"/Lotus/Language/Conquest/{base}"
+            name = language_term(key)
+            if name.resolved_locale:
+                official.append((name, language_term(key + "_Desc")))
+        if official:
+            name, desc = next(
+                (pair for pair in official if pair[0].resolved_locale == "tc"), official[0]
+            )
+            return name.text, desc.text if desc.resolved_locale else ""
+        return ui("term.missing"), ""
+    for base in candidates:
         key = f"/Lotus/Language/Conquest/{base}"
         name = language_text_zh(key)
         if name:
@@ -2247,7 +3102,9 @@ def _parse_archimedea(entry: dict, kind: str) -> dict:
         diffs = []
         for d in m.get("difficulties") or []:
             tag = (
-                i18n.L("硬化", "Elite") if d.get("type") == "CD_HARD" else i18n.L("普通", "Normal")
+                ui("archimedea.difficulty_hard")
+                if d.get("type") == "CD_HARD"
+                else ui("archimedea.difficulty_normal")
             )
             dv_name, dv_desc = _conquest_text(d.get("deviation", ""), kind)
             rk = []
@@ -2367,18 +3224,10 @@ def _coh_stem(tail: str) -> str:
     return n
 
 
+@lru_cache(maxsize=1)
 def _coh_index() -> dict:
-    return __coh_index_for(i18n.current_lang())
-
-
-@lru_cache(maxsize=2)
-def __coh_index_for(_lang: str) -> dict:
-    """CircleOfHell 命名空间索引：``归一化键尾 -> (完整路径, 中文)``。
-
-    只覆盖 ``/Lotus/Language/CircleOfHell/`` 一个命名空间（268 键，约 40KB），
-    不额外占用运行期内存；`zh_ext.json` 本身已由 :func:`language_text_zh` 加载。
-    """
-    table = _load("zh_ext.json") or {}
+    """用完整的随包 CircleOfHell 索引识别官方键，两种语言共用。"""
+    table = _load_file("zh_ext.json") or {}
     out: dict = {}
     for path, val in table.items():
         if not (
@@ -2397,12 +3246,8 @@ def _coh_by_tail(tail: str) -> tuple[str, str]:
     return _coh_index().get(_norm_key(tail), ("", ""))
 
 
-def _coh_by_substring(code: str) -> tuple[str, str]:
-    return _coh_by_substring_for(code, i18n.current_lang())
-
-
 @lru_cache(maxsize=1024)
-def _coh_by_substring_for(code: str, _lang: str) -> tuple[str, str]:
+def _coh_by_substring(code: str) -> tuple[str, str]:
     """⑦ 双向子串兜底：取**最长交集**且**取值唯一**的键，否则判不可靠返回空。
 
     例：``FieryTrailRollers`` -> 与 ``CoHChallengeFieryTrail`` 共享 10 个字符、
@@ -2507,11 +3352,11 @@ def _coh_goal(code: str) -> tuple[str, str]:
     # ②~⑥ 按模式拼键（归一化精确匹配）
     for base in variants:
         for pat in (
+            "CoHProtoframe{0}",
             "CoHChallenge{0}",
             "CoHChallengeEximus{0}",
             "CoHChallenge{0}Only",
             "CoH{0}Desc",
-            "CoHProtoframe{0}",
         ):
             hit = _coh_by_tail(pat.format(base))
             if hit[0]:
@@ -2527,7 +3372,7 @@ def _coh_goal(code: str) -> tuple[str, str]:
     for base in variants:
         ext = _DESCENT_GOAL_EXTERNAL.get(base)
         if ext:
-            zh = language_text_zh(ext)
+            zh = _language_text_for(ext, "zh")
             if zh:
                 return (ext, zh)
     # ⑦ 双向子串兜底
@@ -2562,25 +3407,39 @@ def _coh_type(code: str) -> tuple[str, str]:
     return ("", "")
 
 
+_DESCENT_SANCTUARIES_EN = {
+    f"{_COH_NS}/CoHProtoframeWisp": "Marie's Sanctuary",
+    f"{_COH_NS}/CoHProtoframeHarrow": "Lyon's Sanctuary",
+}
+
+
 def descent_goal_official(code: str) -> tuple[str, str]:
-    """沉沦之地目标列：``(官方键, 官方中文)``；官方无键时返回 ``("", "")``。"""
+    """沉沦之地目标列：官方键与当前语言的官方值。"""
     if not code or code in DESCENT_GOAL_NO_KEY:
         return ("", "")
-    return _coh_goal(code)
+    key, zh = _coh_goal(code)
+    if i18n.uses_tc_pack() and key:
+        return key, language_term(key).text
+    if i18n.is_en():
+        return key, _language_text_for(key, "en") or _DESCENT_SANCTUARIES_EN.get(key, "")
+    return key, zh
 
 
 def descent_type_official(code: str) -> tuple[str, str]:
-    """沉沦之地任务类型列：``(官方键, 官方中文)``；无键时返回 ``("", "")``。"""
-    return _coh_type(code or "")
+    """沉沦之地任务类型列：官方键与当前语言的官方值。"""
+    key, zh = _coh_type(code or "")
+    if i18n.uses_tc_pack() and key:
+        return key, language_term(key).text
+    return key, _language_text_for(key, "en") if i18n.is_en() else zh
 
 
 def descent_goal_zh(code: str) -> str:
-    """目标列官方中文（无键返回空串，由调用方兜底）。"""
+    """目标列的当前语言官方名称（缺值时由调用方兜底）。"""
     return descent_goal_official(code)[1]
 
 
 def descent_type_zh(code: str) -> str:
-    """任务类型列官方中文（无键返回空串，由调用方兜底）。"""
+    """任务类型列的当前语言官方名称（缺值时由调用方兜底）。"""
     return descent_type_official(code)[1]
 
 
@@ -2756,12 +3615,33 @@ def _calendar_reward_name(path: str) -> tuple[str, bool]:
     """
     if not path:
         return ("", False)
+    if cash := _credits_asset(path):
+        return cash, False
+    if i18n.uses_tc_pack():
+        en, _ = language_text(path)
+        en_clean = (en or "").strip()
+        tail_low = path.rstrip("/").rsplit("/", 1)[-1].lower()
+        result = term(path, "name", official_en=en_clean)
+        if tail_low == "calendarrivenpack" and result.resolved_locale != i18n.current_lang():
+            return language_term(
+                "/Lotus/Language/Omega/OmegaGenericMod", official_en="Riven Mod"
+            ).text, True
+        if m := re.match(r"^([\d,]+)\s+Endo$", en_clean, re.I):
+            if tail_low.endswith("fusionbundle"):
+                endo = language_term("/Lotus/Language/Game/Marker_FusionBundle").text
+                return (f"{m.group(1)} {endo}", True)
+        if m := re.match(r"^([\d,]+)\s+Credits?$", en_clean, re.I):
+            return (f"{m.group(1)} {ui('baro.credits')}", False)
+        if m := re.match(r"^([\d,]+)\s+Kuva$", en_clean, re.I):
+            kuva = language_term("/Lotus/Language/Items/Kuva").text
+            return (f"{m.group(1)} {kuva}", False)
+        return result.text, bool(result.related_source_keys)
     if (
         _STRIP_STORE.sub("", path).casefold()
         == "/lotus/types/recipes/components/formaaurablueprint"
     ):
         # DE 38.5 更新说明直接给出日历奖励的新名字，世界状态沿用旧资产路径。
-        return (i18n.L("全能 Forma 蓝图", "Omni Forma Blueprint"), False)
+        return (("Omni Forma Blueprint" if i18n.is_en() else "全能 Forma 蓝图"), False)
     tail = path.rstrip("/").rsplit("/", 1)[-1]
     if not tail:
         return ("", False)
@@ -2770,7 +3650,7 @@ def _calendar_reward_name(path: str) -> tuple[str, bool]:
         if zh:
             zh = _clean_lang_text(zh)
             if is_bp:
-                return (zh + i18n.L(_CAL_BLUEPRINT_SUFFIX, " Blueprint"), True)
+                return (zh + (" Blueprint" if i18n.is_en() else _CAL_BLUEPRINT_SUFFIX), True)
             return (zh, False)
         synth = None if i18n.is_en() else _CAL_REWARD_SYNTH.get(cand)
         if synth:
@@ -2799,7 +3679,14 @@ def _calendar_upgrade_desc(ref: str) -> str:
     if not ref:
         return ""
     tail = ref.rstrip("/").rsplit("/", 1)[-1].removesuffix("Name")
-    return _cal_desc_clean(language_text_zh(f"/Lotus/Language/1999/{tail}Desc"))
+    key = f"/Lotus/Language/1999/{tail}"
+    if i18n.uses_tc_pack():
+        for suffix in ("Desc", "HUDDesc"):
+            result = language_term(key + suffix)
+            if result.resolved_locale == "tc":
+                return _cal_desc_clean(result.text)
+        return ""
+    return _cal_desc_clean(language_text_zh(key + "Desc"))
 
 
 _CAL_UPGRADE_PREFIX = "/Lotus/Upgrades/Calendar/"
@@ -2839,23 +3726,126 @@ def _calendar_upgrade_refs_by_en(legacy, en, zh, zh_ext) -> dict[str, str]:
 
 
 def _calendar_upgrade_event(
-    ref: str, name: str = "", desc: str = ""
-) -> tuple[dict[str, str], bool]:
-    localized = _calendar_upgrade_zh(ref)
-    if not localized and not i18n.is_en():
-        localized = CAL_UPGRADE_CN.get(ref, "")
+    ref: str, name: str = "", desc: str = "", *, source="de", parameters=None
+) -> tuple[dict, bool]:
+    params = parameters or {}
+    key = _CAL_LANGUAGE_PREFIX + ref.rsplit("/", 1)[-1].removesuffix("Name") if ref else ""
+    title_key = description_key = ""
+    if i18n.uses_tc_pack():
+
+        def resolve(suffixes):
+            candidates = [
+                (key + suffix, term(key + suffix, "text", parameters=params))
+                for suffix in suffixes
+                if key
+            ]
+            return next(
+                (
+                    (candidate, result.text)
+                    for locale in ("tc", "en")
+                    for candidate, result in candidates
+                    if result.resolved_locale == locale
+                ),
+                ("", ""),
+            )
+
+        title_key, localized = resolve(("Name", ""))
+        description_key, localized_desc = resolve(("Desc", "HUDDesc"))
+    else:
+        localized = _calendar_upgrade_zh(ref)
+        localized_desc = _calendar_upgrade_desc(ref)
+        if localized:
+            title_key = key + "Name" if language_text_zh(key + "Name") else key
+        if localized_desc:
+            description_key = key + "Desc"
+        if not localized and not i18n.is_en():
+            localized = CAL_UPGRADE_CN.get(ref, "")
     legacy_name, legacy_desc = language_text(ref)
     source_name = next((v for v in (legacy_name, name) if v and not _is_placeholder(v)), "")
     source_desc = next((v for v in (legacy_desc, desc) if v and not _is_placeholder(v)), "")
     display_name = localized or _clean_lang_text(source_name) or _prettify(ref) or "?"
+    description = _cal_desc_clean(_bind_script_text(localized_desc or source_desc, params))
     return (
         {
             "type": "UPGRADE",
             "name": display_name,
-            "desc": _calendar_upgrade_desc(ref) or _cal_desc_clean(source_desc),
+            "desc": description,
+            "title_source": "client" if localized or legacy_name else source if name else "asset",
+            "desc_source": ("client" if localized_desc or legacy_desc else source)
+            if description
+            else "",
+            "description_key": description_key or (key + "Desc" if key else ""),
+            **_event_identity(source, ref, title_key or (key + "Name" if key else ""), params),
         },
-        not localized and (not i18n.is_en() or not source_name),
+        not localized and (i18n.uses_tc_pack() or not i18n.is_en() or not source_name),
     )
+
+
+def _calendar_challenge_event(ref, key, row, source):
+    english = (_load_file("challenges_en.json") or {}).get(ref) or {}
+    original_name = row.get("title") or english.get("name") or ""
+    original_desc = row.get("description") or english.get("desc") or ""
+    key = key or _calendar_challenge_key_by_en().get(original_name.strip().casefold(), "")
+    params = _script_parameters(row)
+    count = row.get("count", english.get("count"))
+    if count is None and source == "community":
+        match = re.search(r"\d[\d,]*", original_desc)
+        if match:
+            count = int(match[0].replace(",", ""))
+    if count is not None:
+        params.setdefault("COUNT", count)
+    if not ref and key:
+        ref = _calendar_challenge_asset(original_name, params.get("COUNT"))
+    desc_key = key.removesuffix("_Name") + "_Description" if key else ""
+    name = desc = ""
+    if i18n.uses_tc_pack():
+        title = term(f"challenge:{ref}", "name", parameters=params) if ref else language_term(key)
+        body = (
+            term(f"challenge:{ref}", "desc", parameters=params)
+            if ref
+            else term(desc_key, "text", parameters=params)
+            if desc_key
+            else None
+        )
+        if title.resolved_locale:
+            name = title.text
+        if body and body.resolved_locale:
+            desc = body.text
+    elif ref:
+        meta = _challenge_table().get(ref) or {}
+        name, desc = meta.get("name") or "", meta.get("desc") or ""
+    elif key and not i18n.is_en():
+        name, desc = language_text_zh(key), language_text_zh(desc_key)
+    return {
+        "type": "CHALLENGE",
+        "name": name
+        or original_name
+        or language_text_zh(ref)
+        or language_text(ref)[0]
+        or _prettify(ref)
+        or "?",
+        "desc": desc or original_desc,
+        "count": params.get("COUNT"),
+        "title_source": "client" if name or english.get("name") else source,
+        "desc_source": "client" if desc or english.get("desc") else source if original_desc else "",
+        "description_key": desc_key,
+        **_event_identity(source, ref, key, params),
+    }
+
+
+@path_table_index("challenges_en.json")
+def _calendar_challenge_assets_by_name(table):
+    identities = {}
+    for path, row in table.items():
+        if "/Calendar1999/" in path and row.get("name") and row.get("count") is not None:
+            key = row["name"].strip().casefold(), row["count"]
+            identities.setdefault(key, []).append(path)
+    return identities
+
+
+def _calendar_challenge_asset(name, count):
+    paths = _calendar_challenge_assets_by_name().get((name.strip().casefold(), count)) or []
+    return paths[0] if len(paths) == 1 else ""
 
 
 # 覆写描述里的**纯字母变量槽**（`|CONDITION|` 等）：无官方可填值 ⇒ 按
@@ -2907,26 +3897,18 @@ def _parse_calendar(entry: dict, now_ms: int) -> dict:
                     no_key.append(ref.rstrip("/").rsplit("/", 1)[-1])
                 elif synth:
                     synthesized.append(name)
-                events.append({"type": "REWARD", "name": name})
+                events.append(
+                    {"type": "REWARD", "name": name, "ref": ref, **_event_identity("de", ref)}
+                )
             elif kind == "CET_CHALLENGE":
                 ref = ev.get("challenge", "")
-                rec = challenge_zh(ref)
-                name = rec.get("name") or ""
-                desc = rec.get("desc") or ""
-                cnt = rec.get("count")
-                if name:
-                    events.append({"type": "CHALLENGE", "name": name, "desc": desc, "count": cnt})
-                else:
-                    events.append(
-                        {
-                            "type": "CHALLENGE",
-                            "name": language_text_zh(ref)
-                            or language_text(ref)[0]
-                            or _prettify(ref),
-                        }
-                    )
+                events.append(
+                    _calendar_challenge_event(ref, ev.get("language_key") or "", ev, "de")
+                )
             elif kind == "CET_UPGRADE":
-                upgrade, fallback = _calendar_upgrade_event(ev.get("upgrade") or "")
+                upgrade, fallback = _calendar_upgrade_event(
+                    ev.get("upgrade") or "", parameters=_script_parameters(ev)
+                )
                 if fallback:
                     no_key.append(upgrade["name"])
                 events.append(upgrade)
@@ -2971,13 +3953,6 @@ def community_calendar(data: dict) -> dict:
     中文模式下挑战按英文标题反查词表。奖励优先按资产路径查词表。
     覆写优先匹配已知资产，标题无法匹配时保留上游可用原文。
     """
-    zh_table = {} if i18n.is_en() else (_load_file("languages_zh.json") or {})
-
-    def zh_of(key: str) -> str:
-        rec = zh_table.get(key)
-        val = rec.get("value") if isinstance(rec, dict) else rec
-        return val if isinstance(val, str) else ""
-
     days = []
     synthesized: set[str] = set()
     no_key: set[str] = set()
@@ -3008,35 +3983,39 @@ def community_calendar(data: dict) -> dict:
                 name, synth = _calendar_reward_name(ref)
                 if synth:
                     synthesized.add(name)
-                events.append({"type": "REWARD", "name": name or reward or _prettify(ref)})
+                events.append(
+                    {
+                        "type": "REWARD",
+                        "name": name or reward or _prettify(ref),
+                        "ref": ref,
+                        **_event_identity("community", ref),
+                    }
+                )
             elif kind == "CHALLENGE":
                 ch = ev.get("challenge") or {}
-                name = str(ch.get("title") or "")
-                desc = str(ch.get("description") or "")
-                if not name and not desc:
+                ref = ch.get("asset_id") or ch.get("uniqueName") or ev.get("asset_id") or ""
+                if not ref and not (ch.get("title") or ch.get("description")):
                     continue
-                count = None
-                if zh_table:
-                    key = _calendar_challenge_key_by_en().get(name.strip().lower(), "")
-                    zh_name = zh_of(key) if key else ""
-                    if zh_name:
-                        name = zh_name
-                        zh_desc = zh_of(key[: -len("_Name")] + "_Description")
-                        m = re.search(r"\d[\d,]*", desc)
-                        if zh_desc:
-                            desc = zh_desc
-                            count = int(m.group(0).replace(",", "")) if m else None
+                key = ch.get("language_key") or ev.get("language_key") or ""
+                params = _script_parameters(ev) | _script_parameters(ch)
                 events.append(
-                    {"type": "CHALLENGE", "name": name or "?", "desc": desc, "count": count}
+                    _calendar_challenge_event(ref, key, dict(ch, parameters=params), "community")
                 )
             elif kind == "UPGRADE":
                 up = ev.get("upgrade") or {}
                 name = str(up.get("title") or "")
                 desc = str(up.get("description") or "")
-                if not name and not desc:
+                ref = up.get("asset_id") or up.get("uniqueName") or ev.get("asset_id") or ""
+                if not ref and not name and not desc:
                     continue
-                ref = _calendar_upgrade_refs_by_en().get(name.strip().casefold(), "")
-                upgrade, fallback = _calendar_upgrade_event(ref, name, desc)
+                ref = ref or _calendar_upgrade_refs_by_en().get(name.strip().casefold(), "")
+                upgrade, fallback = _calendar_upgrade_event(
+                    ref,
+                    name,
+                    desc,
+                    source="community",
+                    parameters=_script_parameters(ev) | _script_parameters(up),
+                )
                 if fallback:
                     no_key.add(upgrade["name"])
                 events.append(upgrade)
@@ -3107,27 +4086,51 @@ def community_goals(
         grace = _ms(row.get("gracePeriod"))
         if end < now_ms and not (grace and grace >= now_ms):
             continue
-        name = _community_text(row["description"])
-        desc = _DT_TAG_SUB.sub("", _community_text(row.get("tooltip") or "")).strip()
-        if row.get("tag") == "RoadToTauEvent":
-            # 同一活动 ID 的 DE Desc / ToolTip 键与社区 tag 对齐。
-            name = language_text_zh("/Lotus/Language/TauPrologue/RoadToTauEventName") or name
-            desc = language_text_zh("/Lotus/Language/TauPrologue/RoadToTauShortEventDesc") or desc
+        tag = row.get("tag") or ""
+        text = _goal_text(
+            tag,
+            row["description"],
+            row.get("tooltip") or "",
+            "community",
+            _script_parameters(row),
+            title_key=row.get("language_key") or "",
+            description_key=row.get("description_key") or "",
+        )
+        if row.get("asset_id"):
+            text["asset_id"] = row["asset_id"]
         rewards = []
+        reward_facts = {"credits": None, "items": [], "counts": []}
         for reward in row.get("rewards") or []:
+            if not isinstance(reward, dict):
+                continue
             counted = _community_counted(reward)
-            for item in counted:
-                item_name_text = item_name_opt(item["ItemType"]) or _prettify(item["ItemType"])
-                rewards.append(f"{item_name_text} ×{item['ItemCount']}")
-            if not counted and isinstance(reward, dict):
+            facts = _reward_facts(
+                {
+                    "countedItems": counted,
+                    "credits": reward.get("credits"),
+                    "items": [
+                        name
+                        for name in reward.get("items") or []
+                        if isinstance(name, str) and name.startswith("/Lotus/")
+                    ],
+                }
+            )
+            for path, count in zip(facts["items"], facts["counts"]):
+                name = item_name_opt(path) or _prettify(path)
+                rewards.append(f"{name} ×{count}" if count > 1 or counted else name)
+            if not facts["items"]:
                 rewards.extend(_community_text(item) for item in reward.get("items") or [])
+            reward_facts["items"].extend(facts["items"])
+            reward_facts["counts"].extend(facts["counts"])
+            if facts["credits"]:
+                reward_facts["credits"] = (reward_facts["credits"] or 0) + facts["credits"]
+        if reward_facts["credits"]:
+            rewards.append(credits_text(reward_facts["credits"]))
         maximum = row.get("maximumScore")
         goals.append(
             {
-                "name": name,
                 "tag": row.get("tag") or "",
                 "faction": _community_text(row.get("faction") or ""),
-                "desc": desc[len(name) :].strip(" ：:") if desc.startswith(name) else desc,
                 "node": node_fn(row["node"]) if row.get("node") else "",
                 "count": row.get("currentScore")
                 if isinstance(maximum, (int, float)) and maximum > 0
@@ -3139,6 +4142,8 @@ def community_goals(
                 "timeLeft": _fmt_left(end - now_ms),
                 "_endMs": end,
                 "rewards": list(dict.fromkeys(filter(None, rewards))),
+                "reward": reward_facts,
+                **text,
             }
         )
     return sorted(goals, key=lambda row: (row["ended"], row["_endMs"]))
@@ -3148,8 +4153,11 @@ def community_prime_vault(data: dict, now_ms: Optional[int] = None) -> dict:
     """社区 Varzia 的 ducats/credits 字段对应御品/普通阿耶；常驻未下发。"""
     if str(data.get("character") or "").casefold() != "varzia" or not _ms(data.get("expiry")):
         raise ValueError("社区商人不是有效的 Varzia 轮换")
+    inventory = data.get("inventory")
+    if not isinstance(inventory, list):
+        raise ValueError("社区阿耶货单缺失或格式错误")
     manifest = []
-    for row in data.get("inventory") or []:
+    for row in inventory:
         path, prime, regular = row.get("uniqueName"), row.get("ducats"), row.get("credits")
         if not path or (prime is None and regular is None):
             raise ValueError("社区阿耶商品缺少资产键或价格")
@@ -3209,6 +4217,14 @@ def community_alerts(rows: list, node_fn: Callable[[str], str]) -> list[dict]:
                 "MissionInfo": {
                     "location": "",
                     "missionType": "",
+                    "descText": mission.get("language_key")
+                    or mission.get("descText")
+                    or _ALERT_KEYS_BY_TITLE.get(
+                        str(mission.get("description") or "").strip().casefold(), ""
+                    ),
+                    "description": mission.get("description"),
+                    "asset_id": mission.get("asset_id") or row.get("asset_id"),
+                    "parameters": _script_parameters(mission) or _script_parameters(row),
                     "faction": _COMMUNITY_FACTION_CODE.get(
                         str(mission.get("faction") or "").lower(), mission.get("faction", "")
                     ),
@@ -3216,31 +4232,36 @@ def community_alerts(rows: list, node_fn: Callable[[str], str]) -> list[dict]:
                     "maxEnemyLevel": mission.get("maxEnemyLevel"),
                     "missionReward": {
                         "credits": reward.get("credits"),
-                        "countedItems": _community_counted(reward)
-                        + [
-                            {"ItemType": p, "ItemCount": 1}
+                        "countedItems": _community_counted(reward),
+                        "items": [
+                            p
                             for p in reward.get("items") or []
-                            if isinstance(p, str)
+                            if isinstance(p, str) and p.startswith("/Lotus/")
                         ],
                     },
                 },
             }
         )
-    out = _parse_alerts({"Alerts": raw})
+    out = _parse_alerts({"Alerts": raw, "source": "community"})
     for parsed, row in zip(out, rows):
         mission = row.get("mission") or {}
         parsed["mission"]["node"] = node_fn(mission.get("node", ""))
         mtype = str(mission.get("type") or "")
         parsed["mission"]["type"] = mission_type_zh_by_name(mtype) or mission_type(mtype)
-        description = str(mission.get("description") or "")
         if i18n.is_en():
             parsed["mission"]["type"] = mtype
-            parsed["mission"]["desc"] = description
-        elif description:
-            title = description.strip().casefold()
-            parsed["mission"]["desc"] = _community_zh_text().get(title) or language_text_zh(
-                _ALERT_KEYS_BY_TITLE.get(title, "")
-            )
+        elif i18n.uses_tc_pack():
+            parsed["mission"]["type"] = mission_type_display(mtype, official_en=mtype)
+        reward = parsed["mission"]["reward"]
+        if not reward["items"]:
+            names = [
+                name
+                for name in (mission.get("reward") or {}).get("items") or []
+                if isinstance(name, str) and not name.startswith("/")
+            ]
+            if names:
+                reward["item_names"] = [_community_text(name) for name in names]
+                reward["item"] = reward["item_names"][0]
     return out
 
 
@@ -3260,13 +4281,26 @@ def community_invasions(rows: list, node_fn: Callable[[str], str]) -> list[dict]
 
         def reward(side: dict) -> dict:
             rw = side.get("reward") or {}
-            return {"countedItems": _community_counted(rw), "credits": rw.get("credits")}
+            return {
+                "countedItems": _community_counted(rw),
+                "credits": rw.get("credits"),
+                "items": [
+                    p
+                    for p in rw.get("items") or []
+                    if isinstance(p, str) and p.startswith("/Lotus/")
+                ],
+            }
 
         raw.append(
             {
                 "_id": row.get("id"),
                 "Node": "",
-                "LocTag": "",
+                "LocTag": row.get("language_key") or row.get("locTag") or "",
+                "asset_id": row.get("asset_id"),
+                "parameters": _script_parameters(row),
+                "description": str(row.get("desc") or "")
+                if i18n.is_en() or i18n.uses_tc_pack()
+                else "",
                 "Faction": code(attacker),
                 "DefenderFaction": code(defender),
                 "DefenderMissionInfo": {"faction": code(defender)},
@@ -3278,13 +4312,11 @@ def community_invasions(rows: list, node_fn: Callable[[str], str]) -> list[dict]
             }
         )
         kept.append(row)
-    out = _parse_invasions({"Invasions": raw})
+    out = _parse_invasions({"Invasions": raw, "source": "community"})
     by_id = {str(r.get("id")): r for r in kept}
     for parsed in out:
         row = by_id.get(parsed["id"]) or {}
         parsed["node"] = node_fn(row.get("node", ""))
-        if i18n.is_en():
-            parsed["desc"] = str(row.get("desc") or "")
     return out
 
 
@@ -3370,29 +4402,44 @@ def community_conclave(rows: list) -> list[dict]:
     for row in rows:
         title = str(row.get("title") or "")
         desc = str(row.get("description") or "")
-        text = desc or title
-        if not i18n.is_en():
-            glued = title.replace(" ", "")
-            if (not desc or desc == title) and "PVPTimedChallenge" in glued:
-                en, _ = language_text("/Lotus/PVPChallengeTypes/" + glued)
-                text = en or _prettify(glued)
-            text = _community_conclave_text(text)
+        ref = _conclave_asset_path(row.get("asset_id") or row.get("uniqueName") or title)
+        params = _script_parameters(row)
         amount = row.get("amount")
+        if amount is not None:
+            params.setdefault("ScriptParamValue", amount)
+        value = params.get("ScriptParamValue")
         cat = str(row.get("categoryKey") or row.get("category") or "")
         mode = str(row.get("mode") or "")
-        code = mode_code.get(mode.lower(), "")
+        code = row.get("modeKey") or mode_code.get(mode.lower(), "")
+        text = desc or title
+        shown_value = value if value and not re.search(r"\d", text) else None
+        key = _conclave_language_key(ref)
+        if ref:
+            name, _ = language_text(ref)
+            if i18n.uses_tc_pack() and key and value is not None:
+                text, shown_value = _conclave_tc_challenge(ref, value), None
+            elif name:
+                text, shown_value = conclave_text(name), value
+        if not ref and not i18n.is_en():
+            text = _community_conclave_text(text) if not i18n.uses_tc_pack() else text
         out.append(
             {
-                "mode": pvp_mode_name(code) if code else mode,
+                "id": _oid(row.get("id")),
+                **_event_identity("community", ref, row.get("language_key") or key, params),
+                "desc_source": "client" if ref and text != (desc or title) else "community",
+                "mode_code": code,
+                "mode": (_conclave_tc_mode(code) if i18n.uses_tc_pack() else pvp_mode_name(code))
+                if code
+                else mode,
                 "text": text,
-                "value": amount if amount and not re.search(r"\d", text) else None,
-                "cat": i18n.L("每周", "Weekly")
+                "value": shown_value,
+                "cat": ui("conclave.category_weekly")
                 if "week" in cat.lower()
-                else i18n.L("每日", "Daily"),
+                else ui("conclave.category_daily"),
                 "expiry": str(row.get("expiry") or ""),
             }
         )
-    out.sort(key=lambda x: (x["cat"], x["mode"]))
+    out.sort(key=lambda x: (x["cat"] != ui("conclave.category_daily"), x["mode"]))
     return out
 
 

@@ -201,6 +201,19 @@ def _score(
     return -1
 
 
+def _tc_exact_search(query: str, limit: int) -> list[dict]:
+    from .game_terms import tc_name_matches, tc_query_english
+
+    if hits := dict.fromkeys((tc, en) for _, tc, en in tc_name_matches(query)):
+        return [
+            {"name": tc, "en": en, "source": "官方", "score": 0}
+            for tc, en in list(hits)[: max(1, limit)]
+        ]
+    if (english := tc_query_english(query)) != query:
+        return [{"name": query.strip(), "en": english, "source": "别名", "score": 0}]
+    return []
+
+
 def search(query: str, limit: int = 8) -> list[dict]:
     """在本地索引里检索物品。
 
@@ -214,6 +227,13 @@ def search(query: str, limit: int = 8) -> list[dict]:
     q = _norm(query)
     if len(q) < 1:
         return []
+    tc_hits = []
+    if __package__ and _CJK.search(query):
+        from . import i18n
+
+        tc_hits = _tc_exact_search(query, limit)
+        if tc_hits and i18n.uses_tc_pack():
+            return tc_hits
     # ★ C1（2026-10-03）：先做一次**归一化精确**（matching.normalize_name：
     #   大小写/空格/中点/全半角无关）——「阿索代prime」≡「阿索代 Prime」。
     #   命中直接返回，不动下方原有打分链（零回归）。
@@ -225,6 +245,8 @@ def search(query: str, limit: int = 8) -> list[dict]:
             {"name": rows[i][1], "en": rows[i][2], "source": rows[i][3], "score": 0}
             for i in hits[: max(1, limit)]
         ]
+    if tc_hits:
+        return tc_hits
     patterns = _score_patterns(q)
     scored: list[tuple[int, str, str, str, str]] = []
     for key, shown, second, source in rows:

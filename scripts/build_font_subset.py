@@ -1,151 +1,209 @@
-# -*- coding: utf-8 -*-
-# ⚠ 离线构建/开发工具：**不在插件加载路径**（插件运行期不 import 本文件），需手动运行；
-#    shell 调用仅限本机工具（如 pyftsubset/git）或环境变量指定的主机（见 DEPLOY_SSH_HOST）。
-"""字体子集化构建器（2026-09-25）：把 Noto Sans CJK SC 裁成随包分发的子集。
-
-背景：市场包上限 16MB，完整字库 38MB 不能进包；此前市场版出图**完全依赖
-系统中文字体**（Linux 容器一个都没有就渲染成方块，issue #1 用户实测）。
-本脚本产出「够用且小」的子集，随 v1.0.7 起进包 —— 市场用户开箱出图。
-
-用法（先确保 core/data/fonts/ 有完整 ttc，由 scripts/fetch_font.py 下载）：
-    pip install fonttools
-    python scripts/build_font_subset.py            # 两档（Regular + Bold）
-    python scripts/build_font_subset.py --regular-only
-
-字符集来源（全部并入，宁多勿漏）：
-  1. **实测语料**：仓库里所有 .py / core/data/*.json / kb/*.md 出现过的非 ASCII 字符
-     （卡片文案、数据表里的物品名、机制术语等）——这是覆盖率的硬依据；
-  2. ASCII 可打印区（0x20–0x7E，英文名/数字/百分号）；
-  3. CJK 标点与全角块（U+3000–U+303F、U+FF00–U+FFEF，动态文本兜底）；
-  4. 常用汉字补充表（GB2312 全表 6763 字，防用户查询/市场名出现语料外汉字；
-     `--no-extra-cjk` 可关）——体积换覆盖，实测后按预算取舍。
-
-产物：core/data/fonts/NotoSansCJKsc-Subset-{Regular,Bold}.otf + charset.txt
-（charset 一并提交，便于复现与审计）。
-"""
+"""从 Unicode 17.0 一级通用规范汉字和随包语料重建 SC Regular。"""
 
 from __future__ import annotations
 
 import argparse
-import subprocess
-import sys
+import ast
+import hashlib
+import io
+import json
+import unicodedata
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-FONT_DIR = ROOT / "core" / "data" / "fonts"
-FULL = {"Regular": FONT_DIR / "NotoSansCJK-Regular.ttc", "Bold": FONT_DIR / "NotoSansCJK-Bold.ttc"}
-OUT = {
-    "Regular": FONT_DIR / "NotoSansCJKsc-Subset-Regular.otf",
-    "Bold": FONT_DIR / "NotoSansCJKsc-Subset-Bold.otf",
-}
-CHARSET = ROOT / "scripts" / "font_subset_charset.txt"  # 开发物料（不进市场件）
+from fontTools import subset
+from fontTools.ttLib import TTFont
 
-# .ttc 里的 SC 面索引（fontTools TTCollection 顺序，2026-09-25 实测两档均为 2）
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "core/data"
+FONT_DIR = DATA / "fonts"
+FULL = FONT_DIR / "NotoSansCJK-Regular.ttc"
+OUT = FONT_DIR / "NotoSansCJKsc-Subset-Regular.otf"
+CHARSET = ROOT / "scripts/font_subset_charset.txt"
+TIER1 = ROOT / "scripts/font_tier1_3500.txt"
 SC_FACE_INDEX = 2
+TIER1_SHA256 = "8bfcb038c8dea769d7400c947465df735060c1b4a0a09cb6fe05a4cdeffb8c43"
+WIKI_SOURCE = ROOT / "kb_src/asset-packs/wiki-intro"
+BUSINESS_DATA = (
+    "de/name_zh.json",
+    "de/name_en.json",
+    "de/languages_zh.json",
+    "de/languages_en.json",
+    "aliases.json",
+    "weapons_stats.json",
+    "mods_stats.json",
+    "arcanes_stats.json",
+    "relic_index.json",
+    "drops.json",
+    "wiki_effect_zh.json",
+    "portable_display_names.json",
+)
+EXTRA_SYMBOLS = (
+    "★☆⚠※▣◈◆◇●○▲▶▼←↑→↓↔⇄⇒≈≠≤≥∈∋∪∩√−×÷°′″～～·—–…‥“”‘’「」『』"
+    "（）【】《》〈〉〔〕、。，；：？！⏳①②③④⑤⑥⑦⑧⑨⑩"
+)
 
-# 人工补充符号（卡片版式用到、但语料里可能只以转义形式出现的）
-EXTRA_SYMBOLS = "★☆⚠※▣◈◆◇●○▲▶▼←↑→↓↔⇄⇒≈≠≤≥∈∪∩√−×÷°′″～～·—–…‥“”‘’「」『』（）【】《》〈〉〔〕、。，；：？！⏳①②③④⑤⑥⑦⑧⑨⑩"
 
-
-def _iter_sources():
-    for p in list(ROOT.glob("*.py")) + list((ROOT / "core").rglob("*.py")):
-        yield p
-    for p in (ROOT / "core" / "data").rglob("*.json"):
-        yield p
-    for p in (ROOT / "kb").rglob("*.md"):
-        yield p
-    for p in (ROOT / "scripts").rglob("*.py"):
-        yield p
-
-
-def collect_chars(extra_cjk: bool) -> set[str]:
-    chars: set[str] = set()
-    for p in _iter_sources():
-        try:
-            chars.update(p.read_text(encoding="utf-8", errors="ignore"))
-        except OSError:
-            continue
-    # 只保留非 ASCII（ASCII 单独成区间，下面显式并回）
-    chars = {c for c in chars if ord(c) > 0x7F}
-    # ★ ASCII 可打印区必须显式并入（2026-09-25 修复：此前只在 docstring 写了，
-    #   代码漏加 → 子集里没有 `%`/`+`/`/`/`:` 等，卡面百分号会变豆腐块）
-    chars.update(chr(c) for c in range(0x20, 0x7F))
-    chars.update(EXTRA_SYMBOLS)
-    if extra_cjk:
-        chars.update(_gb2312())
-    # 已分发字形随历史字符表保留，避免语料缩小后重建意外删字。
-    if CHARSET.is_file():
-        chars.update(CHARSET.read_text(encoding="utf-8"))
-    # 去重 + 排序（可复现）
+def tier1_chars() -> str:
+    # Unicode 17.0.0 Unihan/kTGH.txt，按 2013:1 至 2013:3500 的标准序号，
+    # 取对应 U+ 码点，拼为无 BOM 的 UTF-8 单行并追加一个 LF。
+    # https://www.unicode.org/reports/tr38/tr38-39.html#kTGH
+    # https://github.com/unicode-org/unicodetools/blob/main/unicodetools/data/ucd/17.0.0/Unihan/kTGH.txt
+    raw = TIER1.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != TIER1_SHA256:
+        raise ValueError("一级字表摘要不一致")
+    chars = raw.decode("utf-8").removesuffix("\n")
+    if len(chars) != 3500 or len(set(chars)) != 3500 or len(chars.splitlines()) != 1:
+        raise ValueError("一级字表应含 3,500 个唯一汉字")
     return chars
 
 
-def _gb2312() -> set[str]:
-    """GB2312 全表汉字（一级 3755 + 二级 3008 = 6763 字，0xB0A1–0xF7FE）。
-
-    覆盖现代简体中文的 99.7%+ 用字——比「只收实测语料」多一层保险：卡面还会
-    出现**运行时动态文本**（WM 实时物品名、用户查询词、wiki 页面名），
-    这些字不一定出现在仓库语料里。实测代价约 +1.5MB/档（预算内）。
-    """
-    out: set[str] = set()
-    for hi in range(0xB0, 0xF8):
-        for lo in range(0xA1, 0xFF):
-            try:
-                out.add(bytes([hi, lo]).decode("gb2312"))
-            except UnicodeDecodeError:
-                continue
-    return out
+def _json_chars(obj):
+    if isinstance(obj, str):
+        yield from obj
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _json_chars(value)
+    elif isinstance(obj, dict):
+        for key, value in obj.items():
+            yield from key
+            yield from _json_chars(value)
 
 
-def write_charset(chars: set[str]) -> int:
-    items = sorted(chars)
-    CHARSET.write_text("".join(items), encoding="utf-8")
-    return len(items)
+_NON_SC_LITERALS = {
+    "core/commands/daily.py": {"_BARO_PREDICT_TC"},
+    "core/commands/market.py": {"_TC_DUCAT_TIERS"},
+    "core/commands/wiki_misc.py": {"_PLAY_TC"},
+    "core/de_worldstate.py": {"_EVENT_TEXT_TC"},
+    "core/formatters.py": {"_TC_DUVIRI_MOODS"},
+    "core/loadout_ocr.py": {"_PANEL_FIELDS_EN_TC"},
+    "core/parser.py": {"_TC_CALENDAR_WORD"},
+}
 
 
-def subset(weight: str, chars: set[str]) -> tuple[int, int]:
-    src, dst = FULL[weight], OUT[weight]
-    if not src.exists():
-        raise SystemExit(f"缺完整字库 {src}（先跑 python scripts/fetch_font.py）")
-    text = "".join(sorted(chars))
-    # ★ 用 --text-file 传字符集；--font-number 选 SC 面；保留默认 layout 特性
-    cmd = [
-        sys.executable,
-        "-m",
-        "fontTools.subset",
-        str(src),
-        f"--font-number={SC_FACE_INDEX}",
-        f"--output-file={dst}",
-        f"--text={text}",
-        "--layout-features=*",  # 保留全部 GSUB/GPOS：渲染与完整字库逐像素一致
-        "--name-IDs=*",
-        "--name-legacy",
-        "--name-languages=*",
-        "--notdef-outline",
-        "--recommended-glyphs",
-    ]
-    subprocess.run(cmd, check=True)
-    return src.stat().st_size, dst.stat().st_size
+def _builtin_tc_templates(tree):
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "_BUILTIN_MESSAGES"
+                for target in node.targets
+            )
+            and isinstance(node.value, ast.Dict)
+        ):
+            return {
+                id(triple.elts[2])
+                for triple in node.value.values
+                if isinstance(triple, ast.Tuple) and len(triple.elts) == 3
+            }
+    return set()
+
+
+def collect_chars() -> set[str]:
+    chars = set(tier1_chars() + EXTRA_SYMBOLS)
+    for start, stop in ((0x20, 0x7F), (0x3000, 0x3040), (0xFF00, 0xFFF0)):
+        chars.update(map(chr, range(start, stop)))
+    for file in (ROOT / "main.py", *(ROOT / "core").rglob("*.py")):
+        tree = ast.parse(file.read_text(encoding="utf-8"))
+        non_sc = _NON_SC_LITERALS.get(file.relative_to(ROOT).as_posix(), ())
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+        }
+        # 繁中界面用独立字体包，输入词条也不进入简中卡面。
+        tc_only = {
+            id(value)
+            for node in tree.body
+            if isinstance(node, (ast.Assign, ast.AnnAssign))
+            and any(
+                isinstance(target, ast.Name)
+                and (
+                    target.id in non_sc
+                    or (file == ROOT / "core/i18n.py" and target.id.startswith("TC_"))
+                    or (file == ROOT / "core/parser.py" and target.id == "_TC_STAT_INPUT_ALIASES")
+                    or (file == ROOT / "core/drops.py" and target.id.startswith("_TC_SOURCE_"))
+                    or (file == ROOT / "core/formatters.py" and target.id.startswith("_TC_RELIC_"))
+                    or (
+                        file == ROOT / "core/de_worldstate.py"
+                        and target.id == "_TC_NODE_NAME_UNAVAILABLE"
+                    )
+                    or (
+                        file == ROOT / "core/render.py"
+                        and (target.id.startswith("_TC_") or target.id.endswith("_TC"))
+                    )
+                )
+                for target in (node.targets if isinstance(node, ast.Assign) else (node.target,))
+            )
+            for value in ast.walk(node.value)
+        }
+        if file == ROOT / "core/ui_messages.py":
+            tc_only.update(_builtin_tc_templates(tree))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if id(node) not in docstrings and id(node) not in tc_only:
+                    chars.update(node.value)
+    for file in (
+        *(DATA / name for name in BUSINESS_DATA),
+        WIKI_SOURCE / "wiki_intro.json",
+        WIKI_SOURCE / "wiki_intro_en.json",
+    ):
+        chars.update(_json_chars(json.loads(file.read_bytes())))
+    return {ch for ch in chars if unicodedata.category(ch)[0] != "C"}
+
+
+def open_sc_face(path: Path, weight: int) -> TTFont:
+    font = TTFont(path, fontNumber=SC_FACE_INDEX, recalcBBoxes=False, recalcTimestamp=False)
+    if (
+        font["name"].getBestFamilyName() != "Noto Sans CJK SC"
+        or font["OS/2"].usWeightClass != weight
+    ):
+        font.close()
+        raise ValueError(f"源字体第 {SC_FACE_INDEX} 面不是预期的 SC 字重 {weight}：{path}")
+    return font
+
+
+def build(source: Path, chars: set[str]) -> tuple[bytes, bytes]:
+    with open_sc_face(source, 400) as font:
+        cmap = font.getBestCmap()
+        if any(ord(ch) not in cmap for ch in tier1_chars()):
+            raise ValueError("SC 源字体未覆盖全部一级字")
+        points = sorted(ord(ch) for ch in chars if ord(ch) in cmap)
+        options = subset.Options(
+            layout_features=["*"],
+            name_IDs=["*"],
+            name_legacy=True,
+            name_languages=["*"],
+            notdef_outline=True,
+            recommended_glyphs=True,
+            hinting=False,
+            recalc_timestamp=False,
+        )
+        sub = subset.Subsetter(options)
+        sub.populate(unicodes=points)
+        sub.subset(font)
+        output = io.BytesIO()
+        font.save(output, reorderTables=True)
+    return output.getvalue(), "".join(map(chr, points)).encode("utf-8")
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--regular-only", action="store_true", help="只产出 Regular 一档")
-    ap.add_argument("--no-extra-cjk", action="store_true", help="不并入 GB2312 一级字表")
-    args = ap.parse_args()
-
-    chars = collect_chars(extra_cjk=not args.no_extra_cjk)
-    n = write_charset(chars)
-    cjk = sum(1 for c in chars if "\u4e00" <= c <= "\u9fff")
-    print(f"字符集：合计 {n}（CJK 表意 {cjk} + 其他 {n - cjk}）→ {CHARSET.relative_to(ROOT)}")
-
-    weights = ["Regular"] if args.regular_only else ["Regular", "Bold"]
-    total_out = 0
-    for w in weights:
-        before, after = subset(w, chars)
-        total_out += after
-        print(f"  {w}: {before / 1048576:6.1f} MB → {after / 1048576:5.2f} MB（{OUT[w].name}）")
-    print(f"子集合计 {total_out / 1048576:.2f} MB（两档）")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-font", type=Path, default=FULL)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--frozen-charset", action="store_true")
+    args = parser.parse_args()
+    frozen = args.frozen_charset or not WIKI_SOURCE.is_dir()
+    chars = set(CHARSET.read_text(encoding="utf-8")) if frozen else collect_chars()
+    font, charset = build(args.source_font, chars)
+    for path, data in ((OUT, font), (CHARSET, charset)):
+        if args.check:
+            if path.read_bytes() != data:
+                raise SystemExit(f"重建字节不一致：{path}")
+        else:
+            path.write_bytes(data)
+    print(f"一级字 3,500 全覆盖，字符集 {len(charset.decode())} 字，SC Regular {len(font):,} B")
     return 0
 
 

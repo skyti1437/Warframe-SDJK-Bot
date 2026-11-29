@@ -30,20 +30,27 @@
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import random
+import struct
 import re
 import sys
 import unicodedata
 import time
+import threading
+import weakref
+from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import zip_longest
 from pathlib import Path
+from types import MappingProxyType
 from typing import Optional
 
 from . import i18n
 from .display_time import format_time
-from .i18n import L
+from .ui_messages import ui
 from .logging_compat import logger as _LOGGER
 
 # ---------------------------------------------------------------------------
@@ -89,8 +96,7 @@ def _expand_tents_line(line: str) -> list[str]:
         parts = [p.strip() for p in seg.split("｜") if p.strip()]
         if parts:
             tasks = [
-                L(f"{t}（快速）", f"{t} (fast)") if _tent_norm(t) in _TENT_BLUE_TASKS else t
-                for t in parts[1:]
+                ui("tents.task.fast", task=t) if _is_fast_tent_task(t) else t for t in parts[1:]
             ]
             out.append(f"　{parts[0]}：{'｜'.join(tasks)}")
     return out or [line]
@@ -143,7 +149,7 @@ def parse_chart(text: str) -> Optional[dict]:
         labs = []
     labs = [str(x) for x in labs[: len(vals)]] + [""] * max(0, len(vals) - len(labs))
     return {
-        "title": str(obj.get("title") or L("走势", "Trend")),
+        "title": str(obj.get("title") or ui("riven.render.trend")),
         "unit": str(obj.get("unit") or ""),
         "labels": labs,
         "values": vals,
@@ -236,6 +242,11 @@ def _expand_ranges_line(line: str, *, for_text: bool = False) -> list[str]:
         if obj["text_hint"]:
             out.append(obj["text_hint"])
         return out
+    cells = _ranges_cells(obj)
+    return ["　" + "　".join(cells[0]), *("· " + "　".join(row) for row in cells[1:])]
+
+
+def _ranges_cells(obj: dict) -> list[list[str]]:
     _spans = obj["spans"] or [""] * len(obj["cols"])
     _nsp = obj["name_span"] or "w"
 
@@ -249,14 +260,14 @@ def _expand_ranges_line(line: str, *, for_text: bool = False) -> list[str]:
         return f"⟦{d}⟧{v}⟦/{d}⟧"
 
     out = [
-        L("　词条　", "　Stat　")
-        + "　".join(
-            (f"⟦{s}⟧{c}⟦/{s}⟧" if s else c) for s, c in zip(_spans, obj["cols"], strict=False)
-        )
+        [
+            ui("riven.render.stat"),
+            *(f"⟦{s}⟧{c}⟦/{s}⟧" if s else c for s, c in zip(_spans, obj["cols"], strict=True)),
+        ]
     ]
     for r in obj["rows"]:
         cells = [_cell_mark(i, v) for i, v in enumerate(r[1:])]
-        out.append(f"· ⟦{_nsp}⟧{r[0]}⟦/{_nsp}⟧　" + "　".join(cells))
+        out.append([f"⟦{_nsp}⟧{r[0]}⟦/{_nsp}⟧", *cells])
     return out
 
 
@@ -324,15 +335,15 @@ def chart_text_lines(chart: dict) -> list[str]:
     """
     vals = chart.get("values") or []
     labs = chart.get("labels") or []
-    title = chart.get("title") or L("走势", "Trend")
+    title = chart.get("title") or ui("riven.render.trend")
     unit = chart.get("unit") or ""
     idx = [i for i, v in enumerate(vals) if v is not None]
     if not idx:
-        return [f"· {title}　" + L("（区间内无有效数据）", "(no valid data in range)")]
+        return [f"· {title}　" + ui("riven.render.no_valid_data_in_range")]
 
     def _lab(i: int) -> str:
         s = labs[i] if i < len(labs) else ""
-        return L(f"（{s}）", f" ({s})") if s else ""
+        return ui("riven.render.chart_time_label", s=s) if s else ""
 
     out: list[str] = []
     spark = _spark([vals[i] for i in idx])
@@ -342,9 +353,9 @@ def chart_text_lines(chart: dict) -> list[str]:
     lo = min(idx, key=lambda i: vals[i])
     last = idx[-1]
     out.append(
-        f"· {L('最高', 'High')} {_fmt_num(vals[hi])}{unit}{_lab(hi)}｜"
-        f"{L('最低', 'Low')} {_fmt_num(vals[lo])}{unit}{_lab(lo)}｜"
-        f"{L('最新', 'Latest')} {_fmt_num(vals[last])}{unit}{_lab(last)}"
+        f"· {ui('chart.high')} {_fmt_num(vals[hi])}{unit}{_lab(hi)}｜"
+        f"{ui('chart.low')} {_fmt_num(vals[lo])}{unit}{_lab(lo)}｜"
+        f"{ui('chart.latest')} {_fmt_num(vals[last])}{unit}{_lab(last)}"
     )
     return out
 
@@ -382,45 +393,42 @@ def display_footer(footer: str) -> str:
 _EMPTY_CELLS_RE = re.compile("　{2,}")
 
 
-def _plain_parts(title: str, lines: list[str], footer: str) -> tuple[str, list[str], str]:
+def _plain_parts(title: str, lines: list[str], footer: str):
     """文字输出共用的预处理：展开机器行、剥掉画图专用的染色与极性标记。"""
     title = _POL_MARK_RE.sub("", title or "")
-    lines = [seg for x in lines for seg in _expand_tents_line(_POL_MARK_RE.sub("", x or ""))]
-    lines = [seg for x in lines for seg in _expand_chart_line(x)]
-    # §RANGES 机器行：文字模式塞不下四列 ⇒ 只出高亮那一列；「其余组合」提示全卡只留一行
-    _rng: list[str] = []
-    _hints: set[str] = set()
-    for _x in lines:
-        if not _x.startswith("§RANGES"):
-            _rng.append(_x)
-            continue
-        _o = parse_ranges(_x)
-        if _o is None:
-            continue
-        _h = _o["text_hint"]
-        _rng += (
-            _expand_ranges_line(_x, for_text=True)
-            if _h not in _hints
-            else [f"· {r[0]}　{r[1 + _o['primary']]}" for r in _o["rows"]]
-        )
-        _hints.add(_h)
-    lines = _rng
+    rows = []
+    hints: set[str] = set()
+    for i, line in enumerate(lines):
+        for part in _expand_tents_line(_POL_MARK_RE.sub("", line or "")):
+            for text in _expand_chart_line(part):
+                if not text.startswith("§RANGES"):
+                    rows.append((i, text))
+                elif payload := parse_ranges(text):
+                    # 同类范围仅在第一次展开时给出说明。
+                    hint = payload["text_hint"]
+                    parts = (
+                        [f"· {r[0]}　{r[1 + payload['primary']]}" for r in payload["rows"]]
+                        if hint in hints
+                        else _expand_ranges_line(text, for_text=True)
+                    )
+                    rows.extend((i, part) for part in parts)
+                    hints.add(hint)
     # ⟦c⟧/⟦v⟧/⟦w⟧ 及其闭合 = 染段标记（画图模式分段上色），文本模式剥掉
-    lines = [
-        _SEG_MARK_RE.sub("", x)
-        for x in lines
+    rows = [
+        (i, _SEG_MARK_RE.sub("", x))
+        for i, x in rows
         if not _COLOR_LEGEND_RE.match(x) and not _COLOR_LEGEND_EN_RE.match(x)
     ]
     # 小帐篷的「蓝字」说明在文字里没有颜色可对，任务已逐个标「（快速）」
     lines = [
-        x.replace("；蓝字 = 快速任务", "").replace("; blue text = fast tasks", "") for x in lines
+        x.replace("；蓝字 = 快速任务", "").replace("; blue text = fast tasks", "") for _, x in rows
     ]
     lines = [
         x[:2] + _EMPTY_CELLS_RE.sub("　", x[2:]).rstrip("　") if x.startswith("· ") else x
         for x in lines
     ]
     footer = display_footer(_POL_MARK_RE.sub("", footer or ""))
-    return title, lines, footer
+    return title, lines, footer, [i for i, _ in rows]
 
 
 _EN_KV_RE = re.compile(r"^◆\s*([^:：]{1,30}): +\S")
@@ -428,13 +436,13 @@ _EN_KV_RE = re.compile(r"^◆\s*([^:：]{1,30}): +\S")
 
 def _is_kv_line(line: str) -> bool:
     """「◆ 标签：值」（英文模式也认 ``◆ Label: value``）。"""
-    return "：" in line or (i18n.is_en() and _EN_KV_RE.match(line) is not None)
+    return "：" in line or (i18n.locale_spec().id == "en" and _EN_KV_RE.match(line) is not None)
 
 
 def _kv_partition(body: str) -> tuple[str, str, str]:
     """``partition("：")`` 的英文兼容版：英文模式也按首个 ": " 切，分隔符原样带回。"""
     label, sep, value = body.partition("：")
-    if sep or not i18n.is_en():
+    if sep or i18n.locale_spec().id != "en":
         return label, sep, value
     label, sep, value = body.partition(": ")
     if sep and len(label) <= 30:
@@ -442,28 +450,9 @@ def _kv_partition(body: str) -> tuple[str, str, str]:
     return body, "", ""
 
 
-def _en_norm_lines(lines: list[str]) -> list[str]:
-    """英文模式出图前：``◆ Label: value`` 内部归一成 ``◆ Label：value``（KV 排版只认全角冒号）。
-
-    出图时 KV 标签列本来就不画冒号，所以画面上看不到全角冒号。
-    """
-    if not i18n.is_en():
-        return lines
-    out = []
-    for x in lines:
-        if x.startswith("◆") and "：" not in x:
-            m = _EN_KV_RE.match(x)
-            if m:
-                i = x.index(": ")
-                x = x[:i] + "：" + x[i + 2 :]
-        elif x.startswith("　　Task: "):
-            # 赏金档位下的「任务」行：与中文「　　任务：」同样走两段着色
-            x = "　　Task：" + x[len("　　Task: ") :]
-        out.append(x)
-    return out
-
-
-def text_card(title: str, lines: list[str], footer: str = "", max_width: int = 44) -> str:
+def text_card(
+    title: str, lines: list[str], footer: str = "", max_width: int = 44, *, semantic=None
+) -> str:
     """纯文字卡片：无框线、不硬折行，交给聊天客户端按屏宽自动换行。
 
     旧版用 ╔═╗ 框线按「CJK 记 2 格」补齐右边框：聊天客户端是比例字体，右框从来对不齐，
@@ -471,16 +460,34 @@ def text_card(title: str, lines: list[str], footer: str = "", max_width: int = 4
     【标题】→ 小节（◆ 无冒号）前空一行 → 列表 / 注释原样 → 空一行后接页脚。
     max_width 仅为兼容旧调用保留。
     """
-    title, lines, footer = _plain_parts(title, lines, footer)
-    out = [L(f"【{title}】", f"[{title}]")] if title else []
+    title, lines, footer, indices = _plain_parts(title, lines, footer)
+    title = _text_page_title(title, lines, indices, semantic)
+    out = [ui("card.text_title", title=title)] if title else []
+    typed = semantic.table_rows() if semantic else {}
     span = 0  # 双栏表（表头左右重复，如货单）在手机上挤成两件一行，拆成一件一行
     for i, line in enumerate(lines):
-        is_section = line.startswith("◆ ") and not _is_kv_line(line)
-        if line.startswith("◆ "):
+        source = indices[i]
+        role = semantic.row_role(source) if semantic else None
+        is_section = role == "section" or (
+            role is None and line.startswith("◆ ") and not _is_kv_line(line)
+        )
+        if role or line.startswith("◆ "):
             span = 0
         if is_section and out and out[-1] != "":
             out.append("")
         nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if source in typed:
+            cells, header, split = typed[source]
+            if split and header:
+                out.append("　" + "　".join(cells[:split]))
+            elif split:
+                cells = _md_cells(_SEG_MARK_RE.sub("", "　".join(cells)))
+                out.extend(
+                    "· " + "　".join(cells[k : k + split]) for k in range(0, len(cells), split)
+                )
+            else:
+                out.append(line)
+            continue
         if line.startswith("　") and nxt.startswith("·"):
             head = _md_cells(line)
             half = len(head) // 2
@@ -505,13 +512,16 @@ def _md_cells(text: str) -> list[str]:
     return [c.strip() for c in text.split("　") if c.strip()]
 
 
-def card_markdown(title: str, lines: list[str], footer: str = "") -> Optional[str]:
+def card_markdown(
+    title: str, lines: list[str], footer: str = "", *, semantic=None
+) -> Optional[str]:
     """把卡片行转成 QQ 官方 Markdown 正文；含会被误解释的字符时返回 None。
 
     行类型沿用卡片约定：「◆ 标签：值」/「◆ 小节」、「· 单元格」列表行、
     紧跟小节的「　表头」行、列表行后的「　续行」、「※ 注释」。
     """
-    title, lines, footer = _plain_parts(title, lines, footer)
+    title, lines, footer, indices = _plain_parts(title, lines, footer)
+    title = _text_page_title(title, lines, indices, semantic)
     # 「§CHART / §RANGES」机器行都在行首（_plain_parts 已展开；剩下的是未知机器行 ⇒ 不转）；
     # 正文里的 wiki 章节号「§Notes」不是机器行，不再让整卡退回纯文字
     if any(x.lstrip().startswith("§") or _MD_UNSAFE_RE.search(x) for x in [title, *lines, footer]):
@@ -524,6 +534,7 @@ def card_markdown(title: str, lines: list[str], footer: str = "") -> Optional[st
         return blocks[-1]
 
     prev = ""
+    keyed = semantic.key_values if semantic else {}
     span = 0  # 双栏表（表头左右重复）每行拆成两条，一条一件
     group = ""
     for i, raw in enumerate(lines):
@@ -532,12 +543,16 @@ def card_markdown(title: str, lines: list[str], footer: str = "") -> Optional[st
         if not line.strip():
             prev = ""
             continue
-        if line.startswith("◆"):
+        source = indices[i]
+        role = semantic.row_role(source) if semantic else None
+        if role or line.startswith("◆"):
             span, group = 0, ""
-            body = line[1:].strip()
-            label, sep, value = _kv_partition(body)
-            if sep and value.strip():
+            body = line.removeprefix("◆").strip()
+            label, sep, value = keyed.get(source) or _kv_partition(body)
+            if role != "section" and sep and value.strip():
                 block("kv").append(f"**{label}**{sep}{value.strip()}")
+            elif role == "kv":
+                block("kv").append(body)
             else:
                 blocks.append(["head", f"**{body}**"])
         elif line.startswith("·"):
@@ -756,6 +771,7 @@ except Exception:  # noqa: BLE001
     WATERMARK_VERSION = "1.0"
     CARD_BRAND = "SDJKBOT"
 WATERMARK = f"WARFRAME  ·  {CARD_BRAND} {WATERMARK_VERSION}"
+CARD_DEFAULT_THEME = f"WARFRAME {CARD_BRAND}"
 
 # 配色：Orokin 暗金 + Tenno 能量色（A「Orokin 精修」，2026-10-11 起）
 BG_TOP = (12, 15, 22)  # 底色竖向渐变：顶 → 底
@@ -1003,6 +1019,10 @@ _SPAN_COLORS = {
     "y": CYAN,
     "t": STEEL,
     "n": INK_DIM,
+    "j": AMBER,
+    "k": GOLD,
+    "q": GREEN,
+    "u": lambda: _mix(INK_DIM, TEAL, 0.35),
     "d": lambda: _mix(AMBER, INK_DIM, 0.5),
     "e": lambda: _mix(MAGENTA, INK_DIM, 0.5),
     "f": lambda: _mix(CYAN, INK_DIM, 0.5),
@@ -1099,6 +1119,9 @@ _TENT_BLUE_TASKS = frozenset(
         "searchandrescue",
     }
 )
+_TENT_BLUE_TASKS_TC = frozenset(
+    {"捕獲grineer特工", "找出遺失的器物", "取回被偷的器物", "搜索並救援", "搜索與救援"}
+)
 
 # ---------------------------------------------------------------------------
 # 图表行（§CHART）：折线图的几何参数（设计像素；绘制时乘 SS）
@@ -1131,6 +1154,11 @@ def _tents_of(text: str) -> Optional[list[list[str]]]:
 def _tent_norm(name: str) -> str:
     """任务名比对键：去空白 + 小写（「捕获 Grineer 特工」→「捕获grineer特工」）。"""
     return re.sub(r"[\s\u3000]+", "", name).lower()
+
+
+def _is_fast_tent_task(name: str) -> bool:
+    key = _tent_norm(name)
+    return key in _TENT_BLUE_TASKS or (i18n.uses_tc_pack() and key in _TENT_BLUE_TASKS_TC)
 
 
 # 任务类型全集 = DE 官方 missionName 中文（ExportRegions / MissionName_*）
@@ -1218,8 +1246,96 @@ FACTION_WORDS: tuple[str, ...] = (
     "炽蛇军",
     "科腐者",
 )
+_MISSION_TYPE_WORDS_TC = (
+    "INFESTED 資源回收",
+    "星際航道接合點",
+    "前哨戰 + 刺殺",
+    "黑暗戰區戰爭",
+    "Follie 的狩獵",
+    "傳承細胞收割",
+    "傳承細胞捕獲",
+    "資源回收",
+    "物資回收",
+    "移動防禦",
+    "鏡像防禦",
+    "元素轉換",
+    "虛空洪潮",
+    "虛空覆湧",
+    "虛空連崩",
+    "虛空決戰",
+    "虛空天使",
+    "聯結生存",
+    "聖殿突襲",
+    "無盡巡迴",
+    "自由探索",
+    "墮落淵獄",
+    "祭壇防禦",
+    "佩麗塔叛亂",
+    "武形秘儀",
+    "奧影母艇",
+    "競技場",
+    "前哨戰",
+    "衰變庫",
+    "殲滅",
+    "間諜",
+    "防禦",
+    "攔截",
+    "挖掘",
+    "救援",
+    "捕獲",
+    "破壞",
+    "刺殺",
+    "中斷",
+    "爆發",
+    "轉化",
+    "煉金",
+    "強襲",
+    "叛逃",
+    "生存",
+    "清剿",
+    "清巢",
+    "回收",
+    "淨化",
+    "伏擊",
+    "劫持",
+    "爬升",
+    "揚升",
+    "對峙",
+    "追擊",
+    "突襲",
+    "奧影",
+)
+_ELEMENT_WORDS_TC = (
+    "衝擊",
+    "穿刺",
+    "切割",
+    "火焰",
+    "冰凍",
+    "電擊",
+    "毒素",
+    "病毒",
+    "腐蝕",
+    "輻射",
+    "爆炸",
+    "毒氣",
+    "磁力",
+    "處決",
+    "桃源",
+)
+_PANEL_EXTRA_ELEMENTS_TC = ("虛空", "真實", "Tau")
+_FACTION_WORDS_TC = (
+    "喃喃者",
+    "赤毒",
+    "那爾邁",
+    "清剿隊",
+    "科腐者",
+    "渡域",
+    "血色面紗",
+    "Infestation",
+    "SENTIENT",
+)
 _W_L = r"(?:^|(?<=[\s　｜（]))"  # 词左边界
-_W_R = r"(?=[\s　｜）]|$)"  # 词右边界
+_W_R = r"(?=[\s　｜（）、/]|$)"  # 词右边界
 # 词表染色的右边界：后面不能紧跟汉字/字母/数字（「钢铁意志」「执刑官长」不再被半词染色）
 _W_R_ZH = r"(?![\u4e00-\u9fffA-Za-z0-9])"
 
@@ -1235,6 +1351,7 @@ _FACTION_SET = frozenset(FACTION_WORDS)
 _PCT_RE = re.compile(r"\d+(?:\.\d+)?%\Z")
 # 行首的任务类型（长的优先，`re` 的 alternation 是「先匹配先赢」，词表已排好序）
 _LEAD_TYPE_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in MISSION_TYPE_WORDS) + ")")
+_LEAD_TYPE_RE_TC = re.compile("^(?:" + "|".join(re.escape(w) for w in _MISSION_TYPE_WORDS_TC) + ")")
 
 
 def _split_leading_type(text: str) -> tuple[str, str]:
@@ -1245,23 +1362,18 @@ def _split_leading_type(text: str) -> tuple[str, str]:
     类型段；这里把开头的类型词本身染成类型色，保证每一档都有类型色。
     「刺杀：H-09 坦克」这种节点名顺带把「：」一起吃掉，剩下的就是纯节点名。
     """
-    if i18n.is_en():
+    tc = i18n.uses_tc_pack()
+    english = i18n.is_en()
+    pattern = _LEAD_TYPE_RE_TC if tc else _LEAD_TYPE_RE_EN if english else _LEAD_TYPE_RE
+    m = pattern.match(text or "")
+    if m is None and tc:
         m = _LEAD_TYPE_RE_EN.match(text or "")
-        if not m:
-            return "", text
-        word = m.group(0)
-        rest = text[len(word) :]
-        if rest.startswith((":", "：")):
-            word += "："
-            rest = rest[1:]
-        return word, rest.lstrip(" ")
-    m = _LEAD_TYPE_RE.match(text or "")
     if not m:
         return "", text
     word = m.group(0)
     rest = text[len(word) :]
-    if rest.startswith("："):
-        word += "："
+    if rest.startswith("：") or (english and rest.startswith(":")):
+        word += rest[0]
         rest = rest[1:]
     return word, rest.lstrip(" ")
 
@@ -1275,6 +1387,7 @@ TITLE_THEME: list[tuple[tuple[str, ...], tuple[tuple[int, int, int], str]]] = [
     (("词条范围",), (GOLD, "RIVEN RANGES")),
     (("紫卡分析",), (GOLD, "RIVEN ANALYSIS")),
     (("紫卡融合",), (GOLD, "RIVEN SPLICING")),
+    (("效价融合",), (VIOLET, "VALENCE FUSION")),
     (("灵化",), (GOLD, "INCARNON ROTATION")),
     (("沉沦",), (GOLD, "DESCENDIA")),
     (("言录使",), (GOLD, "ACRITHIS")),
@@ -1315,6 +1428,43 @@ _NO_LINE_START = frozenset("］）」』】》〕、。，；：！？,.;:!?)]}%
 _PAGE_RE = re.compile(r"（第(\d+)/(\d+)页(?:[，,]\s*共(\d+)[^\d）]*)?）")
 # 英文分页规范写法："(Page N/M)" 或 "(Page N/M, K total)"（total 后可跟名词，如 "48 total items"）
 _PAGE_RE_EN = re.compile(r"\s*\(Page (\d+)/(\d+)(?:,\s*(\d+)[^\d)]*)?\)")
+
+
+def _title_page(title: str):
+    pattern = i18n.tc_page_pattern() if i18n.uses_tc_pack() else _PAGE_RE
+    return pattern.search(title) or _PAGE_RE_EN.search(title)
+
+
+def _text_page_title(title: str, lines, indices, semantic) -> str:
+    position = semantic.page_position if semantic else None
+    if position is None:
+        return title
+    page, total = position
+    if semantic.page_line is not None and any(
+        i == semantic.page_line and f"{page}/{total}" in line
+        for i, line in zip(indices, lines, strict=True)
+    ):
+        return title
+    old = _title_page(title)
+    if old:
+        if tuple(map(int, old.group(1, 2))) == position:
+            return title  # 保留原有的总条数和用语
+        title = title[: old.start()] + title[old.end() :]
+    if old or total > 1:
+        title += ui("card.page_suffix", page=page, total=total)
+    return title
+
+
+def _image_page_title(title: str, semantic) -> tuple[str, str]:
+    position = semantic.page_position if semantic else None
+    if position is None:
+        return title.strip(), ""
+    if old := _title_page(title):
+        title = title[: old.start()] + title[old.end() :]
+    page, total = position
+    return title.strip(), f"{page}/{total}"
+
+
 # 「（第N/M页，共K<量词>）」的量词各 handler 不统一：条 / 场 / 个 / 件 / 项。
 # ⚠️ 不能只写「条」——遗物列表用的是「个」，漏匹配会让整段页码留在标题里，
 #    标题变长后压到右上角平台徽章上并被面板边框裁切。
@@ -1330,15 +1480,18 @@ _DUR = r"\d+\s*(?:天|小时|分钟|分|秒)(?:\s*\d+\s*(?:天|小时|分钟|分
 
 
 class _LRe:
-    """按当前显示语言选正则的薄包装：中文模式只用中文那条（行为不变），英文模式用英文那条。"""
+    """按当前显示语言选正则。未配置繁中规则时沿用英文兼容路径。"""
 
-    __slots__ = ("zh", "en")
+    __slots__ = ("zh", "en", "tc")
 
-    def __init__(self, zh: "re.Pattern[str]", en: "re.Pattern[str]"):
+    def __init__(self, zh: "re.Pattern[str]", en: "re.Pattern[str]", tc=None):
         self.zh = zh
         self.en = en
+        self.tc = tc
 
     def _p(self) -> "re.Pattern[str]":
+        if self.tc is not None and i18n.uses_tc_pack():
+            return self.tc
         return self.en if i18n.is_en() else self.zh
 
     def __getattr__(self, name: str):
@@ -1355,17 +1508,32 @@ _TIMER_EN = r"(?:<\s*)?" + _DUR_EN + r"\s+left"
 # 末尾的 `(?:不到)?` 是为了吃掉「剩余 不到1分钟」里的第二个标记词，
 # 否则「剩余」会残留在正文里（countdown() 剩余不足 1 分钟时就是这个文案）。
 _TIMER_MARK = r"(?:剩余|剩|不到)\s*(?:不到)?\s?"
+# 涨跌幅后接括号说明。词条名可含空格，卡面带符号的数值单独绘制。
+_ARROW_TOKEN = (
+    r"[▲▼](?:\d+(?:\.\d+)?%|"
+    r"[^\W\d_]+(?:[ -][^\W\d_]+)*"
+    r"(?: ?[+-]?\d+(?:\.\d+)?[%xms]?| ?[（(][^）)]+[）)])?)"
+)
+_ARROW_VALUE_RE = re.compile(r" ([+-]\d+(?:\.\d+)?[%xms]?)\Z")
+_FIGURE_PERCENT_RE = re.compile(r"\d+(?:\.\d+)?%(?=[)）]$)")
+_TC_STEEL_LABELS = frozenset({"鋼韌", "鋼韌之道"})
+_TC_STORM_LABELS = frozenset({"虛空風暴"})
+_TC_VOID_WORDS = frozenset({"虛空"})
+_TC_ARCHON_WORDS = frozenset({"執政官"})
+_STEEL_LABELS = frozenset({"钢铁", "钢铁之路", "Steel Path"}) | _TC_STEEL_LABELS
+_STORM_LABELS = frozenset({"九重天", "Void Storms"}) | _TC_STORM_LABELS
+
+
 _TOKEN_RE = re.compile(
     r"(\[[^\]]*\]|★+[^、\s　]*|▣[^、\s　]+|(?<![\d.])\d+(?:\.\d+)?p(?![a-zA-Z])|"
     + _TIMER_MARK
     + _DUR
     + r"|（[0-9hms ]+）|已结束"
-    r"|▲[^、\s　]+|▼[^、\s　]+|信\d+"
+    + r"|已抵达|信(?:用\s*)?\d+|"
+    + _ARROW_TOKEN
     # 「钢铁之路」必须在「钢铁」前面：alternation 先匹配先赢，反了的话
     # 赏金标签「钢铁之路」只有前两个字被染红（2026-10-02 维护者要求 4 字全红）。
-    r"|游戏在线|网页在线|在线|离线|钢铁之路|钢铁"
-    + _W_R_ZH
-    + r"|九重天|速刷|执刑官"
+    + r"|游戏在线|网页在线|在线|离线|(?:钢铁之路|钢铁|九重天|速刷|执刑官)"
     + _W_R_ZH
     # 「无尽」只在独立成词时做芯片：不吃「无尽回廊」，也不吃掉落地点「双衍王境/无尽:」
     + r"|(?<![\u4e00-\u9fff/])无尽(?![\u4e00-\u9fff])"
@@ -1373,7 +1541,7 @@ _TOKEN_RE = re.compile(
     r"|\d+日\d+时"
     r"|(?:I系|C系|G系|O系)"
     + r"|"
-    + _word_alt(("夜晚", "夜间", "白天", "白昼", "温暖", "寒冷"))
+    + _word_alt(("夜晚", "夜间", "白天", "白昼", "温暖", "寒冷", "Fass", "Vome"))
     # 语义配色：任务类型 / 元素 / 派系 / 加成百分比（见上面的说明）
     # ⚠️ 必须排在旧分组**前面**（尤其派系要压过原来的「低语」），
     #    alternation 是「先匹配先赢」，排在后面就会被短词抢先。
@@ -1399,6 +1567,18 @@ _TOKEN_RE = re.compile(
 # ---- 英文版词表与 token 正则（只在英文模式启用；与中文表互不影响）----
 MISSION_TYPE_WORDS_EN: tuple[str, ...] = (
     "Infested Salvage",
+    "Ascension",
+    "Faceoff",
+    "Follie's Hunt",
+    "Netracell",
+    "Rush",
+    "Sanctuary Onslaught",
+    "Sector Wars",
+    "Shrine Defense",
+    "Solar Rail Junction",
+    "The Circuit",
+    "The Descendia",
+    "The Perita Rebellion",
     "Mobile Defense",
     "Mirror Defense",
     "Void Armageddon",
@@ -1406,6 +1586,7 @@ MISSION_TYPE_WORDS_EN: tuple[str, ...] = (
     "Void Flood",
     "Legacyte Harvest",
     "Free Roam",
+    "Extermination",
     "Exterminate",
     "Excavation",
     "Interception",
@@ -1460,7 +1641,7 @@ _MISSION_TYPE_SET_EN = frozenset(MISSION_TYPE_WORDS_EN)
 _ELEMENT_SET_EN = frozenset(ELEMENT_WORDS_EN)
 _FACTION_SET_EN = frozenset(FACTION_WORDS_EN)
 _W_L_EN = r"(?:^|(?<=[\s　｜(,]))"
-_W_R_EN = r"(?=[\s　｜),.:;]|$)"
+_W_R_EN = r"(?=[\s　｜(),.:;/]|$)"
 
 
 def _word_alt_en(words: tuple[str, ...]) -> str:
@@ -1474,25 +1655,31 @@ _LEAD_TYPE_RE_EN = re.compile(
 
 _TOKEN_RE_EN = re.compile(
     # ★/▣ 物品名：英文名中间有空格（Steel Fiber、Gara Systems Blueprint），延伸到逗号为止
-    r"(\[[^\]]*\]|★+[^、,\s　]*(?: [^、,\s　★▣]+)*|▣[^、,\s　]+(?: [^、,\s　★▣]+)*"
-    r"|(?<![\d.])\d+(?:\.\d+)?p(?![a-zA-Z])|" + _TIMER_EN + r"|\([0-9dhms ]+\)|Ended"
-    # 紫卡词条 "▲Critical Chance +120%"：词条名可含空格，到 "+120%" 之后收尾
-    r"|[▲▼][^\s　｜、▲▼]+(?: [A-Za-z0-9+\-][^\s　｜、▲▼]*)*"
-    r"|(?:^|(?<=[\s　｜(]))Rep \d+(?=[\s　｜),.:;]|$)"  # 卖家信誉，对应中文「信46」
-    r"|(?:^|(?<=[\s　｜(]))(?:Web Online|Online|In Game|Offline)(?=[\s　｜),.:;]|$)"
+    r"(\[[^\]]*\]|★+(?:[^、,\s　★▣]+(?: [^、,\s　★▣]+)*)?|▣[^、,\s　]+(?: [^、,\s　★▣]+)*"
+    r"|(?<![\d.])\d+(?:\.\d+)?p(?![a-zA-Z])|"
+    + _TIMER_EN
+    + r"|\([0-9dhms ]+\)|Ended"
+    + r"|"
+    + _ARROW_TOKEN
+    + r"|(?:^|(?<=[\s　｜(]))Rep \d+(?=[\s　｜),.:;]|$)"  # 卖家信誉，对应中文「信46」
+    r"|(?:^|(?<=[\s　｜(]))(?:Web Online|Online|online|In Game|Offline)(?=[\s　｜),.:;]|$)"
     r"|(?:^|(?<=[\s　｜(]))(?:Steel Path|Archon|Void Storms)(?=[\s　｜),.:;]|$)"
-    # 「Quick / Endless」只在标记列（后接全角空格或行尾）做芯片，避开 Quick Thinking 这类名字
-    r"|(?:^|(?<=[\s　]))(?:Quick|Endless)(?=　|$| (?:Quick|Endless)(?:　|$))"
+    # 支持标记列和开核桃的计数摘要，避开 Quick Thinking 这类名字。
+    r"|(?:^|(?<=[\s　｜]))(?:Quick|Endless)(?=　|$| \d| (?:Quick|Endless)(?:　|$))"
     r"|(?:^|(?<=[\s　｜(]))(?:Max Rank|Unranked)(?=[\s　｜),.:;]|$)"
     r"|(?:^|(?<=[\s　｜(]))(?:Cold|(?:Day|Night|Warm)(?!\s*\d))(?=[\s　｜),.:;]|$)"
-    r"|(?:^|(?<=[\s　｜(]))(?:Fass|Vome)(?: \((?:Day|Night)\))?(?=[\s　｜),.:;]|$)"
-    r"|(?:^|(?<=[\s　｜(]))Arrived(?=[\s　｜),.:;]|$)"
+    r"|(?:^|(?<=[\s　｜(]))(?:Fass|Vome)(?=[\s　｜(）,.:;]|$)"
+    r"|(?:^|(?<=[\s　｜(]))(?:Arrived|has arrived)(?=[\s　｜),.:;]|$)"
     + r"|"
     + _word_alt_en(MISSION_TYPE_WORDS_EN)
     + r"|"
     + _word_alt_en(FACTION_WORDS_EN)
     + r"|"
-    + _word_alt_en(ELEMENT_WORDS_EN)
+    + _word_alt_en(tuple(w for w in ELEMENT_WORDS_EN if w != "Gas"))
+    + r"|"
+    + _W_L_EN
+    + r"Gas(?! City\b)"
+    + _W_R_EN
     + r"|\d+(?:\.\d+)?%"
     r"|\d+\s+[Dd]ucats?\b"
     r"|\d+du(?![A-Za-z])"
@@ -1500,34 +1687,112 @@ _TOKEN_RE_EN = re.compile(
     r"|(?:^|(?<=[\s　]))\d+\.(?=[\s　])"
     r"|[0-9]{2,4}\s\[(?:S|A\+|A-|A|B\+|B|F)\]"
     r"|[0-9]{2,4}\s(?:S|A\+|A-|A|B\+|B|F)\b"
-    # 孤立评级字母："A" 作冠词时后面跟小写单词，不染色
-    r"|(?:^|(?<=[\s　]))(?:S|A\+|A-|A|B\+|B|C|Unrated)(?=[\s　]*$|[\s　]+(?![a-z]))(?=[\s　]|$))"
+    # 裸评级只允许占据一格或结尾；评分 + 评级由上面两条规则处理。
+    r"|(?:^|(?<=[　]))(?:S|A\+|A-|A|B\+|B|C|Unrated)(?=[　]|$))"
 )
-_TOKEN_RE = _LRe(_TOKEN_RE, _TOKEN_RE_EN)
+_DUR_UNIT_TC = r"(?:小時|分鐘|天|日|時|分|秒)"
+_DUR_TC = rf"\d+\s*{_DUR_UNIT_TC}(?:\s*\d+\s*{_DUR_UNIT_TC})*"
+_TIMER_TC = r"(?:剩餘|剩|不到)\s*(?:不到\s*)?" + _DUR_TC
+_TIMER_ALT_TC = _DUR_TC + r"\s*後(?:開始|抵達|開啟|離開)?"
+_DUCAT_TC = r"\d+\s*(?:Orokin\s+)?杜卡德(?:金幣)?"
+_CREDITS_TC = r"(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*萬?\s*現金"
+_TC_CYCLE_WORDS = ("夜晚", "夜間", "白天", "白晝", "溫暖", "寒冷", "法斯", "沃姆", "Fass", "Vome")
+_TOKEN_RE_TC = re.compile(
+    _TIMER_TC + r"|" + _TIMER_ALT_TC + r"\s*$" + r"|已結束|已抵達|（[0-9hms ]+）|信譽\s*\d+"
+    r"|遊戲內上線|網頁上線|上線|離線|滿級|零級|未評級"
+    r"|(?:鋼韌之道|鋼韌|執政官|虛空風暴)"
+    + _W_R_ZH
+    + r"|(?<![\u4e00-\u9fff/])(?:速刷|快速|無盡)(?![\u4e00-\u9fff])"
+    + r"|\d+日\d+時|"
+    + _DUCAT_TC
+    + r"|"
+    + _CREDITS_TC
+    + r"|"
+    + _word_alt(_TC_CYCLE_WORDS)
+    + r"|"
+    + _word_alt(_FACTION_WORDS_TC)
+    + r"|"
+    + _word_alt(_MISSION_TYPE_WORDS_TC)
+    + r"|"
+    + _word_alt(_ELEMENT_WORDS_TC)
+    + r"|★+(?:[^、,｜\s　★▣]+(?: [^、,｜\s　★▣]+)*)?|▣[^、,｜\s　]+(?: [^、,｜\s　★▣]+)*"
+    + r"|"
+    + _TOKEN_RE_EN.pattern
+)
+_TOKEN_RE = _LRe(_TOKEN_RE, _TOKEN_RE_EN, _TOKEN_RE_TC)
+
+
+# 面板数值可紧贴元素名，或用顿号、斜线和全角冒号分隔。
+def _panel_element_pattern(words):
+    choices = "|".join(re.escape(word) for word in words)
+    return re.compile(
+        rf"(?:^|(?<=[\s　｜（(、，,；;：:/／+＋·]))(?:{choices})"
+        r"(?=[\s　｜）)、，,；;：:/／+＋·×%0-9]|$)"
+    )
+
+
+_PANEL_ELEMENT_RE = _LRe(
+    _panel_element_pattern((*ELEMENT_WORDS, "虚空", "真实", "Tau")),
+    _panel_element_pattern((*ELEMENT_WORDS_EN, "Cold", "Void", "True", "Tau")),
+    _panel_element_pattern((*_ELEMENT_WORDS_TC, *_PANEL_EXTRA_ELEMENTS_TC)),
+)
+_CREDIT_TOKEN = re.compile(r"(?:[\d,.]+\s*万?现金|" + _CREDITS_TC + r"|.* Credits)\Z")
+
+
+def _mark_chip_colors():
+    if i18n.uses_tc_pack():
+        return {
+            **_MARK_CHIPS,
+            ui("fissure.hard_tag"): RED,
+            ui("fissure.storm_tag"): CYAN,
+            ui("relic_open.quick"): GREEN,
+            ui("relic_open.endless"): VIOLET,
+            **_MARK_CHIPS_TC,
+        }
+    return _MARK_CHIPS
+
+
+def _find_card_tokens(text, *, panel_elements=False):
+    tokens = _TOKEN_RE._p()
+    if panel_elements:
+        tokens = _panel_tokens(tokens, _PANEL_ELEMENT_RE.pattern)
+    return tokens.finditer(text)
+
+
+@lru_cache(maxsize=3)
+def _panel_tokens(tokens, elements):
+    return re.compile(f"{tokens.pattern}|{elements}")
+
 
 # 行尾独立计时（右对齐时间列用），如 “剩余 58分钟（58m 36s）”
+_TIMER_RE_TC = re.compile(_TIMER_TC + r"(?:（[0-9hms ]+）)?|已結束")
 _TIMER_RE = _LRe(
     re.compile(_TIMER_MARK + _DUR + r"(?:（[0-9hms ]+）)?"),
     re.compile(_TIMER_EN + r"(?:\s*\([0-9dhms ]+\))?"),
+    _TIMER_RE_TC,
 )
 # 「N分钟 后」型（时效总览行尾）
 _TIMER_ALT_RE = _LRe(
     re.compile(_DUR + r"\s*后(?:开始|抵达)?\s*$"),
     re.compile(r"\bin\s+" + _DUR_EN + r"\s*$"),  # 英文「N分钟后」写 "in 5m"
+    re.compile(_TIMER_ALT_TC + r"\s*$"),
 )
 # 赏金行内的等级（“｜5-15级｜” / 行尾“｜5-15级”）—— 提取后右对齐成等级列，便于整列扫读。
 # ⚠️ 行尾必须也认：赏金行只有「任务名｜等级｜标签」三段的才有尾随「｜」，
 #    而「任务名｜等级」这种两段行（无钢铁之路/合一众标签）旧正则匹配不到，
 #    于是同一张卡上前面几行等级内联、后面几行等级右对齐，看起来像排版坏了。
+_LV_RE_TC = re.compile(r"｜(\d+(?:-\d+)?\s*級)(?:｜|$)")
 _LV_RE = _LRe(
     re.compile(r"｜(\d+(?:-\d+)?级)(?:｜|$)"),
     re.compile(r"｜(Lv\s?\d+(?:-\d+)?)(?:｜|$)"),  # 英文等级写 "Lv 5-15"
+    _LV_RE_TC,
 )
 # 「上架 6h / 12m / 45s / >100h」—— wr 拍卖行的挂单时长（2026-10-08）：
 #   放行尾，交给同一套「行尾抽取 → 右对齐列」机制，与赏金行的等级/计时同列对齐。
 _AGE_RE = _LRe(
     re.compile(r"(?:^|[\s　])(上架\d+[smh]|上架>\d+h)\s*$"),
     re.compile(r"(?:^|[\s　])(Listed \d+[smh]|Listed >\d+h)\s*$"),
+    re.compile(r"(?:^|[\s　])(上架\s*(?:\d+[smh]|>\d+h))\s*$"),
 )
 
 # 「· 武器名　元素 25.7%」—— 第二格是「元素 + 百分比」时，整列按**实测像素宽**对齐
@@ -1539,13 +1804,16 @@ _COLD_BONUS_RE = re.compile(r"\s+\d+(?:\.\d+)?%")
 # 原内联在 _render 里的三个热路径正则提升为模块常量（每次渲染少过一遍
 # re 模块的缓存查找；语义逐字节不变）。
 _NUM_HEAD_RE = re.compile(r"^\d+\.(?!\d)")  # 行首序号（numbered 行）
+_DESC_HEAD_RE_TC = re.compile(r"^樓層 \[\d+\]$")
 _DESC_HEAD_RE = _LRe(
     re.compile(r"^炼狱 \[\d+\]$"),
-    re.compile(r"^Hell \[\d+\]$"),
+    re.compile(r"^(?:Floor|Hell) \[\d+\]$"),
+    _DESC_HEAD_RE_TC,
 )  # 沉沦之地三列的首格
 _TIMER_PAREN_RE = _LRe(
     re.compile(r"（[0-9hms ]+）$"),
     re.compile(r"\s*\([0-9dhms ]+\)$"),
+    re.compile(r"（[0-9hms ]+）$"),
 )  # 计时段尾的括号补充
 
 # ---------------------------------------------------------------------------
@@ -1561,10 +1829,10 @@ _TIMER_PAREN_RE = _LRe(
 _TOKEN_RULES: tuple[tuple["re.Pattern[str]", tuple[int, int, int]], ...] = (
     (re.compile(r"^(剩|已结束)"), AMBER),
     (re.compile(r"^（[0-9hms ]+）$"), TIME_DIM),
-    (re.compile(r"^(夜晚|夜间)$"), VIOLET),
+    (re.compile(r"^(夜晚|夜间|Vome)$"), VIOLET),
     (re.compile(r"^(白天|白昼|温暖)$"), (232, 150, 96)),
     (re.compile(r"^寒冷$"), CYAN),
-    (re.compile(r"^(法斯\(白天\)|法斯)$"), (232, 150, 96)),
+    (re.compile(r"^(?:法斯|Fass)$"), (232, 150, 96)),
     (re.compile(r"^沃姆\(夜晚\)|沃姆$"), VIOLET),
     (re.compile(r"^已抵达$"), GREEN),
     (re.compile(r"^\d+(?:\.\d+)?p$"), CYAN),
@@ -1573,7 +1841,7 @@ _TOKEN_RULES: tuple[tuple["re.Pattern[str]", tuple[int, int, int]], ...] = (
     # 紫卡词条：▲ 正面统一青绿、▼ 负面统一红（同一属性只有一种颜色）
     (re.compile(r"^▲"), GREEN),
     (re.compile(r"^▼"), RED),
-    (re.compile(r"^信\d+$"), (168, 148, 112)),
+    (re.compile(r"^信(?:用\s*)?\d+$"), (168, 148, 112)),
     (re.compile(r"^Rep \d+$"), (168, 148, 112)),
     (re.compile(r"^网页在线$"), BLUE),
     (re.compile(r"^(?:游戏在线|在线)$"), GREEN),
@@ -1611,19 +1879,38 @@ _TOKEN_RULES: tuple[tuple["re.Pattern[str]", tuple[int, int, int]], ...] = (
     (re.compile(r"^(?:Night|Vome(?: \(Night\))?)$"), VIOLET),
     (re.compile(r"^(?:Day|Warm|Fass(?: \(Day\))?)$"), (232, 150, 96)),
     (re.compile(r"^Cold$"), CYAN),
-    (re.compile(r"^Arrived$"), GREEN),
+    (re.compile(r"^(?:Arrived|has arrived)$"), GREEN),
     (re.compile(r"^Web Online$"), BLUE),
-    (re.compile(r"^(?:Online|In Game)$"), GREEN),
+    (re.compile(r"^(?:Online|online|In Game)$"), GREEN),
     (re.compile(r"^Offline$"), INK_FAINT),
     (re.compile(r"^(?:Steel Path|Archon)$"), RED),
     (re.compile(r"^Void Storms$"), CYAN),
     (re.compile(r"^(?:Max Rank|Unranked)$"), GOLD_BRIGHT),
     (re.compile(r"^Unrated$"), INK_FAINT),
-    (re.compile(r"^100 [Dd]ucats?$|^100du$"), RARITY_GOLD),
-    (re.compile(r"^(?:45|65) [Dd]ucats?$|^(?:45|65)du$"), RARITY_SILVER),
-    (re.compile(r"^(?:15|25) [Dd]ucats?$|^(?:15|25)du$"), RARITY_BRONZE),
-    (re.compile(r"^\d+ [Dd]ucats?$|^\d+du$"), GOLD_BRIGHT),
+    (re.compile(r"^100\s+[Dd]ucats?$|^100du$"), RARITY_GOLD),
+    (re.compile(r"^(?:45|65)\s+[Dd]ucats?$|^(?:45|65)du$"), RARITY_SILVER),
+    (re.compile(r"^(?:15|25)\s+[Dd]ucats?$|^(?:15|25)du$"), RARITY_BRONZE),
+    (re.compile(r"^\d+\s+[Dd]ucats?$|^\d+du$"), GOLD_BRIGHT),
     (re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)[kKM]?\s+Credits$"), CYAN),
+)
+_TOKEN_RULES_TC = (
+    (re.compile(rf"^(?:{_TIMER_TC}|{_TIMER_ALT_TC}|已結束)$"), AMBER),
+    (re.compile(r"^(?:夜晚|夜間|沃姆|Vome)$"), VIOLET),
+    (re.compile(r"^(?:白天|白晝|溫暖|法斯|Fass)$"), (232, 150, 96)),
+    (re.compile(r"^已抵達$"), GREEN),
+    (re.compile(r"^(?:遊戲內上線|上線)$"), GREEN),
+    (re.compile(r"^網頁上線$"), BLUE),
+    (re.compile(r"^(?:離線|未評級)$"), INK_FAINT),
+    (re.compile(r"^信譽\s*\d+$"), (168, 148, 112)),
+    (re.compile(r"^(?:滿級|零級)$"), GOLD_BRIGHT),
+    (re.compile(r"^(?:鋼韌之道|鋼韌|執政官)$"), RED),
+    (re.compile(r"^虛空風暴$"), CYAN),
+    (re.compile(r"^\d+日\d+時$"), (140, 190, 240)),
+    (re.compile(r"^100\s*(?:Orokin\s+)?杜卡德(?:金幣)?$"), RARITY_GOLD),
+    (re.compile(r"^(?:45|65)\s*(?:Orokin\s+)?杜卡德(?:金幣)?$"), RARITY_SILVER),
+    (re.compile(r"^(?:15|25)\s*(?:Orokin\s+)?杜卡德(?:金幣)?$"), RARITY_BRONZE),
+    (re.compile(rf"^{_DUCAT_TC}$"), GOLD_BRIGHT),
+    (re.compile(rf"^{_CREDITS_TC}$"), CYAN),
 )
 
 # 小号标记芯片：裂隙等列表里的「钢铁 / 九重天」标记（不是大红字）
@@ -1637,10 +1924,31 @@ _MARK_CHIPS: dict[str, tuple[int, int, int]] = {
     "Quick": GREEN,
     "Endless": VIOLET,
 }
+_MARK_CHIPS_TC = {"鋼韌": RED, "快速": GREEN}
 
-# token 文本 -> (是否方括号词条, 能否做芯片, 芯片色, 语义配色或 None)
+_CHIP_ALIASES_TC = {
+    "古紀": "古纪",
+    "菁英": "精英",
+    "前紀": "前纪",
+    "中紀": "中纪",
+    "後紀": "后纪",
+    "鎮魂": "安魂",
+    "全紀": "全能",
+    "先鋒": "先锋",
+    "常見": "常见",
+    "罕見": "罕见",
+    "遺物": "遗物",
+    "裝飾": "装饰",
+    "外觀": "外观",
+    "組合包": "礼包",
+    "常駐": "常驻",
+    "模組": "MOD",
+}
+
+# (繁中, token 文本) -> (是否方括号词条, 能否做芯片, 芯片色, 语义配色或 None)
 _TOKEN_STYLE: dict[
-    str, tuple[bool, bool, Optional[tuple[int, int, int]], Optional[tuple[int, int, int]]]
+    tuple[bool, str],
+    tuple[bool, bool, Optional[tuple[int, int, int]], Optional[tuple[int, int, int]]],
 ] = {}
 
 
@@ -1656,35 +1964,55 @@ def _token_style(
         chip_color    = 芯片色（chip_capable 时非 None）；
         special_color = 非词条 token 的语义配色；None = 沿用 base_color。
     """
-    st = _TOKEN_STYLE.get(text)
+    tc = i18n.uses_tc_pack()
+    key = (tc, text)
+    st = _TOKEN_STYLE.get(key)
     if st is not None:
         return st
     inner = text[1:-1] if (text.startswith("[") and text.endswith("]")) else None
     if inner is not None:
-        if inner in TIER_COLOR or inner in GROUP_CHIP_COLOR:
-            color = TIER_COLOR.get(inner) or GROUP_CHIP_COLOR.get(inner)
+        if tc:
+            inner = _CHIP_ALIASES_TC.get(inner, inner)
+        color = (
+            TIER_COLOR.get(inner) or GROUP_CHIP_COLOR.get(inner) or _mark_chip_colors().get(inner)
+        )
+        if inner in _STEEL_LABELS:
+            color = RED
+        if color is not None:
             st = (True, True, color, None)
         else:
             st = (True, False, None, None)
     else:
         color = None
-        if text in _MISSION_TYPE_SET or text in _MISSION_TYPE_SET_EN:
+        if (
+            text in _MISSION_TYPE_SET
+            or text in _MISSION_TYPE_SET_EN
+            or (tc and text in _MISSION_TYPE_WORDS_TC)
+        ):
             color = MISSION_TYPE_COLOR
-        elif text in _ELEMENT_SET or text in _ELEMENT_SET_EN:
+        elif text in {"Void", "虚空"} or text in _TC_VOID_WORDS:
+            color = VIOLET
+        elif (
+            text in _ELEMENT_SET
+            or text in _ELEMENT_SET_EN
+            or text in {"真实", "True", "Tau"}
+            or (tc and text in _ELEMENT_WORDS_TC)
+        ):
             color = ELEMENT_COLOR
-        elif text in _FACTION_SET or text in _FACTION_SET_EN:
+        elif text in _FACTION_SET or text in _FACTION_SET_EN or (tc and text in _FACTION_WORDS_TC):
             color = FACTION_COLOR
         elif _PCT_RE.match(text):
             color = BONUS_COLOR
         else:
-            for pat, c in _TOKEN_RULES:
+            rules = (*_TOKEN_RULES_TC, *_TOKEN_RULES) if tc else _TOKEN_RULES
+            for pat, c in rules:
                 if pat.match(text):
                     color = c
                     break
         st = (False, False, None, color)
     if len(_TOKEN_STYLE) > 8192:  # 词条含价格/百分比，量级有限但设上限防膨胀
         _TOKEN_STYLE.clear()
-    _TOKEN_STYLE[text] = st
+    _TOKEN_STYLE[key] = st
     return st
 
 
@@ -1756,35 +2084,57 @@ def pick_cjk_face(path) -> Optional[dict]:
     return first_ok
 
 
+def _face_weight(stream, index: int) -> int:
+    """读所选 SFNT 面的 OS/2 字重。TTC 的表偏移从整个文件的起点计算。"""
+    try:
+        stream.seek(0)
+        signature = stream.read(4)
+        offset = 0
+        if signature == b"ttcf":
+            stream.seek(8)
+            count = struct.unpack(">I", stream.read(4))[0]
+            if index >= count:
+                return 0
+            stream.seek(12 + 4 * index)
+            offset = struct.unpack(">I", stream.read(4))[0]
+        elif index or signature not in (b"OTTO", b"\0\1\0\0", b"true"):
+            return 0
+        stream.seek(offset + 4)
+        tables = struct.unpack(">H", stream.read(2))[0]
+        stream.seek(offset + 12)
+        for _ in range(min(tables, 256)):
+            tag, _, position, length = struct.unpack(">4sIII", stream.read(16))
+            if tag == b"OS/2" and length >= 6:
+                stream.seek(position + 4)
+                return struct.unpack(">H", stream.read(2))[0]
+    except (OSError, struct.error, ValueError):
+        return 0
+    return 0
+
+
 class _Fonts:
-    """字体加载：打包 Noto CJK 优先，其次**用户自放字体**，随后系统常见 CJK 字体。
+    """依次填补用户、已核验增强包、系统简中双档与随包 Regular。"""
 
-    用户字体目录 = ``plugin_data/<插件名>/fonts/``（渲染器按 cache_dir 的父目录
-    推出）。放这里**随插件更新保留**：市场更新是整包替换插件目录
-    （AstrBot star_manager 的更新流程，2026-09-25 实测确认），
-    手放进包内 ``core/data/fonts/`` 的字体会被删掉。
-    """
-
-    # 打包字体：完整字库（fetch_font.py 下载，**不进发行包**）优先；
-    # 其次是**随包分发的子集**（v1.0.7 起，GB2312 全表 6763 字 + 语料符号，
-    # 两档共约 6.6MB）——市场版没有完整字库，靠它开箱出图（issue #1）。
-    PACKED = [
-        FONT_DIR / "NotoSansCJK-Regular.ttc",
-        FONT_DIR / "NotoSansCJK-Bold.ttc",
-        FONT_DIR / "NotoSansCJKsc-Subset-Regular.otf",
-        FONT_DIR / "NotoSansCJKsc-Subset-Bold.otf",
-    ]
-    # 系统常见 CJK 字体（Windows / macOS / Linux 各一）
+    PACKED = [FONT_DIR / "NotoSansCJKsc-Subset-Regular.otf"]
+    SHIPPED_FONTS = frozenset(p.name for p in PACKED)
+    LEGACY_DISTRIBUTED_FONTS = SHIPPED_FONTS | {"NotoSansCJKsc-Subset-Bold.otf"}
     SYSTEM = [
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
-        Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
-        Path("/usr/local/lib/python3.12/site-packages/pillowmd/data/fonts/yahei.ttf"),
-        Path("C:/Windows/Fonts/msyh.ttc"),
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf"),
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJKsc-Bold.otf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansSC-Bold.ttf"),
+        Path("/usr/local/share/fonts/NotoSansCJK-Regular.ttc"),
+        Path("/usr/local/share/fonts/NotoSansCJK-Bold.ttc"),
+        Path("/Library/Fonts/NotoSansCJK-Regular.ttc"),
+        Path("/Library/Fonts/NotoSansCJK-Bold.ttc"),
         Path("/System/Library/Fonts/PingFang.ttc"),
+        Path("C:/Windows/Fonts/msyh.ttc"),
+        Path("C:/Windows/Fonts/msyhbd.ttc"),
     ]
-    CANDIDATES = PACKED + SYSTEM  # 兼容既有引用（顺序：打包 → 系统）
-
+    CANDIDATES = PACKED + SYSTEM
+    ENHANCED = "fonts-sc-enhanced"
     _FONT_SUFFIXES = (".ttc", ".ttf", ".otf")
 
     def __init__(
@@ -1792,37 +2142,146 @@ class _Fonts:
         user_dirs: Optional[list[Path]] = None,
         prefer_regular: Optional[Path] = None,
         prefer_bold: Optional[Path] = None,
+        *,
+        enhanced=None,
+        system=True,
     ):
-        self.regular: Optional[Path] = None
-        self.bold: Optional[Path] = None
+        self.regular = self.bold = None
         self._sc_index = 0
-        self._idx: dict[str, int] = {}  # 每个文件各自的字体面下标（正文 / 粗体可来自不同 ttc）
-        self._cache: dict[tuple[str, int], "ImageFont.FreeTypeFont"] = {}
-        # 运维面板「外观」里指定的字体优先（appearance.json）；不存在或不含中文就照常自动挑
-        for want, slot in ((prefer_regular, "regular"), (prefer_bold, "bold")):
-            if want and Path(want).is_file() and self._probe(Path(want)):
-                setattr(self, slot, Path(want))
-        # 包内完整字库 → 用户字体目录 → 随包子集 → 系统。
-        # ★ 2026-10-16：原先是「整个 PACKED（含子集）→ 用户 → 系统」⇒ 市场版永远带着子集，
-        #   用户放进 plugin_data/<插件>/fonts/ 的完整字库（fetch_font.py / 运维面板下载）**永远用不上**，
-        #   生僻字仍是方块。_probe 要求常用汉字都有字形（pick_cjk_face），误放的西文字体选不中，挪前是安全的。
-        full = [p for p in self.PACKED if "Subset" not in p.name]
-        subset = [p for p in self.PACKED if "Subset" in p.name]
-        for path in full + self._user_fonts(user_dirs or []) + subset + self.SYSTEM:
-            if not path.exists():
+        self._idx = {}
+        self._slots = {}
+        self._cache = {}
+        self.enhanced = enhanced
+        for path, slot in ((prefer_regular, "regular"), (prefer_bold, "bold")):
+            face = pick_cjk_face(path) if path and path.is_file() else None
+            if face:
+                self._set(slot, path, face["index"], "user")
+        for path in self._user_fonts(user_dirs or []):
+            face = pick_cjk_face(path)
+            if face:
+                font = ImageFont.truetype(str(path), 24, index=face["index"])
+                slot = "bold" if "bold" in font.getname()[1].casefold() else "regular"
+                self._set(slot, path, face["index"], "user")
+        if enhanced:
+            version, faces = enhanced
+            for slot, (name, raw) in faces.items():
+                self._set(slot, Path(name), 0, "enhanced", version, raw)
+        if system and len(self._slots) < 2:
+            for slot, (path, index) in self._system_pair().items():
+                self._set(slot, path, index, "system")
+        self.has_pair = len(self._slots) == 2
+        for path in self.PACKED:
+            if not path.is_file():
                 continue
-            if "Bold" in path.name or "bold" in path.name:
-                if self.bold is None and self._probe(path):
-                    self.bold = path
-            elif self.regular is None and self._probe(path):
-                self.regular = path
-        if self.regular is None:
-            self.regular = self.bold
-        if self.bold is None:
-            self.bold = self.regular
+            face = pick_cjk_face(path)
+            if face:
+                for slot in ("regular", "bold"):
+                    self._set(slot, path, face["index"], "subset")
+                break
+        for slot, other in (("regular", "bold"), ("bold", "regular")):
+            if slot not in self._slots and other in self._slots:
+                self._set(slot, *self._slots[other])
 
-    # 随包字体资产：更新/重装随包替换属预期，**不参与用户字体迁移**
-    SHIPPED_FONTS = frozenset({"NotoSansCJKsc-Subset-Regular.otf", "NotoSansCJKsc-Subset-Bold.otf"})
+    def _set(self, slot, path, index, source, version="", raw=None):
+        if slot not in self._slots:
+            self._slots[slot] = path, index, source, version, raw
+            self._idx[str(path)] = index
+            setattr(self, slot, path)
+
+    @classmethod
+    def _system_pair(cls):
+        families = {}
+        for path in cls.SYSTEM:
+            if not path.is_file() or not pick_cjk_face(path):
+                continue
+            for index in range(24):
+                try:
+                    font = ImageFont.truetype(str(path), 24, index=index)
+                except OSError:
+                    break
+                family, style = font.getname()
+                identity = family.casefold()
+                if identity not in {
+                    "noto sans cjk sc",
+                    "noto sans sc",
+                    "source han sans sc",
+                    "pingfang sc",
+                    "microsoft yahei",
+                    "微软雅黑",
+                }:
+                    continue
+                slot = {"regular": "regular", "normal": "regular", "bold": "bold"}.get(
+                    style.casefold()
+                )
+                if not slot or not font_face_coverage(font)["ok"]:
+                    continue
+                try:
+                    with path.open("rb") as file:
+                        weight = _face_weight(file, index)
+                except OSError:
+                    continue
+                if weight == (700 if slot == "bold" else 400):
+                    pair = families.setdefault(identity, {})
+                    pair.setdefault(slot, (path, index))
+                    if len(pair) == 2:
+                        return pair
+        return {}
+
+    @staticmethod
+    def decode_enhanced(snapshot):
+        faces = {}
+        profile_name = "font-profile.txt"
+        profile = {
+            "family": "Noto Sans CJK SC",
+            "regular": "NotoSansCJKsc-Regular.otf",
+            "bold": "NotoSansCJKsc-Bold.otf",
+        }
+        optional = set()
+        if profile_name in snapshot.members:
+            profile = json.loads(snapshot.read_bytes(profile_name))
+            optional.add(profile_name)
+            if (
+                not isinstance(profile, dict)
+                or set(profile) != {"family", "regular", "bold"}
+                or not all(isinstance(value, str) and value for value in profile.values())
+                or profile["regular"] == profile["bold"]
+            ):
+                raise ValueError("font profile")
+        if set(snapshot.members) != {"OFL.txt", profile["regular"], profile["bold"], *optional}:
+            raise ValueError("增强字体成员不完整")
+        for slot, style, weight in (("regular", "Regular", 400), ("bold", "Bold", 700)):
+            name = profile[slot]
+            raw = snapshot.read_bytes(name)
+            try:
+                font = ImageFont.truetype(io.BytesIO(raw), 24)
+                valid = (
+                    font.getname() == (profile["family"], style)
+                    and _face_weight(io.BytesIO(raw), 0) == weight
+                    and font_face_coverage(font)["ok"]
+                )
+            except OSError:
+                valid = False
+            if not valid:
+                raise ValueError("增强资产字体面不符合简中双档规格")
+            faces[slot] = name, raw
+        return snapshot.version, faces
+
+    def slot_info(self, slot):
+        if slot not in self._slots:
+            return {}
+        path, index, origin, version, raw = self._slots[slot]
+        font = self.get(slot, 24)
+        family, style = font.getname() if font else ("", "")
+        return {
+            "file": path.name,
+            "index": index,
+            "origin": origin,
+            "version": version,
+            "family": family,
+            "style": style,
+            "weight": {"regular": 400, "normal": 400, "bold": 700}.get(style.casefold()),
+            "size_mb": round(len(raw) / 1048576, 1) if raw else 0,
+        }
 
     @classmethod
     def _user_fonts(cls, entries: list[Path]) -> list[Path]:
@@ -1858,17 +2317,183 @@ class _Fonts:
         return True
 
     def get(self, which: str, size: int):
-        path = self.regular if which == "regular" else self.bold
-        if path is None:
+        face = self._slots.get(which)
+        if face is None:
             return None
-        key = (str(path), size)
+        path, index, source, version, raw = face
+        key = (source, version, str(path), index, size)
         if key not in self._cache:
             try:
-                idx = self._idx.get(str(path), self._sc_index)
-                self._cache[key] = ImageFont.truetype(str(path), size * SS, index=idx)
-            except Exception:  # noqa: BLE001
+                font = ImageFont.truetype(
+                    io.BytesIO(raw) if raw else str(path), size * SS, index=index
+                )
+                font._wf_fonts = weakref.ref(self)
+                self._cache[key] = font
+            except (OSError, ValueError):
                 return None
         return self._cache[key]
+
+
+def _tc_cmap(raw):
+    """读取固定 OTF 的 Unicode format 12 映射，排除 glyph 0。"""
+    (count,) = struct.unpack_from(">H", raw, 4)
+    for i in range(count):
+        tag, _, offset, length = struct.unpack_from(">4sIII", raw, 12 + i * 16)
+        if tag == b"cmap":
+            break
+    else:
+        raise ValueError("cmap")
+    table = memoryview(raw)[offset : offset + length]
+    (_, count) = struct.unpack_from(">HH", table)
+    for i in range(count):
+        platform, encoding, start = struct.unpack_from(">HHI", table, 4 + i * 8)
+        if (platform, encoding) not in {(0, 4), (3, 10)}:
+            continue
+        fmt, _, size, _, groups = struct.unpack_from(">HHIII", table, start)
+        if fmt != 12 or size != 16 + groups * 12 or start + size > len(table):
+            continue
+        covered = set()
+        last = -1
+        for lo, hi, glyph in struct.iter_unpack(">III", table[start + 16 : start + size]):
+            if not last < lo <= hi <= 0x10FFFF:
+                raise ValueError("cmap range")
+            covered.update(range(lo + (glyph == 0), hi + 1))
+            last = hi
+        return frozenset(covered)
+    raise ValueError("Unicode cmap")
+
+
+class _MissingTCGlyph(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class _TCFonts:
+    """同一活动字体包的双档数据及字形索引。"""
+
+    version: str
+    regular: bytes
+    bold: bytes
+    regular_cmap: frozenset[int]
+    bold_cmap: frozenset[int]
+    _cache: dict = field(default_factory=dict, compare=False, repr=False)
+
+    PACK = "fonts-tc"
+    FAMILY = "Noto Sans CJK TC"
+    PROFILE = MappingProxyType(
+        {
+            "family": FAMILY,
+            "regular": "NotoSansCJKtc-Regular.otf",
+            "bold": "NotoSansCJKtc-Bold.otf",
+        }
+    )
+
+    @classmethod
+    def decode(cls, snapshot, *, legacy=True):
+        if ImageFont is None:
+            raise ValueError("Pillow")
+        profile = json.loads(
+            snapshot.read_bytes("font-profile.txt"), object_pairs_hook=i18n._unique_object
+        )
+        if (
+            not isinstance(profile, dict)
+            or profile.keys() != cls.PROFILE.keys()
+            or any(not isinstance(value, str) or not value.strip() for value in profile.values())
+            or profile["regular"] == profile["bold"]
+            or (legacy and profile != cls.PROFILE)
+        ):
+            raise ValueError("locale font profile")
+        if set(snapshot.members) != {
+            "OFL.txt",
+            "font-profile.txt",
+            profile["regular"],
+            profile["bold"],
+        }:
+            raise ValueError("locale font members")
+        faces, cmaps = [], []
+        for slot, style, weight in (("regular", "Regular", 400), ("bold", "Bold", 700)):
+            raw = snapshot.read_bytes(profile[slot])
+            font = ImageFont.truetype(io.BytesIO(raw), 24)
+            if (
+                font.getname() != (profile["family"], style)
+                or _face_weight(io.BytesIO(raw), 0) != weight
+            ):
+                raise ValueError("TC font face")
+            try:
+                cmap = _tc_cmap(raw)
+            except struct.error as exc:
+                raise ValueError("TC font cmap") from exc
+            if not cmap or (legacy and len(cmap) != 44810):
+                raise ValueError("TC font coverage")
+            faces.append(raw)
+            cmaps.append(cmap)
+        return cls(snapshot.version, *faces, *cmaps)
+
+    def get(self, which, size):
+        key = (which, size)
+        font = self._cache.get(key)
+        if font is None:
+            font = ImageFont.truetype(io.BytesIO(getattr(self, which)), size * SS)
+            font._wf_fonts = weakref.ref(self)
+            self._cache[key] = font
+        return font
+
+    def covers_card(self, title, lines, footer):
+        if any(ord(ch) not in self.bold_cmap for ch in title if ch not in "\r\n\t"):
+            return False
+        # 檢查原文與兩種字重。顏色、圖標和點位分隔標記由排版器解析。
+        for text in lines:
+            # 赏金档位行的首字符由图形标记绘制。
+            if text.startswith("　▸ "):
+                text = text.removeprefix("　▸ ")
+            text = _TENT_SPLIT_RE.sub("", _POL_MARK_RE.sub("", _SEG_MARK_RE.sub("", text)))
+            if not self._covers_body(text):
+                return False
+        return self._covers_body(footer)
+
+    def _covers_body(self, text):
+        return all(
+            ord(ch) in self.regular_cmap and ord(ch) in self.bold_cmap
+            for ch in text
+            if ch not in "\r\n\t"
+        )
+
+    def guard_draw(self, image):
+        fonts = self
+
+        class CheckedDraw(ImageDraw.ImageDraw):
+            def text(self, xy, text, fill=None, font=None, *args, **kwargs):
+                if font is None or getattr(font, "_wf_fonts", lambda: None)() is not fonts:
+                    raise _MissingTCGlyph
+                cmap = fonts.bold_cmap if font.getname()[1] == "Bold" else fonts.regular_cmap
+                if any(ord(ch) not in cmap and ch != "\n" for ch in text):
+                    raise _MissingTCGlyph
+                return super().text(xy, text, fill, font, *args, **kwargs)
+
+        return CheckedDraw(image)
+
+
+def locale_fonts(manager, pack_id):
+    if manager is not None and Image is not None and pack_id:
+        return manager.snapshot_value(
+            pack_id,
+            lambda snap: _TCFonts.decode(snap, legacy=pack_id == _TCFonts.PACK),
+        )
+    return None
+
+
+def font_notice(state):
+    if i18n.uses_tc_pack():
+        if state == "coverage":
+            return i18n.format_ui("font.tc_coverage")
+        if state in ("not_installed", "downloading"):
+            return i18n.format_ui("font.tc_missing")
+        return i18n.format_ui("font.tc_invalid")
+    if state == "coverage":
+        return i18n.format_ui("font.pack_coverage")
+    if state in ("not_installed", "downloading"):
+        return i18n.format_ui("font.pack_missing")
+    return i18n.format_ui("font.pack_invalid")
 
 
 def _chamfer(draw: "ImageDraw.ImageDraw", box, c: int, fill=None, outline=None, width: int = 1):
@@ -1920,6 +2545,7 @@ _TABLE_TITLE_PATTERNS = (
 # 英文模式的对应子串（小写）。「void storms」同时也命中九重天风暴卡。
 _TABLE_TITLE_PATTERNS_EN = (
     "arbitration schedule",
+    "arbitration timetable",
     "command list",
     "watch types",
     "incursion",
@@ -1937,15 +2563,157 @@ _TABLE_TITLE_PATTERNS_EN = (
     "build recommendations · ",
 )
 
+_SUBSCRIBE_TITLE_TC = "訂閱"
+_TC_TITLE_KEYS = {
+    # 仅归一渲染判定用的标题关键词，标题仍用请求语言原文绘制。
+    "指令一覽": "指令一览",
+    "可訂閱類型": "可蹲类型",
+    "可訂閱": "可蹲",
+    "訂閱幫助": "蹲帮助",
+    "訂閱 幫助": "蹲帮助",
+    "訂閱通知": "蹲 订阅",
+    "訂閱成功": "订阅成功（蹲）",
+    "幫助": "帮助",
+    "取消訂閱": "取消蹲",
+    "開放世界週期": "周期",
+    "夜靈平野": "夜灵平原",
+    "計時總覽": "时效总览",
+    "時間總覽": "时效总览",
+    "賞金任務": "赏金任务",
+    "賞金": "赏金",
+    "虛空裂縫": "虚空裂隙",
+    "虛空裂隙": "虚空裂隙",
+    "裂縫": "裂隙",
+    "突擊": "突击",
+    "執政官": "执刑官",
+    "虛空商人": "虚空商人",
+    "每日優惠": "每日特惠",
+    "遊戲內商城組合包": "游戏内商店在售礼包",
+    "商城折扣": "游戏内商店在售礼包",
+    "行事曆": "日历",
+    "日曆": "日历",
+    "深度探研": "深层科研",
+    "時空探研": "时光科研",
+    "鋼韌精華": "钢铁精华",
+    "鋼韌之道": "钢铁之路",
+    "裂罅 MOD 碎片兌換": "裂罅碎块兑换",
+    "碎片兌換": "碎块兑换",
+    "仲裁時間表": "仲裁时间表",
+    "仲裁排程": "仲裁排期",
+    "警報": "警报",
+    "午夜電波": "午夜电波",
+    "新聞": "新闻",
+    "掃描目標": "结合仪式目标",
+    "結合儀式目標": "结合仪式目标",
+    "建造進度": "建造进度",
+    "虛空風暴": "九重天虚空风暴",
+    "風暴任務": "九重天虚空风暴",
+    "進行中的活動": "进行中的活动",
+    "限時活動": "进行中的活动",
+    "侵襲": "侵袭",
+    "應感創件": "灵化",
+    "教條武器": "信条",
+    "勾瘩武器": "终幕",
+    "勾瘩體武器": "终幕",
+    "渡域商店": "言录使",
+    "Acrithis 本週兌換貨單": "言录使",
+    "淵獄": "沉沦",
+    "效價融合": "效价融合",
+    "武器融合": "效价融合",
+    "傷害計算": "伤害计算",
+    "配裝傷害": "识卡伤害",
+    "辨識配裝 · 傷害詳情": "配卡识别 · 伤害详情",
+    "辨識配裝": "配卡识别",
+    "配卡推薦": "配卡推荐",
+    "配裝推薦": "配卡推荐",
+    "出售單": "在售单",
+    "收購單": "收购单",
+    "合購": "合购",
+    "價格排行": "价格排行",
+    "價格趨勢": "价格趋势",
+    "裂罅熱度": "紫卡热度",
+    "紫卡熱度": "紫卡热度",
+    "開啟遺物建議": "开核桃建议",
+    "開遺物建議": "开核桃建议",
+    "開核桃建議": "开核桃建议",
+    "武器拍賣": "玄骸拍卖",
+    "裂罅傾向": "紫卡倾向",
+    "紫卡傾向": "紫卡倾向",
+    "裂罅分析": "紫卡分析",
+    "詞條推薦": "词条推荐",
+    "詞條範圍": "词条范围",
+    "裂罅融合": "紫卡融合",
+    "裂罅": "紫卡",
+    "部件來源": "部件出处",
+    "部件出處": "部件出处",
+    "刷取規劃": "刷取规划",
+    "遺物入庫": "遗物入库",
+    "遺物出庫": "遗物出库",
+    "遺物列表": "遗物列表",
+    "遺物": "遗物",
+    "Prime 出庫": "Prime 出库",
+    "PRIME RESURGENCE": "御品阿耶精华",
+    "金級部件": "金垃圾",
+    "銀級部件": "银垃圾",
+    "銅級部件": "铜垃圾",
+    "（賦能": "（Arcane",
+    "賦能": "赋能",
+    "升級": "升级",
+    "搜尋": "搜索",
+}
+_TC_TITLE_RE = re.compile(
+    "|".join(re.escape(key) for key in sorted(_TC_TITLE_KEYS, key=len, reverse=True))
+)
+
+
+def _layout_title(title: str) -> str:
+    return (
+        _TC_TITLE_RE.sub(lambda match: _TC_TITLE_KEYS[match[0]], title)
+        if i18n.uses_tc_pack()
+        else title
+    )
+
+
+def _is_plain_body_title(title: str) -> bool:
+    lookup = _layout_title(title)
+    english = title.lower() if i18n.is_en() else ""
+    return (
+        "指令一览" in lookup
+        or "可蹲" in lookup
+        or lookup.startswith(("蹲", "帮助"))
+        or (i18n.uses_tc_pack() and title == _SUBSCRIBE_TITLE_TC)
+        or "command list" in english
+        or "watch types" in english
+        or english.startswith("help")
+    )
+
 
 def is_table_title(title: str) -> bool:
     """标题是否走列对齐（表模式）。子串命中，语义与抽函数前一字不变。"""
-    if any(p in (title or "") for p in _TABLE_TITLE_PATTERNS):
+    if any(p in _layout_title(title or "") for p in _TABLE_TITLE_PATTERNS):
         return True
     if i18n.is_en():
         tl = (title or "").lower()
         return any(p in tl for p in _TABLE_TITLE_PATTERNS_EN)
     return False
+
+
+# 简中括号内的筛选解释可能把任务类型紧接在模式标记后。
+_FILTER_TAGS = "|".join(sorted(_STEEL_LABELS | _STORM_LABELS, key=lambda w: (-len(w), w)))
+_FILTER_MISSIONS = "|".join(re.escape(word) for word in MISSION_TYPE_WORDS)
+_FILTER_TAG_RE = re.compile(
+    rf"(?<![\w\[])(?:{_FILTER_TAGS})(?=$|[\s/、，,）)]|(?:{_FILTER_MISSIONS}))"
+)
+
+
+def _subscription_filter_chips(text: str) -> str:
+    return _FILTER_TAG_RE.sub(
+        lambda match: (
+            f"[{match[0]}]"
+            + (" " if match.end() < len(text) and text[match.end()].isalnum() else "")
+        ),
+        text,
+    )
 
 
 def _split_cells(text: str) -> Optional[list[str]]:
@@ -1968,10 +2736,355 @@ def _split_cells(text: str) -> Optional[list[str]]:
     return parts
 
 
+_FISSURE_COLS = ("chip", "mission", "node", "faction", "chip", "timer")
+_BARO_COLS = ("product", "value", "value")
+_CARD_TABLE_HEADERS = {
+    ("纪元", "类型", "节点", "派系", "标记"): _FISSURE_COLS,
+    ("Tier", "Type", "Node", "Faction", "Tags"): _FISSURE_COLS,
+    ("Era", "Type", "Node", "Faction", "Tags"): _FISSURE_COLS,
+    ("纪元", "节点", "类型"): ("chip", "node", "mission", "timer"),
+    ("Era", "Node", "Type"): ("chip", "node", "mission", "timer"),
+    ("纪元", "类型", "节点", "标记", "剩余"): ("chip", "mission", "node", "chip", "timer"),
+    ("Era", "Type", "Node", "Tags", "Left"): ("chip", "mission", "node", "chip", "timer"),
+    ("稀有度", "奖励", "杜卡德", "白金", "杜/p"): ("chip", "reward", "ducats", "value", "value"),
+    ("Rarity", "Reward", "Ducats", "Plat", "D/p"): ("chip", "reward", "ducats", "value", "value"),
+    ("阶段", "节点", "类型", "限制"): ("value", "node", "mission", "prose"),
+    ("Stage", "Node", "Type", "Modifier"): ("value", "node", "mission", "prose"),
+    ("阶段", "节点", "类型", "等级"): ("value", "node", "mission", "value"),
+    ("Stage", "Node", "Type", "Level"): ("value", "node", "mission", "value"),
+    ("类型", "派系", "等级", "地点"): ("mission", "faction", "value", "node"),
+    ("Type", "Faction", "Level", "Location"): ("mission", "faction", "value", "node"),
+    ("时间", "节点（星球）", "类型", "派系", "评级"): (
+        "value",
+        "node",
+        "mission",
+        "faction",
+        "rating",
+    ),
+    ("Time", "Node (Planet)", "Type", "Faction", "Rating"): (
+        "value",
+        "node",
+        "mission",
+        "faction",
+        "rating",
+    ),
+    ("时间", "节点", "星球", "类型", "派系", "评级"): (
+        "value",
+        "node",
+        "node",
+        "mission",
+        "faction",
+        "rating",
+    ),
+    ("Time", "Node", "Planet", "Type", "Faction", "Rating"): (
+        "value",
+        "node",
+        "node",
+        "mission",
+        "faction",
+        "rating",
+    ),
+    ("警报", "节点", "类型", "等级", "奖励"): (
+        "name",
+        "node",
+        "mission",
+        "value",
+        "prose",
+        "timer",
+    ),
+    ("Alert", "Node", "Type", "Level", "Reward"): (
+        "name",
+        "node",
+        "mission",
+        "value",
+        "prose",
+        "timer",
+    ),
+    ("商品", "折后", "原价", "余量"): ("name", "value", "value", "value", "timer"),
+    ("Item", "Sale", "Original", "Stock"): ("name", "value", "value", "value", "timer"),
+    ("商品", "杜卡德", "现金"): _BARO_COLS,
+    ("Item", "Ducats", "Credits"): _BARO_COLS,
+    ("商品", "杜卡德", "现金") * 2: _BARO_COLS * 2,
+    ("Item", "Ducats", "Credits") * 2: _BARO_COLS * 2,
+}
+_MISSION_FACTION_RE = re.compile(r"(.*?)(\s*[（(].*)?\Z")
+_TABLE_FLEX_ROLES = frozenset(
+    {"name", "node", "reward", "mission", "mission_faction", "faction", "prose", "product"}
+)
+_REVIEWED_TABLE_HEADERS = {
+    "alerts.columns": ("警报", "节点", "类型", "等级", "奖励"),
+    "arbi.schedule_columns": ("时间", "节点（星球）", "类型", "派系", "评级"),
+    "arbi.table_columns": ("时间", "节点", "星球", "类型", "派系", "评级"),
+    "deals.columns": ("商品", "折后", "原价", "余量"),
+    "incursions.columns": ("类型", "派系", "等级", "地点"),
+    "relic_open.columns": ("纪元", "类型", "节点", "派系", "标记"),
+    "sortie.columns": ("阶段", "节点", "类型", "限制"),
+}
+_CARD_TABLE_HEADERS_TC = {
+    ("時代", "類型", "節點", "派系", "標記"): _FISSURE_COLS,
+    ("紀元", "節點", "類型"): _CARD_TABLE_HEADERS[("纪元", "节点", "类型")],
+    ("紀元", "類型", "節點", "標記", "剩餘"): _CARD_TABLE_HEADERS[
+        ("纪元", "类型", "节点", "标记", "剩余")
+    ],
+    ("稀有度", "獎勵", "杜卡德", "白金", "杜／白金"): _CARD_TABLE_HEADERS[
+        ("稀有度", "奖励", "杜卡德", "白金", "杜/p")
+    ],
+    ("階段", "節點", "類型", "等級"): _CARD_TABLE_HEADERS[("阶段", "节点", "类型", "等级")],
+    ("商品", "杜卡德", "現金"): _BARO_COLS,
+    ("商品", "杜卡德", "現金") * 2: _BARO_COLS * 2,
+}
+_TABLE_CHANCE_TC = "機率"
+_EMPTY_PREFIX_TC = "暫無"
+_MARK_CHIP_METRICS = (6, 9)
+_BRACKET_CHIP_METRICS = (7, 10)
+
+
+@dataclass
+class CardTable:
+    roles: tuple[str, ...]
+    members: list[tuple[int, tuple[str, ...], bool]] = field(default_factory=list)
+    split: int = 0
+    aligned: bool = False
+
+    def append(self, lines, cells, *, header=False):
+        cells = tuple(cells)
+        if len(cells) > len(self.roles):
+            raise ValueError(self.roles)
+        self.members.append((len(lines), cells, header))
+        lines.append(("　" if header else "· ") + "　".join(cells))
+
+
+@dataclass
+class CardPage:
+    route: str
+    variant: str
+    theme: str
+    tables: list[CardTable] = field(default_factory=list)
+    key_values: dict[int, tuple[str, str, str]] = field(default_factory=dict)
+    sections: dict[int, str] = field(default_factory=dict)
+    records: list[dict] = field(default_factory=list)
+    total: int | None = None
+    grids: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    task_lines: dict[int, tuple[str, str, str, str]] = field(default_factory=dict)
+    mission_prefixes: dict[int, str] = field(default_factory=dict)
+    section_timers: dict[int, str] = field(default_factory=dict)
+    key_value_image_padding: dict[int, str] = field(default_factory=dict)
+    page_position: tuple[int, int] | None = None
+    page_line: int | None = None
+    help_commands: dict[int, tuple[tuple[str, int], ...]] = field(default_factory=dict)
+
+    def table(self, lines, roles, headers, *, split=0, aligned=False):
+        table = CardTable(tuple(roles), split=split, aligned=aligned)
+        table.append(lines, headers, header=True)
+        self.tables.append(table)
+        return table
+
+    def table_from_lines(self, lines, roles, header, stop):
+        """登记仍供文字降级使用的行，角色由生产端传入。"""
+        table = CardTable(tuple(roles))
+        for i in range(header, stop):
+            cells = lines[i].removeprefix("· ").lstrip("　").split("　")
+            table.members.append((i, tuple(cells), i == header))
+        self.tables.append(table)
+
+    def section(self, lines, title, *, role="section", timer=""):
+        position = len(lines)
+        self.sections[position] = role
+        if timer:
+            self.section_timers[position] = timer
+        lines.append(f"◆ {title}" + (f"　{timer}" if timer else ""))
+
+    def grid(self, lines, cells):
+        self.grids[len(lines)] = tuple(cells)
+        lines.append("· " + "　".join(cells))
+
+    def task(self, lines, label, sep, mission, challenge):
+        self.task_lines[len(lines)] = (label, sep, mission, challenge)
+        lines.append(f"　　{label}{sep}" + " ".join(filter(None, (mission, challenge))))
+
+    def kv(self, lines, label, value, sep, *, image_padding=None):
+        self.key_values[len(lines)] = (label, sep, value)
+        if image_padding is not None:
+            self.key_value_image_padding[len(lines)] = image_padding
+        lines.append(f"◆ {label}{sep}{value}")
+
+    def summary(self, lines, text):
+        """整句或带标签的摘要。分隔符只影响绘制方式。"""
+        body = text.removeprefix("◆").strip()
+        self.key_values[len(lines)] = _kv_partition(body)
+        self.key_value_image_padding[len(lines)] = "："
+        lines.append(text)
+
+    def heading(self, lines, text):
+        """登记已翻译的章节标题，保留原行。"""
+        self.sections[len(lines)] = "section"
+        lines.append(text)
+
+    def row_role(self, index):
+        if index in self.key_values:
+            return "kv"
+        if index in self.sections:
+            return "section"
+        return None
+
+    def help_row(self, lines, commands, description):
+        self.help_commands[len(lines)] = tuple(
+            (command, i % 4) for i, command in enumerate(commands)
+        )
+        lines.append(f"· {' / '.join(commands)}　{description}")
+
+    def remap(self, positions):
+        if self.page_line is not None:
+            self.page_line = positions.get(self.page_line)
+        for table in self.tables:
+            table.members = [(positions[i], cells, header) for i, cells, header in table.members]
+        for name in (
+            "sections",
+            "key_values",
+            "key_value_image_padding",
+            "grids",
+            "task_lines",
+            "mission_prefixes",
+            "section_timers",
+            "help_commands",
+        ):
+            values = getattr(self, name)
+            setattr(self, name, {positions[i]: value for i, value in values.items()})
+
+    def table_rows(self):
+        return {
+            i: (cells, header, table.split)
+            for table in self.tables
+            for i, cells, header in table.members
+        }
+
+
+@dataclass(frozen=True)
+class CardSemantics:
+    pages: tuple[CardPage, ...]
+
+    def at(self, index):
+        return self.pages[index] if index < len(self.pages) else None
+
+
+class _CardLines(list):
+    """供三参数渲染适配器转发正文及其结构。"""
+
+    def __init__(self, lines, semantic):
+        super().__init__(lines)
+        self.semantic = semantic
+
+
+def _typed_tables(semantic, limit):
+    for table in semantic.tables:
+        if table.aligned:
+            continue
+        members = []
+        timer_column = table.roles[-1] == "timer"
+        count = len(table.roles) - timer_column
+        for index, cells, header in table.members:
+            if index >= limit:
+                break
+            timer = cells[-1].strip() if timer_column and len(cells) > count else ""
+            values = list(cells[:count])
+            members.append((index, values + [""] * (count - len(values)), timer, header))
+        if members:
+            yield table.roles, None, members
+
+
+def _card_table_blocks(lines: list[str], *, limited: bool, semantic=None):
+    """识别旧字符串的已知表头及机器载荷，保留原行号用于和普通正文交错排版。"""
+    source = []
+    blocks = []
+    active = None
+    typed = semantic.table_rows() if semantic else {}
+    tc = i18n.uses_tc_pack()
+    reviewed = (
+        {ui(key): _CARD_TABLE_HEADERS[header] for key, header in _REVIEWED_TABLE_HEADERS.items()}
+        if tc
+        else {}
+    )
+    for line in lines:
+        if limited and len(source) >= MAX_BODY_LINES:
+            break
+        index = len(source)
+        if line.startswith("§RANGES"):
+            active = None
+            if payload := parse_ranges(line):
+                if limited:
+                    remaining = MAX_BODY_LINES - index - 1  # 表头占一行
+                    if remaining <= 0:
+                        break
+                    payload["rows"] = payload["rows"][:remaining]
+                cells = _ranges_cells(payload)
+                blocks.append(
+                    (
+                        ("name",) + ("value",) * len(payload["cols"]),
+                        payload,
+                        [(index + i, row, "", i == 0) for i, row in enumerate(cells)],
+                    )
+                )
+                source.extend([""] * len(cells))
+            continue
+        source.append(line)
+        if index in typed:
+            active = None
+            continue
+        if active and line.startswith("· "):
+            roles, _, members = active
+            cells = line[2:].split("　")
+            if roles[0] == "product" and len(cells) == 1 and cells[0].startswith("["):
+                continue  # 商品类别芯片单独成行
+            timer = ""
+            if roles[-1] == "timer" and len(cells) == len(roles):
+                timer = cells.pop().strip()
+            count = len(roles) - (roles[-1] == "timer")
+            if len(cells) <= count:
+                members.append((index, cells + [""] * (count - len(cells)), timer, False))
+                continue
+        active = None
+        if not line.startswith("　"):
+            continue
+        cells = line.lstrip("　").split("　")
+        cell_keys = tuple(cells)
+        roles = reviewed.get(line) or _CARD_TABLE_HEADERS.get(cell_keys)
+        if cells[-1] in {"概率", "Chance"} and tuple(cells[:-1]) in _CARD_TABLE_HEADERS:
+            roles = (*_CARD_TABLE_HEADERS[tuple(cells[:-1])], "value")
+        if tc and roles is None:
+            roles = _CARD_TABLE_HEADERS_TC.get(cell_keys)
+            if cells[-1] == _TABLE_CHANCE_TC and (
+                base := _CARD_TABLE_HEADERS_TC.get(cell_keys[:-1])
+            ):
+                roles = (*base, "value")
+        if roles:
+            timer = cells.pop() if roles[-1] == "timer" and len(cells) == len(roles) else ""
+            active = (roles, None, [(index, cells, timer, True)])
+            blocks.append(active)
+    if semantic:
+        blocks.extend(_typed_tables(semantic, len(source)))
+        blocks.sort(key=lambda block: block[2][0][0])
+    return source, blocks
+
+
 def _build_columns(cells):
     if len(cells) == len(_BUILD_MOD_COLUMNS):
-        return _BUILD_MOD_COLUMNS_EN if i18n.is_en() else _BUILD_MOD_COLUMNS
-    if len(cells) == 2 and cells[0] in {"扩展槽", "赋能", "架势", "Exilus", "Arcane", "Stance"}:
+        return _BUILD_MOD_COLUMNS_EN if i18n.locale_spec().id == "en" else _BUILD_MOD_COLUMNS
+    if len(cells) == 2 and cells[0] in {
+        "扩展槽",
+        "赋能",
+        "架势",
+        "Exilus",
+        "Arcane",
+        "Stance",
+        *(
+            ui(key)
+            for key in (
+                "riven.build.exilus_label",
+                "riven.build.arcane_label",
+                "riven.build.stance_label",
+            )
+        ),
+    }:
         return _BUILD_EQUIPMENT_COLUMNS
     return ()
 
@@ -1981,17 +3094,49 @@ def _plan_help_columns(
 ) -> tuple[dict[int, list[tuple[str, str]]], list[float]]:
     """限制语法文档的指令列，分别折两列并按实际折行宽度对齐。"""
     key_budget = int(content_width * _KEY_COL_SHARE)
-    keys = {idx: wrap_fn(key, key_budget, strict=True) for idx, key, _ in cells}
+    # 四指令行可借用少量列宽，保留四种配色与同一行的阅读顺序。
+    keys = {
+        idx: [key]
+        if key.count(" / ") >= 3 and measure_fn(key) <= content_width / 2
+        else wrap_fn(key, key_budget, strict=True)
+        for idx, key, _ in cells
+    }
     key_width = max((measure_fn(part) for parts in keys.values() for part in parts), default=0.0)
     value_budget = int(content_width - key_width - gap)
     wraps = {}
     value_width = 0.0
     for idx, _, value in cells:
-        parts = wrap_fn(value, value_budget)
+        parts = wrap_fn(value, value_budget, strict=True)
         value_width = max(value_width, max(map(measure_fn, parts)))
         if len(keys[idx]) > 1 or len(parts) > 1:
             wraps[idx] = list(zip_longest(keys[idx], parts, fillvalue=""))
     return wraps, [key_width, value_width]
+
+
+def _help_fragments(commands, keys):
+    """把指令的颜色角色沿用到实际绘制的各折行。"""
+    fragments = []
+    for text, color in commands:
+        if fragments:
+            fragments.append((" / ", None))
+        fragments.append((text, color))
+    joined = "".join(text for text, _ in fragments)
+    cursor = 0
+    for key in keys:
+        start = joined.find(key, cursor)
+        if not key or start < 0:
+            yield [(key, 0)] if key else []
+            continue
+        cursor = start + len(key)
+        position = 0
+        parts = []
+        for text, color in fragments:
+            end = position + len(text)
+            lo, hi = max(start, position), min(cursor, end)
+            if lo < hi:
+                parts.append((text[lo - position : hi - position], color))
+            position = end
+        yield parts
 
 
 def _is_label_row(head: str, has_sep: bool, has_cells: bool) -> bool:
@@ -2011,7 +3156,7 @@ def _is_label_row(head: str, has_sep: bool, has_cells: bool) -> bool:
     """
     if has_cells:
         return False
-    return has_sep and 1 <= len(head) <= 10
+    return has_sep and 1 <= len(head) <= (30 if i18n.is_en() and not i18n.uses_tc_pack() else 10)
 
 
 def migrate_legacy_user_fonts(
@@ -2040,7 +3185,7 @@ def migrate_legacy_user_fonts(
         return moved
     for src in sorted(legacy_dir.iterdir()):
         try:
-            if not src.is_file() or src.name in _Fonts.SHIPPED_FONTS:
+            if not src.is_file() or src.name in _Fonts.LEGACY_DISTRIBUTED_FONTS:
                 continue
             if src.suffix.lower() not in _Fonts._FONT_SUFFIXES:
                 continue
@@ -2096,6 +3241,7 @@ _THEME_EN: list[tuple[tuple[str, ...], str]] = [
     (("deep archimedea",), "DEEP ARCHIMEDEA"),
     (("temporal archimedea",), "TEMPORAL ARCHIMEDEA"),
     (("steel path",), "STEEL PATH"),
+    (("arbitration timetable",), "ARBITRATION TIMETABLE"),
     (("arbitration schedule",), "ARBITRATION SCHEDULE"),
     (("arbitration",), "ARBITRATION"),
     (("alert",), "ALERTS"),
@@ -2119,17 +3265,20 @@ _THEME_EN: list[tuple[tuple[str, ...], str]] = [
 
 
 def _theme_color_by_slug(slug: str):
+    if slug == "ARBITRATION TIMETABLE":
+        return CYAN
     for _keys, (color, sl) in TITLE_THEME:
         if sl == slug:
             return color
     return None
 
 
-def _card_accent(title: str):
+def _card_accent(title: str, slug=None):
     """优先使用实际栏目小标所对应的强调色。"""
-    color = _theme_color_by_slug(_card_slug(title))
+    color = _theme_color_by_slug(slug or _card_slug(title))
     if color is not None:
         return color
+    title = _layout_title(title)
     for keys, (color, _slug) in TITLE_THEME:
         if any(k in title for k in keys):
             return color
@@ -2138,7 +3287,10 @@ def _card_accent(title: str):
 
 def _card_slug(title: str) -> str:
     """头部英文栏目名（kicker）：补表优先，其次 TITLE_THEME，都没有就用品牌名。"""
-    if i18n.is_en():
+    title = _layout_title(title)
+    if i18n.uses_tc_pack() and title == _SUBSCRIBE_TITLE_TC:
+        return "SUBSCRIBE CODEX"
+    if i18n.is_en() and not i18n.uses_tc_pack():
         tl = (title or "").lower()
         for keys, slug in _SLUG_OVERRIDE_EN:
             if any(k in tl for k in keys):
@@ -2152,7 +3304,7 @@ def _card_slug(title: str) -> str:
     for keys, (_c, slug) in TITLE_THEME:
         if any(k in title for k in keys):
             return slug
-    return f"WARFRAME {CARD_BRAND}"
+    return CARD_DEFAULT_THEME
 
 
 def _classify_rows(rows: list[dict], *, bounty: bool, plain: bool) -> None:
@@ -2168,9 +3320,9 @@ def _classify_rows(rows: list[dict], *, bounty: bool, plain: bool) -> None:
       分区标题或本行即首行 —— 画成小号灰粗字 + 细线。语法文档卡（plain）不判。
     """
     for i, r in enumerate(rows):
-        if r["kind"] == "section" and not bounty and not r.get("cont"):
+        if r["kind"] == "section" and not bounty and not r.get("cont") and not r.get("explicit"):
             _b = r["text"][1:].strip()
-            _h, _s, _v = _b.partition("：")
+            _h, _s, _v = _kv_partition(_b)
             _nx = rows[i + 1] if i + 1 < len(rows) else None
             if _s and _v.strip() and 1 <= len(_h) <= 30:
                 r["kind"] = "kv"
@@ -2179,7 +3331,10 @@ def _classify_rows(rows: list[dict], *, bounty: bool, plain: bool) -> None:
                 _nx is not None
                 and _nx["kind"] == "section"
                 and " · " not in _b
-                and any(rr["kind"] == "section" and "：" in rr["text"] for rr in rows)
+                and any(
+                    rr["kind"] == "section" and _kv_partition(rr["text"][1:].strip())[1]
+                    for rr in rows
+                )
             ):
                 r["kind"] = "kv"
                 r["kv"] = (_b, "")
@@ -2234,7 +3389,7 @@ def _classify_rows(rows: list[dict], *, bounty: bool, plain: bool) -> None:
 class ImageRenderer:
     """Orokin 风格 Pillow 渲染器；不可用时 render() 返回 None 降级文本。"""
 
-    def __init__(self, cache_dir: Path, font_path: Optional[str] = None):
+    def __init__(self, cache_dir: Path, font_path: Optional[str] = None, *, asset_packs=None):
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         # 用户自放字体：plugin_data/<插件>/fonts/（随插件更新保留，见 _Fonts 文档）；
@@ -2245,15 +3400,18 @@ class ImageRenderer:
         user_dirs.append(self.cache_dir.parent / "fonts")
         self._user_dirs = user_dirs
         self.fonts = None
+        self.asset_packs = asset_packs
+        self._fonts_lock = threading.RLock()
+        self._fonts_ready = asset_packs is None
         self.reload_fonts()
         self.reload_theme()
         self.sweep_stale_cards()
 
-    def _wrap_kv_value(self, text: str, font, budget: float, measure) -> list[str]:
+    def _wrap_kv_value(self, text: str, font, budget: float, measure, *, strict=False) -> list[str]:
         """值列内折行：优先在「｜」分隔处断开（断处的分隔符省略），单段仍超宽再按字折。"""
         parts = text.split("｜")
         if len(parts) < 2:
-            return self._wrap_cached(text, font, budget)
+            return self._wrap_cached(text, font, budget, strict=strict)
 
         def width(t: str) -> float:
             # 与 _wrap 同口径：染段标记零宽；极性标记按图标宽度计（不按「⟦pol:…⟧」这串字符算）
@@ -2271,7 +3429,11 @@ class ImageRenderer:
         out.append(cur)
         segs: list[str] = []
         for seg in out:
-            segs += self._wrap_cached(seg, font, budget) if width(seg) > budget else [seg]
+            segs += (
+                self._wrap_cached(seg, font, budget, strict=strict)
+                if width(seg) > budget
+                else [seg]
+            )
         return segs
 
     @property
@@ -2330,45 +3492,102 @@ class ImageRenderer:
         return self.cache_dir.parent / "fonts"
 
     def reload_fonts(self) -> None:
-        """重新挑选字体（下载 / 导入字库或改了字体选择后调用，不必重载插件）。"""
+        """按用户配置构建一整代字体，完成后一次发布。"""
         if Image is None:
             return
-        app = self.load_appearance()
-        pr, pb = app.get("font_regular"), app.get("font_bold")
-        self.fonts = _Fonts(
-            user_dirs=self._user_dirs,
-            prefer_regular=Path(pr) if pr else None,
-            prefer_bold=Path(pb) if pb else None,
-        )
+        with self._fonts_lock:
+            app = self.load_appearance()
+            pr, pb = app.get("font_regular"), app.get("font_bold")
+            current = self.fonts
+            self.fonts = _Fonts(
+                user_dirs=self._user_dirs,
+                prefer_regular=Path(pr) if pr else None,
+                prefer_bold=Path(pb) if pb else None,
+                enhanced=current.enhanced if current is not None else None,
+                system=self._fonts_ready,
+            )
+
+    @staticmethod
+    def asset_font_pack():
+        return i18n.locale_spec().font_profile or _Fonts.ENHANCED
+
+    def locale_fonts(self):
+        return locale_fonts(self.asset_packs, i18n.required_font_pack())
+
+    def tc_fonts(self):
+        return locale_fonts(self.asset_packs, _TCFonts.PACK)
+
+    def refresh_asset_fonts(self):
+        """在线程中检查已安装字体并返回当前完整字体需求。"""
+        if i18n.required_font_pack():
+            return self.locale_fonts() is None
+        if self.asset_packs is None or Image is None:
+            return False
+        with self._fonts_lock:
+            profile = self.asset_font_pack()
+            known = profile == _Fonts.ENHANCED or profile in self.asset_packs.descriptor_ids("font")
+            enhanced = (
+                self.asset_packs.snapshot_value(profile, _Fonts.decode_enhanced) if known else None
+            )
+            missing_profile = known and profile != _Fonts.ENHANCED and enhanced is None
+            if enhanced is None and profile != _Fonts.ENHANCED:
+                enhanced = self.asset_packs.snapshot_value(_Fonts.ENHANCED, _Fonts.decode_enhanced)
+            if not self._fonts_ready or enhanced is not self.fonts.enhanced:
+                app = self.load_appearance()
+                pr, pb = app.get("font_regular"), app.get("font_bold")
+                self.fonts = _Fonts(
+                    self._user_dirs,
+                    Path(pr) if pr else None,
+                    Path(pb) if pb else None,
+                    enhanced=enhanced,
+                )
+                self._fonts_ready = True
+            return missing_profile or not self.fonts.has_pair
 
     def font_kind(self) -> str:
-        """当前正文字体的来源：full（完整字库）/ subset（随包子集）/ user（导入）/ system / none。"""
-        reg = getattr(self.fonts, "regular", None)
-        if reg is None:
+        """当前正文字体的来源。"""
+        fonts = self.fonts
+        if fonts is None:
             return "none"
-        if "Subset" in reg.name:
-            return "subset"
-        if reg.name in ("NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc"):
-            return "full"
-        try:
-            if reg.parent.resolve() == self.user_font_dir.resolve():
-                return "user"  # 运维面板导入 / 上传的字体
-        except OSError:
-            pass
-        return "system"
+        return fonts.slot_info("regular").get("origin", "none")
 
     @property
     def available(self) -> bool:
         return Image is not None and self.fonts is not None and self.fonts.regular is not None
 
-    def render(self, title: str, lines: list[str], footer: str = "") -> Optional[str]:
-        if not self.available:
+    def render_with_asset_fonts(
+        self, title: str, lines: list[str], footer: str, *, semantic=None
+    ) -> tuple[Optional[str], bool]:
+        """在同一个渲染线程任务中选字体并绘制，返回完整字体需求。"""
+        if i18n.required_font_pack():
+            fonts = self.locale_fonts()
+            if fonts is None:
+                return None, True
+            return self.render(title, lines, footer, semantic=semantic, fonts=fonts), False
+        needs_fonts = self.refresh_asset_fonts()
+        if semantic:
+            lines = _CardLines(lines, semantic)
+        return self.render(title, lines, footer), needs_fonts
+
+    def render(
+        self, title: str, lines: list[str], footer: str = "", *, semantic=None, fonts=None
+    ) -> Optional[str]:
+        if semantic is None and isinstance(lines, _CardLines):
+            semantic = lines.semantic
+        if i18n.required_font_pack():
+            fonts = fonts if fonts is not None else self.locale_fonts()
+            if fonts is None or not fonts.covers_card(title, lines, footer):
+                return None
+        elif not self.available:
             return None
         import time as _t
 
         _t0 = _t.perf_counter()
         try:
-            path = self._render(title, lines, footer)
+            opts = {"semantic": semantic} if semantic else {}
+            if fonts is not None:
+                opts["fonts"] = fonts
+            path = self._render(title, lines, footer, **opts)
             # 耗时埋点（定位「出图慢」用；>1200ms 抬到 WARNING 级别提醒）
             _ms = (_t.perf_counter() - _t0) * 1000
             _msg = "[warframe] 卡片渲染 %.0f ms（%d 行）：%s"
@@ -2377,13 +3596,17 @@ class ImageRenderer:
             else:
                 _LOGGER.info(_msg, _ms, len(lines), title)
             return path
+        except _MissingTCGlyph:
+            return None
         except Exception:  # noqa: BLE001 —— 降级文本但必须留下失败现场
             _LOGGER.exception("[warframe] 图片渲染失败，已降级文本：%s", title)
             return None
 
     # ------------------------------------------------------------------
-    def _render(self, title: str, lines: list[str], footer: str) -> Optional[str]:
-        f = self.fonts
+    def _render(
+        self, title: str, lines: list[str], footer: str, *, semantic=None, fonts=None
+    ) -> Optional[str]:
+        f = fonts if fonts is not None else self.fonts
         W = 1120
         outer, PADX = 22, 48
         body_font = f.get("regular", FS_BODY)
@@ -2396,29 +3619,64 @@ class ImageRenderer:
             return None
 
         # —— 页码芯片 & 主题 ——
-        lines = _en_norm_lines(lines)
-        m = _PAGE_RE.search(title) or _PAGE_RE_EN.search(title)
-        page_chip = f"{m.group(1)}/{m.group(2)}" if m else ""
-        title = _PAGE_RE_EN.sub("", _PAGE_RE.sub("", title)).strip()
-        accent = _card_accent(title)
+        title, page_chip = _image_page_title(title, semantic)
+        tc = i18n.uses_tc_pack()
+        if semantic and semantic.theme:
+            slug = semantic.theme
+            accent = _theme_color_by_slug(slug) or GOLD
+        else:
+            slug = semantic.theme if semantic and not tc and semantic.route else _card_slug(title)
+            accent = _card_accent(title, slug)
         _tl = title.lower() if i18n.is_en() else ""
+        lookup_title = _layout_title(title)
+        self._panel_elements = slug in {
+            "DAMAGE CALCULATOR",
+            "LOADOUT SCAN",
+            "BUILD RECOMMENDATIONS",
+        }
+        self._cycle_tokens = slug in {"OPEN WORLD CYCLES", "TIMERS OVERVIEW"}
+        self._conclave_mode = title.startswith(ui("conclave.title"))
+        self._analysis_mode = slug == "RIVEN ANALYSIS"
+        self._trend_mode = slug == "PRICE TREND"
+        nightwave = slug == "NIGHTWAVE"
+        news = title == ui("news.title")
+        events = title == ui("events.active_title")
+        subscription = title == ui("subscription.created_title")
+        filter_prefix = ui("subscription.filter", rule="") if subscription else ""
+        english = i18n.locale_spec().id == "en"
+        damage_kv_sections = (
+            {
+                ui("damage.card_lines.per_shot"),
+                ui("damage.card_lines.per_hit"),
+                ui("damage.card_lines.input").removeprefix("◆ "),
+            }
+            if english and self._panel_elements
+            else set()
+        )
+        calendar = slug == "1999 CALENDAR"
+        buff_override = ui("calendar.section_upgrade") if calendar else ""
         self._plain_body = (
-            "指令一览" in title
-            or "可蹲" in title
-            or title.startswith("蹲")
-            or title.startswith("帮助")
-            or (
-                bool(_tl)
-                and ("command list" in _tl or "watch types" in _tl or _tl.startswith("help"))
-            )
-        )  # 语法文档不做行内装饰
+            semantic.variant == "help"
+            if semantic and semantic.variant
+            else _is_plain_body_title(title)
+        )
         # 赏金卡：地区行做横幅、等级右对齐成列、同组行之间不画分隔线
-        self._bounty_mode = "赏金任务" in title or (bool(_tl) and "bounties" in _tl)
-        # 奸商卡：正文全是商品名 ——「净化 Corpus Prime」的「净化」不是任务类型、
-        # 「冲击」类 MOD 名也不是元素，词表染色在这张卡上只会误染（2026-10-16 用户截图）
-        self._baro_mode = "虚空商人" in title or (bool(_tl) and "void trader" in _tl)
-        self._fissure_grid_mode = any(k in title for k in ("开核桃建议", "刷取规划")) or (
-            bool(_tl) and ("crack relics" in _tl or "farming plan" in _tl)
+        self._bounty_mode = (
+            semantic.variant == "bounty"
+            if semantic and semantic.variant
+            else ("赏金任务" in lookup_title or "bounties" in _tl)
+        )
+        # 奸商卡允许更宽的双列货单，商品列按表头选择文案绘制方式。
+        self._baro_mode = (
+            semantic.variant == "baro"
+            if semantic and semantic.variant
+            else ("虚空商人" in lookup_title or "void trader" in _tl)
+        )
+        self._fissure_grid_mode = (
+            semantic.variant == "farming"
+            if semantic and semantic.variant
+            else any(k in lookup_title for k in ("开核桃建议", "刷取规划"))
+            or (bool(_tl) and ("crack relics" in _tl or "farming plan" in _tl))
         )
         # 侵袭卡的 4 列（类型/派系/等级/地点）走既有列对齐机制；
         # 价格榜 / 紫卡热度榜的多列数字同样按全角空格切列对齐
@@ -2433,11 +3691,30 @@ class ImageRenderer:
                 "◆ Bundled reference builds · All traits",
                 "◆ 实时参考配装 · 全词条",
                 "◆ Live reference builds · All traits",
+                ui("riven.traits.bundled_reference_builds_all_traits"),
+                ui("riven.traits.live_reference_builds_all_traits"),
             }
             for line in lines
         )
-        self._table_mode = is_table_title(title) or trait_table
-        build_card = title.startswith(("配卡推荐 · ", "Build recommendations · "))
+        self._table_mode = (
+            semantic.variant
+            in {"relic_list", "relic_piece", "baro", "help", "synthesis", "arbitration", "rank"}
+            if semantic and semantic.variant
+            else is_table_title(title)
+        ) or trait_table
+        aligned_rows = (
+            {
+                i: (cells, header)
+                for table in semantic.tables
+                if table.aligned
+                for i, cells, header in table.members
+            }
+            if semantic
+            else {}
+        )
+        build_card = title.startswith(
+            ("配卡推荐 · ", "Build recommendations · ", ui("render.riven_build") + " · ")
+        )
         plat_chip, foot_notes = self._parse_footer(display_footer(footer))
 
         # —— 宽度优先：逐行实测需求（文本+芯片外扩+时间列），卡宽 960～1260 ——
@@ -2465,24 +3742,35 @@ class ImageRenderer:
         kv_label_w, kv_val_w, kv_rows = 0.0, 0.0, 0
         descent_cells: list[list[str]] = []
         grid_rows: list[tuple[list[str], float]] = []
-        # §RANGES 机器行在**宽度扫描之前**展开成普通表格行 —— 否则五列宽度不进
-        # `needed`，卡宽会按没展开的机器行算（本卡就会窄到放不下四列）。
-        # 展开时顺带记下「表头行下标 → 载荷」，供后面把组合色竖底带挂在行上。
-        _rng_lines: list[str] = []
-        _rng_meta: dict[int, dict] = {}
-        for _x in lines or [""]:
-            _segs = _expand_ranges_line(_x)
-            _pay = parse_ranges(_x) if str(_x).startswith("§RANGES") else None
-            for _k, _sg in enumerate(_segs):
-                if _pay is not None and _k == 0:
-                    _rng_meta[len(_rng_lines)] = _pay
-                _rng_lines.append(_sg)
-        lines = _rng_lines
-        src = lines if trait_table else lines[:MAX_BODY_LINES]
+        relic_summary = (
+            slug == "RELIC CRACKING" and lines and lines[0].startswith(ui("relic_open.drops"))
+        )
+        summary_count = 0
+        if slug == "RIVEN DISPOSITION" and lines and lines[0].startswith("◆ "):
+            rule_prefix = ui(
+                "riven.disposition.de_has_removed_riven_dispositions_all_weapons",
+                unified="\0",
+                dots="",
+            ).partition("\0")[0]
+            if len(lines) > 2 and lines[-1].startswith(rule_prefix):
+                lines = [*lines[:2], lines[-1], *lines[2:-1]]
+                summary_count = 3
+            else:
+                summary_count = 2
+        elif relic_summary:
+            summary_count = 2
+        src, table_blocks = _card_table_blocks(
+            lines or [""], limited=not trait_table, semantic=semantic
+        )
+        table_indices = {i for _, _, members in table_blocks for i, *_ in members}
         cleaned: list[tuple[str, str, bool]] = []
         for _li, raw in enumerate(src):
-            clean, had_icon = _strip_emoji(raw)
+            clean, had_icon = (raw.strip(), False) if fonts is not None else _strip_emoji(raw)
+            if filter_prefix and clean.startswith(filter_prefix):
+                clean = filter_prefix + _subscription_filter_chips(clean[len(filter_prefix) :])
             cleaned.append((raw, clean, had_icon))
+            if _li in table_indices:
+                continue
             # 点位机器行：按「三块总宽」计入卡宽（块内文字最大宽 + 内边距×2，
             # 等宽三块 + 块间距），不走下面的普通行宽口径
             if clean.startswith("⟦tents⟧"):
@@ -2499,8 +3787,15 @@ class ImageRenderer:
             if clean.startswith("§CHART"):
                 needed = max(needed, CHART_MIN_W)
                 continue
-            if "　" in clean:
-                _cells = _split_cells(clean)
+            aligned = aligned_rows.get(_li)
+            if "　" in clean or aligned or (semantic and _li in semantic.grids):
+                _cells = (
+                    list(semantic.grids[_li])
+                    if semantic and _li in semantic.grids
+                    else list(aligned[0])
+                    if aligned
+                    else _split_cells(clean)
+                )
                 if (
                     _cells
                     and len(_cells) >= 3
@@ -2563,7 +3858,11 @@ class ImageRenderer:
                 w_line += 52
             if raw.startswith("　") and not clean.lstrip().startswith(("·", "▸", "◆", "※")):
                 w_line += _INDENT_PX + 30  # 从属行缩进一级（见 _classify_rows）
-            if not clean.startswith(("※", "◆")):
+            if (
+                not events
+                and not clean.startswith(("※", "◆"))
+                and not (semantic and _li in semantic.task_lines)
+            ):
                 mt = _TIMER_RE.search(clean) or _TIMER_ALT_RE.search(clean) or _AGE_RE.search(clean)
                 if mt and timer_font:
                     w_line += _tlen(measure, timer_font, mt.group(0).strip()) / SS + 30
@@ -2643,6 +3942,8 @@ class ImageRenderer:
                 for i in range(_n)
             ]
             grid_need = sum(_cw) + 30 * _n + max(g for _, g in grid_rows)
+            if english and self._analysis_mode and _n == 4:
+                grid_need += 10
             needed = max(needed, grid_need)
 
         # 沉沦之地（炼狱塔）的三列：炼狱[N] / 任务类型 / 目标 ——
@@ -2662,12 +3963,12 @@ class ImageRenderer:
         help_table = self._table_mode and self._plain_body and len(col_max) == 2
         w_cap = CARD_W_MAX
         if self._table_mode and len(col_max) > 1 and not help_table:
-            _tbl_need = sum(col_max) + 24 * (len(col_max) - 1) + pad * 2 + 56
+            _tbl_need = sum(col_max) + 24 * (len(col_max) - 1) + pad * 2 + 60
             _tbl_cap = CARD_W_BARO_MAX if getattr(self, "_baro_mode", False) else CARD_W_TABLE_MAX
             if 5 in trait_widths:
                 _tbl_cap = CARD_W_TRAITS_MAX
                 _tbl_need = max(
-                    sum(widths) + 24 * (count - 1) + pad * 2 + 56
+                    sum(widths) + 24 * (count - 1) + pad * 2 + 60
                     for count, widths in trait_widths.items()
                 )
             w_cap = int(
@@ -2685,6 +3986,31 @@ class ImageRenderer:
             # 否则卡宽正好卡在估算值上、块内对齐差几十像素又被放弃
             _slack = 60 if getattr(self, "_fissure_grid_mode", False) else 0
             w_cap = int(max(CARD_W_MAX, min(_grid_cap, int(grid_need + pad * 2 + 56 + _slack) + 1)))
+        table_head_font = f.get("bold", FS_NOTE)
+        legacy_part_spacing = bool(semantic and semantic.variant == "relic_piece")
+        table_specs = [
+            self._measure_table(
+                roles,
+                payload,
+                members,
+                measure,
+                body_font,
+                table_head_font,
+                timer_font,
+                legacy_part_spacing=legacy_part_spacing,
+            )
+            for roles, payload, members in table_blocks
+        ]
+        table_width = max((spec["natural"] + 176 for spec in table_specs), default=0)
+        if table_width:
+            if self._baro_mode:
+                table_cap = CARD_W_BARO_MAX
+            elif self._fissure_grid_mode or lookup_title.startswith(("虚空裂隙", "Void Fissures")):
+                table_cap = CARD_W_FISSURE_MAX
+            else:
+                table_cap = CARD_W_TABLE_MAX
+            w_cap = max(w_cap, min(table_cap, math.ceil(table_width)))
+            needed = max(needed, table_width - pad * 2 - 96)
         W = int(max(CARD_W_MIN, min(w_cap, needed + pad * 2 + 96)))
         if grid_need and getattr(self, "_fissure_grid_mode", False):
             # 裂隙卡：卡宽至少取到网格所需（含余量），保住块内列对齐；小卡不被撑到上限
@@ -2696,12 +4022,13 @@ class ImageRenderer:
         if self._table_mode and len(col_max) > 1 and not help_table:
             W = int(max(W, min(w_cap, int(_tbl_need) + 1)))
         help_wrap: dict[int, list[tuple[str, str]]] = {}
+        table_budget = W - (2 * pad + 60)
         if help_table:
             help_wrap, col_max = _plan_help_columns(
                 two_cells,
                 lambda t, b, *, strict=False: self._wrap_cached(t, body_font, b, strict=strict),
                 lambda t: _inline_width(measure, body_font, t) / SS,
-                W - 2 * pad - 56 - 30,  # 说明列预留行尾标点宽度
+                table_budget,
             )
         # 安全阀：卡宽有 960/1260 上下限，列对齐即便按上面的公式也可能在
         # 极端数据下仍放不进正文区。此时放弃列对齐、退回逐行折行，
@@ -2710,7 +4037,7 @@ class ImageRenderer:
             self._table_mode
             and not trait_table
             and len(col_max) > 1
-            and (sum(col_max) + 24 * (len(col_max) - 1)) > W - (2 * pad + 56)
+            and (sum(col_max) + 24 * (len(col_max) - 1)) > table_budget
         ):
             self._table_mode = False
         trait_columns = {}
@@ -2723,6 +4050,14 @@ class ImageRenderer:
                 columns.append((offset, width))
                 offset += width + gap
             trait_columns[count] = columns
+
+        table_rows = self._plan_card_tables(
+            table_specs,
+            W - 176,
+            body_font,
+            table_head_font,
+            spare_rows=None if trait_table else MAX_BODY_LINES - len(src),
+        )
 
         # —— 预排版：剥离行尾计时（右对齐成时间列）后折行 ——
         X0 = (outer + PADX) * SS
@@ -2750,19 +4085,27 @@ class ImageRenderer:
             return "normal"
 
         rows: list[dict] = []
-        _cur_rng: Optional[dict] = None  # 当前「词条范围」表格的载荷（表头行起、注释行止）
         incarnon_evolutions = False
+        kv_group = None
         for _li, (raw, clean, had_icon) in enumerate(cleaned):
             if clean.startswith("◆"):
-                incarnon_evolutions = clean in _INCARNON_HEADINGS
+                heading = clean.removeprefix("◆").strip()
+                kv_group = (
+                    _li
+                    if events
+                    or heading in damage_kv_sections
+                    or (english and buff_override and heading.endswith("　" + buff_override))
+                    else None
+                )
+                incarnon_evolutions = clean in _INCARNON_HEADINGS or (
+                    tc and clean == ui("riven.build.incarnon_evolutions")
+                )
             # 行首全角空格 = 缩进层级。**≥4 个**才额外缩进一级（赏金卡里
             # 「主目标 / 副目标」的分级就靠它）；2 个空格的行（奖励串、
             # 「任务：」标签）保持原样，不然整张卡会整体位移。
-            _is_rng_head = _li in _rng_meta
-            if _is_rng_head:
-                _cur_rng = _rng_meta[_li]
-            elif _cur_rng is not None and not clean.lstrip().startswith("·"):
-                _cur_rng = None
+            if _li in table_rows:
+                rows.extend(table_rows[_li])
+                continue
             _n_sp = len(raw) - len(raw.lstrip("　"))
             indent_lv = (_n_sp - 2) // 2 if _n_sp >= 4 else 0
             timer_txt = ""
@@ -2774,11 +4117,11 @@ class ImageRenderer:
                 # 不然会出现「◆ 削弱敌人的据点｜」这种吊着一根竖线的行。
                 _tail = clean[mlv.end() :]
                 clean = (clean[: mlv.start()] + "｜" + _tail) if _tail else clean[: mlv.start()]
-            if not clean.startswith(("※", "◆")):
+            if not events and not clean.startswith(("※", "◆")):
                 mt = _TIMER_RE.search(clean) or _TIMER_ALT_RE.search(clean) or _AGE_RE.search(clean)
                 if mt:
                     timer_txt = mt.group(0).strip()
-                    clean = (clean[: mt.start()] + clean[mt.end() :]).rstrip(" ··")
+                    clean = (clean[: mt.start()] + clean[mt.end() :]).rstrip(" ·　")
             # 折行宽度预留：右侧时间列 + 芯片底框外扩，防止溢出压字
             wrap_w = W - pad * 2 - 56
             if "[" in clean and "]" in clean:
@@ -2793,7 +4136,12 @@ class ImageRenderer:
                 wrap_w -= int(_tlen(measure, timer_font, level_txt) / SS) + 46
             # 两列各自在原列内折行，共用续行行高和斑马纹。
             if _li in help_wrap:
-                for _j, (_key, _value) in enumerate(help_wrap[_li]):
+                wraps = help_wrap[_li]
+                commands = semantic.help_commands.get(_li) if semantic else None
+                fragments = (
+                    _help_fragments(commands, (key for key, _ in wraps)) if commands else None
+                )
+                for _j, (_key, _value) in enumerate(wraps):
                     rows.append(
                         {
                             "text": _key or _value,
@@ -2804,6 +4152,7 @@ class ImageRenderer:
                             "indent": indent_lv,
                             "cells": [_key, _value],
                             "cont": _j > 0,
+                            "help_fragments": next(fragments) if fragments else None,
                         }
                     )
                 continue
@@ -2811,7 +4160,46 @@ class ImageRenderer:
             # 测量 —— 量出来的宽度比实际大约 20%，注释因此**提前折行**、尾行
             # 只剩几个字（维护者 2026-09-17：「排版有点干燥」的一个来源）。
             # 按实际绘制字号测量。
-            base_kind = kind_of(clean)
+            task = semantic.task_lines.get(_li) if semantic else None
+            grid = semantic.grids.get(_li) if semantic else None
+            role = semantic.row_role(_li) if semantic else None
+            base_kind = "section" if role else kind_of(clean)
+            if _li < summary_count and base_kind == "section" and not role:
+                lab, _, val = _kv_partition(clean.removeprefix("◆").strip())
+                rows.append(
+                    {
+                        "text": clean,
+                        "kind": "kv",
+                        "kv": (lab, val.strip()),
+                        "timer": "",
+                        "level": "",
+                        "icon": False,
+                        "li": _li,
+                    }
+                )
+                continue
+            if kv_group is not None and base_kind == "normal":
+                key, sep, value = clean.removeprefix("· ").partition("　")
+                if not sep and _n_sp and rows and rows[-1].get("kv_group") == kv_group:
+                    key, value = "", clean
+                if value.strip():
+                    if events and key == ui("events.progress").strip("·　 "):
+                        value = _FIGURE_PERCENT_RE.sub(r"⟦j⟧\g<0>⟦/j⟧", value)
+                    rows.append(
+                        {
+                            "text": clean,
+                            "kind": "kv",
+                            "kv": (key, value.strip()),
+                            "kv_group": kv_group,
+                            "cont": not key,
+                            "kv_padding": "",
+                            "timer": timer_txt,
+                            "level": level_txt,
+                            "icon": False,
+                            "li": _li,
+                        }
+                    )
+                    continue
             if base_kind == "tents":
                 # 点位机器行：整行原样保留（不折行），块数据存行上；
                 # 行高 = 顶距 + 标题 + n×任务行 + 底距（n 取各块任务数最大值）
@@ -2857,7 +4245,9 @@ class ImageRenderer:
                 cells = trait_cells.get(_li) or _split_cells(clean) or []
                 columns = _build_columns(cells) if build_card else trait_columns[len(cells)]
                 if columns:
-                    header = cells[0] in {"槽位", "Slot", "词条", "Trait"}
+                    header = cells[0] in {"槽位", "Slot", "词条", "Trait"} or (
+                        tc and cells[0] == ui("riven.render.stat")
+                    )
                     cell_font = f.get("bold", FS_NOTE) if header else body_font
                     wrapped_cells = [
                         self._wrap_cached(cell, cell_font, width - 4, strict=True)
@@ -2880,7 +4270,39 @@ class ImageRenderer:
                         }
                     )
                     continue
-            if base_kind == "section":
+            if task:
+                label, sep, mission, challenge = task
+                label += sep
+                start = X0 + (28 + indent_lv * _INDENT_PX) * SS
+                right = X1 - 6 * SS
+                advance = _tlen(measure, body_font, label)
+                if mission:
+                    advance += _tlen(measure, body_font, mission + " ")
+                room = (right - start - advance) / SS
+                continuation = bool(challenge and room < 72)
+                budget = (right - start) / SS if continuation else room
+                pieces = (
+                    self._wrap_cached(challenge, body_font, budget - 3, strict=True)
+                    if challenge and _tlen(measure, body_font, challenge) / SS > budget - 3
+                    else [challenge]
+                )
+                if continuation:
+                    pieces.insert(0, "")
+                rows.append(
+                    {
+                        "text": clean,
+                        "kind": "normal",
+                        "icon": had_icon,
+                        "timer": timer_txt,
+                        "level": level_txt,
+                        "indent": indent_lv,
+                        "li": _li,
+                        "bounty_task": (label, mission, pieces),
+                        "_extra_h": (len(pieces) - 1) * RH_CONT,
+                    }
+                )
+                continue
+            if base_kind == "section" or grid:
                 wrapped = [clean]  # 保留完整标签和值，先判定行型再按实际字号折行
             elif help_table and len(_split_cells(clean) or []) == 2:
                 wrapped = [clean]  # 两格已分别量宽，保留原分列。
@@ -2908,7 +4330,9 @@ class ImageRenderer:
                 wrapped = [clean]
             elif "｜" in clean:
                 # 「A｜B｜C」分组正文：优先在「｜」处折行（遗物出库「推荐刷取」把「水星 · Lares」劈开过）
-                wrapped = self._wrap_kv_value(clean, _wrap_font, max(300, wrap_w), measure)
+                wrapped = self._wrap_kv_value(
+                    clean, _wrap_font, max(300, wrap_w), measure, strict=base_kind == "note"
+                )
             else:
                 wrapped = self._wrap_cached(clean, _wrap_font, max(300, wrap_w))
             if base_kind == "normal" and not (
@@ -2959,15 +4383,28 @@ class ImageRenderer:
                             "li": _li,
                             "lead": _n_sp if _j == 0 else 0,
                             "subcont": False,
-                            "ranges": _cur_rng,
-                            "ranges_head": False,
                         }
                     )
                 continue
             # 分列单元格（见 _split_cells 的说明）。
             # 折过行的文本不能再按原串切列：否则第 0 个折行会重画整行、
             # 后续折行又各画一次。折行行退回普通排版更安全。
-            cells_split = _split_cells(clean) if len(wrapped) == 1 else None
+            visible_parts = [part for part in wrapped if _SEG_MARK_RE.sub("", part).strip()]
+            wrapped = visible_parts or [""]
+            aligned = aligned_rows.get(_li)
+            cells_split = (
+                list(grid)
+                if grid
+                else (list(aligned[0]) if aligned else _split_cells(clean))
+                if len(wrapped) == 1
+                else None
+            )
+            commands = semantic.help_commands.get(_li) if semantic else None
+            fragments = (
+                next(_help_fragments(commands, (cells_split[0],)))
+                if commands and cells_split
+                else None
+            )
             for j, seg in enumerate(wrapped):
                 k = base_kind if (j == 0 or base_kind == "note") else kind_of(seg)
                 rows.append(
@@ -2979,17 +4416,17 @@ class ImageRenderer:
                         "kind": k,
                         "indent": indent_lv,
                         "cells": cells_split if j == 0 else None,
+                        "thead": bool(j == 0 and aligned and aligned[1] and cells_split),
                         "incarnon_evolutions": incarnon_evolutions,
                         "cont": j > 0,
                         "warn": "⚠" in raw,
                         "li": _li,
+                        "explicit": role is not None,
+                        "help_fragments": fragments if j == 0 else None,
                         "lead": _n_sp if j == 0 else 0,
                         "subcont": bool(
                             j > 0 and _n_sp and not clean.lstrip().startswith(("·", "▸", "◆", "※"))
                         ),
-                        # 「词条范围」表格：载荷挂在表头行与随后的数据行上（画组合色竖底带用）
-                        "ranges": _cur_rng,
-                        "ranges_head": _is_rng_head and j == 0,
                     }
                 )
 
@@ -3037,25 +4474,46 @@ class ImageRenderer:
         #   · ※ 注释并入一块注释面板（⚠ 行单独警示面板）；
         #   · 文字按行盒**垂直居中**（旧版顶对齐、贴底线）。
         # ==================================================================
-        slug = _card_slug(title)
         bounty = getattr(self, "_bounty_mode", False)
         plain = self._plain_body
+        if semantic and semantic.key_values:
+            for row in rows:
+                if not row.get("cont") and (value := semantic.key_values.get(row.get("li"))):
+                    lab, sep, val = value
+                    padding = semantic.key_value_image_padding.get(row["li"])
+                    if padding is None:
+                        lab += sep
+                    row.update(kind="kv", kv=(lab, val), kv_padding=padding or "")
         _classify_rows(rows, bounty=bounty, plain=plain)
+        if news:
+            for i, row in enumerate(rows):
+                if row["kind"] == "normal" and row["text"].startswith("· ") and not row.get("cont"):
+                    row["news_title"] = True
+                    if i and rows[i - 1]["kind"] == "normal":
+                        rows[i - 1]["_extra_h"] = 9
 
         kv_lf = f.get("bold", FS_BODY - 2)
-        kv_col = 0.0
-        for r in rows:
-            if r.get("kv") and r["kv"][1]:
-                _w = _tlen(measure, kv_lf, r["kv"][0] + "：")
-                if _w <= 300 * SS:
-                    kv_col = max(kv_col, _w)
+        kv_cols = {}
         _xk = X0 + 4 * SS
         _xr = X1 - 6 * SS
         kv_x_max = (_xr - _xk) * _KEY_COL_SHARE
+        for r in rows:
+            if r.get("kv") and r["kv"][1]:
+                group = r.get("kv_group")
+                width = _tlen(measure, kv_lf, r["kv"][0] + r.get("kv_padding", "："))
+                if english or group is not None or width <= 300 * SS:
+                    kv_cols[group] = max(kv_cols.get(group, 0), width)
+
         _new = []
         for r in rows:
             if r["kind"] == "section":
-                heading = r["text"][1:].strip()
+                heading = r["text"].removeprefix("◆").strip()
+                if calendar:
+                    parts = heading.split("　", 2)
+                    if len(parts) == 3 and parts[0].isdigit():
+                        heading = f"⟦k⟧{parts[0]}　{parts[1]}⟦/k⟧　{parts[2]}"
+                if semantic and (timer := semantic.section_timers.get(r.get("li"))):
+                    heading = heading.removesuffix(timer).rstrip() + "　" + timer
                 parts = self._wrap_cached(heading, section_font, section_w - 3, strict=True)
                 for j, part in enumerate(parts):
                     row = r if j == 0 else dict(r, cont=True, _tier_tail=0)
@@ -3065,10 +4523,13 @@ class ImageRenderer:
                     _new[-1]["_tier_tail"] = r.pop("_tier_tail")
             elif r.get("kv") and r["kv"][1]:
                 lab, val = r["kv"]
-                lw = _tlen(measure, kv_lf, lab + "：")
+                lw = _tlen(measure, kv_lf, lab + r.get("kv_padding", "："))
+                kv_col = kv_cols.get(r.get("kv_group"), 0)
                 xv_rel = min(kv_x_max, kv_col + 18 * SS if lw <= kv_col else lw + 10 * SS)
                 r["kv_x"] = xv_rel
-                labels = self._wrap_cached(lab, kv_lf, xv_rel / SS - 10, strict=True)
+                labels = self._wrap_cached(
+                    lab, kv_lf, xv_rel / SS - 10, strict=True, trim_edges=r.get("kv_padding") != ""
+                )
                 budget = int((_xr - _xk - xv_rel) / SS)
                 if r.get("timer"):
                     budget -= int(_tlen(measure, timer_font, r["timer"]) / SS) + 40
@@ -3077,14 +4538,22 @@ class ImageRenderer:
                 ):  # 芯片底框外扩（同普通行的 -64 口径），防「]」被折到下一行
                     budget -= 64
                 # 「a｜b｜c」值优先在「｜」处折行，免得「稀有度稀有」「回收金属」被劈开
-                segs = self._wrap_kv_value(val, body_font, budget - 4, measure)
+                segs = self._wrap_kv_value(
+                    val, body_font, budget - 4, measure, strict="kv_group" in r
+                )
                 for j, pair in enumerate(zip_longest(labels, segs, fillvalue="")):
                     row = r if j == 0 else dict(r, cont=True, timer="", level="", icon=False)
                     row["kv"] = pair
                     _new.append(row)
             elif r.get("kv"):
                 lab, _ = r["kv"]
-                parts = self._wrap_cached(lab, kv_lf, (_xr - _xk) / SS - 3, strict=True)
+                parts = self._wrap_cached(
+                    lab,
+                    kv_lf,
+                    (_xr - _xk) / SS - 3,
+                    strict=True,
+                    trim_edges=r.get("kv_padding") != "",
+                )
                 r["kv"] = (parts[0], "")
                 _new.append(r)
                 for part in parts[1:]:
@@ -3171,7 +4640,7 @@ class ImageRenderer:
                 _THEME["bg_pos"],
                 _THEME["bg_scale"],
             )
-        d = ImageDraw.Draw(img)
+        d = fonts.guard_draw(img) if fonts is not None else ImageDraw.Draw(img)
 
         # —— 外框：Orokin 切角金框 + 四角金饰 ——
         box = (outer * SS, outer * SS, (W - outer) * SS, (H - outer) * SS)
@@ -3258,7 +4727,7 @@ class ImageRenderer:
                 items = [lay for lay in layout if lay[4] == bi]
                 has_kv = any(lay[0]["kind"] == "kv" for lay in items)
                 n_items = sum(1 for lay in items if not lay[0].get("cont"))
-                if not has_kv and n_items >= 4:
+                if not has_kv and n_items >= (2 if news else 4):
                     zebra_blocks.add(bi)
                     idx = -1
                     for lay in items:
@@ -3294,6 +4763,7 @@ class ImageRenderer:
                     _c
                     and len(_c) >= 2
                     and lay[0]["kind"] == "normal"
+                    and not lay[0].get("table_columns")
                     and not (pair_col is not None and len(_c) == 2 and _PAIR_RE.match(_c[1]))
                 ):
                     _by_blk.setdefault(lay[4], []).append(_c)
@@ -3309,9 +4779,10 @@ class ImageRenderer:
                     for i in range(_n)
                 ]
                 _pos, _acc = [], 0.0
-                for _w in _ws:
+                for ci, _w in enumerate(_ws):
                     _pos.append(_acc)
-                    _acc += _w + 30 * SS
+                    gap = 40 if english and self._analysis_mode and _n == 4 and ci == 0 else 30
+                    _acc += _w + gap * SS
                 _tw_blk = max(
                     (
                         _tlen(d, timer_font, lay[0]["timer"]) + 40 * SS
@@ -3325,10 +4796,13 @@ class ImageRenderer:
 
         # 列对齐（同旧版口径）
         arb_cols = None
-        arb_w: list[float] = []  # 各列像素宽（组合色竖底带要按列宽铺）
         if self._table_mode and not build_card and not trait_table:
             split_rows = [
-                r["cells"] for r in rows if r.get("cells") and r["kind"] in ("normal", "numbered")
+                r["cells"]
+                for r in rows
+                if r.get("cells")
+                and r["kind"] in ("normal", "numbered")
+                and not r.get("table_columns")
             ]
             ncol = max((len(r) for r in split_rows), default=0)
             arb_cols = []
@@ -3343,7 +4817,6 @@ class ImageRenderer:
                     default=0,
                 )
                 arb_cols.append(acc)
-                arb_w.append(wpx)
                 acc += wpx + 24 * SS
             if not split_rows:
                 arb_cols = None
@@ -3365,44 +4838,28 @@ class ImageRenderer:
                     width=SS,
                 )
 
-        # —— 「词条范围」指定列的组合色竖底带 ——
-        # 在**文字之前**铺（后面逐行绘制会盖在上面），只在表模式下有列坐标。
-        # 色值走 _tint(组合色, 14)（≈14% 不透明度，预混到当前面板底色）⇒ 跟主题走。
-        if arb_cols:
-            for _hi, _lay in enumerate(layout):
-                _r0 = _lay[0]
-                _pay = _r0.get("ranges")
-                if not _pay or not _r0.get("ranges_head"):
-                    continue
-                _p = int(_pay.get("primary") or 0)
-                _spans = _pay.get("spans") or []
-                # ★ primary 是**数值列**下标（不含名字列）⇒ cells 下标要 +1
-                #   （表头/数据行的 cells[0] 都是「词条」名，见 _split_cells）
-                _pc = _ranges_band_col(_p)
-                if _pc >= len(arb_cols) or _pc >= len(arb_w) or _p >= len(_spans):
-                    continue
-                # 末行 = 本块内紧随其后的「·」数据行（表头之后的连续数据行）
-                _last = _hi
-                for _j in range(_hi + 1, len(layout)):
-                    _r1 = layout[_j][0]
-                    if layout[_j][4] != _lay[4] or not (
-                        _r1.get("cells") and _r1["text"].lstrip().startswith("·")
-                    ):
-                        break
-                    _last = _j
-                _band = _tint(_span_color(_spans[_p], INK) or INK, 14)
-                _x0 = x_text + arb_cols[_pc] - 8 * SS
-                _x1 = x_text + arb_cols[_pc] + arb_w[_pc] + 8 * SS
-                _zr = [
-                    _x0,
-                    by + _lay[1] * SS,
-                    _x1,
-                    by + (layout[_last][1] + layout[_last][2]) * SS,
-                ]
-                if _panel_translucent():
-                    _translucent_fill(img, _zr, _band, _THEME["panel_alpha"], 0)
-                else:
-                    d.rectangle(_zr, fill=_band)
+        # 组合色底带和正文共用同一区块的列坐标。
+        for hi, (row, start, _, _, _) in enumerate(layout):
+            band = row.get("table_band")
+            if not band:
+                continue
+            offset, width, shade = band
+            end = hi
+            for j in range(hi + 1, len(layout)):
+                if layout[j][0].get("table_columns") is not row["table_columns"]:
+                    break
+                end = j
+            rect = (
+                x_text + (offset - 5) * SS,
+                by + start * SS,
+                x_text + (offset + width + 5) * SS,
+                by + (layout[end][1] + layout[end][3]) * SS,
+            )
+            fill = _tint(_span_color(shade, INK) or INK, 14)
+            if _panel_translucent():
+                _translucent_fill(img, rect, fill, _THEME["panel_alpha"], 0)
+            else:
+                d.rectangle(rect, fill=fill)
 
         last_block = None
         for r_, ry, bh, tot, bi in layout:
@@ -3427,15 +4884,19 @@ class ImageRenderer:
                 first = False
             if k == "note":
                 nf = note_font
-                self._draw_tokens(
-                    d,
-                    t.lstrip("※").strip(),
-                    x_text - 8 * SS,
-                    _ty(nf, yc),
-                    nf,
-                    INK_DIM if r_.get("warn") else INK_FAINT,
-                    x_right,
-                )
+                self._in_note = True
+                try:
+                    self._draw_tokens(
+                        d,
+                        t.lstrip("※").strip(),
+                        x_text - 8 * SS,
+                        _ty(nf, yc),
+                        nf,
+                        INK_DIM if r_.get("warn") else INK_FAINT,
+                        x_right,
+                    )
+                finally:
+                    self._in_note = False
                 continue
             if k == "tents":
                 self._draw_tent_blocks(
@@ -3464,7 +4925,20 @@ class ImageRenderer:
                     f.get("bold", 22),
                 )
                 continue
-            if r_.get("build_columns"):
+            if r_.get("table_columns"):
+                header = r_["thead"]
+                font = table_head_font if header else body_font
+                self._draw_card_table_row(d, r_, x_text, _ty(font, yc), font)
+                if label := r_["table_timer_label"]:
+                    d.text(
+                        (x_right - _tlen(d, font, label), _ty(font, yc)),
+                        label,
+                        font=font,
+                        fill=INK_FAINT,
+                    )
+                if header:
+                    d.line([(PX0 + 12 * SS, y + h), (PX1 - 12 * SS, y + h)], fill=HAIR, width=SS)
+            elif r_.get("build_columns"):
                 header = r_.get("thead", False)
                 font = f.get("bold", FS_NOTE) if header else body_font
                 columns = r_["build_columns"]
@@ -3490,10 +4964,18 @@ class ImageRenderer:
                 if not val:
                     self._draw_tokens(d, lab, xk, _ty(kv_lf, yc), kv_lf, lab_col, x_right)
                     continue
-                d.text((xk, _ty(kv_lf, yc)), lab, font=kv_lf, fill=lab_col)
+                if lab in _STEEL_LABELS:
+                    lab_col = RED
+                if lab:
+                    d.text((xk, _ty(kv_lf, yc)), lab, font=kv_lf, fill=lab_col)
                 xv = xk + r_["kv_x"]
                 vt, _tail = _parse_color_segs(val)
-                xe = self._draw_tokens(d, vt, xv, _ty(body_font, yc), body_font, INK, x_right)
+                if relic_summary and r_.get("li") == 1:
+                    xe = self._draw_tokens(
+                        d, vt, xv, _ty(body_font, yc), body_font, INK, x_right, mark_chips=True
+                    )
+                else:
+                    xe = self._draw_tokens(d, vt, xv, _ty(body_font, yc), body_font, INK, x_right)
                 for _st, _sc in _tail:
                     d.text((xe, _ty(body_font, yc)), _st, font=body_font, fill=_sc)
                     xe += _tlen(d, body_font, _st)
@@ -3521,18 +5003,9 @@ class ImageRenderer:
                 hf = f.get("bold", FS_NOTE)
                 xt = x_text + r_.get("indent", 0) * _INDENT_PX * SS
                 _cols = arb_cols if arb_cols is not None else auto_cols[bi]
-                for ci, cell in enumerate(r_["cells"]):
-                    if ci < len(_cols):
-                        # ★ 2026-10-24：单元格带染段标记时走 _draw_tokens 逐格上色
-                        #   （「词条范围」表头按组合色）；其余表格表头不带标记 ⇒
-                        #   仍走 d.text(INK_FAINT)，**零行为变化**（语义 token 不会
-                        #   误染别的卡的表头）。
-                        if "⟦" in cell:
-                            self._draw_tokens(
-                                d, cell, xt + _cols[ci], _ty(hf, yc), hf, INK_FAINT, x_right
-                            )
-                        else:
-                            d.text((xt + _cols[ci], _ty(hf, yc)), cell, font=hf, fill=INK_FAINT)
+                self._draw_aligned_cells(
+                    d, r_["cells"], _cols, xt, _ty(hf, yc), hf, x_right, header=True
+                )
                 d.line([(PX0 + 12 * SS, y + h), (PX1 - 12 * SS, y + h)], fill=HAIR, width=SS)
             else:
                 xt = x_text + r_.get("indent", 0) * _INDENT_PX * SS
@@ -3555,7 +5028,7 @@ class ImageRenderer:
                     t = t.lstrip("　")[1:].strip()
                 elif t.startswith(("·", "▸")):
                     t = t[1:].strip()
-                    if (
+                    if r_.get("news_title") or (
                         bi not in zebra_blocks
                         and bi not in auto_cols
                         and not (arb_cols is not None and r_.get("cells"))
@@ -3567,16 +5040,31 @@ class ImageRenderer:
                 if r_.get("cont"):
                     pass
                 t, _tail_segs = _parse_color_segs(t)
+                if task := r_.get("bounty_task"):
+                    label, mission, challenges = task
+                    d.text((xt, ty), label, font=body_font, fill=INK_DIM)
+                    self._draw_bounty_task(
+                        d, mission, challenges[0], xt + _tlen(d, body_font, label), ty, body_font
+                    )
+                    for n, line in enumerate(challenges[1:], 1):
+                        d.text(
+                            (xt, ty + n * RH_CONT * SS), line, font=body_font, fill=CHALLENGE_COLOR
+                        )
+                    continue
                 if self._bounty_mode and r_.get("level") and not r_["icon"]:
-                    _mt, _rest = _split_leading_type(t)
+                    prefix = semantic.mission_prefixes.get(r_.get("li"), "") if semantic else ""
+                    if prefix and t.startswith(prefix):
+                        _mt, _rest = prefix, t[len(prefix) :].lstrip(" ")
+                    else:
+                        _mt, _rest = _split_leading_type(t)
                     if _mt:
                         d.text((xt, ty), _mt, font=body_font, fill=MISSION_TYPE_COLOR)
-                        _gap = "" if _mt.endswith("：") else " "
+                        _gap = "" if _mt.endswith(("：", ":")) else " "
                         xt += _tlen(d, body_font, _mt) + _tlen(d, body_font, _gap)
                         t = _rest
                 if r_.get("timer") and t.endswith("："):
                     t = t[:-1]
-                head, sep, rest = t.partition("：")
+                head, sep, rest = _kv_partition(t)
                 _x_end = None
                 # 已按列对齐的分格行（表格列 / 非表格卡块内列）一律走列绘制：
                 # 值里出现「形态：…」时不能把「标签　形态」当成「标签：值」截走。
@@ -3588,37 +5076,41 @@ class ImageRenderer:
                     if not rest.strip():
                         # 值被抽成右侧计时列：整句当标题，去掉悬空的冒号
                         _x_end = self._draw_tokens(d, head, xt, ty, body_font, INK, x_right)
-                    elif rest.startswith("暂无") or re.match(r"None\b", rest):
-                        d.text((xt, ty), head + "：", font=body_font, fill=INK)
+                    elif (
+                        rest.startswith("暂无")
+                        or re.match(r"None\b", rest)
+                        or (tc and rest.startswith(_EMPTY_PREFIX_TC))
+                    ):
+                        d.text((xt, ty), head + sep, font=body_font, fill=INK)
                         d.text(
-                            (xt + _tlen(d, body_font, head + "："), ty),
+                            (xt + _tlen(d, body_font, head + sep), ty),
                             rest,
                             font=body_font,
                             fill=INK_FAINT,
                         )
                     else:
-                        d.text((xt, ty), head + "：", font=body_font, fill=INK_DIM)
-                        adv = _tlen(d, body_font, head + "：")
-                        if self._bounty_mode and head in ("任务", "Task"):
+                        d.text((xt, ty), head + sep, font=body_font, fill=INK_DIM)
+                        adv = _tlen(d, body_font, head + sep)
+                        if self._bounty_mode and (
+                            head in ("任务", "Task") or (tc and head == ui("bounty.task_label"))
+                        ):
                             self._draw_task_rest(d, rest, xt + adv, ty, body_font, x_right)
                         else:
                             _x_end = self._draw_tokens(
                                 d, rest, xt + adv, ty, body_font, INK, x_right
                             )
                 elif arb_cols is not None and r_.get("cells"):
-                    for ci, cell in enumerate(r_["cells"]):
-                        if ci >= len(arb_cols):
-                            break
-                        cx = xt + arb_cols[ci]
-                        if plain:
-                            self._draw_plain_cell(d, ci, cell, cx, ty, body_font)
-                        else:
-                            edge = (
-                                xt + arb_cols[ci + 1] - 4 * SS
-                                if ci + 1 < len(arb_cols)
-                                else x_right
-                            )
-                            self._draw_tokens(d, cell, cx, ty, body_font, INK, edge)
+                    self._draw_aligned_cells(
+                        d,
+                        r_["cells"],
+                        arb_cols,
+                        xt,
+                        ty,
+                        body_font,
+                        x_right,
+                        plain=plain,
+                        help_fragments=r_.get("help_fragments"),
+                    )
                 else:
                     _cells = r_.get("cells")
                     if (
@@ -3634,7 +5126,9 @@ class ImageRenderer:
                             xt + descent_col[0],
                             ty,
                             body_font,
-                            MISSION_TYPE_COLOR,
+                            INK
+                            if _cells[0].endswith((" [7]", " [14]", " [21]"))
+                            else MISSION_TYPE_COLOR,
                             x_right,
                         )
                         self._draw_tokens(
@@ -3655,20 +5149,9 @@ class ImageRenderer:
                         self._draw_tokens(d, _cells[0], xt, ty, body_font, INK, x_right)
                         self._draw_tokens(d, _cells[1], xt + pair_col, ty, body_font, INK, x_right)
                     elif _cells and bi in auto_cols and len(_cells) >= 2:
-                        offsets = auto_cols[bi]
-                        for ci, cell in enumerate(_cells[: len(offsets)]):
-                            edge = (
-                                xt + offsets[ci + 1] - 4 * SS if ci + 1 < len(offsets) else x_right
-                            )
-                            self._draw_tokens(
-                                d,
-                                cell,
-                                xt + offsets[ci],
-                                ty,
-                                body_font,
-                                INK if ci == 0 else INK_DIM,
-                                edge,
-                            )
+                        self._draw_aligned_cells(
+                            d, _cells, auto_cols[bi], xt, ty, body_font, x_right, dim=True
+                        )
                     elif _cells and len(_cells) >= 2 and not self._table_mode:
                         # 非表格卡的「名称　说明」双格：第二格弱化，形成主次
                         xe = self._draw_tokens(d, _cells[0], xt, ty, body_font, INK, x_right)
@@ -3682,6 +5165,9 @@ class ImageRenderer:
                             INK_DIM,
                             x_right,
                         )
+                    elif nightwave and r_.get("sub"):
+                        d.text((xt, ty), t, font=body_font, fill=INK_DIM)
+                        _x_end = xt + _tlen(d, body_font, t)
                     else:
                         _x_end = self._draw_tokens(
                             d, t, xt, ty, body_font, INK_DIM if r_.get("sub") else INK, x_right
@@ -3766,7 +5252,9 @@ class ImageRenderer:
                 notes.append(seg)
         return plat, notes
 
-    def _wrap_cached(self, text: str, font, max_w_px: float, *, strict: bool = False) -> list[str]:
+    def _wrap_cached(
+        self, text: str, font, max_w_px: float, *, strict: bool = False, trim_edges: bool = True
+    ) -> list[str]:
         """_wrap 的**按渲染**结果缓存：同一 (字体, 文本, 宽度) 只折一次。
 
         双列规划（_plan_help_columns）与正文行构造会对同一段说明以同一
@@ -3775,10 +5263,10 @@ class ImageRenderer:
         强引用（热重载安全）。
         """
         cache = self._wrap_cache
-        key = (id(font), text, max_w_px, strict)
+        key = (id(font), text, max_w_px, strict, trim_edges)
         segs = cache.get(key)
         if segs is None:
-            segs = self._wrap(text, font, max_w_px, strict=strict)
+            segs = self._wrap(text, font, max_w_px, strict=strict, trim_edges=trim_edges)
             if len(cache) >= 4096:
                 cache.clear()
             cache[key] = segs
@@ -3786,7 +5274,13 @@ class ImageRenderer:
 
     @staticmethod
     def _wrap(
-        text: str, font, max_w_px: float, *, prose: bool = False, strict: bool = False
+        text: str,
+        font,
+        max_w_px: float,
+        *,
+        prose: bool = False,
+        strict: bool = False,
+        trim_edges: bool = True,
     ) -> list[str]:
         if not text:
             return [""]
@@ -3807,10 +5301,16 @@ class ImageRenderer:
         def width(s: str) -> float:
             return _inline_width(d, font, s)
 
+        character_wrap = i18n.locale_spec().formatting.line_break == "character"
+
         def units(paragraph: str):
             for match in _WRAP_UNIT_RE.finditer(paragraph):
                 unit = match.group()
-                if len(unit) > 1 and not unit.startswith("⟦") and width(unit) > max_w:
+                if (
+                    len(unit) > 1
+                    and not unit.startswith("⟦")
+                    and (character_wrap or width(unit) > max_w)
+                ):
                     yield from unit
                 else:
                     yield unit
@@ -3852,13 +5352,15 @@ class ImageRenderer:
                     prev = unit
                 parts.append(line)
             for part in parts:
-                part = part.strip(" ·、") if out else part.rstrip(" ·、")
+                if trim_edges:
+                    part = part.strip(" ·、　") if out else part.rstrip(" ·、　")
                 if not part:
                     continue
                 prefix = active
                 for mark in _SEG_MARK_RE.finditer(part):
                     active = "" if mark.group().startswith("⟦/") else mark.group()
-                out.append(prefix + part)
+                if _SEG_MARK_RE.sub("", part).strip():
+                    out.append(prefix + part)
         return out or [""]
 
     @staticmethod
@@ -4031,7 +5533,7 @@ class ImageRenderer:
                 _col, _side = GREEN, ("up", "down")
             else:
                 _col, _side = GOLD_BRIGHT, ("up", "down")
-            _names = {"hi": L("最高", "High"), "lo": L("最低", "Low"), "last": L("最新", "Latest")}
+            _names = {"hi": ui("chart.high"), "lo": ui("chart.low"), "last": ui("chart.latest")}
             marks.append((_i, _col, "·".join(_names[_t] for _t in _tags), _side))
         placed: list[tuple[float, float, float, float]] = []
         for mi, mcol, mtag, sides in marks:
@@ -4116,7 +5618,7 @@ class ImageRenderer:
             )
             ty = y + (_TENT_PAD_TOP + _TENT_HEAD_H) * SS
             for name in parts[1:]:
-                color = BLUE if _tent_norm(name) in _TENT_BLUE_TASKS else INK
+                color = BLUE if _is_fast_tent_task(name) else INK
                 name = _fit_title(d, font, name, text_w)
                 _tb = d.textbbox((0, 0), name, font=font, anchor="la")
                 d.text(
@@ -4138,29 +5640,34 @@ class ImageRenderer:
         （名字里的空格被换成 NBSP），所以按空格切＝类型 / 挑战名。
         """
         parts = rest.split(" ", 2)
-        segs: list[tuple[str, tuple[int, int, int]]] = []
-        if parts and parts[0]:
-            segs.append((parts[0], MISSION_TYPE_COLOR))
-        if len(parts) > 1 and parts[1]:
-            segs.append((parts[1], CHALLENGE_COLOR))
-        gap = _tlen(d, font, " ")  # ★ 记忆化：空格宽度全卡只算一次
-        for i, (text, color) in enumerate(segs):
-            d.text((x, y), text, font=font, fill=color)
-            x += _tlen(d, font, text)
-            if i < len(segs) - 1:
-                x += gap
+        self._draw_bounty_task(d, parts[0], parts[1] if len(parts) > 1 else "", x, y, font)
+
+    def _draw_bounty_task(self, d, mission, challenge, x, y, font):
+        if mission:
+            d.text((x, y), mission, font=font, fill=MISSION_TYPE_COLOR)
+            x += _tlen(d, font, mission + " ")
+        if challenge:
+            d.text((x, y), challenge, font=font, fill=CHALLENGE_COLOR)
 
     # 语法文档类卡片（指令一览等 _plain_body）的配色：
     # 指令列亮色 + 说明列次色，合并词条「A / B / C」逐个异色（2026-09-14 维护者要求
     # 「介绍和指令别混在一起」「本质三个指令的用三个颜色」）。
     _HELP_CMD_COLORS = (GOLD_BRIGHT, CYAN, VIOLET, GREEN)
 
-    def _draw_plain_cell(self, d, ci: int, cell: str, cx: float, y: float, font) -> None:
+    def _draw_plain_cell(
+        self, d, ci: int, cell: str, cx: float, y: float, font, fragments=None
+    ) -> None:
         """_plain_body 表格单元格：指令列上色、说明列压暗。"""
         if not cell:
             return
         if ci != 0:
             d.text((cx, y), cell, font=font, fill=INK_FAINT)
+            return
+        if fragments is not None:
+            for text, color in fragments:
+                fill = GOLD_DIM if color is None else self._HELP_CMD_COLORS[color]
+                d.text((cx, y), text, font=font, fill=fill)
+                cx += _tlen(d, font, text)
             return
         parts = cell.split(" / ")
         if len(parts) == 1:
@@ -4175,6 +5682,222 @@ class ImageRenderer:
             if i < len(parts) - 1:
                 d.text((x, y), sep, font=font, fill=GOLD_DIM)
                 x += _tlen(d, font, sep)
+
+    def _draw_aligned_cells(
+        self,
+        d,
+        cells,
+        offsets,
+        x,
+        y,
+        font,
+        right,
+        *,
+        header=False,
+        plain=False,
+        dim=False,
+        help_fragments=None,
+    ):
+        """旧字符串表的列坐标和绘制范围。"""
+        for i, (offset, cell) in enumerate(zip(offsets, cells, strict=False)):
+            left = x + offset
+            edge = x + offsets[i + 1] - 4 * SS if i + 1 < len(offsets) else right
+            if header and "⟦" not in cell:
+                d.text((left, y), cell, font=font, fill=INK_FAINT)
+            elif plain:
+                self._draw_plain_cell(d, i, cell, left, y, font, help_fragments)
+            else:
+                color = INK_FAINT if header else INK_DIM if dim and i else INK
+                self._draw_tokens(d, cell, left, y, font, color, right if header else edge)
+
+    def _measure_table(
+        self,
+        roles,
+        payload,
+        members,
+        measure,
+        body_font,
+        head_font,
+        timer_font,
+        *,
+        legacy_part_spacing=False,
+    ):
+        """计算正文列、胶囊和独立计时槽的自然宽度，单位为设计像素。"""
+        widths = [0.0] * (len(roles) - (roles[-1] == "timer"))
+        timer_width = 0.0
+        for _, cells, timer, header in members:
+            font = head_font if header and not legacy_part_spacing else body_font
+            for i, cell in enumerate(cells):
+                width = _inline_width(measure, font, cell) / SS
+                if not header and roles[i] == "chip":
+                    width = self._table_chip_width(measure, font, cell)
+                widths[i] = max(widths[i], width if legacy_part_spacing else math.ceil(width) + 3)
+            if timer:
+                timer_width = max(
+                    timer_width, math.ceil(_tlen(measure, timer_font, timer) / SS) + 24
+                )
+        return {
+            "roles": roles,
+            "payload": payload,
+            "members": members,
+            "widths": widths,
+            "timer": timer_width,
+            "natural": sum(widths) + 24 * (len(widths) - 1) + timer_width,
+            "cell_padding": 3 if legacy_part_spacing else 0,
+        }
+
+    def _table_chip_width(self, measure, font, text, *, mark_chips=True):
+        width = _inline_width(measure, font, text) / SS
+        for match in _find_card_tokens(text):
+            token = match.group()
+            if mark_chips and token in _mark_chip_colors():
+                gap, pad = _MARK_CHIP_METRICS
+                width += (
+                    _tlen(measure, self._mark_chip_font(font), token) - _tlen(measure, font, token)
+                ) / SS + 2 * (gap + pad)
+            elif _token_style(token)[1]:
+                gap, pad = _BRACKET_CHIP_METRICS
+                width += 2 * (gap + pad)
+        return width
+
+    def _plan_card_tables(self, specs, budget, body_font, head_font, *, spare_rows=None):
+        planned = {}
+        for spec in specs:
+            widths, roles = spec["widths"], spec["roles"]
+            available = budget - spec["timer"]
+            gap = 24 if spec["natural"] <= budget else 14
+            minimum = [
+                min(width, 124) if role in _TABLE_FLEX_ROLES else width
+                for width, role in zip(widths, roles, strict=False)
+            ]
+            groups = [[]]
+            used = 0.0
+            for i, width in enumerate(minimum):
+                if groups[-1] and used + gap + width > available:
+                    groups.append([])
+                    used = 0.0
+                used += (gap if groups[-1] else 0) + width
+                groups[-1].append(i)
+            # 极宽的表分组绘制，每组保留自己的表头、原值和计时槽。
+            if len(groups) > 1 and spec["payload"]:
+                name_width = minimum[0] + gap
+                regrouped = [[0]]
+                used = minimum[0]
+                for i in range(1, len(widths)):
+                    if len(regrouped[-1]) > 1 and used + gap + minimum[i] > available:
+                        regrouped.append([0])
+                        used = name_width - gap
+                    regrouped[-1].append(i)
+                    used += gap + minimum[i]
+                groups = regrouped
+            for group_index, indices in enumerate(groups):
+                members = spec["members"]
+                if group_index and spare_rows is not None:
+                    if spare_rows < 2:
+                        break
+                    members = members[:spare_rows]
+                    spare_rows -= len(members)
+                natural = sum(widths[i] for i in indices)
+                floor = sum(minimum[i] for i in indices)
+                room = available - gap * (len(indices) - 1)
+                fraction = min(1, max(0, (room - floor) / max(1, natural - floor)))
+                scale = min(1, room / max(1, floor)) if len(indices) > 1 else 1
+                offset, columns = 0.0, []
+                for i in indices:
+                    width = minimum[i] * scale + (widths[i] - minimum[i]) * fraction
+                    cell_width = min(width + spec["cell_padding"], available)
+                    columns.append((offset, cell_width, roles[i]))
+                    offset += width + gap
+                primary = _ranges_band_col(spec["payload"]["primary"]) if spec["payload"] else None
+                spans = spec["payload"]["spans"] if spec["payload"] else []
+                for index, cells, timer, header in members:
+                    selected = [cells[i] for i in indices]
+                    decorated = []
+                    for cell, (_, _, role) in zip(selected, columns, strict=True):
+                        if role == "mission_faction" and not header:
+                            mission, suffix = _MISSION_FACTION_RE.fullmatch(cell).groups()
+                            cell = f"⟦y⟧{mission}⟦/y⟧⟦n⟧{suffix or ''}⟦/n⟧"
+                        decorated.append(cell)
+                    font = head_font if header else body_font
+                    wrapped = [
+                        self._wrap_cached(cell, font, width - 2, strict=True)
+                        if (header or role in _TABLE_FLEX_ROLES)
+                        else [cell]
+                        for cell, (_, width, role) in zip(decorated, columns, strict=True)
+                    ]
+                    row = {
+                        "text": "　".join(selected) if header else "· " + "　".join(selected),
+                        "cells": selected,
+                        "icon": False,
+                        "timer": timer if group_index == 0 and not header else "",
+                        "table_timer_label": timer if group_index == 0 and header else "",
+                        "level": "",
+                        "kind": "normal",
+                        "indent": 0,
+                        "thead": header,
+                        "table_columns": columns,
+                        "table_lines": wrapped,
+                        "_extra_h": (max(map(len, wrapped)) - 1) * RH_CONT,
+                    }
+                    if header and spans and primary in indices:
+                        start, width, _ = columns[indices.index(primary)]
+                        row["table_band"] = (start, width, spans[primary - 1])
+                    target = index if group_index == 0 else spec["members"][-1][0]
+                    planned.setdefault(target, []).append(row)
+        return planned
+
+    def _draw_card_table_row(self, d, row, x, y, font):
+        header = row["thead"]
+        for (offset, width, role), parts in zip(
+            row["table_columns"], row["table_lines"], strict=True
+        ):
+            left = x + offset * SS
+            edge = left + width * SS
+            for line, text in enumerate(parts):
+                if not text:
+                    continue
+                top = y + line * RH_CONT * SS
+                measured = (
+                    self._table_chip_width(d, font, text) * SS
+                    if role == "chip" and not header
+                    else _inline_width(d, font, text)
+                )
+                if measured > (width - 1) * SS:
+                    plain = _POL_MARK_RE.sub("", _SEG_MARK_RE.sub("", text))
+                    fitted = _fit_title(d, font, plain, (width - 2) * SS)
+                    color = INK_FAINT if header else INK
+                    if mark := re.match(r"⟦([a-z])⟧", text):
+                        color = _span_color(mark[1])
+                    if fitted:
+                        d.text((left, top), fitted, font=font, fill=color)
+                    continue
+                if row["thead"] or role in {"reward", "name", "ducats", "value"}:
+                    color = INK_FAINT if header else INK
+                    if _SEG_MARK_RE.search(text):
+                        self._draw_tokens(d, text, left, top, font, color, edge)
+                    elif role == "value" and not header:
+                        self._draw_tokens(d, text, left, top, font, color, edge)
+                    else:
+                        d.text((left, top), text, font=font, fill=color)
+                elif role == "chip":
+                    self._draw_tokens(d, text, left, top, font, INK, edge, mark_chips=True)
+                elif role in {"prose", "mission_faction"}:
+                    self._draw_tokens(d, text, left, top, font, INK, edge)
+                elif role == "rating":
+                    grade, _, median = text.partition(" ")
+                    label = grade.strip("[]").rstrip("*")
+                    color = _token_style(label)[3] or INK
+                    d.text((left, top), grade, font=font, fill=color)
+                    if median:
+                        d.text(
+                            (left + _tlen(d, font, grade + " "), top),
+                            median,
+                            font=font,
+                            fill=INK,
+                        )
+                else:
+                    color = {"mission": MISSION_TYPE_COLOR, "faction": FACTION_COLOR}.get(role, INK)
+                    d.text((left, top), text, font=font, fill=color)
 
     def _draw_build_cells(self, d, row, x, y, font, header, x_right):
         columns = row["build_columns"]
@@ -4203,38 +5926,32 @@ class ImageRenderer:
                 else:
                     d.text((left, top), text, font=font, fill=color)
 
-    def _draw_tokens(self, d, text: str, x: float, y: float, font, base_color, max_w: float):
+    def _draw_tokens(
+        self, d, text: str, x: float, y: float, font, base_color, max_w: float, *, mark_chips=False
+    ):
         """按语义 token 上色绘制（行内高亮）+ 行内极性图标。
 
         文本含 ``⟦pol:<key>⟧`` 标记时，就地画小图标再继续画后面的文本；
         无标记时与原实现完全一致（零行为变化）。返回绘制结束的 x。
         """
-        # ★ 2026-10-16：颜色染段标记（⟦g⟧…⟦/g⟧ 等，见 _SPAN_COLORS）在任何绘制路径都生效 ——
-        #   此前只有 kv 行与普通条目行先过 _parse_color_segs，表格单元格直接进来会把标记原样画出（方块）。
-        if text and "⟦" in text and _SEG_MARK_RE.search(text):
-            color = None
-            for part in _SEG_MARK_RE.split(text):
-                if not part:
-                    continue
-                mm = re.fullmatch(r"⟦(/?)([a-z])⟧", part)
-                if mm:
-                    color = None if mm.group(1) else _span_color(mm.group(2))
-                    continue
-                if color is None:
-                    x = self._draw_tokens(d, part, x, y, font, base_color, max_w)
-                else:
-                    d.text((x, y), part, font=font, fill=color)
-                    x += _tlen(d, font, part)
-            return x
-        if text and "⟦pol:" in text:
-            for i, part in enumerate(_POL_MARK_RE.split(text)):
-                if i % 2 == 0:
-                    if part:
-                        x = self._draw_tokens_text(d, part, x, y, font, base_color, max_w)
-                else:
-                    x += self._draw_polarity_icon(d, part, x, y, font)
-            return x
-        return self._draw_tokens_text(d, text, x, y, font, base_color, max_w)
+        color = None
+        for span in _SEG_MARK_RE.split(text):
+            if not span:
+                continue
+            if mark := re.fullmatch(r"⟦(/?)([a-z])⟧", span):
+                color = None if mark[1] else _span_color(mark[2])
+            elif color is not None:
+                d.text((x, y), span, font=font, fill=color)
+                x += _tlen(d, font, span)
+            else:
+                for i, part in enumerate(_POL_MARK_RE.split(span) if "⟦pol:" in span else (span,)):
+                    if i % 2:
+                        x += self._draw_polarity_icon(d, part, x, y, font)
+                    elif part:
+                        x = self._draw_tokens_text(
+                            d, part, x, y, font, base_color, max_w, mark_chips=mark_chips
+                        )
+        return x
 
     # 缓存缩放后的透明度；图标颜色每次从当前主题取。
     _ICON_SCALED: dict = {}
@@ -4261,14 +5978,19 @@ class ImageRenderer:
         canvas.paste(INK, (left, top, left + w, top + size), small)
         return w + 7 * SS
 
-    def _draw_tokens_text(self, d, text: str, x: float, y: float, font, base_color, max_w: float):
+    def _draw_tokens_text(
+        self, d, text: str, x: float, y: float, font, base_color, max_w: float, *, mark_chips=False
+    ):
         """按语义 token 上色绘制（行内高亮）。超过 3 个方括号 token 的行降级为
         纯色词条（避免芯片墙溢出）；芯片超出右缘时同样回退纯文本。"""
         plain_body = getattr(self, "_plain_body", False)
         brackets = len(re.findall(r"\[[^\]]*\]", text))
         chip_ok = brackets <= 3
         pos = 0
-        for m in _TOKEN_RE.finditer(text):
+        panel_elements = getattr(self, "_panel_elements", False)
+        cycle = getattr(self, "_cycle_tokens", False)
+        marks = _mark_chip_colors() if mark_chips and not plain_body else {}
+        for m in _find_card_tokens(text, panel_elements=panel_elements):
             if m.start() > pos:
                 seg = text[pos : m.start()]
                 d.text((x, y), seg, font=font, fill=base_color)
@@ -4277,9 +5999,43 @@ class ImageRenderer:
             # 上色判定走模块级记忆化（_token_style，与旧版逐条试规则等价）：
             # has_inner / chip_capable / chip_color / special_color
             has_inner, chip_capable, chip_color, special = _token_style(tok)
-            # 英文 Cold 既是奥布山谷的状态，也用于「Cold 32%」的元素加成。
-            if tok == "Cold" and _COLD_BONUS_RE.match(text, m.end()):
+            if tok == "Cold" and (panel_elements or _COLD_BONUS_RE.match(text, m.end())):
                 special = ELEMENT_COLOR
+            elif (
+                tok in {"Day", "Night", "Warm", "Cold", "Fass", "Vome", "法斯", "沃姆"}
+                and not cycle
+                and tok != text.strip()
+                and not any(
+                    zone in text
+                    for zone in ("Orb Vallis", "Plains of Eidolon", "Cambion Drift", "Earth")
+                )
+            ):
+                special = None
+            elif getattr(self, "_in_note", False) and tok in _STEEL_LABELS:
+                special = None
+            elif (tok in {"Archon", "执刑官"} or tok in _TC_ARCHON_WORDS) and tok != text.strip():
+                special = None
+            elif _CREDIT_TOKEN.fullmatch(tok) and not getattr(self, "_baro_mode", False):
+                special = None
+            elif special == MISSION_TYPE_COLOR and getattr(self, "_conclave_mode", False):
+                special = None
+            elif tok == "Corrupted" and re.match(r"\s+Holokeys\b", text[m.end() :]):
+                special = None
+            elif cycle and tok == "渡域" and tok == text.strip():
+                special = None
+            if tok.startswith(("▲", "▼")) and not plain_body:
+                if getattr(self, "_analysis_mode", False) and (
+                    value := _ARROW_VALUE_RE.search(tok)
+                ):
+                    name = tok[: value.start(1)]
+                    d.text((x, y), name, font=font, fill=special)
+                    x += _tlen(d, font, name)
+                    d.text((x, y), value[1], font=font, fill=INK)
+                    x += _tlen(d, font, value[1])
+                    pos = m.end()
+                    continue
+                if getattr(self, "_trend_mode", False) and _PCT_RE.fullmatch(tok[1:]):
+                    base_color = INK_DIM
             color, chip = base_color, False
             if has_inner:
                 if not plain_body and chip_ok and chip_capable:
@@ -4290,31 +6046,21 @@ class ImageRenderer:
                 # 语义配色优先（任务类型 / 元素 / 派系 / 加成%）——
                 # 用集合直查，不走正则表，避免和评级、平台等 token 抢匹配。
                 # 赏金卡例外：Grineer/Corpus 保持正文色（见 _BOUNTY_PLAIN_FACTION）。
-                if (
-                    special is not None
-                    and not (getattr(self, "_bounty_mode", False) and tok in _BOUNTY_PLAIN_FACTION)
-                    and not (
-                        getattr(self, "_baro_mode", False)
-                        and (tok in _MISSION_TYPE_SET or tok in _ELEMENT_SET)
-                    )
+                if special is not None and not (
+                    getattr(self, "_bounty_mode", False) and tok in _BOUNTY_PLAIN_FACTION
                 ):
                     color = special
             wch = _tlen(d, font, tok)  # ★ 记忆化：高频 token（生存/剩余…）只测一次
-            if (
-                not plain_body
-                and not has_inner
-                and tok in _MARK_CHIPS
-                and not getattr(self, "_bounty_mode", False)
-            ):
+            if not has_inner and tok in marks:
                 # 小号标记芯片（钢铁 / 九重天）：比正文小一号、描边 + 淡底，不再整词大红字
-                mcol = _MARK_CHIPS[tok]
-                mf = self.fonts.get("bold", max(14, int(getattr(font, "size", 60) / SS * 0.66)))
+                mcol = marks[tok]
+                mf = self._mark_chip_font(font)
                 mw = _tlen(d, mf, tok)
-                gap, pad = 6 * SS, 9 * SS
+                gap, pad = (v * SS for v in _MARK_CHIP_METRICS)
                 mh = int(getattr(mf, "size", 40) * 1.5)
                 if pos > 0:
                     x += gap
-                tail_w = _tlen(d, font, text[m.end() :])
+                tail_w = self._table_chip_width(d, font, text[m.end() :]) * SS
                 if x + mw + pad * 2 + gap + tail_w <= max_w:
                     ref = d.textbbox((0, 0), "国Ag", font=font, anchor="la")
                     cy = y + (ref[1] + ref[3]) / 2
@@ -4332,10 +6078,11 @@ class ImageRenderer:
                     continue
                 x -= gap if pos > 0 else 0
             if chip:
-                gap, pad, bh = 7 * SS, 10 * SS, 40 * SS
+                gap, pad = (v * SS for v in _BRACKET_CHIP_METRICS)
+                bh = 40 * SS
                 if pos > 0:
                     x += gap
-                tail_w = _tlen(d, font, text[m.end() :])
+                tail_w = self._table_chip_width(d, font, text[m.end() :], mark_chips=False) * SS
                 if x + wch + pad * 2 + gap + tail_w > max_w:
                     chip = False
                     x -= gap if pos > 0 else 0
@@ -4356,6 +6103,10 @@ class ImageRenderer:
             d.text((x, y), tail, font=font, fill=base_color)
             x += _tlen(d, font, tail)
         return x
+
+    def _mark_chip_font(self, font):
+        owner = getattr(font, "_wf_fonts", lambda: None)() or self.fonts
+        return owner.get("bold", max(14, int(getattr(font, "size", 60) / SS * 0.66)))
 
     @staticmethod
     def _diamond(cx: float, cy: float, r: float):
@@ -4506,7 +6257,9 @@ _CONTAINERS = (
     "_SPAN_COLORS",
     "TITLE_THEME",
     "_TOKEN_RULES",
+    "_TOKEN_RULES_TC",
     "_MARK_CHIPS",
+    "_MARK_CHIPS_TC",
 )
 _THEME_DEFAULTS: dict[str, tuple[int, int, int]] = {
     n: globals()[n]

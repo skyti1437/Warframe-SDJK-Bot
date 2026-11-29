@@ -19,8 +19,11 @@ from .. import calculators as calc
 from .. import formatters as fmt
 from .. import paths as core_paths
 from .. import tents
-from ..i18n import L, is_en
+from ..i18n import is_en, uses_tc_pack
+from ..game_terms import language_term
+from ..ui_messages import ui
 from ..logging_compat import logger
+from ..render import CardPage, CardSemantics
 from .base import Reply
 
 # 「信条 刷新」「终幕 重抓」「言录使 更新」：不等定时，立即从 wiki 源头重抓（2026-10-18 维护者要求）。
@@ -36,6 +39,8 @@ _PULL_MAX_PER_WINDOW = 6
 
 def _nm(it: dict) -> str:
     """条目显示名：中文模式 cn 优先；英文模式 en 优先。"""
+    if uses_tc_pack():
+        return fmt.official_item_display(it.get("en") or "", it.get("cn") or "")
     if is_en():
         return it.get("en") or it.get("cn") or ""
     return it.get("cn") or it.get("en") or ""
@@ -53,27 +58,22 @@ def _pull_say(status: str) -> str:
     """把 refresh_* 的返回值翻成人话（与网页面板「从源头重抓」同口径）。"""
     v = str(status or "")
     if v == "fresh":
-        return L("本地已是最新", "Local data is already up to date")
+        return ui("rotation.pull_fresh")
     if v.startswith("refreshed"):
         via = (
-            L("（wiki 抓不到，用的社区快照）", " (wiki unreachable, used the community snapshot)")
+            ui("rotation.pull_via_community")
             if "(community)" in v
-            else L("（wiki 抓不到，用的 WFHelper）", " (wiki unreachable, used WFHelper)")
+            else ui("rotation.pull_via_wfhelper")
             if "(wfhelper)" in v
             else ""
         )
-        return L("已更新为 wiki 最新数据", "Updated to the latest wiki data") + via
+        return ui("rotation.pull_updated", via=via)
     if v.startswith("not-updated"):
-        return L(
-            "wiki 还没人更新本轮数据，未覆盖（后台会继续重抓）",
-            "The wiki has not been updated for this round yet, nothing overwritten (the background keeps retrying)",
-        )
+        return ui("rotation.pull_not_updated")
     if v == "no-community":
-        return L(
-            "wiki 与社区快照都取不到", "Neither the wiki nor the community snapshot is reachable"
-        )
+        return ui("rotation.pull_no_community")
     if v == "failed":
-        return L("重抓失败（详见日志）", "Re-fetch failed (see the log)")
+        return ui("rotation.pull_failed")
     return v
 
 
@@ -82,11 +82,13 @@ def _elem_txt(it: dict) -> str:
     elem = calc.ELEM_ZH.get((it.get("element") or "").lower())
     pct = it.get("bonus")
     if not elem or pct in (None, ""):
-        return L("待获取", "Pending")
+        return ui("rotation.pending")
     try:
         num = float(pct)
     except (TypeError, ValueError):
-        return L("待获取", "Pending")
+        return ui("rotation.pending")
+    if uses_tc_pack():
+        return f"{calc.tc_element_name(it['element'])} {num:g}%"
     if is_en():
         return f"{(it.get('element') or '').title()} {num:g}%"
     return f"{elem} {num:g}%"
@@ -106,7 +108,7 @@ def _weapon_rows(items: list[dict]) -> list[str]:
         en = it.get("en") or ""
         label = f"{name}（{en}）" if en and en != name else name
         if is_en():
-            label = en or name
+            label = _nm(it)
         elem = _elem_txt(it)
         out.append(f"· {label}　{elem}" if elem else f"· {label}")
     return out
@@ -128,19 +130,24 @@ class RotationCommands:
             )
         else:
             cycle = await self.client.bounty_cycle()
+        semantic = CardPage("bounty", "bounty", "SYNDICATE BOUNTIES")
         title, lines = await asyncio.to_thread(
-            fmt.fmt_bounties, data, keyword, cycle, location_bounties=location_bounties
+            fmt.fmt_bounties,
+            data,
+            keyword,
+            cycle,
+            location_bounties=location_bounties,
+            semantic=semantic,
+            region_id=getattr(parsed, "preset_id", None),
         )
         if (parsed.page or 1) > 1:
             # ★ 2026-10-11：赏金卡不分页，-N 无效 —— 明说，不静默
-            lines.append(
-                L(
-                    "※ 赏金不分页：一览已列全部地区，发「赏金 <地区>」看该地区详情",
-                    '※ Bounties are not paged: the overview lists every region; send "bounty <region>" for one region',
-                )
-            )
+            lines.append(ui("bounty.no_paging"))
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, getattr(data, "source", ""))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, getattr(data, "source", "")),
+            semantic=CardSemantics((semantic,)),
         )
 
     # ------------------------------------------------------------------
@@ -182,42 +189,55 @@ class RotationCommands:
             nxt_reset = reset + period
             _cd = fmt.countdown(nxt_reset.isoformat())
             lines = [
-                L(
-                    f"◆ 本周：第 {wk_no}/{len(weeks)} 周｜距换轮 剩余 {_cd}",
-                    f"◆ This week: week {wk_no}/{len(weeks)}｜rotation ends: {fmt._left_en(_cd)}",
-                ),
-                L("◆ 下周：", "◆ Next week: ") + L("、", ", ").join(_nm(x) for x in nxt),
-                L(
-                    f"◆ 本周灵化武器（{len(cur)} 件）",
-                    f"◆ This week's Incarnon weapons ({len(cur)})",
-                ),
+                ui("incarnon.week", week=wk_no, weeks=len(weeks), remaining=fmt._left(_cd)),
+                ui("incarnon.next") + ui("common.list_separator").join(_nm(x) for x in nxt),
+                ui("incarnon.stock", v1=len(cur)),
             ]
             for it in cur:
                 name = _nm(it)
                 var = it.get("variant") or ""
                 same = var.lower().replace(" ", "") == (it.get("en") or "").lower().replace(" ", "")
+                if uses_tc_pack() and var and not same:
+                    base = it.get("en") or ""
+                    prefix_variants = {
+                        "Prisma",
+                        "Synoid",
+                        "Sancti",
+                        "Telos",
+                        "Rakta",
+                        "Secura",
+                        "Vaykor",
+                        "Dex",
+                        "Mara",
+                        "Carmine",
+                        "Kuva",
+                        "Tenet",
+                        "Coda",
+                    }
+
+                    def _variant_en(part: str) -> str:
+                        if part == base:
+                            return base
+                        if part.casefold() == "mk1":
+                            return f"MK1-{base}"
+                        if part in prefix_variants:
+                            return f"{part} {base}"
+                        return f"{base} {part}"
+
+                    variants = [fmt.official_item_display(_variant_en(v)) for v in var.split(" / ")]
+                    var = " / ".join(variants)
                 lines.append(
-                    f"· {name}" + (L(f"（{var}）", f" ({var})") if var and not same else "")
+                    f"· {name}" + (ui("incarnon.variants", v1=var) if var and not same else "")
                 )
             lines.append(
                 # ★ 2026-10-11：统一走 countdown（「X天X小时 / X小时X分」），
                 #   不再出现「0天22小时」
-                L(
-                    f"※ 周一 00:00 UTC 换轮（本周期共 {len(weeks)} 周，循环往复）；"
-                    "每周可在钢铁回廊 Tier 5 / Tier 10 各选 1 个灵化适配器",
-                    f"※ Rotates Monday 00:00 UTC ({len(weeks)}-week cycle, repeating); "
-                    "each week you can pick 1 Incarnon Adapter at Steel Path Circuit Tier 5 / Tier 10",
-                )
+                ui("incarnon.cadence", v1=len(weeks))
             )
             return Reply(
                 title,
                 lines,
-                footer=L(
-                    f"来源 Update 43 官方轮换表 · 锚点 Week {anchor_week} 起于 "
-                    f"{epoch.strftime('%Y-%m-%d')}（周一 UTC）",
-                    f"Source: Update 43 official rotation table · anchor Week {anchor_week} "
-                    f"starting {epoch.strftime('%Y-%m-%d')} (Monday UTC)",
-                ),
+                footer=ui("incarnon.anchor", v1=anchor_week, v2=epoch.strftime("%Y-%m-%d")),
             )
 
         # —— 模式：批次轮换（Coda 终幕：A/B 两批每 4 天交替）——
@@ -235,22 +255,16 @@ class RotationCommands:
             days = int(data.get("period_hours", 96)) // 24
             _cd = fmt.countdown(nxt_at.isoformat())
             _at = fmt.format_time(nxt_at)
-            lines = [
-                L(
-                    f"◆ 当前批次：{labels[idx]} 批｜共 {len(batches)} 批轮换，每 {days} 天换一次",
-                    f"◆ Current batch: {labels[idx]}｜{len(batches)} batches rotate, every {days} days",
-                ),
-                L(
-                    f"◆ 距换批：剩余 {_cd}（{_at}）",
-                    f"◆ Next batch: {fmt._left_en(_cd)} ({_at})",
-                ),
-                L(
-                    f"◆ 下一批 {labels[(idx + 1) % len(batches)]}：",
-                    f"◆ Next batch {labels[(idx + 1) % len(batches)]}: ",
-                )
-                + L("、", ", ").join(_nm(x) for x in nxt),
-                L(f"◆ 本批武器（{len(cur)} 把）", f"◆ This batch's weapons ({len(cur)})"),
-            ]
+            semantic = CardPage("coda", "batch", "CODA ROTATION")
+            lines = []
+            for summary in (
+                ui("coda.batch", v1=labels[idx], v2=len(batches), v3=days),
+                ui("coda.next_batch", remaining=fmt._left(_cd), when=_at),
+                ui("coda.next_items", v1=labels[(idx + 1) % len(batches)])
+                + ui("common.list_separator").join(_nm(x) for x in nxt),
+            ):
+                semantic.summary(lines, summary)
+            semantic.heading(lines, ui("coda.stock", v1=len(cur)))
             lines.extend(_weapon_rows(cur))
             _vn = self._valence_note(data, epoch + period * passed)
             if _vn:
@@ -258,13 +272,20 @@ class RotationCommands:
             if data.get("_note"):
                 lines.append(
                     _note_line(
-                        L(
-                            data["_note"],
-                            "Eleanor Nightingale alternates two Coda weapon batches. Element and bonus values are fetched automatically.",
+                        ui(
+                            "coda.vendor_note",
+                            vendor=language_term("/Lotus/Language/1999/MessengerEleanorName").text,
+                            glast=language_term("/Lotus/Language/G1Quests/ErgoGlastName").text,
+                        )
+                        if uses_tc_pack()
+                        else (
+                            "Eleanor Nightingale rotates two Coda weapon batches of seven every four days at 00:00 UTC, 24 hours after Ergo Glast refreshes his elemental bonuses. Element and bonus values are fetched automatically."
+                            if is_en()
+                            else data["_note"]
                         )
                     )
                 )
-            return Reply(title, lines)
+            return Reply(title, lines, semantic=CardSemantics((semantic,)))
 
         # —— 模式：常驻 + 定期刷新（Tenet 信条：武器常驻，元素加成每 4 天重生成）——
         items = data.get("items") or []
@@ -277,16 +298,12 @@ class RotationCommands:
             days = int(data.get("period_hours", 96)) // 24
             _cd = fmt.countdown(nxt_at.isoformat())
             _at = fmt.format_time(nxt_at)
-            lines = [
-                L(
-                    f"◆ 距元素加成重生成：剩余 {_cd}（{_at}，每 {days} 天一次）",
-                    f"◆ Element bonuses regenerate: {fmt._left_en(_cd)} ({_at}, every {days} days)",
-                ),
-                L(
-                    f"◆ 常驻武器（{len(items)} 把，随到随买，各 40 个堕落全息密钥）",
-                    f"◆ Permanent weapons ({len(items)}, buy any time, 40 Corrupted Holokeys each)",
-                ),
-            ]
+            semantic = CardPage("tenet", "refresh", "TENET ROTATION")
+            lines = []
+            semantic.summary(
+                lines, ui("tenet.refresh", remaining=fmt._left(_cd), when=_at, days=days)
+            )
+            semantic.heading(lines, ui("tenet.stock", v1=len(items)))
             lines.extend(_weapon_rows(items))
             _vn = self._valence_note(data, epoch + period * passed)
             if _vn:
@@ -294,43 +311,40 @@ class RotationCommands:
             if data.get("_note"):
                 lines.append(
                     _note_line(
-                        L(
-                            data["_note"],
-                            "Ergo Glast sells these weapons at Relays without a Standing cost.",
+                        ui(
+                            "tenet.vendor_note.full",
+                            vendor=language_term("/Lotus/Language/G1Quests/ErgoGlastName").text,
+                            currency=language_term("/Lotus/Language/Currency/GranumBucksName").text,
+                        )
+                        if uses_tc_pack()
+                        else (
+                            "Ergo Glast sells these weapons at Relays without a Standing cost."
+                            if is_en()
+                            else data["_note"]
                         )
                     )
                 )
-            return Reply(title, lines)
+            return Reply(title, lines, semantic=CardSemantics((semantic,)))
 
         # —— 模式二：滑动窗口 ——
         items = data.get("items") or []
         if not items:
-            return Reply(
-                title,
-                [
-                    L(
-                        "该轮换的数据表（core/data/rotations.json -> "
-                        f"{key}）尚未接线，请按当前版本校准后填入",
-                        f"The data table for this rotation (core/data/rotations.json -> {key}) "
-                        "is not wired up yet; calibrate it for the current version and fill it in",
-                    )
-                ],
-            )
+            return Reply(title, [ui("rotation.table_unwired", key=key)])
         epoch = datetime.fromisoformat(data["epoch"])
         hours = max(1, int(data.get("period_hours", 168)))
         pick = max(1, int(data.get("pick", 1)))
         slot = int((datetime.now(timezone.utc) - epoch).total_seconds() // 3600 // hours)
         cur = [items[(slot * pick + i) % len(items)] for i in range(pick)]
         nxt = [items[((slot + 1) * pick + i) % len(items)] for i in range(pick)]
-        _sep = L("、", ", ")
+        _sep = ui("common.list_separator")
         lines = [
-            L("当前：", "Current: ") + _sep.join(cur),
-            L("下一轮：", "Next: ") + _sep.join(nxt),
+            ui("rotation.current", items=_sep.join(cur)),
+            ui("rotation.next", items=_sep.join(nxt)),
         ]
         return Reply(title, lines)
 
     async def _h_rotation_incarnon(self, parsed, event, platform) -> Reply:
-        return self._rotation_lines("incarnon", L("本周钢铁回廊灵化", "Weekly Incarnon Rotation"))
+        return self._rotation_lines("incarnon", ui("incarnon.title"))
 
     @staticmethod
     def _wants_pull(parsed) -> bool:
@@ -346,25 +360,18 @@ class RotationCommands:
         hist[:] = [t for t in hist if now - t < _PULL_WINDOW]
         if len(hist) >= _PULL_MAX_PER_WINDOW:
             wait = _PULL_WINDOW - (now - hist[0])
-            return L(
-                f"※ 这一小时已重抓 {len(hist)} 次（上限 {_PULL_MAX_PER_WINDOW} 次），"
-                f"{int(wait // 60) + 1} 分钟后可再试；下面是当前数据",
-                f"※ Already re-fetched {len(hist)} times this hour (limit {_PULL_MAX_PER_WINDOW}); "
-                f"try again in {int(wait // 60) + 1}m. Current data below",
+            return ui(
+                "rotation.pull_rate_limit",
+                count=len(hist),
+                limit=_PULL_MAX_PER_WINDOW,
+                minutes=int(wait // 60) + 1,
             )
         wait = _PULL_COOLDOWN - (now - hist[-1]) if hist else 0
         is_admin = getattr(self, "_is_admin", None)
         if wait > 0 and not (callable(is_admin) and is_admin(event)):
-            return L(
-                f"※ 刚重抓过，{int(wait // 60) + 1} 分钟后可再试（群管理不受限）；下面是当前数据",
-                f"※ Just re-fetched; try again in {int(wait // 60) + 1}m "
-                "(group admins are exempt). Current data below",
-            )
+            return ui("rotation.pull_cooldown", minutes=int(wait // 60) + 1)
         if lock.locked():
-            return L(
-                "※ 正在重抓中，请稍后再查；下面是当前数据",
-                "※ A re-fetch is in progress, check again shortly. Current data below",
-            )
+            return ui("rotation.pull_in_progress")
         async with lock:
             hist.append(time.monotonic())
             fn = (
@@ -376,12 +383,9 @@ class RotationCommands:
                 status = str(await asyncio.wait_for(fn(force=True), 150))
             except Exception as exc:  # noqa: BLE001 - 重抓失败照样给出当前数据
                 logger.warning("[sdjk] 指令重抓失败（%s）：%r", key, exc)
-                return L(
-                    f"※ 重抓失败：{type(exc).__name__}；下面是当前数据",
-                    f"※ Re-fetch failed: {type(exc).__name__}. Current data below",
-                )
+                return ui("rotation.pull_error", error=type(exc).__name__)
         logger.info("[sdjk] 指令重抓（%s）：%s", key, status)
-        return L("※ 已从源头重抓：", "※ Re-fetched from the source: ") + _pull_say(status)
+        return ui("rotation.pull_done", status=_pull_say(status))
 
     def _with_note(self, reply: Reply, note: str) -> Reply:
         if note:
@@ -391,15 +395,13 @@ class RotationCommands:
     async def _h_rotation_tenet(self, parsed, event, platform) -> Reply:
         note = await self._pull_now("valence", event) if self._wants_pull(parsed) else ""
         return self._with_note(
-            self._rotation_lines("tenet", L("Ergo 信条武器轮换", "Ergo Tenet Weapon Rotation")),
+            self._rotation_lines("tenet", ui("tenet.title")),
             note,
         )
 
     async def _h_rotation_coda(self, parsed, event, platform) -> Reply:
         note = await self._pull_now("valence", event) if self._wants_pull(parsed) else ""
-        return self._with_note(
-            self._rotation_lines("coda", L("Coda 终幕武器轮换", "Coda Weapon Rotation")), note
-        )
+        return self._with_note(self._rotation_lines("coda", ui("coda.title")), note)
 
     async def _h_acrichis(self, parsed, event, platform) -> Reply:
         note = await self._pull_now("acrichis", event) if self._wants_pull(parsed) else ""

@@ -290,7 +290,7 @@ check("单查卡标题是中文（遗物：古纪 A1）", _one.title == "遗物�
 check("单查卡给出可掉落状态", any("遗物" in x for x in _one.lines), str(_one.lines[:3]))
 
 # 部件反查：relic_inverse 里存的是「后纪 Axi V12」这种带英文的键
-_inv = json.loads((ROOT / "core" / "data" / "relic_inverse.json").read_text(encoding="utf-8"))
+_inv = drops_db.relic_tables()[1]
 _piece = next(k for k, v in _inv.items() if v)
 _two = asyncio.run(_make_obj([])._h_relic(_Parsed(content=_piece), None, "pc"))
 check(
@@ -647,12 +647,11 @@ check(
 # 渲染期：列对齐（_table_mode）不能被「卡宽安全阀」关掉。
 # 卡宽按注脚实际字号（25px）量之后整体收窄过（部件卡 1416→1211px），
 # 必须确认收窄没有把安全阀挤爆 —— 关掉就退回「单元格顺序拼接=不对齐」。
-try:
-    from core import render as _R  # noqa: E402
+from core import render as _R  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
 
-    import tempfile as _tempfile
-
-    _out = Path(_tempfile.mkdtemp(prefix="sdjk_relic_"))  # 不写 ROOT/runtime（会污染开源 stage）
+with _tempfile.TemporaryDirectory(prefix="sdjk_relic_") as _folder:
+    _r = _R.ImageRenderer(Path(_folder))
     _idx = json.loads((ROOT / "core" / "data" / "relic_index.json").read_text(encoding="utf-8"))
     _out_rows = [
         {"cn": k, "tier_cn": k.split()[0]}
@@ -669,17 +668,19 @@ try:
             )[1],
         ),
     ):
-        _r = _R.ImageRenderer(_out)
         if not _r.available:
+            print(f"[SKIP] {_name}列对齐：无可用渲染器")
             continue
-        _r.render(_t, _ls, "国际服")
+        try:
+            _rendered = _r.render(_t, _ls, "国际服")
+        except Exception as _exc:  # noqa: BLE001
+            check(f"{_name}渲染成功", False, f"{type(_exc).__name__}: {_exc}")
+            continue
         check(
             f"{_name}渲染后仍走列对齐（_table_mode 未被安全阀关掉）",
-            bool(getattr(_r, "_table_mode", False)),
-            "",
+            bool(_rendered and Path(_rendered).is_file() and getattr(_r, "_table_mode", False)),
+            "没有生成图片或列对齐已关闭",
         )
-except Exception as _exc:  # noqa: BLE001
-    check("渲染期列对齐检查（渲染器不可用时跳过）", True, f"{type(_exc).__name__}: {_exc}")
 
 # ---------------------------------------------------------------------------
 # 未命中分支（交接稿 §二-2）：文案必须以「未找到「」开头且带用法常量
@@ -943,10 +944,16 @@ with tempfile.TemporaryDirectory() as _tmp:
         _tamper_file = Path(_tmp) / "relic_inverse.json"
         _tamper_file.write_text("{}", encoding="utf-8")
         with _patch.object(sys, "argv", [*_args, "--check"]):
+            _old_inverse_rc = _ri.main()
+        (Path(_tmp) / "relic_index.json").write_text("{}", encoding="utf-8")
+        with _patch.object(sys, "argv", [*_args, "--check"]):
             _diff_rc = _ri.main()
     check("R1 --dry-run 不写产物", _dry_rc == 0 and _dry_kept)
     check("R1 --check 相等返回 0", _write_rc == 0 and _equal_rc == 0)
-    check("R1 --check 不等返回非零且不覆盖", _diff_rc != 0 and _tamper_file.read_text() == "{}")
+    check(
+        "R1 --check 不等返回非零且不覆盖",
+        _old_inverse_rc == 0 and _diff_rc != 0 and _tamper_file.read_text() == "{}",
+    )
 
 # 删除/替换逻辑双向守卫：任务旧值该移除；独立模式/非任务来源不能被误删。
 _drop_html = (
@@ -1009,18 +1016,20 @@ with _redirect_stdout(_StringIO()):
 check("R2 重复显示标签的不同模式编号仍幂等", _duplicates == _duplicates_again)
 check("R2 重跑编号与数据幂等", _again == _payload)
 check("R6 Hemocyte 补充来源来自官方表", "axi z999 relic" in _payload["relic_special_sources"])
-_saved_db = drops_db._DB
-try:
-    drops_db._DB = {
+from core import paths as _drop_paths  # noqa: E402
+
+with tempfile.TemporaryDirectory() as _tmp, _patch.object(_drop_paths, "_RUN", Path(_tmp)):
+    _drop_file = _drop_paths.write_path("drops.json")
+    _small = {
         "places": {"0": "活动 · 木卫二 · Cryotic Front · 挖掘 · C轮"},
         "relic_drops": {"axi z999 relic": [[0, "Rare", 6.67]]},
     }
+    _drop_file.write_text(json.dumps(_small))
     check("R6 仅活动来源不当作常驻出库", "axi z999 relic" not in drops_db.unvaulted_relics())
-    drops_db._DB["places"]["1"] = "虚空 · Mot · 生存 · C轮"
-    drops_db._DB["relic_drops"]["axi z999 relic"].append([1, "Rare", 6.67])
+    _small["places"]["1"] = "虚空 · Mot · 生存 · C轮"
+    _small["relic_drops"]["axi z999 relic"].append([1, "Rare", 6.67])
+    _drop_file.write_text(json.dumps(_small))
     check("R6 活动+常规双来源仍可常驻出库", "axi z999 relic" in drops_db.unvaulted_relics())
-finally:
-    drops_db._DB = _saved_db
 check("R2 辐射遗物合并到基名", _bd.base_relic_key("Lith Q3 Relic (Radiant)") == "lith q3 relic")
 check(
     "R2 非遗物条目不混入遗物池",
@@ -1047,7 +1056,7 @@ check("英文「farm Wisp Prime」路由到 farm", _parse_farm("farm Wisp Prime"
 check("「刷新」不是 farm", _parse_farm("刷新").command != "farm")
 check("「farm」只认句首（「i farm wisp」不触发）", _parse_farm("i farm wisp").command != "farm")
 
-_INV = json.loads((ROOT / "core" / "data" / "relic_inverse.json").read_text(encoding="utf-8"))
+_INV = drops_db.relic_tables()[1]
 _ALIASES = load_aliases().get("wm_items") or {}
 
 
@@ -1316,6 +1325,32 @@ async def varzia_outage():
 asyncio.run(varzia_outage())
 
 
+async def s1_manifest_identity():
+    from unittest.mock import AsyncMock
+
+    from core import de_worldstate as dw
+    from core.commands.relic import _relic_state
+
+    host = _make_obj([])
+    host.client.prime_vault = AsyncMock()
+    path = "/Lotus/Types/Game/Projections/T5VoidProjectionImmortalOmniA"
+    for lang in ("zh", "en"):
+        with dw.i18n.use_lang(lang):
+            for manifest, keys in (([{}], set()), ([{"ItemType": path}, {}], {"requiem eterna"})):
+                raw = {"PrimeVaultTraders": [{"Manifest": manifest}]}
+                host.client.prime_vault.return_value = dw.parse_worldstate(raw, 1)["primeVault"]
+                stock = await host._varzia_relic_keys("pc")
+                assert stock == keys and stock.unidentified == 1, stock
+                assert _relic_state("Lith K5", set(), stock) == "unknown"
+                assert _relic_state("Requiem Eterna Relic", set(), stock) == (
+                    "varzia" if keys else "unknown"
+                )
+    print("[PASS] 阿耶空对象不可推定入库，混合货单保留安魂永恒在售键")
+
+
+asyncio.run(s1_manifest_identity())
+
+
 def _shared_relic_tables():
     from core import paths, wiki_intro
     from core.commands.relic import RelicCommands
@@ -1334,15 +1369,91 @@ def _shared_relic_tables():
         paths.atomic_write_text(index, '{"changed": {}}')
         updated, same_inverse = owner._relic_db()
         assert updated == {"changed": {}} and updated is wiki_intro._relics()[0]
-        assert same_inverse is inv
+        assert same_inverse == {} and same_inverse is not inv
         inverse.write_text("{")
-        assert owner._relic_db()[1] is seed_inverse
+        assert owner._relic_db()[1] is same_inverse
+        index.write_text("{")
+        assert owner._relic_db()[1] == seed_inverse
         index.unlink()
         assert wiki_intro._relics()[0] is seed_index
-    assert owner._relic_db()[1] is seed_inverse
+    assert owner._relic_db()[1] == seed_inverse
 
 
 _shared_relic_tables()
+
+
+def s1_legacy_source_identity():
+    import re
+
+    from core import paths
+    from scripts.build_drops import structured_relic_places
+    from scripts.kb.build_relic_index import relic_asset_index
+
+    raw = drops_db.load()
+    han = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
+    assert not [
+        (pid, field, row[field])
+        for pid, row in raw["relic_places"].items()
+        for field in ("region", "node", "mission")
+        if field in row and han.search(row[field])
+    ]
+    assert raw["relic_places"]["494"]["mission"] == "Level 30 - 40 Arcana Isolation Vault"
+    assert raw["relic_places"]["5392"]["mission"] == "Level 30 - 40 Isolation Vault"
+    assert structured_relic_places(
+        {"1": "地球 · 希图斯 · Level 15 - 25 Ghoul Bounty · A轮"},
+        {"meso d8 relic": [(1, "Rare", 1)]},
+        {"1": ("Earth", "Cetus", "Level 15 - 25 Ghoul Bounty", "A")},
+    ) == {
+        "1": {
+            "kind": "mission",
+            "region": "Earth",
+            "node": "Cetus",
+            "mission": "Level 15 - 25 Ghoul Bounty",
+        }
+    }
+    eterna = "/Lotus/Types/Game/Projections/T5VoidProjectionImmortalOmniA"
+    assert relic_asset_index(
+        [
+            {"uniqueName": eterna, "name": "Requiem Eterna Relic"},
+            {"uniqueName": eterna + "Bronze", "name": "Requiem Eterna Radiant"},
+            {"uniqueName": eterna + "Other", "name": "Requiem Relic"},
+        ]
+    ) == {eterna.lower(): "requiem eterna"}
+    first = drops_db.relic_source_records("axi a21 relic")
+    assert any(
+        row.chance and row.place.rotations and row.place.region and row.place.mission
+        for row in first
+    )
+    assert any(row.place.kind == "event" for row in first)
+    assert any(
+        row.place.kind == "trader" and row.place.restriction == "stock"
+        for row in drops_db.relic_source_records("axi a2 relic")
+    )
+    path = "/Lotus/StoreItems/Types/Game/Projections/T1VoidProjectionBansheeMirageVaultABronze"
+    with tempfile.TemporaryDirectory() as tmp, _patch.object(paths, "_RUN", Path(tmp)):
+        copy = {k: v for k, v in raw.items() if k not in {"relic_assets", "relic_places"}}
+        paths.write_path("drops.json").write_text(json.dumps(copy))
+        paths.write_path("relic_index.json").write_text(
+            json.dumps(
+                {
+                    "Lith A1": {"rare": ["Citrine Prime 蓝图"]},
+                    "后纪 Axi A12": {"常见": ["Forma 蓝图"]},
+                }
+            )
+        )
+        paths.write_path("legacy_term_ids.json").write_text(
+            '{"schema":1,"rewards":{"Citrine Prime 蓝图":{"missing":true}}}'
+        )
+        assert drops_db.relic_source_records("axi a21 relic") == first
+        assert drops_db.relic_asset_identity(path)["relic_key"] == "lith k5"
+        assert drops_db.relic_asset_identity(path.replace("ABronze", "UnknownBronze")) == {}
+        keys, rewards = drops_db.relic_identity_view()
+        assert keys == {"lith a1": "Lith A1", "axi a12": "后纪 Axi A12"}
+        assert rewards["Citrine Prime 蓝图"]["official_en"] == "Citrine Prime Blueprint"
+    print("[PASS] 旧掉落、混合键正表与旧身份副本回读包内索引")
+
+
+s1_legacy_source_identity()
 
 if FAILED:
     print(f"✗ {len(FAILED)} 项失败：" + "、".join(FAILED))

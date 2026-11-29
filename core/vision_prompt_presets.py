@@ -25,6 +25,11 @@ def preset_catalog() -> list[dict]:
         {
             "id": "legacy_v1",
             "label": "原版方案",
+            "label_key": "vision.preset.legacy_v1.label",
+            "description_key": "vision.preset.legacy_v1.description",
+            "boundary_key": "vision.preset.legacy_v1.boundary",
+            "status_code": "baseline",
+            "offline_validation_code": "parser_protocol",
             "status": "原版基线",
             "overridden_tasks": [],
             "model_evaluation": "existing_task_baseline",
@@ -35,6 +40,11 @@ def preset_catalog() -> list[dict]:
         {
             "id": "scan_panel_json_v2_draft",
             "label": "识卡面板JSON草案",
+            "label_key": "vision.preset.scan_panel_json_v2_draft.label",
+            "description_key": "vision.preset.scan_panel_json_v2_draft.description",
+            "boundary_key": "vision.preset.scan_panel_json_v2_draft.boundary",
+            "status_code": "experimental",
+            "offline_validation_code": "parser_protocol",
             "status": "实验",
             "overridden_tasks": ["scan_panel"],
             "model_evaluation": "limited_scan_panel_samples",
@@ -70,4 +80,5 @@ def preset_detail(preset_id: str, task: str) -> dict:
         "sha256": sha256(prompt.encode("utf-8")).hexdigest(),
         "inherited": not (preset_id == "scan_panel_json_v2_draft" and task == "scan_panel"),
         "status": "原版基线" if preset_id == "legacy_v1" else "实验",
+        "status_code": "baseline" if preset_id == "legacy_v1" else "experimental",
     }

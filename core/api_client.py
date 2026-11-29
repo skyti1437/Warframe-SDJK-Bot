@@ -21,6 +21,7 @@ from email.utils import parsedate_to_datetime
 import math
 import difflib
 import hashlib
+from itertools import count
 import json
 import os
 import re
@@ -50,8 +51,10 @@ from . import de_worldstate, i18n, paths
 from . import __version__ as _CORE_VERSION  # UA 版本段随插件版本派生（单一来源）
 from .cache import TTLCache
 from .logging_compat import logger
+from .ui_messages import ui
 
 DATA_DIR = Path(__file__).resolve().parent / "data"  # 包内静态数据（只读）
+_PRICE_VIEW_INSTANCES = count()
 # 运行期写盘的文件名（排行落盘 / 快照 / 缓存）：实际路径经 core.paths 解析到
 # data/plugin_data/<插件名>，绝不写插件包目录（AstrBot 插件规范要求）。
 RANKS_NAME = "wm_ranks.json"  # 价格排行全量落盘（后台爬取）
@@ -237,6 +240,18 @@ async def private_url_reason(url: str) -> str:
     return reason
 
 
+def official_asset_proxy_transport(proxy: str):
+    """仅供已逐跳校验的官方资产源使用。目标域名交给显式代理解析。"""
+    try:
+        target = httpx.Proxy(proxy)
+        if target.url.scheme not in {"http", "https", "socks5", "socks5h"}:
+            raise ValueError
+        return httpx.AsyncHTTPTransport(proxy=target, trust_env=False, verify=True)
+    except (ValueError, ImportError, httpx.InvalidURL):
+        # 代理配置可能带认证信息，不能让其出现在任务回执或日志中。
+        raise httpx.ProxyError("官方资产代理配置无效") from None
+
+
 def font_url_transport(proxy: str | None = None, *, network_backend=None, ssl_context=None):
     """字体直链专用传输：HTTPX 保留域名语义，HTTPcore 仅连接已校验 IP。
 
@@ -405,9 +420,38 @@ def font_url_transport(proxy: str | None = None, *, network_backend=None, ssl_co
 
 
 def normalize_community_base(raw: str) -> str:
-    """用户自填的社区数据地址：只收 http(s)，去掉末尾斜杠；不合法返回空串（= 用默认 bot-data）。"""
-    v = str(raw or "").strip().rstrip("/")
-    return v if re.match(r"^https?://[^\s/]+(/\S*)?$", v) else ""
+    """规范化可拼接 JSON 文件名的 HTTP(S) 基址。不合法的旧配置回落默认。"""
+    from ipaddress import ip_address
+
+    if not isinstance(raw, str):
+        return ""
+    value = raw.strip()
+    if re.search(r"[\s\x00-\x1f\x7f\\?#]", value):
+        return ""
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        port = parts.port
+        if (
+            parts.scheme not in ("http", "https")
+            or not host
+            or parts.username is not None
+            or port == 0
+            or not re.fullmatch(r"(?:\[[^\[\]]+\]|[^:\[\]]+)(?::[0-9]+)?", parts.netloc)
+        ):
+            return ""
+        try:
+            ip_address(host)
+        except ValueError:
+            labels = host.removesuffix(".").encode("idna").decode("ascii").split(".")
+            if any(
+                not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                for label in labels
+            ) or all(label.isdecimal() for label in labels):
+                return ""
+    except ValueError:
+        return ""
+    return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
 
 
 def _stamp_dt(v):
@@ -421,43 +465,70 @@ def _stamp_dt(v):
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
+_COMMUNITY_STATIC_DETAILS = {
+    "snapshot_not_object": "不是 JSON 对象",
+    "snapshot_unknown": "未知快照",
+    "snapshot_schema_invalid": "schema 不是正整数：{schema!r}",
+    "snapshot_schema_newer": "schema {version} 高于本端支持的 {maximum}",
+    "snapshot_stamp_missing": "缺时间戳 {field}",
+    "snapshot_stamp_future": "时间戳在未来：{timestamp}",
+    "snapshot_nodes_short": "节点太少",
+    "snapshot_sample_missing": "节点缺样本数 n",
+    "snapshot_tier_invalid": "档位取值不认识",
+    "snapshot_visits_short": "到访记录太少",
+    "snapshot_items_short": "物品太少",
+}
+
+
 def community_static_ok(name: str, d) -> tuple[bool, str]:
     """静态快照的结构校验（纯函数，离线可测）。不过就不采用。"""
+    issue = community_static_issue(name, d)
+    return (False, issue[1]) if issue else (True, "")
+
+
+def _community_static_detail(code: str, **params) -> tuple[str, str, dict]:
+    return code, _COMMUNITY_STATIC_DETAILS[code].format(**params), params
+
+
+def community_static_issue(name: str, d) -> tuple[str, str, dict] | None:
+    """返回结构故障的键、兼容文案和本地化参数。"""
     if not isinstance(d, dict):
-        return False, "不是 JSON 对象"
+        return _community_static_detail("snapshot_not_object")
     spec = COMMUNITY_STATIC.get(name)
     if spec is None:
-        return False, "未知快照"
+        return _community_static_detail("snapshot_unknown")
     # 与发布端 static_ok 使用同一结构版本规则：缺省按 1 处理，拒收未知的更高版本。
     _ver = d.get("schema", COMMUNITY_STATIC_SCHEMA)
     if not isinstance(_ver, int) or isinstance(_ver, bool) or _ver < 1:
-        return False, f"schema 不是正整数：{_ver!r}"
+        return _community_static_detail("snapshot_schema_invalid", schema=_ver)
     if _ver > COMMUNITY_STATIC_SCHEMA:
-        return False, f"schema {_ver} 高于本端支持的 {COMMUNITY_STATIC_SCHEMA}"
+        return _community_static_detail(
+            "snapshot_schema_newer", version=_ver, maximum=COMMUNITY_STATIC_SCHEMA
+        )
     from datetime import datetime, timedelta, timezone
 
     _st = _stamp_dt(d.get(spec["stamp"]))
     if _st is None:
-        return False, f"缺时间戳 {spec['stamp']}"
+        return _community_static_detail("snapshot_stamp_missing", field=spec["stamp"])
     # 未来超过一天的快照会压住后续的正常更新，直接拒收。
     if _st > datetime.now(timezone.utc) + timedelta(days=1):
-        return False, f"时间戳在未来：{d.get(spec['stamp'])}"
+        return _community_static_detail("snapshot_stamp_future", timestamp=d[spec["stamp"]])
     if name == "arb_ratings.json":
         nodes = d.get("nodes")
         if not isinstance(nodes, dict) or len(nodes) < 50:
-            return False, "节点太少"
+            return _community_static_detail("snapshot_nodes_short")
         if not all(isinstance(v, dict) and isinstance(v.get("n"), int) for v in nodes.values()):
-            return False, "节点缺样本数 n"
+            return _community_static_detail("snapshot_sample_missing")
         tiers = {"S", "A+", "A", "A-", "F"}
         if any(v.get("tier") not in (None, *tiers) for v in nodes.values()):
-            return False, "档位取值不认识"
+            return _community_static_detail("snapshot_tier_invalid")
     elif name == "baro_history.json":
         visits, items = d.get("visits"), d.get("items")
         if not isinstance(visits, list) or len(visits) < 10:
-            return False, "到访记录太少"
+            return _community_static_detail("snapshot_visits_short")
         if not isinstance(items, dict) or len(items) < 50:
-            return False, "物品太少"
-    return True, ""
+            return _community_static_detail("snapshot_items_short")
+    return None
 
 
 def _invalidate_static(name: str) -> None:
@@ -1101,6 +1172,52 @@ def _wm_by_slug(items, slug):
     return next((row for row in items if row.get("url_name") == slug), None)
 
 
+def _tc_wm_display(item):
+    """由 WM gameRef 绑定 DE 物品，原样保留 slug、英文密语名称与部件数据。"""
+    if item is None or not i18n.uses_tc_pack():
+        return item
+    from .game_terms import term
+
+    ref = item.get("game_ref")
+    display = (
+        term(f"asset:{ref}", "name", official_en=item.get("en") or "").display()
+        if isinstance(ref, str) and ref.lower().startswith("/lotus/")
+        else item.get("en") or i18n.format_ui("term.missing")
+    )
+    return {**item, "names": {**(item.get("names") or {}), "zh-hant": display}}
+
+
+def _match_wm_display_name(query, items):
+    official = match_official_name(query, items)
+    tc_display = i18n.uses_tc_pack()
+    if official and not tc_display:
+        return official
+    if not query.isascii() and i18n.locale_view("tc"):
+        from .game_terms import tc_name_matches, tc_query_english, term
+
+        refs = {path for path, _, _ in tc_name_matches(query)}
+        matches = {}
+        for item in items:
+            ref = item.get("game_ref")
+            if not isinstance(ref, str) or not ref.lower().startswith("/lotus/"):
+                continue
+            if ref.casefold() in refs:
+                matches[item["url_name"]] = item
+            elif tc_display and not refs:
+                name = term(f"asset:{ref}", "name")
+                if name.resolved_locale == "tc" and name.text.casefold() == query.casefold():
+                    matches[item["url_name"]] = item
+        if len(matches) == 1:
+            return next(iter(matches.values()))
+        if (english := tc_query_english(query)) != query:
+            hit = match_official_name(english, items) or match_official_name(
+                f"{english} Set", items
+            )
+            if hit:
+                return hit
+    return official
+
+
 def match_official_name(query: str, items: list[dict]) -> Optional[dict]:
     """按**官方名**精确匹配：官方简中 > 官方英文 > WM slug。
 
@@ -1547,14 +1664,107 @@ def _public_error_text_en(msg: str) -> str:
     return cleaned
 
 
+_ERR_SOURCE_KEYS = {
+    "DE 世界状态": "api.source_de_ws",
+    "FlareSolverr（CF 绕过代理）": "api.source_flaresolverr",
+    "DE 官方接口": "api.source_de_api",
+    "DE 官方紫卡周报": "api.source_riven_weekly",
+    "灰机 wiki": "api.source_huiji",
+    "Warframe wiki（言录使数据）": "api.source_valence",
+    "Warframe wiki（紫卡倾向表）": "api.source_disposition",
+    "上游接口": "api.source_upstream",
+}
+_EXTERNAL_ONLY_UI_KEYS = {
+    "arbitration": "api.external_only_arbitration",
+    "steelPath": "api.external_only_steel_path",
+}
+_ERR_PLUGIN_UI_KEYS: tuple[tuple[str, str], ...] = (
+    ("请求额度繁忙", "api.plugin_quota_busy"),
+    ("限速", "api.plugin_rate_limit"),
+    ("部件表暂不可用", "api.plugin_parts_unavailable"),
+    ("WM 请求被拒绝", "api.plugin_wm_rejected"),
+    ("WM 重定向已拒绝", "api.plugin_wm_redirect"),
+    ("客户端已关闭", "api.plugin_closing"),
+    ("自填地址指向受限网络", "api.plugin_restricted_net"),
+    ("返回结构异常", "api.plugin_bad_shape"),
+    ("世界状态访问被拒绝", "api.plugin_ws_403"),
+    ("世界状态返回异常", "api.plugin_ws_bad_shape"),
+    ("这一段解析失败", "api.plugin_ws_parse_fail"),
+    ("世界状态", "api.plugin_ws_unavailable"),
+    ("价格排行刷新保护中", "api.plugin_rank_protected"),
+    ("词条无法完整转换", "api.plugin_stat_convert_fail"),
+    ("FlareSolverr", "api.plugin_flaresolverr"),
+    ("wiki", "api.plugin_wiki"),
+)
+
+
+def _public_error_text_tc(msg: str) -> str:
+    """``public_error_text`` 的繁中资产包出口：所有对外提示走审校 UI 键，不透传简中原文。"""
+    if msg.startswith(_ERR_RAW_PREFIXES):
+        zh_src = error_source(msg) or "上游接口"
+        src = ui(_ERR_SOURCE_KEYS[zh_src]) if zh_src in _ERR_SOURCE_KEYS else zh_src
+        if msg.startswith("接口不存在或暂未开放"):
+            return ui("api.error_not_open", src=src)
+        status_match = re.search(r"(?:\bHTTP\s+|\berror\s+['\"])([45]\d{2})\b", msg, re.I)
+        if status_match:
+            status = int(status_match[1])
+            if status == 403:
+                return ui("api.error_http_403", src=src)
+            if status == 429:
+                return ui("api.error_http_429", src=src)
+            if status >= 500:
+                return ui("api.error_http_5xx", src=src, status=status)
+            return ui("api.error_http_4xx", src=src, status=status)
+        if re.search(r"timeout|timed out|超时", msg, re.I):
+            return ui("api.error_timeout", src=src)
+        return ui("api.error_unavailable", src=src)
+    for key, text in _EXTERNAL_ONLY.items():
+        if msg == text.strip() and key in _EXTERNAL_ONLY_UI_KEYS:
+            return ui(_EXTERNAL_ONLY_UI_KEYS[key])
+    for key, ui_key in _ERR_PLUGIN_UI_KEYS:
+        if key in msg:
+            return ui(ui_key)
+    cleaned = redact_error_text(msg)
+    if not cleaned or _CJK_RE.search(cleaned):
+        return ui("api.error_generic")
+    return cleaned
+
+
+def refresh_receipt(value: str, *, pulled: bool = False) -> dict:
+    """把旧刷新协议的机器状态转换成面板回执。"""
+    status, _, detail = value.partition(" ")
+    params = {}
+    if status == "refreshed":
+        code = "updated"
+        if "(community)" in detail:
+            code = "community"
+        elif "(wfhelper)" in detail:
+            code = "wfhelper"
+        elif pulled:
+            code = "wiki"
+        if detail and detail[0].isdigit():
+            params["timestamp"] = detail.partition(" ")[0]
+    elif status == "not-updated":
+        code = "unchanged"
+    elif status in {"fresh", "unavailable", "no-community", "failed", "unchanged"}:
+        code = status.replace("-", "_")
+    elif status == "invalid:":
+        code = "invalid"
+    else:
+        code = "unconfirmed"
+    return {"status": code, "code": "refresh." + code, "params": params}
+
+
 def public_error_text(exc: BaseException | str) -> str:
     """把接口异常转成可以发到群里的提示（详情由调用方写日志）。
 
     * 本插件自己写的降级提示（限速 / 数据源停摆 / 开关关闭等）原样保留，仅兜底去 URL/IP；
     * 拼了上游原文的（见 ``_ERR_RAW_PREFIXES``）整句换成「<数据源> 暂时不可用，请稍后再试」。
-    英文模式只翻译返回值（判断依据仍是中文原文），无法归类的中文原文不透传。
+    英文与繁中模式只翻译返回值（判断依据仍是中文原文），无法归类的中文原文不透传。
     """
     msg = str(exc).strip()
+    if i18n.uses_tc_pack():
+        return _public_error_text_tc(msg)
     if i18n.is_en():
         return _public_error_text_en(msg)
     if msg.startswith(_ERR_RAW_PREFIXES):
@@ -1739,6 +1949,12 @@ class WorldstateRows(list):
     source = ""
 
 
+class RewardPrices(dict):
+    def __init__(self, prices, identities):
+        super().__init__(prices)
+        self.identities = identities
+
+
 class WarframeClient:
     _community_generation = 0
     # WM /auctions/search 约每 90 秒允许 8 次请求。每项隔 15 秒，为 wr 查询留出余量，
@@ -1812,6 +2028,7 @@ class WarframeClient:
         #   走的通道、数据自身时间、原因。运维面板「数据」页展示；只在内存里，重启清空（这是「本进程看到了什么」）。
         self.community_log: dict[str, dict] = {}
         self.cache = cache or TTLCache(maxsize=1024)
+        self._price_view_instance = next(_PRICE_VIEW_INSTANCES)
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout),
             follow_redirects=True,
@@ -1836,7 +2053,8 @@ class WarframeClient:
         self._wm_auction_cool_until = 0.0
         self._valence_refresh_lock = asyncio.Lock()
         self._parse_lock = asyncio.Lock()
-        self._ws_parsed: dict[tuple, tuple[dict, dict, float]] = {}
+        self._ws_parse_registry: i18n.LocaleRegistry | None = None
+        self._ws_parsed: dict[tuple, tuple[dict, dict, float, tuple | None]] = {}
         self._ws_parse_tasks: dict[tuple, asyncio.Task] = {}
         self._ws_lock = asyncio.Lock()
         self._de_url_retry_at: dict[str, float] = {}
@@ -1860,7 +2078,7 @@ class WarframeClient:
 
     def _lang_code(self) -> str:
         """上游请求用的语言码：英文模式发 en，否则沿用构造时的语言（默认 zh-hans）。"""
-        return "en" if i18n.is_en() else self.language
+        return i18n.upstream_lang("wm", builtin_default=self.language)
 
     def begin_close(self) -> None:
         """同步封住新请求和新抓取；宿主在扫描旧任务之前调用。"""
@@ -1990,6 +2208,8 @@ class WarframeClient:
             if not self.flare_enabled:
                 return {
                     "ok": False,
+                    "code": "connection.wiki_disabled",
+                    "params": {},
                     "detail": "FlareSolverr 已关闭，未测试源页重抓",
                     "attempts": [],
                     "skipped_reason": "disabled",
@@ -2000,6 +2220,8 @@ class WarframeClient:
             if reason:
                 return {
                     "ok": False,
+                    "code": "connection.market_" + reason,
+                    "params": {},
                     "detail": "WM 冷却中，未测试"
                     if reason == "cooldown"
                     else "WM 额度繁忙，未测试",
@@ -2125,11 +2347,15 @@ class WarframeClient:
             if target == "market":
                 self._wm_slots.release()
         ok = any(row["ok"] for row in attempts)
+        used_flare = ok and any(row.get("via") == "flaresolverr" for row in attempts)
         return {
             "ok": ok,
+            "code": "connection."
+            + ("solved" if used_flare else "reachable" if ok else "unreachable"),
+            "params": {},
             "detail": (
                 "经 FlareSolverr 连通（求解器内部可能产生多条请求；不验证数据有效性或新鲜度）"
-                if ok and any(row.get("via") == "flaresolverr" for row in attempts)
+                if used_flare
                 else "HTTP 连通（不验证数据有效性或新鲜度）"
                 if ok
                 else "所测通道未连通"
@@ -2409,14 +2635,24 @@ class WarframeClient:
         localized = de_worldstate.nodes_zh()
         if value in nodes or value in localized:
             return value
+        normalized = re.sub(r"\s*（", " (", value.strip()).replace("）", ")")
+        if key := de_worldstate.node_display_keys().get(normalized.casefold()):
+            return key
         name, _, system = value.partition("(")
         index = de_worldstate._sol_node_index(nodes)
         if index is not None and "(" in value and system.endswith(")"):
             key = index[2].get((name.strip().lower(), system[:-1].strip().lower()))
             if key:
                 return key
+        if "(" not in normalized:
+            matches = {
+                key
+                for key, info in (de_worldstate._load("nodes_en.json") or {}).items()
+                if info.get("name", "").casefold() == normalized.casefold()
+            }
+            if len(matches) == 1:
+                return matches.pop()
         if _CJK_RE.search(value):
-            normalized = value.replace("（", " (").replace("）", ")")
             for key, info in localized.items():
                 name, system = info.get("name"), info.get("system")
                 if normalized == (f"{name} ({system})" if system else name):
@@ -2437,7 +2673,9 @@ class WarframeClient:
 
     async def _community_ws_bundle(self, platform: str, *, fallback: bool = True) -> dict:
         # 整包缓存身份同时包含源地址、平台、语言；校验失败不进入缓存。
-        language = "en" if self._lang_code() == "en" else "zh"
+        language = i18n.upstream_lang(
+            "community", builtin_default="en" if self.language == "en" else "zh"
+        )
         url = f"{self.worldstate_base}/{platform}"
         key = f"ws-fallback|{url}|{language}"
         data = None
@@ -2484,11 +2722,28 @@ class WarframeClient:
         return await self._parsed_ws_bundle(data, key, fallback=fallback)
 
     async def _parsed_ws_bundle(self, raw: dict, source: str, *, fallback: bool | None) -> dict:
+        registry = i18n.registry()
+        current = self._ws_parse_registry
+        if current is None or registry.revision > current.revision:
+            self._ws_parse_registry = registry
+            for stale in [
+                k
+                for k, value in self._ws_parsed.items()
+                if k[1] not in registry.specs
+                or value[3] != (registry.views[k[1]].generation if k[1] in registry.views else None)
+            ]:
+                self._ws_parsed.pop(stale)
         key = (source, i18n.current_lang(), fallback)
         cached = self._ws_parsed.get(key)
-        if cached is not None and cached[0] is raw and time.time() < cached[2]:
+        generation = i18n.generation()
+        if (
+            cached is not None
+            and cached[0] is raw
+            and time.time() < cached[2]
+            and cached[3] == generation
+        ):
             return cached[1]
-        task_key = (key, id(raw))
+        task_key = (key, id(raw), registry.revision, generation)
         task = self._ws_parse_tasks.get(task_key)
         if task is None:
 
@@ -2503,7 +2758,9 @@ class WarframeClient:
                             bundle, valid_until = await asyncio.to_thread(
                                 self._convert_community_ws, raw, fallback, time.time()
                             )
-                        self._ws_parsed[key] = (raw, bundle, valid_until)
+                        current = self._ws_parse_registry
+                        if current is registry:
+                            self._ws_parsed[key] = (raw, bundle, valid_until, generation)
                         return bundle
                 finally:
                     self._ws_parse_tasks.pop(task_key, None)
@@ -2536,6 +2793,33 @@ class WarframeClient:
 
         def locations(rows):
             return [dict(row, node=self._community_node_name(row.get("node", ""))) for row in rows]
+
+        def fissures(rows):
+            out = []
+            for row in rows:
+                node = row.get("node") or ""
+                key = self._community_node_key(row.get("nodeKey") or node)
+                if not key:
+                    key = self._community_node_key(node)
+                code = row.get("missionTypeKey") or row.get("missionCode") or ""
+                mission, mission_key = de_worldstate.fissure_mission(
+                    key,
+                    row.get("missionTypeKey"),
+                    row.get("missionCode"),
+                    row.get("missionKey"),
+                    row.get("missionType"),
+                )
+                out.append(
+                    dict(
+                        row,
+                        node=de_worldstate._node_name(key) if key else node,
+                        nodeKey=key or row.get("nodeKey", ""),
+                        missionType=mission,
+                        missionKey=mission_key,
+                        missionCode=code,
+                    )
+                )
+            return out
 
         def storms(rows):
             out = []
@@ -2577,10 +2861,10 @@ class WarframeClient:
                     raise ValueError("舰队进度越界")
                 projects.append(
                     dict(
-                        name=name,
+                        name=de_worldstate._construction_project_name(en, name),
                         en=en,
                         faction=faction,
-                        event=i18n.L(event, de_worldstate._PROJECT_EVENT_EN[event]),
+                        event=de_worldstate._construction_project_event(en, event),
                         pct=pct,
                     )
                 )
@@ -2610,7 +2894,8 @@ class WarframeClient:
                     continue
                 assaults.append(
                     dict(
-                        name=i18n.L(project["name"], project["en"]),
+                        name=project["name"],
+                        en=project["en"],
                         victim=self._community_node_name(row["victimNode"]),
                         health=health,
                         expiry=row.get("expiry") or "",
@@ -2651,30 +2936,6 @@ class WarframeClient:
             trader["inventory"] = inventory
             return trader
 
-        def nightwave(value):
-            nightwave = dict(value)
-            challenge_meta = {}
-            for path, meta in (
-                (de_worldstate._load("nightwave_zh.json") or {}).get("challenges") or {}
-            ).items():
-                tail = path.rsplit("/", 1)[-1].lower()
-                challenge_meta.setdefault(tail, []).append(meta)
-            challenges = []
-            for original in nightwave.get("activeChallenges") or []:
-                challenge = dict(original)
-                challenge["standing"] = challenge.get("standing", challenge.get("reputation", 0))
-                tail = re.sub(r"^\d+", "", str(challenge.get("id") or "")).lower()
-                matches = challenge_meta.get(tail) or []
-                if len(matches) == 1:
-                    meta = matches[0]
-                    challenge["title"] = meta.get("name") or challenge.get("title", "")
-                    challenge["desc"] = meta.get("desc") or challenge.get("desc", "")
-                    if meta.get("required") is not None:
-                        challenge["required"] = meta["required"]
-                challenges.append(challenge)
-            nightwave["activeChallenges"] = challenges
-            return nightwave
-
         def hunt(value):
             hunt = dict(value)
             variants = hunt.get("variants") or hunt.get("missions") or []
@@ -2700,7 +2961,7 @@ class WarframeClient:
                     boundary(stamp / 1000)
             return vault
 
-        section("fissures", locations, data["fissures"])
+        section("fissures", fissures, data["fissures"])
         section("voidStorms", storms, bundle["fissures"])
         cetus = data.get("cetusCycle")
         if isinstance(cetus, dict):
@@ -2724,7 +2985,7 @@ class WarframeClient:
             ("sortie", sortie),
             ("constructionProgress", construction),
             ("voidTrader", trader),
-            ("nightwave", nightwave),
+            ("nightwave", de_worldstate.community_nightwave),
             ("archonHunt", hunt),
             ("calendar", de_worldstate.community_calendar),
             ("syndicateMissions", de_worldstate.adapt_community_syndicate_missions),
@@ -2765,13 +3026,13 @@ class WarframeClient:
                 section(target, convert, data[field])
         section("synthTargets", de_worldstate._parse_synth, {})
         bundle["_failed"] = failed
-        label = (
-            i18n.L("社区 warframestat", "warframestat community world state")
+        label = i18n.format_ui(
+            "source.community_default"
             if self.worldstate_base == DEFAULT_WORLDSTATE_BASE
-            else i18n.L("自定义社区世界状态", "custom community world state")
-        ) + (i18n.L("（DE 后备）", " (DE fallback)") if fallback else "")
-        bundle["_source"] = (
-            i18n.L(f"数据源：{label}｜快照 ", f"Source: {label}｜Snapshot ") + data["timestamp"]
+            else "source.community_custom"
+        ) + (i18n.format_ui("source.de_fallback") if fallback else "")
+        bundle["_source"] = i18n.format_ui(
+            "source.snapshot", label=label, timestamp=data["timestamp"]
         )
 
         # 到期/开售会改变投影中的成员；倒计时文本在读取栏目时按当前秒数计算。
@@ -2850,7 +3111,9 @@ class WarframeClient:
                 ) from exc
         else:
             url = f"{self._ws_base(platform)}/{platform}/{endpoint}"
-            language = "en" if self._lang_code() == "en" else "zh"
+            language = i18n.upstream_lang(
+                "community", builtin_default="en" if self.language == "en" else "zh"
+            )
             return await self._fetch_json(url, ttl=ttl, params={"language": language})
         if endpoint in (bundle.get("_failed") or ()):
             source_name = "社区世界状态" if "_source" in bundle else "DE 世界状态"
@@ -2953,6 +3216,13 @@ class WarframeClient:
         这类怪名（用户实测报的「警报奖励没翻译」）。三级都未命中时**不造名字**：
         显示「路径末段（未收录）」。
         """
+        if i18n.uses_tc_pack():
+            for alert in data:
+                reward = (alert.get("mission") or {}).get("reward") or {}
+                names = de_worldstate.tc_alert_rewards(reward) or reward.get("item_names") or []
+                reward["item_names"] = names
+                reward["item"] = names[0] if names else None
+            return data
         by_ref: dict[str, str] = {}
         try:
             items = await self.wm_items()
@@ -2969,6 +3239,8 @@ class WarframeClient:
             rw = (a.get("mission") or {}).get("reward") or {}
             names, unknown = [], []
             paths = rw.get("items") or []
+            if not paths:
+                continue
             counts = list(rw.get("counts") or []) + [1] * len(paths)
             for p, cnt in zip(paths, counts):
                 # 四级：装饰品反查表 → 官方词表（name_zh + WFCD i18n 补充，2026-10-16 加）
@@ -2986,6 +3258,8 @@ class WarframeClient:
                         "/Lotus/Language/TauPrologue/RoadToTauEventResourceName"
                     )
                 if not nm:
+                    nm = de_worldstate._credits_asset(p)
+                if not nm:
                     nm = next(
                         (by_ref[k] for k in store_items_path_variants(p) if by_ref.get(k)), ""
                     )
@@ -3001,8 +3275,9 @@ class WarframeClient:
                     rw["item_unknown"] = [t for t, _ in unknown]
             elif unknown:
                 rw["item_names"] = []
-                rw["item"] = i18n.L("、", ", ").join(
-                    t + i18n.L("（未收录）", " (unlisted)") + sfx for t, sfx in unknown
+                rw["item"] = (", " if i18n.is_en() else "、").join(
+                    t + (" (unlisted)" if i18n.is_en() else "（未收录）") + sfx
+                    for t, sfx in unknown
                 )
         return data
 
@@ -3759,16 +4034,20 @@ class WarframeClient:
         for it in raw if isinstance(raw, list) else ():
             if not _valid_wm_item(it):
                 continue
-            i18n = it.get("i18n") or {}
-            zh = (i18n.get("zh-hans") or {}).get("name") or ""
-            en = (i18n.get("en") or {}).get("name") or ""
+            translations = it.get("i18n") or {}
+            names = {
+                code: name
+                for code, value in translations.items()
+                if isinstance(value, dict) and isinstance(name := value.get("name"), str) and name
+            }
             out.append(
                 {
                     "id": it["id"],
                     "url_name": it["slug"],
                     "game_ref": it.get("gameRef") or "",
-                    "zh": zh,
-                    "en": en,
+                    "zh": names.get("zh-hans", ""),
+                    "en": names.get("en", ""),
+                    "names": MappingProxyType(names),
                     "ducats": it.get("ducats"),
                     "trading_tax": it.get("tradingTax"),
                     "tradable": it.get("tradable"),
@@ -3818,23 +4097,29 @@ class WarframeClient:
                 continue
             out.append(
                 {
-                    "name": (
+                    "name": (it.get("names") or {}).get(i18n.upstream_lang("wm"))
+                    or (
                         (it.get("en") or it.get("zh"))
                         if i18n.is_en()
                         else (it.get("zh") or it.get("en"))
                     )
                     or it.get("url_name", ""),
                     "url_name": it.get("url_name", ""),
-                    "ducats": r.get("ducats") or it.get("ducats") or 0,
-                    "dpp": float(r.get("ducats_per_platinum") or 0),
+                    "item_id": it.get("id"),
+                    "official_en": it.get("en"),
+                    "game_ref": it.get("game_ref"),
+                    "ducats": r.get("ducats") if r.get("ducats") is not None else it.get("ducats"),
+                    "dpp": float(r["ducats_per_platinum"])
+                    if r.get("ducats_per_platinum") is not None
+                    else None,
                     "dpp_wa": float(r.get("ducats_per_platinum_wa") or 0),
-                    "plat": float(r.get("wa_price") or 0),
-                    "median": float(r.get("median") or 0),
+                    "plat": float(r["wa_price"]) if r.get("wa_price") is not None else None,
+                    "median": float(r["median"]) if r.get("median") is not None else None,
                     "volume": int(r.get("volume") or 0),
                     "tags": it.get("tags") or [],
                 }
             )
-        out.sort(key=lambda r: -r["dpp"])
+        out.sort(key=lambda r: -(r["dpp"] or 0))
         return out
 
     async def ducats_price_map(self) -> dict:
@@ -3846,20 +4131,70 @@ class WarframeClient:
 
         async def _build() -> dict:
             rows = await self.ducats_board()
-            out: dict = {}
-            for r in rows:
-                key = re.sub(r"\s+", "", r.get("name") or "")
-                if not key:
-                    continue
-                out[key] = {
-                    "ducats": r.get("ducats", 0),
-                    "plat": r.get("median") or r.get("plat") or 0,
-                    "dpp": r.get("dpp", 0),
-                }
-            return out
+            from .drops import relic_identity_view
 
-        # 键里的物品名随显示语言变化，两种语言各存一份，避免英文会话读到中文键（反之亦然）。
-        key = f"wmv1:ducats_price_map|{i18n.current_lang()}"
+            out, by_wm_id, by_path, by_slug, refs = {}, {}, {}, {}, {}
+
+            def normalize_path(ref):
+                return ref.casefold().replace("/storeitems/", "/") if isinstance(ref, str) else ""
+
+            for r in rows:
+                key = re.sub(r"\s+", "", r.get("name") or "").casefold()
+                quote = {
+                    "ducats": r.get("ducats"),
+                    "plat": r.get("median") if r.get("median") is not None else r.get("plat"),
+                    "dpp": r.get("dpp"),
+                }
+                if key:
+                    out[key] = quote
+                slug = r.get("url_name")
+                if wm_id := r.get("item_id") or slug:
+                    by_wm_id[wm_id] = quote
+                    if slug:
+                        by_slug.setdefault(slug.casefold(), set()).add(wm_id)
+                    if ref := normalize_path(r.get("game_ref")):
+                        refs[wm_id] = ref
+                        by_path.setdefault(ref, set()).add(wm_id)
+            identities = relic_identity_view()[1].values()
+
+            def expected_slug(reward):
+                return re.sub(
+                    r"[^a-z0-9]+",
+                    "_",
+                    (reward.get("official_en") or "").casefold().replace("&", " and "),
+                ).strip("_")
+
+            paths_by_slug = {}
+            for reward in identities:
+                if (slug := expected_slug(reward)) and (path := reward.get("asset")):
+                    paths_by_slug.setdefault(slug, set()).add(path)
+            by_reward_id = {}
+            for reward in identities:
+                keys = tuple(filter(None, (reward.get("asset"), reward.get("language_key"))))
+                paths = {normalize_path(key) for key in keys}
+                ids = set().union(*(by_path.get(path, ()) for path in paths))
+                if (
+                    not ids
+                    and (slug := expected_slug(reward))
+                    and len(paths_by_slug.get(slug, ())) == 1
+                ):
+                    # Slug is a fallback for records without a conflicting explicit identity.
+                    ids = {
+                        wm_id
+                        for wm_id in by_slug.get(slug, ())
+                        if wm_id not in refs or refs[wm_id] in paths
+                    }
+                if len(ids) == 1:
+                    quote = by_wm_id[next(iter(ids))]
+                    for stable in keys:
+                        by_reward_id[stable] = quote
+            return RewardPrices(out, by_reward_id)
+
+        # 共享上游记录。展示价表属于当前实例和请求快照，旧请求完成时写回自己的键。
+        view = i18n.locale_view()
+        key = f"wmv1:ducats_price_map|{self._price_view_instance}|{i18n.current_lang()}"
+        if view is not None:
+            key += f"|{i18n.registry().revision}"
         return await self.cache.get_or_fetch(key, TTL_WM_DUCATS, _build) or {}
 
     async def wm_orders(
@@ -3941,7 +4276,7 @@ class WarframeClient:
                 if not it or not it.get("url_name"):
                     missing += 1
                 elif it["url_name"] != slug:
-                    parts.append(it)
+                    parts.append(_tc_wm_display(it))
             if not missing:
                 return parts
             if attempt == 0:
@@ -4253,6 +4588,7 @@ class WarframeClient:
         return {
             "zh": it.get("zh") or "",
             "en": it.get("en") or "",
+            "game_ref": it.get("game_ref") or "",
             "tags": tags,
             "median48": round(sum(med48) / len(med48), 1),
             "min48": min(mins) if mins else 0,
@@ -5234,8 +5570,7 @@ class WarframeClient:
         if not query:
             return None
         items = await self.wm_items()
-        hit = match_official_name(query, items)
-        if hit:
+        if hit := _match_wm_display_name(query, items):
             return hit
         url = ((getattr(self, "_aliases", None) or {}).get("wm_items") or {}).get(query.lower())
         if isinstance(url, str) and url:
@@ -5282,15 +5617,14 @@ class WarframeClient:
             return None
         seen.add(key)
         try:
-            return await self._resolve_wm_item_once(query)
+            return _tc_wm_display(await self._resolve_wm_item_once(query))
         finally:
             seen.discard(key)
 
     async def _resolve_wm_item_once(self, query: str) -> Optional[dict]:
         """单次解析（不含重入守卫）；递归防护由 resolve_wm_item 负责。"""
         items = await self.wm_items()
-        hit = match_official_name(query, items)
-        if hit:
+        if hit := _match_wm_display_name(query, items):
             return hit
         # 族名后置写法（「收割赋能」→ 官方「赋能·收割」；中文 wiki 常这样写，2026-11-10）：只认精确命中
         for cand in matching.family_suffix_candidates(query, self._wm_families(items)):
@@ -5443,6 +5777,15 @@ class WarframeClient:
         q = (query or "").strip()
         if not q:
             return None
+        if not q.isascii():
+            from .game_terms import tc_query_english
+
+            english = tc_query_english(q)
+            if english != q:
+                slug = matching.normalize_name(english)
+                for key, row in self._lich_db().items():
+                    if matching.normalize_name(row.get("en", "")) == slug:
+                        return key
         if q in table:
             return table[q]
         norm = re.sub(r"[\s·・]+", "", q).lower()
@@ -5527,6 +5870,16 @@ class WarframeClient:
         for w in weapons:
             if w.get("zh") == query or (w.get("en") or "").lower().replace(" ", "_") == _low0:
                 return w
+        if not query.isascii() and i18n.locale_view("tc"):
+            from . import game_terms as _gt
+
+            tc_en_names = {matching.normalize_name(en) for _, _, en in _gt.tc_name_matches(query)}
+            if tc_en_names:
+                hits = [
+                    w for w in weapons if matching.normalize_name(w.get("en") or "") in tc_en_names
+                ]
+                if len(hits) == 1:
+                    return hits[0]
         m = self._PRIME_SUFFIX.match(query)
         if m and len(m.group(1).strip()) >= 1:
             base = self._resolve_riven_from_table(m.group(1).strip(), weapons)
@@ -6804,7 +7157,11 @@ class WarframeClient:
             if old_t is not None and new_t <= old_t:
                 out[name] = "fresh"
                 self._note_comm(
-                    name, "fresh", f"本地 {local.get(spec['stamp'])}", payload.get(spec["stamp"])
+                    name,
+                    "fresh",
+                    f"本地 {local.get(spec['stamp'])}",
+                    payload.get(spec["stamp"]),
+                    local_stamp=local.get(spec["stamp"]),
                 )
                 continue
             if generation != self._community_generation:
@@ -6826,6 +7183,7 @@ class WarframeClient:
         stamp: str = "",
         *,
         failures: Optional[list[dict]] = None,
+        local_stamp: str | None = None,
     ) -> None:
         """记一笔社区快照检查结论（result 取值见 COMMUNITY_RESULTS）。通道由 _community_json 记。"""
         ent = self.community_log.setdefault(name, {})
@@ -6833,6 +7191,9 @@ class WarframeClient:
             checked_at=time.time(),
             result=result,
             reason=str(reason)[:200],
+            reason_code="local_stamp" if local_stamp else result,
+            params={"local_stamp": local_stamp} if local_stamp else {},
+            observed_at=str(stamp or "") or None,
             stamp=str(stamp or ""),
             failures=failures or [],
         )
@@ -6843,6 +7204,8 @@ class WarframeClient:
         for name, label in COMMUNITY_FILES:
             ent = dict(self.community_log.get(name) or {})
             ent.setdefault("result", "unchecked")
+            ent.setdefault("reason_code", ent["result"])
+            ent.setdefault("params", {})
             out.append({"name": name, "label": label, **ent})
         return out
 
@@ -7404,11 +7767,17 @@ class WarframeClient:
         if len(q) < 2:
             return []
         out: list[dict] = []
+        from .riven_rating import weapon_label
+
         for w in await self.wm_riven_weapons():
-            zh = (w.get("zh") or "").strip()
-            if not zh or len(zh) != len(q):
-                continue
-            if sum(1 for a, b in zip(zh, q) if a != b) == 1:
+            names = [(w.get("zh") or "").strip()]
+            if i18n.uses_tc_pack():
+                name = weapon_label(w)
+                if name != ui("term.missing"):
+                    names.append(name)
+            if any(
+                len(name) == len(q) and sum(a != b for a, b in zip(name, q)) == 1 for name in names
+            ):
                 out.append(w)
                 if len(out) >= n:
                     break
@@ -7422,7 +7791,13 @@ class WarframeClient:
         子串能命中。
         """
         weapons = await self.wm_riven_weapons()
-        names = [(w.get("zh") or w.get("en") or w.get("url_name", "")) for w in weapons]
+        if i18n.uses_tc_pack():
+            from .riven_rating import weapon_label
+
+            missing = ui("term.missing")
+            names = [name for w in weapons if (name := weapon_label(w)) != missing]
+        else:
+            names = [(w.get("zh") or w.get("en") or w.get("url_name", "")) for w in weapons]
         hits = fuzzy_hits(query, names, n=n)
         if not hits:
             hits = [nm for nm in names if nm and nm in query][:n]
@@ -7468,6 +7843,8 @@ class WarframeClient:
         index = matching.family_index_snapshot()
         by_name = index[0]
         root = matching.family_key(base_en, index)
+        from .riven_rating import weapon_label
+
         found: dict[str, float] = {}
         for en, r in by_name.items():
             if r != root or en.lower() == base_en.lower():
@@ -7475,8 +7852,12 @@ class WarframeClient:
             v = table.get(en.strip().lower())  # ★ 本地 wiki 表（键=小写英文）
             if v is None:
                 continue
-            found.setdefault(_zh_name_of_en(en) or en, v)  # 没中文名退回英文名
-        return sorted(found.items(), key=lambda kv: kv[1])
+            # 繁中用英文身份去重，显示名不参与家族关系或数值判断。
+            found.setdefault(en if i18n.uses_tc_pack() else _zh_name_of_en(en) or en, v)
+        rows = sorted(found.items(), key=lambda kv: kv[1])
+        if i18n.uses_tc_pack():
+            return [(weapon_label({"en": en}), value) for en, value in rows]
+        return rows
 
     # ------------------------------------------------------------------
     # Wiki（本地词库优先，搜不到给搜索链接）

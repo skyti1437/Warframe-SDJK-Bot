@@ -2490,7 +2490,7 @@ async def test_bundled_missing_traits_show_on_recommendation_cards():
             for weapon, labels in (
                 ("野猪 Prime", ("射速",)),
                 ("伯斯顿 Prime", ("射速",)),
-                ("侍刃 Prime", ("攻击速度", "切割", "滑行攻击暴击几率")),
+                ("侍刃 Prime", ("攻速", "切割", "滑行攻击暴击几率")),
             ):
                 reply = await host.query(f"词条推荐 {weapon} {roll}")
                 for label in labels:
@@ -3710,7 +3710,7 @@ def _check_offline_riven_comparison_context():
     assert not any("percent" in line or "flat" in line for line in matrix)
     assert any("穿透" in line and " 米" in line for line in matrix)
     assert any("⟦m⟧-" in line for line in matrix) and any("⟦y⟧+" in line for line in matrix)
-    assert any("基础伤害" in line and "-148.5%" in line and "-54.5%" in line for line in matrix)
+    assert any("基伤" in line and "-148.5%" in line and "-54.5%" in line for line in matrix)
     assert not any("-101.7%" in line for line in matrix)
     assert portable_riven.prepared_traits({**result, "contextHash": "another-target"}) is None
     assert portable_riven.prepared_traits({**result, "engineFingerprint": "old-engine"}) is None

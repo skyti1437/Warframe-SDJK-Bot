@@ -17,7 +17,10 @@ from .. import arbi as _arbi
 from .. import de_worldstate as _dew
 from .. import formatters as fmt
 from ..display_time import local_datetime, offset_label
-from ..i18n import L, is_en
+from ..i18n import is_en
+from ..i18n import uses_tc_pack
+from ..render import CardPage, CardSemantics
+from ..ui_messages import ui
 from .base import Reply, err_card
 
 # 仲裁的任务类型 / 派系 / 节点渲染：**唯一实现**在 core/arbi.py
@@ -61,10 +64,7 @@ _ARB_TYPES_STR_EN = (
     "disruption / exterminate / capture / void flood / void cascade / void armageddon / "
     "conjunction survival / alchemy"
 )
-_TIER_NOTE_EN = (
-    "※ Rating: the official arbi.wf.wiki tierlist comes first; nodes it leaves unrated use the "
-    "community measured median; score ranges S≥800 / A+≥700 / A≥600 / A-≥450 / F＜450 (per hour)"
-)
+_TIER_NOTE_EN = ui("arbi.rating_note", "en")
 
 
 def _arb_en_toks(toks: list) -> list:
@@ -84,12 +84,69 @@ def _arb_en_toks(toks: list) -> list:
     return out
 
 
+def _arb_filter_description(tokens: list[str]) -> str:
+    if not tokens:
+        return ui("arbi.filter_all")
+    if uses_tc_pack():
+        rules = {"高效": "efficient", "传奇": "legendary", "今天": "today"}
+        return ui("common.list_separator").join(
+            ui(f"arbi.filter_{rules[t]}")
+            if t in rules
+            else _dew.fissure_mission(
+                "", _ARB_ZH_EN.get(ArbitrationCommands._ARB_TYPES.get(t, t), "")
+            )[0]
+            for t in tokens
+        )
+    if is_en():
+        return ", ".join(
+            _ARB_ZH_EN.get(ArbitrationCommands._ARB_TYPES.get(t, t), t) for t in tokens
+        )
+    return "、".join(tokens)
+
+
+def _arb_selected_type_tokens(
+    toks: list[str], want_types: set[str], arb_types: dict[str, str]
+) -> list[str]:
+    """把已匹配的仲裁任务筛选词归一化为内部中文键（兼容简/英/繁中输入）。"""
+    id_to_zh: dict[str, str] = {}
+    for zh_key, canonical in arb_types.items():
+        mid = _arbi.mission_id(canonical) or _arbi.mission_id(zh_key)
+        if mid and mid not in id_to_zh:
+            id_to_zh[mid] = canonical
+    out: list[str] = []
+    seen_ids: set[str] = set()
+    for t in toks:
+        if t in arb_types:
+            mid = _arbi.mission_id(t)
+            if not mid or mid not in seen_ids:
+                out.append(arb_types[t] if uses_tc_pack() else t)
+                if mid:
+                    seen_ids.add(mid)
+            continue
+        mid = _arbi.mission_id(t)
+        if mid and mid in want_types and mid not in seen_ids and mid in id_to_zh:
+            out.append(id_to_zh[mid])
+            seen_ids.add(mid)
+    for mid in sorted(want_types):
+        if mid not in seen_ids and mid in id_to_zh:
+            out.append(id_to_zh[mid])
+            seen_ids.add(mid)
+    return out
+
+
 def _arb_en_node(nodes: dict, key: str) -> tuple[str, str, str, str]:
     """英文模式的节点四元组 (节点, 星球, 任务类型, 派系)。
 
     arbi 的节点表只有中文；节点键与 DE solNodes 同一套（SolNodeNNN），英文模式直接取
     DE 官方英文表。表里查不到的键（ClanNode 之类）回落 arbi 原值。
     """
+    if uses_tc_pack():
+        n = nodes.get(key) or {}
+        raw = _dew.sol_node(key)
+        name, system = _dew._localized_node_parts(key)
+        mission = _dew.fissure_mission(key, n.get("missionType"), raw.get("type"))[0]
+        faction = _dew.faction_name(n.get("faction") or raw.get("enemy") or "")
+        return name, system, mission, faction
     n = nodes.get(key) or {}
     info = _dew.sol_node(key)
     if not info:
@@ -113,19 +170,52 @@ def _arb_cells(nodes: dict, key: str, tier_of: dict, *, with_median: bool = Fals
     if not is_en():
         return cells
     name, system, mission, faction = _arb_en_node(nodes, key)
-    return [f"{name} ({system})" if system else name, mission, faction, *cells[3:]]
+    if system:
+        name = (
+            ui("arbi.now_node_system", name=name, system=system)
+            if uses_tc_pack()
+            else f"{name} ({system})"
+        )
+    return [name, mission, faction, *cells[3:]]
 
 
 def _arb_clock(t: datetime, show_offset: bool = False) -> str:
-    stamp = L(f"{t.month}月{t.day}日 {t:%H:%M}", f"{t:%b} {t.day} {t:%H:%M}")
+    stamp = ui(
+        "arbi.clock",
+        month=t.strftime("%b") if is_en() and not uses_tc_pack() else t.month,
+        day=t.day,
+        time=t.strftime("%H:%M"),
+    )
     return f"{stamp} {offset_label(t)}" if show_offset else stamp
 
 
 def _arb_wait_fix() -> str:
-    return L(
-        "稍后再查，等数据源更新排期表后恢复",
-        "Check again later, once the data source updates the schedule",
-    )
+    return ui("arbi.wait_fix")
+
+
+def _arb_types_display(zh_types: str) -> str:
+    if uses_tc_pack():
+        tokens = [
+            "生存",
+            "防御",
+            "镜像防御",
+            "拦截",
+            "挖掘",
+            "叛逃",
+            "资源回收",
+            "中断",
+            "歼灭",
+            "捕获",
+            "虚空洪流",
+            "虚空覆涌",
+            "虚空决战",
+            "联结生存",
+            "元素转换",
+        ]
+        return " / ".join(_dew.fissure_mission("", _ARB_ZH_EN.get(t, ""))[0] for t in tokens)
+    if is_en():
+        return _ARB_TYPES_STR_EN
+    return zh_types
 
 
 class ArbitrationCommands:
@@ -164,10 +254,8 @@ class ArbitrationCommands:
         toks = list(parsed.content or [])
         if parsed.preset:
             toks.insert(0, parsed.preset)
+        want_types, want_ratings, today_only, _ = _arbi.parse_filter(toks)
         toks = _arb_en_toks(toks)
-        want_types = {self._ARB_TYPES[t] for t in toks if t in self._ARB_TYPES}
-        want_ratings = next((self._ARB_RATING[t] for t in toks if t in self._ARB_RATING), ())
-        today_only = any(t in ("今天", "今日") for t in toks)
         filtered = bool(want_types or want_ratings or today_only)
 
         if not filtered:  # 默认：当前 + 下一小时
@@ -182,7 +270,7 @@ class ArbitrationCommands:
             return err_card(
                 _arbi.expired_hint(sched),
                 _arb_wait_fix(),
-                title=L("仲裁排期", "Arbitration Schedule"),
+                title=ui("arbi.schedule_title"),
             )
         today = local_datetime(now).date()
         rows = []
@@ -199,7 +287,7 @@ class ArbitrationCommands:
             tv = tier_of.get(key, "")
             if tv == "未评级":
                 tv = ""
-            if want_types and mt not in want_types:
+            if want_types and _arbi.mission_id(mt) not in want_types:
                 continue
             if want_ratings and tv not in want_ratings:
                 continue
@@ -208,31 +296,27 @@ class ArbitrationCommands:
             rows.append((t, _arb_cells(nodes, key, tier_of), tv))
         if not rows:
             return err_card(
-                L(
-                    "该筛选条件下未来 14 天内没有仲裁场次",
-                    "No arbitration slots match this filter in the next 14 days",
-                ),
-                L("放宽或更换筛选词重发", "Loosen or change the filter and resend"),
+                ui("arbi.no_slots_14d"),
+                ui("arbi.loosen_filter"),
                 (
-                    L("可筛选类型", "Filterable types"),
-                    L(self._ARB_TYPES_STR, _ARB_TYPES_STR_EN),
+                    ui("arbi.filterable_types"),
+                    _arb_types_display(self._ARB_TYPES_STR),
                 ),
                 (
-                    L("评级筛选", "Rating filter"),
-                    L("高效（S/A+/A） / 传奇（S）", "efficient (S/A+/A) / legendary (S)"),
+                    ui("arbi.rating_filter_label"),
+                    ui("arbi.rating_filter_values"),
                 ),
-                title=L("仲裁排期", "Arbitration Schedule"),
+                title=ui("arbi.schedule_title"),
             )
         page_size = self.page_size
         total = len(rows)
-        pages = max(1, (total + page_size - 1) // page_size)
-        page = max(1, min(parsed.page or 1, pages))
+        page, pages = fmt.page_window(parsed.page, total, page_size)
         chunk = rows[(page - 1) * page_size : page * page_size]
         offsets = list(dict.fromkeys(offset_label(t) for t, _cells, _tv in chunk))
         zone = " / ".join(offsets)
         # 时间列 + 节点/类型/派系/评级 各占一列（全角空格分隔，渲染层按列对齐）
         _fparts = [
-            *(t for t in toks if t in self._ARB_TYPES),
+            *_arb_selected_type_tokens(toks, want_types, ArbitrationCommands._ARB_TYPES),
             *(
                 ("高效" if want_ratings == self._ARB_RATING["高效"] else "传奇")
                 for _ in [0]
@@ -240,45 +324,35 @@ class ArbitrationCommands:
             ),
             *(["今天"] if today_only else []),
         ]
-        fdesc = L(
-            "、".join(_fparts) or "全部",
-            ", ".join(_ARB_ZH_EN.get(t, t) for t in _fparts) or "All",
-        )
+        fdesc = _arb_filter_description(_fparts)
         S = "　"
         lines = [
-            L(
-                f"◆ 筛选：{fdesc}｜共 {total} 场（{zone}）",
-                f"◆ Filter: {fdesc}｜{total} slots ({zone})",
-            ),
-            L("◆ 仲裁排期", "◆ Arbitration Schedule"),
-            L(
-                f"{S}时间{S}节点（星球）{S}类型{S}派系{S}评级",
-                f"{S}Time{S}Node (Planet){S}Type{S}Faction{S}Rating",
-            ),
+            ui("arbi.filter_summary", filter=fdesc, total=total, zone=zone),
+            ui("arbi.schedule_heading"),
+            ui("arbi.schedule_columns"),
             *["· " + S.join([_arb_clock(t, len(offsets) > 1), *cells]) for t, cells, _tv in chunk],
-            L(_arbi.TIER_NOTE, _TIER_NOTE_EN),
+            ui("arbi.rating_note") if (uses_tc_pack() or is_en()) else _arbi.TIER_NOTE,
             *(
-                [
-                    L(
-                        _arbi.LOW_NOTE,
-                        f'※ A rating marked "{_arbi.LOW_MARK}" = small sample: fewer than '
-                        f"{_arbi.LOW_N} community records for this node, tier for reference only",
-                    )
-                ]
+                [ui("arbi.low_sample_note", mark=_arbi.LOW_MARK, limit=_arbi.LOW_N)]
                 if any(_arbi.LOW_MARK in "".join(c) for _t, c, _tv in chunk)
                 else []
             ),
-            L(
-                "★ 实测值（尤其「生存 / 中断」）吃队伍熟练度，普通队伍未必打得到",
-                "★ Measured values (especially Survival / Disruption) depend on squad skill; "
-                "an average squad may not reach them",
-            ),
+            ui("arbi.skill_note"),
         ]
-        title = L(
-            f"仲裁排期 · {fdesc}（第{page}/{pages}页，共{total}场）",
-            f"Arbitration Schedule · {fdesc} (Page {page}/{pages}, {total} total)",
+        title = ui("arbi.schedule_paged", filter=fdesc, page=page, pages=pages, total=total)
+        semantic = CardPage(
+            "arbitration", "arbitration", "ARBITRATION SCHEDULE", page_position=(page, pages)
         )
-        return Reply(title, lines, footer=fmt.fmt_platform_footer(platform, "arbi.wf.wiki"))
+        semantic.table_from_lines(
+            lines, ("value", "node", "mission", "faction", "rating"), 2, 3 + len(chunk)
+        )
+        return Reply(
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, "arbi.wf.wiki"),
+            semantic=CardSemantics((semantic,)),
+            page_position=(page, pages),
+        )
 
     async def _arb_fetch(self) -> tuple[dict, dict, dict]:
         """拉 arbi.wf.wiki 三张表：排期序列 / 节点中文表 / 站点评级。
@@ -317,9 +391,7 @@ class ArbitrationCommands:
         try:
             key_now, idx, start, step = _arbi.key_at(sched, _t.time())
         except _arbi.ScheduleExpired:
-            return err_card(
-                _arbi.expired_hint(sched), _arb_wait_fix(), title=L("仲裁", "Arbitration")
-            )
+            return err_card(_arbi.expired_hint(sched), _arb_wait_fix(), title=ui("arbi.title"))
         key_nxt = sched["nodes"][seq[idx + 1]] if idx + 1 < len(seq) else ""
         n = nodes.get(key_now) or {}
         t0 = local_datetime(start + idx * step)
@@ -338,22 +410,15 @@ class ArbitrationCommands:
         mrec = _arbi.measured_of(key_now)
         src = _arbi.tier_source(key_now, tier_of)
         if tv in ("", "未评级"):
-            rate = L("评级：未评级", "Rating: Unrated")
+            rate = ui("arbi.rate_unrated")
         elif src == "arbi":
-            rate = L(f"评级：{tv}（arbi 社区评级）", f"Rating: {tv} (arbi community rating)")
+            rate = ui("arbi.rate_arbi", tier=tv)
         elif _arbi.low_sample(key_now, tier_of):
-            rate = L(
-                f"评级：{tv}（社区实测中位 · 样本少）",
-                f"Rating: {tv} (community measured median · small sample)",
-            )
+            rate = ui("arbi.rate_measured_low", tier=tv)
         else:
-            rate = L(f"评级：{tv}（社区实测中位）", f"Rating: {tv} (community measured median)")
+            rate = ui("arbi.rate_measured", tier=tv)
         if mrec.get("median") is not None:
-            rate += L(
-                f"　生息效率 {mrec['median']}/小时（n={mrec.get('n', 0)}，社区实测中位数）",
-                f"　Vitus Essence rate {mrec['median']}/h "
-                f"(n={mrec.get('n', 0)}, community measured median)",
-            )
+            rate += ui("arbi.vitus_rate", median=mrec["median"], count=mrec.get("n", 0))
 
         S = "　"
         # ★ 2026-10-22：下一小时的评级**带社区实测中位数**（与时间表同口径）。
@@ -363,10 +428,7 @@ class ArbitrationCommands:
         #   同一口径）。下一场本身就是高效时就直接是它（与上一行重复，属预期）。
         _hit = _arbi.next_efficient(sched, tier_of, idx + 1)
         if not _hit:
-            eff_line = L(
-                "◆ 下次高效：排期内暂无（未来排期里没有 S / A+ / A 的场次）",
-                "◆ Next Efficient: none in the schedule (no S / A+ / A slots ahead)",
-            )
+            eff_line = ui("arbi.next_efficient_none")
         else:
             _ei, _ek = _hit
             _et = local_datetime(start + _ei * step)
@@ -374,68 +436,54 @@ class ArbitrationCommands:
             _eleft = fmt.countdown(
                 datetime.fromtimestamp(start + _ei * step, tz=timezone.utc).isoformat()
             )
+            _eleft_disp = (
+                fmt._in_en(_eleft)
+                if is_en() and not uses_tc_pack()
+                else fmt._duration_text(_eleft)
+                if uses_tc_pack()
+                else _eleft
+            )
             eff_line = (
-                L(
-                    f"◆ 下次高效：{_arb_clock(_et, True)}",
-                    f"◆ Next Efficient: {_arb_clock(_et, True)}",
-                )
+                ui("arbi.next_efficient_prefix", clock=_arb_clock(_et, True))
                 + S.join(["", *_ecells])
-                + L(f"｜还有 {_eleft}", "｜" + fmt._in_en(_eleft))
+                + ui("arbi.next_efficient_in", left=_eleft_disp)
             )
         _sys = n.get("systemNameZh")
         _en_name, _en_sys, _en_mission, _en_faction = _arb_en_node(nodes, key_now)
+        if is_en():
+            node_name = (
+                ui("arbi.now_node_system", name=_en_name, system=_en_sys) if _en_sys else _en_name
+            )
+            now_mission, now_faction = _en_mission, _en_faction or "?"
+        else:
+            raw_name = n.get("nameZh", "?")
+            node_name = ui("arbi.now_node_system", name=raw_name, system=_sys) if _sys else raw_name
+            now_mission, now_faction = _arb_mission(n), _arb_faction(n) or "?"
         lines = [
-            L(
-                f"◆ 当前仲裁：{n.get('nameZh', '?')}"
-                + (f"（{_sys}）" if _sys else "")
-                + f"{S}{_arb_mission(n)}{S}{_arb_faction(n) or '?'}",
-                f"◆ Current Arbitration: {_en_name}"
-                + (f" ({_en_sys})" if _en_sys else "")
-                + f"{S}{_en_mission}{S}{_en_faction or '?'}",
-            ),
+            ui("arbi.now_mission", node=node_name, mission=now_mission, faction=now_faction),
             f"◆ {rate}",
-            L(
-                f"◆ 本场时段：{slot}｜剩余 {left}",
-                f"◆ This Slot: {slot}｜{fmt._left_en(left)}",
-            ),
-            L("◆ 下一小时：", "◆ Next Hour: ")
-            + (
-                S.join(nxt_cells[:4]) if nxt_cells else L("（排期表已到末尾）", "(end of schedule)")
+            ui("arbi.now_slot", slot=slot, remaining=fmt._left(left)),
+            ui(
+                "arbi.next_hour",
+                content=S.join(nxt_cells[:4]) if nxt_cells else ui("arbi.schedule_end"),
             ),
             eff_line,
-            L(
-                "※ 筛选：发「仲裁 类型 / 高效 / 传奇 / 今天」，类型 " + self._ARB_TYPES_STR,
-                '※ Filter: send "arbitration <type> / efficient / legendary / today"; types: '
-                + _ARB_TYPES_STR_EN,
-            ),
-            L(
-                _arbi.TIER_NOTE + "（实测非官方，仅供参考）",
-                _TIER_NOTE_EN + " (measured, unofficial; for reference only)",
+            ui("arbi.now_filter_hint", types=_arb_types_display(self._ARB_TYPES_STR)),
+            ui(
+                "arbi.tier_note_unofficial",
+                note=ui("arbi.rating_note") if (uses_tc_pack() or is_en()) else _arbi.TIER_NOTE,
             ),
             *(
-                [
-                    L(
-                        _arbi.LOW_NOTE,
-                        f'※ A rating marked "{_arbi.LOW_MARK}" = small sample: fewer than '
-                        f"{_arbi.LOW_N} community records for this node, tier for reference only",
-                    )
-                ]
+                [ui("arbi.low_sample_note", mark=_arbi.LOW_MARK, limit=_arbi.LOW_N)]
                 if nxt_cells and _arbi.LOW_MARK in "".join(nxt_cells)
                 else []
             ),
-            L(
-                "★ 实测值（尤其「生存 / 中断」）来自上传记录的高水平队伍，普通队伍未必打得到",
-                "★ Measured values (especially Survival / Disruption) come from high-level squads' "
-                "uploaded runs; an average squad may not reach them",
-            ),
+            ui("arbi.now_skill_note"),
         ]
         return Reply(
-            L("当前仲裁", "Current Arbitration"),
+            ui("arbi.now_title"),
             lines,
-            footer=fmt.fmt_platform_footer(
-                platform,
-                L("排期·节点·等级 arbi.wf.wiki", "Schedule · Nodes · Tiers arbi.wf.wiki"),
-            ),
+            footer=fmt.fmt_platform_footer(platform, ui("arbi.now_footer")),
         )
 
     async def _h_arbtable(self, parsed, event, platform) -> Reply:
@@ -453,16 +501,14 @@ class ArbitrationCommands:
             return err_card(
                 _arbi.expired_hint(sched),
                 _arb_wait_fix(),
-                title=L("仲裁时间表", "Arbitration Schedule"),
+                title=ui("arbi.table_title"),
             )
         # ★ 2026-10-11：「仲裁表 生存」按任务类型筛选（帮助卡写了「可筛类型」，旧实现
         #   完全忽略参数 ⇒ 照发得到的是全表）。类型词与「仲裁」指令同一张表。
         toks = list(getattr(parsed, "content", None) or [])
         if getattr(parsed, "preset", None):
             toks.insert(0, parsed.preset)
-        toks = _arb_en_toks(toks)
-        want_types = {self._ARB_TYPES[t] for t in toks if t in self._ARB_TYPES}
-        bad = [t for t in toks if t not in self._ARB_TYPES]
+        want_types, _, _, bad = _arbi.parse_filter(toks, allow_ratings=False)
         rows = []
         for h in range(0, min(24 * 14, len(seq) - idx0)):  # 逐小时，14 天
             key = sched["nodes"][seq[idx0 + h]]
@@ -481,7 +527,7 @@ class ArbitrationCommands:
             #   空格，但绝不可把 ASCII 空格当列分隔符。旧写法「ASCII 空格 join →
             #   split」会把含空格的节点名（V Prime / Tyana Pass / Outer Terminus，
             #   88 个仲裁节点中 3 个）劈成两列，其后各列整体右移、末列溢出。
-            if want_types and mtype not in want_types:
+            if want_types and _arbi.mission_id(mtype) not in want_types:
                 continue
             # ★ 2026-10-22：行元组末位带上节点 key（图例判「本页有没有带中位数的行」用；
             #   `r[5]` 仍是评级列，不动既有下标口径）。
@@ -490,31 +536,24 @@ class ArbitrationCommands:
             rows.append((t, name, system, mtype, fac, tv, key))
         if bad and not want_types:
             return err_card(
-                L(
-                    f"仲裁表：不认识的筛选词「{'、'.join(bad)}」",
-                    f'Arbitration table: unknown filter "{", ".join(bad)}"',
+                ui(
+                    "arbi.table_unknown_filter",
+                    words=ui("common.list_separator").join(bad),
                 ),
-                L(
-                    "从可筛选类型里选词重发，例如「仲裁表 生存」",
-                    'Pick a type from the list and resend, e.g. "arbtable survival"',
-                ),
-                (L("可筛选类型", "Filterable types"), L(self._ARB_TYPES_STR, _ARB_TYPES_STR_EN)),
-                title=L("仲裁时间表", "Arbitration Schedule"),
+                ui("arbi.table_pick_type"),
+                (ui("arbi.filterable_types"), _arb_types_display(self._ARB_TYPES_STR)),
+                title=ui("arbi.table_title"),
             )
         if not rows:
             return err_card(
-                L(
-                    "该类型未来 14 天内没有仲裁场次",
-                    "No arbitration slots of this type in the next 14 days",
-                ),
-                L("换一个类型重发", "Try another type"),
-                (L("可筛选类型", "Filterable types"), L(self._ARB_TYPES_STR, _ARB_TYPES_STR_EN)),
-                title=L("仲裁时间表", "Arbitration Schedule"),
+                ui("arbi.table_no_slots"),
+                ui("arbi.table_try_another"),
+                (ui("arbi.filterable_types"), _arb_types_display(self._ARB_TYPES_STR)),
+                title=ui("arbi.table_title"),
             )
         size = 15
         total = len(rows)
-        pages = max(1, (total + size - 1) // size)
-        page = min(max(1, parsed.page or 1), pages)
+        page, pages = fmt.page_window(parsed.page, total, size)
         page_rows = rows[(page - 1) * size : page * size]
         offsets = list(dict.fromkeys(offset_label(r[0]) for r in page_rows))
         zone = " / ".join(offsets)
@@ -538,53 +577,53 @@ class ArbitrationCommands:
             )
             for t, name, system, mtype, fac, tv, _k in page_rows
         ]
+        chosen = _arb_selected_type_tokens(toks, want_types, ArbitrationCommands._ARB_TYPES)
+        fdesc = _arb_filter_description(chosen) if chosen else ""
+        summary_line = (
+            ui("arbi.table_summary_filtered", filter=fdesc, total=total, zone=zone)
+            if fdesc
+            else ui("arbi.table_summary", total=total, zone=zone)
+        )
         chunk = [
-            L(
-                f"◆ 范围：未来 14 天共 {total} 场（{zone}）",
-                f"◆ Range: {total} slots in the next 14 days ({zone})",
-            ),
-            L("◆ 仲裁时间表", "◆ Arbitration Schedule"),
-            L(
-                f"{S}时间{S}节点{S}星球{S}类型{S}派系{S}评级",
-                f"{S}Time{S}Node{S}Planet{S}Type{S}Faction{S}Rating",
-            ),
+            summary_line,
+            ui("arbi.table_heading"),
+            ui("arbi.table_columns"),
             *body,
         ]
         if over:
             chunk.append(
-                L(
-                    f"※ 只有 {pages} 页，已显示最后一页",
-                    f"※ Only {pages} page{'' if pages == 1 else 's'}; showing the last one",
+                ui(
+                    "arbi.table_last_page_one" if pages == 1 else "arbi.table_last_page_many",
+                    pages=pages,
                 )
             )
-        chunk.append(
-            L(_arbi.TIER_NOTE, _TIER_NOTE_EN)
-        )  # 评级列下方标评分范围（2026-10-16 维护者要求）
+        chunk.append(ui("arbi.rating_note") if (uses_tc_pack() or is_en()) else _arbi.TIER_NOTE)
         # ★ 2026-10-22：本卡评级列带了实测中位数 ⇒ 图例补一句说明那个数字是什么。
         #   只在**本页真有带中位数的行**时加，免得纯官方档位页多一句废话。
         if any(_arbi.measured_of(_r[6]).get("median") is not None for _r in page_rows):
-            chunk.append(
-                L(
-                    _arbi.TIER_MEDIAN_NOTE,
-                    "※ The number after the rating = community measured median per hour (rounded)",
-                )
-            )
+            chunk.append(ui("arbi.median_note"))
         if any(r[5].endswith(_arbi.LOW_MARK) for r in page_rows):
-            chunk.append(
-                L(
-                    _arbi.LOW_NOTE,
-                    f'※ A rating marked "{_arbi.LOW_MARK}" = small sample: fewer than '
-                    f"{_arbi.LOW_N} community records for this node, tier for reference only",
-                )
-            )
-        fdesc = "、".join(t for t in toks if t in self._ARB_TYPES)
-        fdesc_en = ", ".join(_ARB_ZH_EN.get(t, t) for t in toks if t in self._ARB_TYPES)
-        title = L(
-            f"仲裁时间表 · {fdesc}（第{page}/{pages}页，共{total}条）"
-            if fdesc
-            else f"仲裁时间表（第{page}/{pages}页，共{total}条）",
-            f"Arbitration Schedule · {fdesc_en} (Page {page}/{pages}, {total} total)"
-            if fdesc_en
-            else f"Arbitration Schedule (Page {page}/{pages}, {total} total)",
+            chunk.append(ui("arbi.low_sample_note", mark=_arbi.LOW_MARK, limit=_arbi.LOW_N))
+        title = ui(
+            "arbi.table_paged_filtered" if fdesc else "arbi.table_paged",
+            **({"filter": fdesc} if fdesc else {}),
+            page=page,
+            pages=pages,
+            total=total,
         )
-        return Reply(title, chunk, footer=fmt.fmt_platform_footer(platform))
+        semantic = CardPage(
+            "arbtable",
+            "arbitration",
+            "ARBITRATION TIMETABLE" if is_en() and not uses_tc_pack() else "ARBITRATION SCHEDULE",
+            page_position=(page, pages),
+        )
+        semantic.table_from_lines(
+            chunk, ("value", "node", "node", "mission", "faction", "rating"), 2, 3 + len(body)
+        )
+        return Reply(
+            title,
+            chunk,
+            footer=fmt.fmt_platform_footer(platform),
+            semantic=CardSemantics((semantic,)),
+            page_position=(page, pages),
+        )

@@ -1530,9 +1530,22 @@ _fs = dw._parse_fissures(
 assert (
     _fs
     and _fs[0]["isStorm"]
-    and _fs[0]["missionType"] == dw.sol_node("CrewBattleNode519").get("type")
+    and _fs[0]["missionType"] == "前哨战"
+    and _fs[0]["missionKey"] == "Skirmish"
 ), _fs
 assert _fs[0]["missionType"], "风暴任务类型不得为空"
+
+for _lang, _missing in (("zh", "节点名称暂缺"), ("en", "Node name unavailable")):
+    with dw.i18n.use_lang(_lang):
+        for _node in ("SolNode0", "SolNode413"):
+            assert dw.sol_node(_node)["type"] == "Ancient Retribution"
+            assert not dw.legacy_node_field(_node, "name")[0]
+            (_row,) = dw._parse_fissures({"ActiveMissions": [{"Node": _node}]})
+            assert _row["node"].startswith(_missing), _row
+            assert _node not in _row["node"] and "Ancient Retribution" not in _row["node"]
+            assert _row["missionKey"] == "Ancient Retribution", _row
+            if _node == "SolNode413":
+                assert ("虚空" if _lang == "zh" else "Void") in _row["node"], _row
 
 # ③ 执刑官：官方词表名 + bossCode + wiki 固定档位等级
 _ar = dw._parse_sortie(
@@ -1620,6 +1633,55 @@ _pv = dw._parse_prime_vault(
 )
 assert len(_pv["items"]) == 1 and _pv["items"][0]["name"].endswith("（未收录）"), _pv["items"]
 assert _pv["unnamed"] == [_pv["items"][0]["name"]]
+
+# 冻结 DE 货单走生产入口，遗物名字、身份、品质与货币字段分别验证。
+_s1_raw = json.loads((Path(__file__).parent / "fixtures/de_worldstate.json").read_bytes())
+_s1_expected = {"axi a12", "axi h5", "lith k5", "lith m7", "meso e5", "neo b6"}
+for _lang, _label in (("zh", "古纪 K5 遗物"), ("en", "Lith K5 Relic")):
+    with dw.i18n.use_lang(_lang):
+        _vault = dw.parse_worldstate(_s1_raw, _NOW)["primeVault"]
+        _relics = {it["relic_key"]: it for it in _vault["items"] if it["kind"] == "relic"}
+        assert _relics.keys() == _s1_expected, _relics
+        _k5 = _relics["lith k5"]
+        assert (_k5["era"], _k5["category"], _k5["quality"]) == ("Lith", "K5", "Intact")
+        assert (_k5["name"], _k5["prime"], _k5["prime_currency"]) == (_label, 1, False)
+        assert _label not in _vault["unnamed"]
+        assert dw.planet_name("Lua") == ("月球" if _lang == "zh" else "Lua")
+print("[PASS] DE 货单遗物身份、名称、品质、价格与区域")
+
+_eterna = "/Lotus/Types/Game/Projections/T5VoidProjectionImmortalOmniA"
+for _lang, _label in (("zh", "安魂 永恒 遗物"), ("en", "Requiem Eterna Relic")):
+    with dw.i18n.use_lang(_lang):
+        _vault = dw._parse_prime_vault(
+            {"PrimeVaultTraders": [{"Manifest": [{"ItemType": _eterna, "RegularPrice": 1}]}]},
+            _NOW,
+        )
+        (_item,) = _vault["items"]
+        assert (_item["era"], _item["category"], _item["quality"]) == ("Requiem", "Eterna", "")
+        assert _item["name"] == _label and not _vault["unnamed"], _vault
+        assert _item["relic_key"] == fmt.relic_en_key(_label) == "requiem eterna"
+        assert any(_label in _line for _line in fmt.fmt_prime_vault(_vault)[1])
+
+with dw.i18n.use_lang("zh"):
+    with patch.object(dw.drops, "relic_asset_identity", return_value={}):
+        _vault = dw._parse_prime_vault(
+            {"PrimeVaultTraders": [{"Manifest": [{"ItemType": _eterna}]}]}, _NOW
+        )
+    (_item,) = _vault["items"]
+    assert _item["relic_key"] is None and _item["name"] == "安魂 永恒 遗物"
+    assert not _vault["unnamed"]
+    assert dw.ui("resurgence.unnamed_note", count=1) not in fmt.fmt_prime_vault_list(_vault)[1]
+
+    _k5_path = _s1_raw["PrimeVaultTraders"][0]["Manifest"]
+    _k5_row = next(_it for _it in _k5_path if "BansheeMirageVaultABronze" in _it["ItemType"])
+    for _bad in ({}, {"ItemType": ""}, {"ItemType": "/Lotus/"}, {"ItemType": None}):
+        for _manifest in ([_bad], [_k5_row, _bad]):
+            _vault = dw._parse_prime_vault({"PrimeVaultTraders": [{"Manifest": _manifest}]}, _NOW)
+            assert _vault["items"][-1]["kind"] == "unknown", _vault
+            assert len(_vault["unnamed"]) == 1, _vault
+            if len(_manifest) == 2:
+                assert _vault["items"][0]["relic_key"] == "lith k5", _vault
+print("[PASS] 无精炼档安魂永恒、词表单独命中和无效阿耶路径")
 
 # ⑪ 商城礼包 / 活动：按到期时间戳排序（不是 timeLeft 字符串）
 _fl = dw._parse_flash_sales(
@@ -1734,7 +1796,7 @@ _t, _sl = fmt.fmt_void_storms(
     ]
 )
 _srow = [ln for ln in _sl if ln.startswith("· ")]  # 改版后末行是注脚，取最后一条列表行
-assert _srow and _srow[-1].endswith("剩46分钟") and "m " not in _srow[-1], _sl
+assert _srow and _srow[-1].endswith("剩余 46分钟") and "m " not in _srow[-1], _sl
 _t, _el = fmt.fmt_events(
     [
         {
@@ -1745,7 +1807,33 @@ _t, _el = fmt.fmt_events(
         }
     ]
 )
-assert any(ln.endswith("剩10天14小时") for ln in _el), _el  # 改版：「· 时限　剩…」行
+assert any(ln.endswith("剩余 10天14小时") for ln in _el), _el  # 改版：「· 时限　剩…」行
+_active_goals = dw._parse_goals(raw, 0)
+_, _goal_lines = fmt.fmt_events(_active_goals)
+for _desc in ("封印奥布山谷的裂缝", "帮助 Konzu 消灭平野上的 Grineer 尸鬼"):
+    assert any(line.startswith("· 说明") and _desc in line for line in _goal_lines), _goal_lines
+
+_vault_names = {
+    "MPVIctusPrimeSentAccessories": "扬音 Prime 守护配件",
+    "MPVVayasPrimeAccessories": "指挥官盛年 Prime 配件",
+    "MPVAviaPrimeArmorSet": "飞空 Prime 护甲套装",
+    "MPVVervSentrexSentAccessories": "热忱圣塔斯守护配件",
+    "PrimeColorPackA": "颜料包 Prime",
+    "MPVIridosArmorSet": "炫彩护甲套装",
+    "MPVVoidTraceBundle": "虚空光体组合包",
+}
+_vault = dw._parse_prime_vault(raw, 0)
+_vault_rows = {
+    row["path"].rsplit("/", 1)[-1]: row["name"] for row in _vault["items"] + _vault["evergreen"]
+}
+assert {key: _vault_rows[key] for key in _vault_names} == _vault_names, _vault_rows
+
+with dw.i18n.use_lang("en"):
+    _storm = dw._parse_void_storms(
+        {"VoidStorms": [{"Node": "CrewBattleNode516", "ActiveMissionTier": "VoidT2"}]}, 0
+    )
+    assert any("Nu-gua Mines (Neptune Proxima)" in line for line in fmt.fmt_void_storms(_storm)[1])
+    assert fmt._cal_name("PRIMARY ARCANE ADAPTER") == "Primary Arcane Adapter"
 _t, _vl = fmt.fmt_prime_vault_list(
     {"expiry": _in(hours=448, minutes=58), "timeLeft": "448h 56m", "items": []}
 )
@@ -1833,7 +1921,7 @@ with dw.i18n.use_lang("en"):
     assert not any(re.search(r"[一-鿿]", line) for line in _card.lines), _card.lines
     with patch.object(_wi, "relic_rewards", return_value={"罕见": ["未收录的原型 枪管"]}):
         _card = asyncio.run(_daily._h_primevault(_parse_command("primevault -en"), None, "pc"))
-    assert "· Uncommon　未收录的原型 枪管" in _card.lines
+    assert "· Uncommon　Official name unavailable" in _card.lines
 
     _daily.client.prime_vault.return_value = {"items": [{"kind": "relic", "name": "Lith F1 Relic"}]}
     _daily.client.ducats_price_map.return_value = {
@@ -2100,7 +2188,8 @@ def _community_parity():
                 },
                 0,
             )["days"][0]["events"]
-            assert rows[:2] == official and all(r["desc"] for r in rows[:2])
+            assert [dict(r, source="de") for r in rows[:2]] == official
+            assert all(r["desc"] for r in rows[:2])
             assert [r["name"] for r in rows[:2]] == names
             assert [r["type"] for r in rows] == ["UPGRADE", "UPGRADE", "CHALLENGE", "REWARD"]
             assert calendar["noKey"] == []
@@ -2199,3 +2288,191 @@ def _community_parity():
 
 _community_parity()
 print("社区与 DE 对拍通过：新闻、武形秘仪、日历覆写、赏金与开放世界周期")
+
+
+def _s2_worldstate_identity():
+    from core import formatters
+
+    def match(de, community, fields):
+        assert de["source"] == "de" and community["source"] == "community"
+        for field in ("asset_id", "language_key", "parameters", *fields):
+            assert de[field] == community[field], (field, de[field], community[field])
+
+    with dw.i18n.use_lang("en"):
+        faction = {"Faction": "FC_GRINEER", "DefenderFaction": "FC_CORPUS"}
+        de = dw._parse_invasions(
+            {"Invasions": [dict(faction, _id="credit", AttackerReward={"credits": 50000})]}
+        )[0]
+        community = dw.community_invasions(
+            [
+                {
+                    "id": "credit",
+                    "attacker": {"factionKey": "grineer", "reward": {"credits": 50000}},
+                    "defender": {"factionKey": "corpus"},
+                }
+            ],
+            dw._node_name,
+        )[0]
+        match(de, community, ("attacker", "defender"))
+        assert de["attacker"]["reward"]["credits"] == 50000
+        assert de["attacker"]["items"] == ["50,000 Credits"]
+        assert "50,000 Credits" in "\n".join(formatters.fmt_invasions([de])[1])
+    with dw.i18n.use_lang("zh"):
+        assert dw._parse_invasions(
+            {"Invasions": [dict(faction, AttackerReward={"credits": 50000})]}
+        )[0]["attacker"]["items"] == ["50,000 现金"]
+
+    cash = "/Lotus/StoreItems/Types/PickUps/Credits/50000Credits"
+    title = "/Lotus/Language/Alerts/TennoUnitedAlert"
+    with dw.i18n.use_lang("en"):
+        de_alert = dw._parse_alerts(
+            {
+                "Alerts": [
+                    {
+                        "_id": "alert",
+                        "MissionInfo": {
+                            "descText": title,
+                            "location": "SolNode74",
+                            "missionType": "MT_EXTERMINATION",
+                            "faction": "FC_CORPUS",
+                            "minEnemyLevel": 15,
+                            "maxEnemyLevel": 25,
+                            "missionReward": {
+                                "credits": 24000,
+                                "items": [cash],
+                                "countedItems": [{"ItemType": cash, "ItemCount": 2}],
+                            },
+                        },
+                    }
+                ]
+            }
+        )[0]
+        community_alert = dw.community_alerts(
+            [
+                {
+                    "id": "alert",
+                    "mission": {
+                        "description": "Tenno United Alert",
+                        "node": "SolNode74",
+                        "type": "Exterminate",
+                        "faction": "Corpus",
+                        "minEnemyLevel": 15,
+                        "maxEnemyLevel": 25,
+                        "reward": {
+                            "credits": 24000,
+                            "items": [cash],
+                            "countedItems": [{"uniqueName": cash, "count": 2}],
+                        },
+                    },
+                }
+            ],
+            dw._node_name,
+        )[0]
+        match(de_alert, community_alert, ("mission",))
+        assert de_alert["mission"]["reward"]["counts"] == [2]
+
+        path = "/Lotus/Types/Challenges/Seasons/Daily/SeasonDailyAimGlide"
+        de_nw = dw._parse_nightwave(
+            {
+                "ActiveChallenges": [
+                    {"Challenge": path, "params": [{"n": "COUNT", "v": 15}], "Daily": True}
+                ]
+            }
+        )["activeChallenges"][0]
+        community_nw = dw.community_nightwave(
+            {
+                "activeChallenges": [
+                    {"id": "123SeasonDailyAimGlide", "title": "Glider", "reputation": 1000}
+                ]
+            }
+        )["activeChallenges"][0]
+        match(
+            de_nw,
+            community_nw,
+            (
+                "title",
+                "desc",
+                "description_key",
+                "standing",
+                "isDaily",
+                "required",
+                "title_source",
+                "desc_source",
+            ),
+        )
+        assert de_nw["desc"] == "Kill 15 Enemies while Aim Gliding"
+
+        de_goal = dw._parse_goals(raw, 0)
+        heat = next(row for row in de_goal if row["tag"] == "HeatFissure")
+        community_heat = dw.community_goals(
+            [
+                {
+                    "tag": heat["tag"],
+                    "description": "Thermia Fractures",
+                    "tooltip": "Seal fractures across the Orb Vallis",
+                    "expiry": heat["expiry"],
+                }
+            ],
+            dw._node_name,
+            0,
+        )[0]
+        match(
+            heat,
+            community_heat,
+            ("name", "desc", "description_key", "expiry", "title_source", "desc_source"),
+        )
+
+        de_calendar = dw._parse_calendar(
+            {"Days": [{"day": 1, "events": [{"type": "CET_REWARD", "reward": cash}]}]}, 0
+        )["days"][0]["events"][0]
+        community_calendar = dw.community_calendar(
+            {
+                "days": [
+                    {
+                        "date": "1999-01-01",
+                        "events": [
+                            {"type": "big prize!", "uniqueName": cash, "reward": "50,000 Credits"},
+                        ],
+                    }
+                ]
+            }
+        )["days"][0]["events"][0]
+        match(de_calendar, community_calendar, ("name", "ref"))
+        assert de_calendar["name"] == "50,000 Credits"
+
+    for suffix, amount, zh, en in (
+        ("FlagCaptureMEDIUM", 4, "夺取中枢", "Capture Cephalons"),
+        ("KillsPowerHARD", 3, "单场比赛中使用战甲技能击杀敌人", "Get Ability kills in a match"),
+    ):
+        fixture = next(
+            c for c in raw["PVPChallengeInstances"] if c["challengeTypeRefID"].endswith(suffix)
+        )
+        for locale, expected in (("zh", zh), ("en", en)):
+            with dw.i18n.use_lang(locale):
+                de = dw._parse_conclave({"PVPChallengeInstances": [fixture]}, 0)[0]
+                community = dw.community_conclave(
+                    [
+                        {
+                            "uniqueName": fixture["challengeTypeRefID"],
+                            "amount": amount,
+                            "modeKey": fixture["PVPMode"],
+                            "category": "daily",
+                        }
+                    ]
+                )[0]
+                match(de, community, ("mode", "text", "value", "cat"))
+                assert de["text"] == expected and de["parameters"] == {"ScriptParamValue": amount}
+                assert f"{expected} ×{amount}" in "\n".join(formatters.fmt_conclave([de])[1])
+
+    with dw.i18n.use_lang("en"):
+        project = dw._parse_construction({"ProjectPct": [0, 0, 7]})["projects"][0]
+        assert (project["name"], project["project_number"], project["pct"], project["source"]) == (
+            "Project 3",
+            3,
+            7,
+            "de",
+        )
+
+
+_s2_worldstate_identity()
+print("S2 双源对拍通过：入侵现金、警报奖励、电波参数、活动说明、日历奖励及武形秘仪")

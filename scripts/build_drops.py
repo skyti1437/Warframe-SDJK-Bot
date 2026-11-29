@@ -30,6 +30,7 @@ SRC_URL = f"https://raw.githubusercontent.com/WFCD/warframe-drop-data/{WFCD_REF}
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts/kb"))
 sys.path.insert(0, str(ROOT / "scripts"))
+from core.drops import parse_relic_place  # noqa: E402
 from core.parser import MISSION_CN  # noqa: E402
 from build_wiki_intro import load_source_names, translate_source_names  # noqa: E402
 from build_relic_index import CHANCE_RE, OFFICIAL_URL, official_sections, read_source  # noqa: E402
@@ -88,6 +89,7 @@ MODE_PATTERNS = (
     (re.compile(r"^Level\s+(\d+)\s*-\s*(\d+)\s+Entrati Lab Bounty$"), r"Level \1 - \2 实验室赏金"),
     (re.compile(r"^Level\s+(\d+)\s*-\s*(\d+)\s+Plague Star$"), r"Level \1 - \2 瘟疫之星"),
 )
+_HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
 
 
 def mode_zh(mode: str) -> str:
@@ -224,6 +226,38 @@ def migrate_labels(old: dict, names: dict[str, str]) -> dict:
     return payload
 
 
+def structured_relic_places(places, relics, raw_by_pid):
+    """保存原始英文源身份，旧展示标签、概率与编号留在原表。"""
+    used = {str(pid) for rows in relics.values() for pid, _, _ in rows}
+    result = {}
+    for pid, label in places.items():
+        if pid not in used:
+            continue
+        region, node, mission, _ = raw_by_pid[pid]
+        # 旧简中标签可能让不同英文任务同名。地点、节点和任务均沿用原始行。
+        place = (
+            parse_relic_place(label)
+            if region == ":raw"
+            else parse_relic_place(
+                label, region=region.removeprefix("Event: "), node=node, mission=mission
+            )
+        )
+        if any(_HAN.search(value) for value in (place.region, place.node, place.mission)):
+            raise ValueError(f"遗物来源 {pid} 的英文地点字段含汉字")
+        fields = (
+            "kind",
+            "region",
+            "node",
+            "mission",
+            "activity",
+            "merchant",
+            "enemy",
+            "restriction",
+        )
+        result[pid] = {field: value for field in fields if (value := getattr(place, field))}
+    return result
+
+
 def build(slim: list, html: str, old: dict, source_names: dict[str, str] | None = None) -> dict:
     slim = apply_patches(slim, html)
     names = source_names or {}
@@ -300,6 +334,10 @@ def build(slim: list, html: str, old: dict, source_names: dict[str, str] | None 
         "zh2en": zh2en,
         "relic_drops": {k: sorted(v) for k, v in sorted(relic.items())},
         "relic_special_sources": special_sources(html),
+        "relic_assets": old.get("relic_assets", {}),
+        "relic_places": structured_relic_places(
+            places, relic, {str(pid): key for key, pid in key_pid.items()}
+        ),
     }
 
 
@@ -328,8 +366,6 @@ def main() -> int:
         payload = migrate_labels(old, names)
         changed = sum(label != payload["places"][pid] for pid, label in old["places"].items())
         print(f"places 标签待迁移 {changed} / {len(old['places'])}")
-        if args.check:
-            return 1 if changed else 0
     else:
         raw = read_source(args.src, SRC_URL)
         html = read_source(args.official, OFFICIAL_URL).decode("utf-8")
@@ -343,12 +379,12 @@ def main() -> int:
             f"{name} 行数 {sum(map(len, old.get(name, {}).values()))} → "
             f"{sum(map(len, payload[name].values()))}"
         )
-    text = json.dumps(payload, ensure_ascii=False, indent=1)
+    text = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     if args.check:
         same = args.out.is_file() and args.out.read_text(encoding="utf-8") == text
         print("✓ --check drops.json" if same else "✗ --check drops.json 不一致")
         return 0 if same else 1
-    if not args.dry_run and (not args.migrate_labels or changed):
+    if not args.dry_run:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")
     return 0

@@ -24,11 +24,15 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from types import MappingProxyType
 from typing import Iterable, Optional
 
-from .de_worldstate import nodes_zh
+from . import i18n
+from .de_worldstate import _load_file, fissure_mission, nodes_zh
 
 # ---------------------------------------------------------------------------
 # 平台
@@ -53,7 +57,7 @@ PLATFORM_ALIASES = {
 PLATFORM_DISPLAY = {"pc": "国际服", "ps": "国际服", "xb": "国际服", "sw": "国际服"}
 
 _MODIFIER_RE = re.compile(r"^-(?P<body>[A-Za-z0-9]+)$")
-_COMMAND_FLAGS = frozenset((*PLATFORMS, "en", "cn", "zh", "w", "t", "r"))
+_COMMAND_FLAGS = frozenset((*PLATFORMS, "w", "t", "r"))
 
 
 def normalize_platform(word: str) -> Optional[str]:
@@ -169,6 +173,40 @@ _PRESET_COMMANDS: dict[str, tuple[str, str]] = {
     "开核桃速刷": ("openrelic", "速刷"),
 }
 
+DUCAT_TIERS = {"金": "gold", "银": "silver", "铜": "bronze"}
+RANK_CATEGORY_IDS = {
+    "甲": "warframe",
+    "卡": "mod",
+    "部件": "parts",
+    "赋能": "arcane",
+    "主武": "primary",
+    "副武": "secondary",
+    "近战": "melee",
+    "遗物": "relic",
+    "紫卡": "riven",
+}
+RELIC_LIST_IDS = {"全部": "all", "列表": "list", "入库": "vaulted", "出库": "unvaulted"}
+FISSURE_PRESET_IDS = {"钢铁": "steel", "普通": "normal", "九重天": "storm"}
+BOUNTY_PRESET_IDS = {
+    "地球": "Ostrons",
+    "金星": "Solaris United",
+    "火卫二": "Entrati",
+    "深矿": "deep_mines",
+    "抢劫": "heist",
+    "扎里曼": "Holdfasts",
+    "圣所": "EntratiLab",
+    "1999": "HexCity",
+}
+_PRESET_IDS = {
+    "fissures": FISSURE_PRESET_IDS,
+    "bounty": BOUNTY_PRESET_IDS,
+    "rank": RANK_CATEGORY_IDS,
+    "ducats": DUCAT_TIERS,
+    "relic": RELIC_LIST_IDS,
+    "openrelic": {"速刷": "quick"},
+}
+
+
 # 触发词 -> canonical 主指令（统一小写，parse 时按小写匹配）
 ALIAS_TO_COMMAND: dict[str, str] = {}
 for _cmd, _aliases in COMMAND_ALIASES.items():
@@ -221,6 +259,7 @@ for _alias, (_cmd, _preset) in _PRESET_COMMANDS.items():
     ALIAS_TO_COMMAND[_alias.lower()] = _cmd
 # _PRESET_COMMANDS 自身也小写化，方便 parse() 里按 low 取 preset
 _PRESET_COMMANDS = {k.lower(): v for k, v in _PRESET_COMMANDS.items()}
+_PRESET_COMMANDS["rivenrank"] = ("rank", "紫卡")
 
 # 无空格连写（2026-10-02 玩家反馈「wm水晶p头」静默无响应）：ASCII 指令别名
 # 后接中文、数字或分隔符时可以切开；句首也接受 wmSoma 这类大写开头的参数。
@@ -280,7 +319,7 @@ COMMAND_ALIASES_EN: dict[str, set[str]] = {
     "scan": {"scan"},
     "scandamage": {"scandamage"},
     "loadoutrecommend": {"loadoutrecommend"},
-    "rank": {"rank", "ranking"},
+    "rank": {"rank", "ranking", "rivenrank"},
     "analysis": {"rivenanalysis"},
     "riventraits": {"riventraits"},
     "ranges": {"rivenranges"},
@@ -291,7 +330,7 @@ COMMAND_ALIASES_EN: dict[str, set[str]] = {
     "parts": {"parts"},
     "farm": {"farm"},
     "disposition": {"dispo", "disposition"},
-    "ducats": {"ducats"},
+    "ducats": {"ducats", "ducat", "primejunk", "junk"},
     "dun": {"subscribe", "sub"},
 }
 
@@ -337,6 +376,306 @@ for _cmd, _aliases in COMMAND_ALIASES_EN.items():
         _a = _a.lower()
         if _a not in ALIAS_TO_COMMAND:  # 中文表已有的写法（任意位置可触发）保持原语义
             EN_ALIAS_TO_COMMAND[_a] = _cmd
+
+
+COMMAND_GROUPS = ("general", "world", "shops", "reference", "relics", "market", "builds")
+
+
+@dataclass(frozen=True)
+class ReviewedCommand:
+    group: str
+    label: str
+    summary: str
+    aliases: tuple[str, ...]
+    examples: tuple[str, ...]
+
+
+def command_word(word: str) -> str:
+    """规范化指令词和槽位词，调用方保留原始玩家输入。"""
+    return unicodedata.normalize("NFKC", word).casefold()
+
+
+HOST_COMMANDS = frozenset(
+    {
+        "help",
+        "sid",
+        "name",
+        "reset",
+        "stop",
+        "new",
+        "stats",
+        "provider",
+        "dashboard_update",
+        "set",
+        "unset",
+    }
+)
+
+
+def validate_command_catalog(document, *, legacy=True):
+    if set(document) != {"schema", "routes"} or type(document["schema"]) is not int:
+        raise ValueError("commands.json: schema")
+    routes = document["routes"]
+    if document["schema"] != 1 or not isinstance(routes, dict):
+        raise ValueError("commands.json: schema")
+    if routes.keys() != COMMAND_ALIASES.keys():
+        missing = sorted(COMMAND_ALIASES.keys() - routes.keys())
+        unknown = sorted(routes.keys() - COMMAND_ALIASES.keys())
+        raise ValueError(f"commands.json: missing {missing}, unknown {unknown}")
+
+    def phrase(value):
+        return (
+            isinstance(value, str)
+            and value == value.strip()
+            and bool(value)
+            and value.isprintable()
+        )
+
+    def token(value):
+        return phrase(value) and not any(ch.isspace() or ch in './-"“”' for ch in value)
+
+    filters = {}
+    aliases = {}
+    reserved = {
+        command_word(alias): (route, _PRESET_COMMANDS.get(alias, (None, None))[1])
+        for alias, route in (EN_ALIAS_TO_COMMAND | ALIAS_TO_COMMAND).items()
+    }
+    reserved.update({"语言": (None, None), command_word(i18n.TC_LANGUAGE_COMMAND): (None, None)})
+    reserved.update({word: (None, None) for word in HOST_COMMANDS if word not in reserved})
+
+    def add_alias(word, route, preset=None):
+        if not token(word):
+            raise ValueError(f"commands.json: {route} alias {word!r}")
+        key = command_word(word)
+        target = (route, preset)
+        if (key in reserved and reserved[key] != target) or aliases.setdefault(
+            key, target
+        ) != target:
+            raise ValueError(f"commands.json: conflicting alias {word!r} for {route}")
+        if legacy and key not in reserved and key.isascii():
+            raise ValueError(f"commands.json: unexpected ASCII alias {word!r}")
+
+    checked = {}
+    for route, row in routes.items():
+        if not isinstance(row, dict) or row.keys() != {
+            "group",
+            "label",
+            "summary",
+            "aliases",
+            "examples",
+            "presets",
+            "filters",
+        }:
+            raise ValueError(f"commands.json: {route} fields")
+        if row["group"] not in COMMAND_GROUPS or not all(
+            phrase(row[key]) for key in ("label", "summary")
+        ):
+            raise ValueError(f"commands.json: {route} heading")
+        for key in ("aliases", "examples", "presets", "filters"):
+            if not isinstance(row[key], list):
+                raise ValueError(f"commands.json: {route}.{key}")
+        if not row["examples"] or not all(phrase(example) for example in row["examples"]):
+            raise ValueError(f"commands.json: {route}.examples")
+        if not row["aliases"]:
+            raise ValueError(f"commands.json: {route}.aliases")
+        for alias in row["aliases"]:
+            add_alias(alias, route)
+        presets = {value: key for key, value in _PRESET_IDS.get(route, {}).items()}
+        for preset in row["presets"]:
+            if (
+                not isinstance(preset, dict)
+                or preset.keys() != {"alias", "id"}
+                or not isinstance(preset["id"], str)
+                or preset["id"] not in presets
+            ):
+                raise ValueError(f"commands.json: {route} preset {preset!r}")
+            add_alias(preset["alias"], route, presets[preset["id"]])
+        for item in row["filters"]:
+            if (
+                not isinstance(item, dict)
+                or item.keys() != {"token", "kind", "id"}
+                or not all(phrase(item[key]) for key in item)
+                or item["id"] not in _command_filter_ids(route, item["kind"])
+            ):
+                raise ValueError(f"commands.json: {route} filter {item!r}")
+            slot = (route, item["kind"], command_word(item["token"]))
+            if filters.setdefault(slot, item["id"]) != item["id"]:
+                raise ValueError(f"commands.json: {route} conflicting filter {item!r}")
+        checked[route] = ReviewedCommand(
+            row["group"],
+            row["label"],
+            row["summary"],
+            tuple(row["aliases"]),
+            tuple(row["examples"]),
+        )
+    for route, command in checked.items():
+        for example in command.examples:
+            _, word = _find_command(tokenize(example), ALIAS_TO_COMMAND, aliases)
+            if (
+                aliases.get(command_word(word), (None, None))[0]
+                or ALIAS_TO_COMMAND.get(word.lower())
+                or EN_ALIAS_TO_COMMAND.get(word.lower())
+            ) != route:
+                raise ValueError(f"commands.json: {route} example {example!r}")
+    return tuple(MappingProxyType(mapping) for mapping in (checked, aliases, filters))
+
+
+def _locale_command_filters():
+    view = i18n.locale_view()
+    if view:
+        return view.command_filters
+    return i18n.registry().command_filters
+
+
+def locale_filter(route: str, kind: str, token: str) -> str | None:
+    return _locale_command_filters().get((route, kind, command_word(token)))
+
+
+tc_filter = locale_filter  # 兼容现有调用方
+
+
+def tc_filter_tokens(route: str, kind: str):
+    return {
+        token: value
+        for (scope, slot, token), value in _locale_command_filters().items()
+        if (scope, slot) == (route, kind)
+    }
+
+
+def _command_filter_ids(route, kind):
+    if (route, kind) == ("voidtrader", "operation"):
+        return {"predict"}
+    if route in {"damage", "scandamage"}:
+        return {
+            "option": {
+                "vs",
+                "benchmark",
+                "sp9999",
+                "headshot",
+                "body",
+                "aiming",
+                "hipfire",
+                "steelpath",
+                "normal",
+                "overguard",
+                "nooverguard",
+                "shield",
+                "noshield",
+                "modelspread=true",
+                "modelspread=false",
+                "distance",
+                "nearestenemydistance",
+                "combotier",
+                "armourstrip",
+                "elementalarmourstrip",
+                "arcane",
+                "exilus",
+                "weak",
+                "polarity",
+                "evolve",
+                "incarnon",
+                "base",
+                "alt_fire",
+                "charged",
+                "满蓄力",
+                "完美射击",
+                "uncharged",
+                "semi-auto",
+                "auto",
+                "aerial",
+                "ground",
+                "重击",
+                "fire",
+                "basedmg",
+                "multishot",
+                "critchance",
+                "critdmg",
+                "hsmult",
+                "faction",
+                "basearmor",
+                "statusdmg",
+                "statuschance",
+                "status",
+                "combo",
+                "适应",
+                "镀层",
+                "满镀层",
+                "火剥甲",
+                "投掷",
+            },
+            "valence_prefix": {"kuva", "tenet", "coda"},
+            "unit": {"级", "层", "米", "s"},
+        }.get(kind, ())
+    if kind == "tier" and route in {"relic", "openrelic", "fissures", "dun"}:
+        return {value for word, value in TIER_CN.items() if not word.isascii()}
+    if route == "wm":
+        return {
+            "part": WM_PART_IDS.values(),
+            "refinement": _WM_EN_REFINE.keys(),
+            "direction": {"buy"},
+            "rank": {"max", "zero"},
+        }.get(kind, ())
+    if route in {"fissures", "dun"}:
+        return {
+            "mission": _FISSURE_EN_TERMS.keys(),
+            "mode": {"steel", "normal", "storm", "void"},
+            "operation": {"help", "cancel"} if route == "dun" else (),
+            "duration": {"forever", "hour"} if route == "dun" else (),
+            "window_char": {"周", "点", "每天"} if route == "dun" else (),
+        }.get(kind, ())
+    if route == "arbitration":
+        return {
+            "task": {
+                "survival",
+                "defense",
+                "mirror_defense",
+                "interception",
+                "excavation",
+                "defection",
+                "salvage",
+                "disruption",
+                "exterminate",
+                "capture",
+                "void_flood",
+                "void_cascade",
+                "void_armageddon",
+                "conjunction_survival",
+                "alchemy",
+                "hijack",
+                "pursuit",
+                "sabotage",
+                "assassination",
+                "mobile_defense",
+                "rescue",
+            },
+            "rating": {"efficient", "legendary"},
+            "day": {"today"},
+        }.get(kind, ())
+    if route == "bounty" and kind == "region":
+        return {
+            "Ostrons",
+            "Solaris United",
+            "Entrati",
+            "Holdfasts",
+            "EntratiLab",
+            "HexCity",
+            "deep_mines",
+            "heist",
+        }
+    if route in {"wr", "rm"}:
+        return {
+            "neg_mark": {"带负", "负"},
+            "any_mark": {"任意"},
+            "none_mark": {"无"},
+            "status": {"latest", "recent", "offline"},
+            "reroll": {"unrolled", "lowroll", "heavyroll"},
+            "stat": set(RIVEN_STAT_ALIASES) | set(RIVEN_STAT_COMBOS),
+        }.get(kind, ())
+    if route == "rank" and kind == "category":
+        return RANK_CATEGORY_IDS.values()
+    if route == "relic" and kind == "state":
+        return RELIC_LIST_IDS.values()
+    return ()
 
 
 # ---------------------------------------------------------------------------
@@ -394,12 +733,17 @@ class Parsed:
     content: list[str] = field(default_factory=list)  # 查询内容 token
     modifiers: list[str] = field(default_factory=list)  # 已识别修饰符原文
     platform: Optional[str] = None  # -pc/-ps/...
-    lang: Optional[str] = None  # -cn/-en（显示语言覆盖；-zh 同 -cn），值归一为 zh / en
+    lang: Optional[str] = None  # 显示语言覆盖（-zh 同 -cn）
+    needs_tc_locale: bool = False
+    unavailable_locale: str | None = None
     text_mode: bool = False  # -w
     image_mode: bool = False  # -t
     whisper: bool = False  # -r
     page: int = 1  # -1 / -2 / -3 ...
     unknown_modifiers: list[str] = field(default_factory=list)
+    preset_id: str | None = None
+    quoted_content: set[int] = field(default_factory=set)
+    replay_platform: str | None = None
 
     @property
     def content_str(self) -> str:
@@ -414,12 +758,17 @@ class Parsed:
         return self.image_mode and not self.text_mode
 
 
+def _tokenize(text: str):
+    for m in re.finditer(r'"([^"]*)"|(\S+)', text):
+        if m.group(1):
+            yield m.group(1), True
+        elif m.group(2):
+            yield m.group(2), False
+
+
 def tokenize(text: str) -> list[str]:
     """空白切词，双引号内的内容（可含空格，如英文物品名）算一个词。"""
-    tokens: list[str] = []
-    for m in re.finditer(r'"([^"]*)"|(\S+)', text):
-        tokens.append((m.group(1) if m.group(1) is not None else m.group(2)) or "")
-    return [t for t in tokens if t]
+    return [token for token, _ in _tokenize(text)]
 
 
 def _is_command_modifier(token: str) -> bool:
@@ -427,18 +776,46 @@ def _is_command_modifier(token: str) -> bool:
     if not match:
         return False
     body = match["body"].lower()
-    return body in _COMMAND_FLAGS or (body.isdigit() and bool(body.strip("0")))
+    return (
+        body in _COMMAND_FLAGS
+        or body == "tc"
+        or body in i18n.registry().suffixes
+        or body in i18n.registry().pending_suffixes
+        or (body.isdigit() and bool(body.strip("0")))
+    )
 
 
-def _find_command(tokens: list[str], alias_table: dict[str, str]) -> tuple[int, str]:
+_TC_CALENDAR_WORD = "日曆"
+
+
+def _find_command(
+    tokens: list[str],
+    alias_table: dict[str, str],
+    reviewed: Mapping | None = None,
+    quoted: set[int] = frozenset(),
+) -> tuple[int, str]:
     """定位主指令及其原始拼写，供后续按指令语境解释修饰符。"""
     first_word = True
     for index, tok in enumerate(tokens):
         if _MODIFIER_RE.fullmatch(tok):
             continue
         low = tok.lower()
+        if (
+            first_word
+            and low == "1999"
+            and index not in quoted
+            and index + 1 < len(tokens)
+            and index + 1 not in quoted
+            and tokens[index + 1] == _TC_CALENDAR_WORD
+            and reviewed
+            and reviewed.get(_TC_CALENDAR_WORD) == ("calendar", None)
+        ):
+            return index + 1, tokens[index + 1]
         if low in alias_table:
             return index, tok
+        if reviewed and index not in quoted and command_word(tok) in reviewed:
+            if low not in EN_ALIAS_TO_COMMAND:
+                return index, tok
         if first_word and low in EN_ALIAS_TO_COMMAND:
             if low not in _STANDALONE_EN or all(
                 _is_command_modifier(t) for i, t in enumerate(tokens) if i != index
@@ -457,24 +834,64 @@ def _find_command(tokens: list[str], alias_table: dict[str, str]) -> tuple[int, 
 def parse(message: str, *, extra_commands: Optional[dict[str, str]] = None) -> Parsed:
     """把一条消息解析为 Parsed。没有命中主指令时 command 为 None。"""
     res = Parsed(raw=message)
-    tokens = tokenize(message.strip())
+    words = list(_tokenize(message.strip()))
+    tokens = [token for token, _ in words]
+    quoted = {index for index, (_, wrapped) in enumerate(words) if wrapped}
+    locales = i18n.registry()
+    suffixes = locales.pending_suffixes | {"tc": "tc"} | locales.suffixes
+    selected = next(
+        (
+            suffixes[token[1:].lower()]
+            for index, token in reversed(list(enumerate(tokens)))
+            if index not in quoted and token.startswith("-") and token[1:].lower() in suffixes
+        ),
+        None,
+    )
+    view = locales.views.get(selected)
+    reviewed = locales.command_aliases if selected is None else view.command_aliases if view else {}
     alias_table = ALIAS_TO_COMMAND
     if extra_commands:
         alias_table = dict(ALIAS_TO_COMMAND)
-        alias_table.update(extra_commands)
+        if (
+            tokens
+            and tokens[0].lower() in extra_commands
+            and not _find_command(tokens[:1], ALIAS_TO_COMMAND, locales.command_aliases)[1]
+        ):
+            alias_table[tokens[0].lower()] = extra_commands[tokens[0].lower()]
 
-    command_index, raw = _find_command(tokens, alias_table)
+    command_index, raw = _find_command(tokens, alias_table, reviewed, quoted)
     if raw:
         low = raw.lower()
         res.command_raw = raw
         res.command = alias_table.get(low) or EN_ALIAS_TO_COMMAND.get(low)
-        if low in _PRESET_COMMANDS:
+        if res.command is None and reviewed:
+            res.command, res.preset = reviewed[command_word(raw)]
+        elif low in _PRESET_COMMANDS:
             res.preset = _PRESET_COMMANDS[low][1]
+        if res.preset:
+            res.preset_id = _PRESET_IDS.get(res.command, {}).get(res.preset)
 
+    calendar_year = (
+        command_index - 1
+        if raw == _TC_CALENDAR_WORD
+        and command_index > 0
+        and tokens[command_index - 1] == "1999"
+        and command_index - 1 not in quoted
+        else -1
+    )
     for index, tok in enumerate(tokens):
+        if index == calendar_year:
+            continue
         if index == command_index:
             if suffix := tok[len(raw) :]:
                 res.content.append(suffix)
+            continue
+        if (reviewed or locales.command_aliases) and index in quoted:
+            res.quoted_content.add(len(res.content))
+            res.content.append(tok)
+            continue
+        if res.command in ("analysis", "loadoutrecommend") and _typed_negative_stat(tok):
+            res.content.append(tok)
             continue
         m = _MODIFIER_RE.match(tok)
         if m:
@@ -482,9 +899,12 @@ def parse(message: str, *, extra_commands: Optional[dict[str, str]] = None) -> P
             if body in ("pc", "ps", "xb", "sw"):
                 res.platform = body
                 res.modifiers.append(tok)
-            elif body in ("en", "cn", "zh"):
-                res.lang = "en" if body == "en" else "zh"  # -cn 与 -zh 同义
+            elif body in suffixes:
                 res.modifiers.append(tok)
+                if suffixes[body] == selected:
+                    res.lang = locales.suffixes.get(body)
+                    res.unavailable_locale = None if res.lang else selected
+                    res.needs_tc_locale = res.unavailable_locale == "tc"
             elif body == "w":
                 res.text_mode = True
                 res.modifiers.append(tok)
@@ -934,13 +1354,25 @@ RIVEN_STAT_ALIASES: dict[str, set[str]] = {
     },
 }
 
-# 英文客户端卡面原文（v1.3.1 国际服英文）：DE 英文语言表的显示写法，与游戏内卡面一致。
+# Omega 独立属性键，供范围表等属性名称列使用。
+RIVEN_STAT_OMEGA_EN = {
+    "damage_vs_orokin": "WeaponFactionDamageOrokin",
+    "damage_vs_scaldra": "WeaponFactionDamageScaldra",
+    "damage_vs_techrot": "WeaponFactionDamageTechrot",
+    "reload_holstered": "WeaponMagazineReloadHolstered",
+    "melee_heavy_attack_charge": "WeaponMeleeHeavyAttackChargeMod",
+    "melee_heavy_attack_damage": "WeaponMeleeHeavyAttackDamageMod",
+    "melee_slam_damage": "WeaponMeleeSlamDamageMod",
+    "weakpoint_crit_chance": "WeaponWeakpointCriticalChance",
+}
+
+# 英文客户端卡面原文（含 Upgrades 数值模板的文字部分）。
 # **只给识图匹配用**（core/commands/vision.py::_full_stat_alias 合并），不进上面的输入别名表 ——
 # 短写法如 Heat 进了输入表会把武器名「Heat Sword」拆成「火焰伤害 + Sword」。
 RIVEN_STAT_EN_DISPLAY: dict[str, tuple[str, ...]] = {
     "heat_damage": ("Heat",),
     "slide_crit": ("Critical Chance for Slide Attack",),
-    "reload_holstered": ("Magazine Reloaded/s when Holstered",),
+    "reload_holstered": ("Magazine Reloaded/s when Holstered", "Magazine Reload While Holstered"),
     "extra_combo_count": ("Additional Combo Count Chance",),
 }
 # 组合词：一个别名展开为多个词条需求
@@ -1061,12 +1493,31 @@ _CN_STAT_INPUT_ALIASES: dict[str, tuple[str, ...]] = {
     "damage_vs_techrot": ("对技术腐化伤害", "对技术腐化的伤害", "技术腐化伤害"),
 }
 # <<< CN-LOCALE-TABLE
-for _sid, _cn in _CN_STAT_INPUT_ALIASES.items():
+_TC_STAT_INPUT_ALIASES: dict[str, tuple[str, ...]] = {
+    "melee_damage": ("基傷", "傷害"),
+    "crit_chance": ("暴擊機率",),
+    "crit_damage": ("暴傷", "爆傷", "暴擊傷害"),
+    "multishot": ("多重射擊", "多射"),
+    "status_chance": ("觸發", "觸發機率", "觸率"),
+    "slide_crit": ("滑行暴擊",),
+    "range": ("範圍", "攻擊範圍"),
+    "initial_combo": ("連擊", "初始連擊"),
+    "combo_duration": ("連擊持續時間",),
+    "impact_damage": ("衝擊",),
+    "cold_damage": ("冰凍",),
+    "electric_damage": ("電擊",),
+    "magazine_capacity": ("彈匣", "彈匣容量"),
+    "projectile_speed": ("飛行速度",),
+    "reload_speed": ("裝填", "裝填速度"),
+    "recoil": ("後座力", "武器後座力"),
+    "zoom": ("變焦",),
+}
+for _sid, _names in (*_CN_STAT_INPUT_ALIASES.items(), *_TC_STAT_INPUT_ALIASES.items()):
     _cur = RIVEN_STAT_ALIASES[_sid]
     if isinstance(_cur, set):
-        _cur.update(_cn)
+        _cur.update(_names)
     else:
-        _cur.extend(x for x in _cn if x not in _cur)
+        _cur.extend(x for x in _names if x not in _cur)
 
 # 负面语义修饰词
 _ANY_MARK = {"任意", "有", "是"}
@@ -1085,9 +1536,53 @@ for _combo in RIVEN_STAT_COMBOS:
 # 最长别名长度：分词时片段不必试得比它更长
 _STAT_KEY_MAX = max(map(len, _STAT_LOOKUP))
 _STAT_WORD_MAX = max(len(alias.split()) for alias in _STAT_LOOKUP)
+_TYPED_STAT_NAMES = frozenset("".join(name.casefold().split()) for name in _STAT_LOOKUP) | {
+    "".join(name.casefold().split())
+    for aliases in RIVEN_STAT_EN_DISPLAY.values()
+    for name in aliases
+}
+
+
+def _typed_negative_stat(token: str) -> bool:
+    """保留带数值的负词条，例如 -Zoom30，交给紫卡面板输入解析。"""
+    match = re.fullmatch(r"-([A-Za-z]{1,24})\d+(?:\.\d+)?", token)
+    return match is not None and match[1].casefold() in _TYPED_STAT_NAMES
+
+
 # 连写词条串长度上限：紫卡最多 4 条词条，再长不可能是词条串（直接当普通内容词），
 # 也挡住超长 token 让递归分词卡住事件循环 / 递归过深（2026-10-10 实测 4×950 字 3.7 s）
 _SEGMENT_MAX_LEN = 64
+
+
+def _active_stat_lookup() -> tuple[dict[str, str], int, int]:
+    """合并基础词条查找表与已装繁中包的审校紫卡词条别名。"""
+    tc_stats = tc_filter_tokens("wr", "stat")
+    if not tc_stats:
+        return _STAT_LOOKUP, _STAT_KEY_MAX, _STAT_WORD_MAX
+    merged = dict(_STAT_LOOKUP)
+    max_len = _STAT_KEY_MAX
+    max_words = _STAT_WORD_MAX
+    for tok, std in tc_stats.items():
+        merged.setdefault(tok, std)
+        merged.setdefault(tok.casefold(), std)
+        if len(tok) > max_len:
+            max_len = len(tok)
+        wc = len(tok.split())
+        if wc > max_words:
+            max_words = wc
+    return merged, max_len, max_words
+
+
+def _normalize_tc_wr_marks(text: str) -> str:
+    """把已装繁中包的负面修饰词归一化到内部解析标记（不向源码引入繁体字面量）。"""
+    marks = tc_filter_tokens("wr", "neg_mark")
+    if not marks:
+        return text
+    out = text
+    for src, dst in sorted(marks.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if src in out:
+            out = out.replace(src, dst)
+    return out
 
 
 def segment_stats(blob: str) -> Optional[list[str]]:
@@ -1101,9 +1596,10 @@ def segment_stats(blob: str) -> Optional[list[str]]:
         return []
     if n > _SEGMENT_MAX_LEN:
         return None
+    lookup, key_max, _ = _active_stat_lookup()
     if blob.isascii():
         # 英文只接受完整别名，不能把武器单词拆成多个字母缩写。
-        std = _STAT_LOOKUP.get(blob)
+        std = lookup.get(blob)
         return [std] if std is not None else None
     memo: dict[int, Optional[list[str]]] = {}
 
@@ -1114,9 +1610,9 @@ def segment_stats(blob: str) -> Optional[list[str]]:
             return memo[i]
         best: Optional[list[str]] = None
         # 贪心：先长后短
-        for j in range(min(n, i + _STAT_KEY_MAX), i, -1):
+        for j in range(min(n, i + key_max), i, -1):
             piece = blob[i:j]
-            std = _STAT_LOOKUP.get(piece)
+            std = lookup.get(piece)
             if std is None:
                 continue
             tail = dp(j)
@@ -1144,8 +1640,8 @@ class WRQuery:
     forbid_negative: bool = False  # 无负
     polarity: Optional[str] = None  # madurai/vazarin/naramon/zenurik
     max_price: Optional[int] = None  # 1000p
-    min_price: Optional[int] = None  # 500p以上（2026-10-01 补占位；服务端忽略
-    # price_min/max ⇒ 消费端 _auction_match 本地过滤）
+    min_price: Optional[int] = None  # 500p以上，本地过滤
+    invalid_prices: list[str] = field(default_factory=list)
     max_rerolls: Optional[int] = None  # 零洗/低洗（≤8）
     rerolls_min: Optional[int] = None  # 废洗（≥10）
     status: str = "recent"  # latest(仅游戏中)/recent(+在线)/offline(全部)
@@ -1174,26 +1670,13 @@ _STATUS_MAP = {"最新": "latest", "最近": "recent", "在线": "recent", "离�
 _REROLL_WORDS = {"零洗": (0, 0), "低洗": (1, 8), "废洗": (10, None)}
 _COUNT_RE = re.compile(r"^(\d)\+([01]?)$")
 
-# ── 英文筛选词（只在 parse_wr 入口把英文词换成中文词，下游解析与中文完全同一条路径）──
-# 全部是整词精确匹配；武器名里不会出现这些词，也不进通用输入别名表。
-_WR_EN_WORD = {
-    "newest": "最新",
-    "latest": "最新",
-    "recent": "最近",
-    "online": "在线",
-    "offline": "离线",
-    "unrolled": "零洗",
-    "lowroll": "低洗",
-    "lowrolled": "低洗",
-    "heavyroll": "废洗",
-    "heavyrolled": "废洗",
-    "madurai": "r槽",
-    "vazarin": "d槽",
-    "naramon": "-槽",
-    "zenurik": "角槽",
-    "noneg": "无",
-    "nonneg": "无",
-}
+_STATUS_MAP.update(
+    newest="latest", latest="latest", recent="recent", online="recent", offline="offline"
+)
+_REROLL_WORDS.update(
+    unrolled=(0, 0), lowroll=(1, 8), lowrolled=(1, 8), heavyroll=(10, None), heavyrolled=(10, None)
+)
+_POLARITY_MAP.update({key: key for key in ("madurai", "vazarin", "naramon", "zenurik")})
 _WR_EN_NEG = {"neg", "negative", "curse"}
 _WR_EN_ROLLS = ("roll", "rolls", "reroll", "rerolls")
 _WR_EN_ROLLS_RE = re.compile(r"^(\d+)(?:re)?rolls?$", re.I)
@@ -1206,57 +1689,16 @@ def _wr_negative_stat(token: str) -> str:
     return name if segment_stats(name) else ""
 
 
-def _wr_en_tokens(content: Iterable[str]) -> list[str]:
-    """英文筛选词 → 中文词（中文 token 原样放行）。
-
-    - newest/latest、recent/online、offline → 最新/最近·在线/离线
-    - unrolled / lowroll / heavyroll → 零洗 / 低洗 / 废洗；`5rolls`、`rolls 5` → `5洗`
-    - madurai / vazarin / naramon / zenurik → 极性槽
-    - neg / negative / curse 前缀 → 负（`neg critical damage`；单独写 = 任意负面）；
-      紧贴写法 `-critical-damage` 同；`no neg` / `noneg` → 无负；`with/has neg` 里的 with/has 忽略
-    """
-    toks = list(content)
-    out: list[str] = []
-    i = 0
-    n = len(toks)
-    while i < n:
-        tok = toks[i]
-        low = tok.lower()
-        nxt = toks[i + 1].lower() if i + 1 < n else ""
-        if low in _WR_EN_WORD:
-            out.append(_WR_EN_WORD[low])
-        elif low in _WR_EN_NEG:
-            out.append("负")
-        elif low == "no" and nxt in _WR_EN_NEG:
-            out.append("无")
-            i += 1
-        elif low in ("with", "has", "any") and nxt in _WR_EN_NEG:
-            pass  # 「with neg」「any neg」：neg 本身已表示任意负面
-        elif low == "polarity" and nxt in ("madurai", "vazarin", "naramon", "zenurik"):
-            pass  # 「polarity madurai」：极性词本身已表示筛选
-        elif re.fullmatch(r"\d+", low) and nxt in _WR_EN_ROLLS:
-            out.append(low + "洗")  # 「3 rolls」
-            i += 1
-        elif _WR_EN_ROLLS_RE.match(low):
-            out.append(_WR_EN_ROLLS_RE.match(low).group(1) + "洗")
-        elif low in _WR_EN_ROLLS and re.fullmatch(r"\d+", nxt):
-            out.append(nxt + "洗")
-            i += 1
-        elif stat := _wr_negative_stat(tok):
-            out.append("负" + stat)
-        else:
-            out.append(tok)
-        i += 1
-    return out
-
-
-_PRICE_RE = re.compile(r"^(\d+(?:\.\d+)?)p$", re.I)
+_PRICE_NUMBER = r"-?\d+(?:\.\d+)?"
+_PRICE_RE = re.compile(rf"(>=|<=|≥|≤)?({_PRICE_NUMBER})p(以上|以下|\+)?", re.I)
+_PRICE_RANGE_RE = re.compile(rf"({_PRICE_NUMBER})p?[-~～–]({_PRICE_NUMBER})p", re.I)
 _RANK_TOKEN_RE = re.compile(r"^(零|满|\d+)级$")
 
 
 def _join_stat_tokens(content: Iterable[str]) -> Iterable[str]:
     """最长匹配带空格的词条别名，英文全称不要求用户额外加引号。"""
     tokens = list(content)
+    lookup, _, word_max = _active_stat_lookup()
     i = 0
     while i < len(tokens):
         # 双持武器名中的 & 两侧属于同一个名称，不能把其中一侧当词条。
@@ -1264,11 +1706,11 @@ def _join_stat_tokens(content: Iterable[str]) -> Iterable[str]:
             yield " ".join(tokens[i : i + 3])
             i += 3
             continue
-        for end in range(min(len(tokens), i + _STAT_WORD_MAX + 1), i, -1):
-            candidate = " ".join(tokens[i:end])
+        for end in range(min(len(tokens), i + word_max + 1), i, -1):
+            candidate = _normalize_tc_wr_marks(" ".join(tokens[i:end]))
             candidate = re.sub(r"^(带负|负)\s+", r"\1", candidate)
             name = re.sub(r"^(?:带负|负)", "", candidate)
-            if name.casefold() in _STAT_LOOKUP:
+            if name.casefold() in lookup:
                 yield candidate
                 i = end
                 break
@@ -1277,45 +1719,118 @@ def _join_stat_tokens(content: Iterable[str]) -> Iterable[str]:
             i += 1
 
 
+def _wr_price(q: WRQuery, raw: str) -> bool:
+    token = raw.casefold()
+    lower = upper = None
+    if match := _PRICE_RANGE_RE.fullmatch(token):
+        lower, upper = map(Decimal, match.groups())
+    elif match := _PRICE_RE.fullmatch(token):
+        prefix, number, suffix = match.groups()
+        if prefix and suffix:
+            q.invalid_prices.append(raw)
+            return True
+        if prefix in (">=", "≥") or suffix in ("以上", "+"):
+            lower = Decimal(number)
+        else:
+            upper = Decimal(number)
+    else:
+        return False
+    if (lower is not None and lower < 0) or (upper is not None and upper < 0):
+        q.invalid_prices.append(raw)
+        return True
+    if lower is not None:
+        minimum = int(lower) + (lower != int(lower))
+        q.min_price = minimum if q.min_price is None else max(q.min_price, minimum)
+    if upper is not None:
+        maximum = int(upper)
+        q.max_price = maximum if q.max_price is None else min(q.max_price, maximum)
+    return True
+
+
 def parse_wr(content: Iterable[str]) -> WRQuery:
     """解析 wr 内容 token：词条连写、极性槽、价格、洗数、词条数、状态词。"""
     q = WRQuery()
     weapon_parts: list[str] = []
     neg_side = False  # 用于「负 任意」等独立负面修饰符的判断
-    for tok in _join_stat_tokens(_wr_en_tokens(content)):
-        low = tok.lower()
+    negative_filter = False
+    tokens = iter(_join_stat_tokens(content))
+    tok = next(tokens, "")
+    while tok:
+        raw, tok = tok, next(tokens, "")
+        low, following = raw.casefold(), tok.casefold()
+        if low in ("with", "has", "any") and following in _WR_EN_NEG:
+            continue
+        if low == "no" and following in _WR_EN_NEG:
+            q.forbid_negative = True
+            tok = next(tokens, "")
+            continue
+        if low in ("noneg", "nonneg"):
+            q.forbid_negative = True
+            continue
+        if low == "polarity" and following in _POLARITY_MAP:
+            continue
         if low in _POLARITY_MAP:
             q.polarity = _POLARITY_MAP[low]
             continue
-        if tok in _STATUS_MAP:
-            q.status = _STATUS_MAP[tok]
+        if low in _STATUS_MAP:
+            q.status = _STATUS_MAP[low]
             continue
-        m = _PRICE_RE.match(low)
-        if m:
-            q.max_price = int(float(m.group(1)))
+        if tc_st := tc_filter("wr", "status", raw):
+            q.status = tc_st
             continue
-        if tok in _REROLL_WORDS:
-            lo, hi = _REROLL_WORDS[tok]
+        if (low.isdecimal() and following in _WR_EN_ROLLS) or (
+            low in _WR_EN_ROLLS and following.isdecimal()
+        ):
+            q.max_rerolls = int(low if low.isdecimal() else following)
+            tok = next(tokens, "")
+            continue
+        if m := _WR_EN_ROLLS_RE.fullmatch(low):
+            q.max_rerolls = int(m[1])
+            continue
+        if low in _WR_EN_NEG:
+            neg_side = negative_filter = True
+            if stats := segment_stats(tok):
+                for stat in stats:
+                    q.negatives.extend(RIVEN_STAT_COMBOS.get(stat, [stat]))
+                tok = next(tokens, "")
+            else:
+                q.require_negative = True
+            continue
+        if stat := _wr_negative_stat(raw):
+            for key in segment_stats(stat):
+                q.negatives.extend(RIVEN_STAT_COMBOS.get(key, [key]))
+            neg_side = True
+            continue
+        if _wr_price(q, raw):
+            continue
+        if low in _REROLL_WORDS:
+            lo, hi = _REROLL_WORDS[low]
             q.max_rerolls, q.rerolls_min = hi, lo
             continue
-        m = re.match(r"^(\d+)洗$", tok)
+        if tc_rr := tc_filter("wr", "reroll", raw):
+            lo, hi = _REROLL_WORDS[tc_rr]
+            q.max_rerolls, q.rerolls_min = hi, lo
+            continue
+        m = re.match(r"^(\d+)洗$", raw)
         if m:
             q.max_rerolls = int(m.group(1))
             continue
-        m = _COUNT_RE.match(tok)
+        m = _COUNT_RE.match(raw)
         if m:
             q.positive_count = int(m.group(1))
             if m.group(2):
                 q.negative_count = int(m.group(2))
             continue
-        if tok in ("任意", "有", "是") and (neg_side or not weapon_parts):
+        if (raw in ("任意", "有", "是") or tc_filter("wr", "any_mark", raw)) and (
+            neg_side or not weapon_parts
+        ):
             q.require_negative = True
             continue
-        if tok in ("没有", "无", "不"):
+        if raw in ("没有", "无", "不") or tc_filter("wr", "none_mark", raw):
             q.forbid_negative = True
             continue
         # —— 词条串：可能带 负/带负 标记，可能正负连写
-        segs = _split_negatives(tok)
+        segs = _split_negatives(raw)
         if segs is not None:
             seg_matched = True
             positives: list[str] = []
@@ -1349,11 +1864,20 @@ def parse_wr(content: Iterable[str]) -> WRQuery:
                 q.require_negative |= require_negative
                 q.forbid_negative |= forbid_negative
                 neg_side = neg_side or any(is_neg for _, is_neg in segs)
+                if require_negative and weapon_parts:
+                    negative_filter = True
                 continue
             if any(is_neg for _, is_neg in segs):
-                q.unrecognized_stats.append(tok)
-        weapon_parts.append(tok)
+                q.unrecognized_stats.append(raw)
+                negative_filter = negative_filter or bool(weapon_parts)
+                continue
+        elif negative_filter:
+            q.unrecognized_stats.append(raw)
+            continue
+        weapon_parts.append(raw)
     q.weapon = " ".join(weapon_parts).strip()
+    if q.min_price is not None and q.max_price is not None and q.min_price > q.max_price:
+        q.invalid_prices.append(f"{q.min_price}p ≤ … ≤ {q.max_price}p")
     return q
 
 
@@ -1364,6 +1888,7 @@ def _split_negatives(tok: str) -> Optional[list[tuple[str, bool]]]:
     """
     if not re.search(r"[\u4e00-\u9fffA-Za-z]", tok):
         return None
+    tok = _normalize_tc_wr_marks(tok)
     if any(m in tok for m in _NEG_MARKS):
         parts: list[tuple[str, bool]] = []
         neg = False
@@ -1396,7 +1921,8 @@ def _split_negatives(tok: str) -> Optional[list[tuple[str, bool]]]:
             parts.append(("", True))
         return parts
     # 无负面标记：整词必须是（组合）词条才吃掉
-    if tok in _STAT_LOOKUP or segment_stats(tok):
+    lookup, _, _ = _active_stat_lookup()
+    if tok in lookup or tok.casefold() in lookup or segment_stats(tok):
         return [(tok, False)]
     return None
 
@@ -1419,6 +1945,7 @@ class WMQuery:
     refinement_word: str = ""  # 原始精炼词（提示语回显用）
     moran: bool = False  # 墨染（Atragraph / Foil Mod，subtype=atragraph）
     part: str = ""  # 部件关键词（蓝图/机体/系统/头部/配件…）
+    part_id: str = ""  # canonical part role
     part_en_raw: str = ""  # 英文写的部件词原文（如 "Mesa Prime Neuroptics" 里的 "Neuroptics Blueprint"），供回落重组
 
 
@@ -1579,16 +2106,8 @@ _WM_EN_MODIFIER_WORDS = {
 }
 
 
-def _wm_en_tokens(tokens: list[str]) -> tuple[list[str], str, dict[str, str]]:
-    """英文修饰词 → 中文修饰词（中文 token 原样放行），返回 (新 token, 部件英文原文, 中文词→英文原词)。
-
-    - 任意位置：buy/buying/wtb → 收购；group/groupbuy（后面跟 a*2,b 才算合购，否则当名字）→ 合购；
-      `2x` / `x2` → 2个；max/maxed/`rank max` → 满级，unranked → 零级，`rank5` / `rank 5` → 5级；
-      atragraph → 墨染
-    - **只在末尾连续的修饰词段**里认：部件词（neuroptics/chassis/systems/blueprint/barrel/receiver/
-      stock/blade/handle/link/string/grip/upper limb/lower limb…）和精炼档（intact/exceptional/
-      flawless/radiant）。物品名里的同名词（Flame Blade、Radiant Zenith…）因此不会被误吃。
-    """
+def _wm_tail_start(tokens: list[str]) -> int:
+    """部件和精炼档仅在尾部的连续修饰段中识别。"""
     n = len(tokens)
     low = [t.lower() for t in tokens]
 
@@ -1617,101 +2136,105 @@ def _wm_en_tokens(tokens: list[str]) -> tuple[list[str], str, dict[str, str]]:
             i -= 1
             continue
         break
-    out: list[str] = []
-    raw_parts: list[str] = []
-    back: dict[str, str] = {}
-    i = 0
-    while i < n:
-        t, w = tokens[i], low[i]
-        nxt = low[i + 1] if i + 1 < n else ""
-        in_tail = i >= start
-        if w in ("buy", "buying", "wtb"):
-            out.append("收购")
-        elif (
-            w in ("group", "groupbuy")
-            and i + 1 < n
-            and ("," in tokens[i + 1] or "*" in tokens[i + 1])
-        ):
-            out.append("合购")
-        elif re.fullmatch(r"(\d+)x|x(\d+)", w):
-            out.append(re.sub(r"\D", "", w) + "个")
-        elif w == "rank" and nxt in ("max", "maxed"):
-            out.append("满级")
-            back["满级"] = "max rank"
-            i += 1
-        elif w in ("max", "maxed") and nxt == "rank":
-            out.append("满级")
-            back["满级"] = "max rank"
-            i += 1
-        elif w in ("max", "maxed"):
-            out.append("满级")
-            back["满级"] = w
-        elif w == "unranked":
-            out.append("零级")
-            back["零级"] = w
-        elif w == "rank" and re.fullmatch(r"\d+", nxt):
-            out.append(nxt + "级")
-            back[nxt + "级"] = f"rank {nxt}"
-            i += 1
-        elif re.fullmatch(r"rank(\d+)", w):
-            out.append(w[4:] + "级")
-            back[w[4:] + "级"] = w
-        elif w == "atragraph":
-            out.append("墨染")
-            back["墨染"] = w
-        elif in_tail and i + 1 < n and f"{w} {nxt}" in WM_PART_EN:
-            out.append(WM_PART_EN[f"{w} {nxt}"])
-            raw_parts.append(f"{t} {tokens[i + 1]}")
-            i += 1
-        elif in_tail and w in WM_PART_EN:
-            out.append(WM_PART_EN[w])
-            raw_parts.append(t)
-        elif in_tail and w in _WM_EN_REFINE:
-            out.append(_WM_EN_REFINE[w])
-            back[_WM_EN_REFINE[w]] = w
-        else:
-            out.append(t)
-        i += 1
-    return out, " ".join(raw_parts), back
+    return start
 
 
-def parse_wm(content: Iterable[str], preset: Optional[str] = None) -> WMQuery:
+WM_PART_IDS = {key: words[0].replace(" ", "_") for key, words in WM_PART_EN_MATCH.items()}
+WM_PART_IDS.update(
+    {
+        "配件": "parts",
+        "总图": "blueprint",
+        "蓝图": "blueprint",
+        "头盔": "helmet",
+        "圆盘": "disc",
+        "机舱": "cabin",
+        "机翼": "wings",
+        "外甲": "harness",
+        "镖袋": "pouch",
+        "武器舱": "weapon_pod",
+        "锤头": "head",
+        "弓身": "bow_grip",
+        "引擎": "engine",
+    }
+)
+_WM_ID_PART = {stable: part for part, stable in reversed(tuple(WM_PART_IDS.items()))}
+
+
+def parse_wm(
+    content: Iterable[str], preset: Optional[str] = None, *, quoted: set[int] = frozenset()
+) -> WMQuery:
     q = WMQuery()
     item_parts: list[str] = []
+    raw_parts: list[str] = []
     tokens = list(content)
     if preset:
         tokens.insert(0, preset)
-    tokens, q.part_en_raw, _en_back = _wm_en_tokens(tokens)
+        quoted = {index + 1 for index in quoted}
+    tail = _wm_tail_start(tokens)
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        if tok == "收购":
+        word = tok.casefold()
+        nxt = tokens[i + 1].casefold() if i + 1 < len(tokens) else ""
+        in_tail = i >= tail
+        part = ""
+        if i in quoted:
+            item_parts.append(tok)
+        elif reviewed_part := tc_filter("wm", "part", tok):
+            part = _WM_ID_PART[reviewed_part]
+        elif refinement := tc_filter("wm", "refinement", tok):
+            q.refinement = _WM_EN_REFINE[refinement]
+            q.refinement_word = tok
+        elif rank := tc_filter("wm", "rank", tok):
+            q.rank = -1 if rank == "max" else 0
+            q.rank_word = tok
+        elif word in ("收购", "buy", "buying", "wtb") or tc_filter("wm", "direction", tok):
             q.buy = True
-        elif tok == "合购":
+        elif word in ("合购", "group", "groupbuy") and ("," in nxt or "*" in nxt):
+            full = _parse_group_list(tokens[i + 1])
+            q.group_buy = full[:GROUP_BUY_MAX]
+            q.group_buy_dropped = len(full) - len(q.group_buy)
             i += 1
-            if i < len(tokens) and ("," in tokens[i] or "*" in tokens[i]):
-                full = _parse_group_list(tokens[i])
-                q.group_buy = full[:GROUP_BUY_MAX]
-                q.group_buy_dropped = len(full) - len(q.group_buy)
+        elif re.fullmatch(r"(\d+个|\d+x|x\d+)", word):
+            q.quantity = int(re.sub(r"\D", "", word))
+        elif word == "rank" and (nxt in ("max", "maxed") or nxt.isdecimal()):
+            q.rank = -1 if nxt in ("max", "maxed") else int(nxt)
+            q.rank_word = "max rank" if q.rank == -1 else f"rank {nxt}"
+            i += 1
+        elif word in ("max", "maxed", "unranked", "零级", "满级") or re.fullmatch(
+            r"rank\d+|\d+级", word
+        ):
+            if word in ("max", "maxed", "满级"):
+                q.rank = -1
+            elif word in ("unranked", "零级"):
+                q.rank = 0
             else:
-                item_parts.append(tok)
-        elif re.fullmatch(r"(\d+)个", tok):
-            q.quantity = int(tok[:-1])
-        elif tok in ("零级", "满级") or _RANK_TOKEN_RE.match(tok):
-            q.rank_word = _en_back.get(tok, tok)
-            q.rank = 0 if tok == "零级" else (-1 if tok == "满级" else int(tok[:-1]))
-        elif tok in _REFINEMENT_MAP:
-            q.refinement = _REFINEMENT_MAP[tok]
-            q.refinement_word = _en_back.get(tok, tok)
-        elif tok == "墨染":
+                q.rank = int(re.sub(r"\D", "", word))
+            q.rank_word = tok
+            if nxt == "rank" and word in ("max", "maxed"):
+                q.rank_word = "max rank"
+                i += 1
+        elif word in _REFINEMENT_MAP or (in_tail and word in _WM_EN_REFINE):
+            q.refinement = _REFINEMENT_MAP.get(word, word)
+            q.refinement_word = tok
+        elif word in ("墨染", "atragraph"):
             q.moran = True
+        elif in_tail and (phrase := f"{word} {nxt}") in WM_PART_EN:
+            part = WM_PART_EN[phrase]
+            raw_parts.append(f"{tok} {tokens[i + 1]}")
+            i += 1
+        elif in_tail and word in WM_PART_EN:
+            part = WM_PART_EN[word]
+            raw_parts.append(tok)
         else:
             rest, part = _extract_part(tok)
-            if part and _PART_STRENGTH[part] >= _PART_STRENGTH.get(q.part, -1):
-                q.part = part  # 具体部件 > 蓝图 > 配件（跨 token 不被弱词覆盖）
             if rest:
                 item_parts.append(rest)
+        if part and _PART_STRENGTH[part] >= _PART_STRENGTH.get(q.part, -1):
+            q.part = part
+            q.part_id = WM_PART_IDS[part]
         i += 1
+    q.part_en_raw = " ".join(raw_parts)
     q.item = " ".join(item_parts).strip()
     return q
 
@@ -1915,6 +2438,10 @@ class FissureFilter:
             en = _CN_TO_MISSION.get(mt.strip())
             if en:
                 keys.add(en)
+        if f.get("isStorm") and not f.get("missionKey"):
+            _, canonical = fissure_mission(f.get("nodeKey", ""), f.get("missionCode"), mt)
+            if canonical:
+                keys.add(canonical.casefold())
         return keys
 
     @staticmethod
@@ -1936,12 +2463,19 @@ class FissureFilter:
             return False
         if g.get("tiers") and f.get("tier") not in g["tiers"]:
             return False
-        node = (f.get("node") or "").lower()
-        if g.get("substr") and g["substr"].lower() not in node:
-            return False
+        if substr := g.get("substr"):
+            values = [f.get("node") or ""]
+            if key := f.get("nodeKey"):
+                for table in ("nodes_zh.json", "nodes_en.json"):
+                    node = _load_file(table).get(key) or {}
+                    values += [node.get("name") or "", node.get("system") or ""]
+            if not any(substr.casefold() in value.casefold() for value in values):
+                return False
         return True
 
     def describe(self) -> str:
+        if i18n.uses_tc_pack():
+            return self._describe_tc()
         if not self.groups:
             return "全部裂隙"
         parts = []
@@ -1981,6 +2515,43 @@ class FissureFilter:
         #   用户看不出自己建的是或订阅（「钢铁,古纪」显示成「钢铁，古纪（T1）」）。
         return " 或 ".join(parts)
 
+    def _describe_tc(self):
+        from .game_terms import hard_mode_name, language_term, term
+
+        if not self.groups:
+            return i18n.format_ui("subscription.rule.all")
+        flag_keys = {
+            "void": "/Lotus/Language/Locations/Void",
+        }
+        era = {"Omnia": "OMNI"}
+        mission_ids = {}
+        for code, english in _load_file("mission_types_en.json").items():
+            if isinstance(english, str):
+                mission_ids.setdefault(english.casefold(), []).append(code)
+        output = []
+        for group in self.groups:
+            words = [language_term(key).text for flag, key in flag_keys.items() if group.get(flag)]
+            if group.get("storm"):
+                words.insert(0, i18n.format_ui("fissure.storm_tag"))
+            if group.get("hard"):
+                words.insert(0, hard_mode_name())
+            if group.get("hard") is False:
+                words.append(i18n.format_ui("subscription.rule.normal"))
+            for mission in sorted(group.get("missions", ())):
+                codes = mission_ids.get(mission, ())
+                names = {term(code, "name").text for code in codes}
+                words.append(
+                    next(iter(names)) if len(names) == 1 else i18n.format_ui("term.missing")
+                )
+            for tier in sorted(group.get("tiers", ())):
+                words.append(
+                    language_term(f"/Lotus/Language/Relics/Era_{era.get(tier, tier.upper())}").text
+                )
+            if node := group.get("substr"):
+                words.append(node)
+            output.append(" ".join(words) or i18n.format_ui("subscription.rule.any"))
+        return i18n.format_ui("subscription.rule.or").join(output)
+
 
 # 「裂隙 / 裂缝」作事件筛选时不应被当作节点名。先将连写词归一成档位，
 # 再移除单独的事件名。节点名如「热美亚裂缝」仍可用剩余部分匹配。
@@ -1995,6 +2566,41 @@ _FISSURE_WORD_MAP = {
 _FISSURE_WORD_RE = re.compile("|".join([*_FISSURE_WORD_MAP, "裂隙", "裂缝"]))
 
 
+_FISSURE_EN_FLAGS = {
+    "sp": {"hard": True},
+    "steel": {"hard": True},
+    "steelpath": {"hard": True},
+    "steel path": {"hard": True},
+    "hard": {"hard": True},
+    "storm": {"storm": True},
+    "storms": {"storm": True},
+    "voidstorm": {"storm": True},
+    "voidstorms": {"storm": True},
+    "void storm": {"storm": True},
+    "void storms": {"storm": True},
+    "railjack": {"storm": True},
+    "empyrean": {"storm": True},
+    "normal": {"hard": False, "storm": False},
+    "void": {"void": True},
+}
+_FISSURE_EN_MISSIONS = {key: _CN_TO_MISSION.get(zh, key) for key, zh in MISSION_CN.items()}
+_FISSURE_EN_MISSIONS.update({"skirmish": "skirmish", "rescue": "rescue", "alchemy": "alchemy"})
+_FISSURE_EN_TERMS = {
+    **_FISSURE_EN_FLAGS,
+    **{tier.casefold(): {"tier": tier} for tier in _TIER_KEYS},
+    **{key: {"mission": value} for key, value in _FISSURE_EN_MISSIONS.items()},
+}
+_FISSURE_EN_RE = re.compile(
+    r"(?<![a-z0-9])(?:"
+    + "|".join(
+        r"\s+".join(map(re.escape, word.split()))
+        for word in sorted(_FISSURE_EN_TERMS, key=len, reverse=True)
+    )
+    + r")(?![a-z0-9])",
+    re.I,
+)
+
+
 def parse_fissure_filter(text: str) -> FissureFilter:
     """解析 `普通捕获,钢铁虚空生存,九重天拦截` 这类筛选串。"""
     flt = FissureFilter()
@@ -2004,13 +2610,60 @@ def parse_fissure_filter(text: str) -> FissureFilter:
             continue
         g: dict = {}
         words = re.split(r"\s+", blob)
-        merged = "".join(words)
+        tiers, missions = set(), set()
+
+        def consume(match):
+            key = " ".join(match[0].casefold().split())
+            return collect(_FISSURE_EN_TERMS[key])
+
+        def collect(terms):
+            for name, value in terms.items():
+                if name == "tier":
+                    tiers.add(value)
+                elif name == "mission":
+                    missions.add(value)
+                elif value or name not in g:
+                    g[name] = value
+            return ""
+
+        reviewed = {
+            **{
+                token: {"tier": value}
+                for token, value in tc_filter_tokens("fissures", "tier").items()
+            },
+            **{
+                token: _FISSURE_EN_TERMS[value]
+                for token, value in tc_filter_tokens("fissures", "mission").items()
+            },
+            **{
+                token: {
+                    "steel": {"hard": True},
+                    "normal": {"hard": False, "storm": False},
+                    "storm": {"storm": True},
+                    "void": {"void": True},
+                }[value]
+                for token, value in tc_filter_tokens("fissures", "mode").items()
+            },
+        }
+        joined = " ".join(words)
+        if reviewed:
+
+            def replace_reviewed(match):
+                return collect(reviewed[match[0]])
+
+            pattern = "|".join(map(re.escape, sorted(reviewed, key=len, reverse=True)))
+            joined = re.sub(pattern, replace_reviewed, joined)
+        remaining = _FISSURE_EN_RE.sub(consume, joined)
+        merged = (
+            "".join(remaining.split())
+            if re.search(r"[\u4e00-\u9fff]", remaining)
+            else remaining.strip()
+        )
         # 全角/大小写归一：Ｔ５→t5、１→1（中文词不受影响）——T5 / t5 / Ｔ５ 等价。
         norm = unicodedata.normalize("NFKC", merged)
         low = norm.lower()
         # 纪元层级：中文档位词按子串匹配；T 别名（t1..t6）要求词边界
         # （「T5x / t55 / T05」一律不认 —— 走 fissure_tier_hint 提示，不猜）。
-        tiers = set()
         for cn, en in {**TIER_CN, **TIER_T_ALIAS}.items():
             if cn not in FISSURE_TIER_WORDS:
                 continue
@@ -2025,16 +2678,15 @@ def parse_fissure_filter(text: str) -> FissureFilter:
         if any(w in merged for w in FISSURE_HARD_WORDS):
             g["hard"] = True
         elif FISSURE_NORMAL_WORD in merged:
-            g["hard"] = False
+            g.setdefault("hard", False)
         if any(w in merged.lower() for w in FISSURE_STORM_WORDS):
             g["storm"] = True
         elif FISSURE_NORMAL_WORD in merged:
-            g["storm"] = False
+            g.setdefault("storm", False)
         # 任务类型：逐个 CN 词匹配后剔除，剩余部分作为节点/星球子串。
         # rest 从**归一化文本**起算：T 别名是全角/大小写无关的（rest 清理
         # 必须一并剔除 T 别名，否则 T5 残留成 len≥2 的节点子串 —— 实测坑 3）。
         rest = norm
-        missions = set()
         for cn, en in sorted(_CN_TO_MISSION.items(), key=lambda kv: -len(kv[0])):
             if cn in rest:
                 missions.add(en)
@@ -2083,7 +2735,9 @@ def contains_fissure_tier(text: str) -> bool:
     不重蹈 2026-09-14「地点词被静默当裂隙筛选」的覆辙。
     """
     low = unicodedata.normalize("NFKC", text or "").lower()
-    return any(w in low for w in FISSURE_TIER_WORDS)
+    return any(w in low for w in FISSURE_TIER_WORDS) or any(
+        "tier" in _FISSURE_EN_TERMS[" ".join(m[0].split())] for m in _FISSURE_EN_RE.finditer(low)
+    )
 
 
 def fissure_tier_hint(text_or_parts) -> str:
@@ -2111,7 +2765,9 @@ def fissure_tier_hint(text_or_parts) -> str:
         )
     if not bad:
         return ""
-    return f"※ 裂隙档位只支持 T1–T6（{_TIER_RANGE_TEXT}）"
+    from .ui_messages import ui
+
+    return ui("fissure.tier_range_hint")
 
 
 # ---------------------------------------------------------------------------
@@ -2134,6 +2790,10 @@ _DURATION_UNITS = {
 _DURATION_WORDS = {
     "永久": -1,
     "长期": -1,
+    "forever": -1,
+    "permanent": -1,
+    "permanently": -1,
+    "unlimited": -1,
     "无限": -1,
     "两周": 1209600,
     "半月": 1296000,
@@ -2148,8 +2808,13 @@ def parse_duration(text: str) -> Optional[int]:
     t = text.strip()
     if not t:
         return None
-    if t in _DURATION_WORDS:
-        return _DURATION_WORDS[t]
+    if tc_filter("dun", "duration", t) == "forever":
+        return -1
+    if match := re.fullmatch(r"(\d+)\s*(\D+)", t):
+        if tc_filter("dun", "duration", match[2]) == "hour":
+            return int(match[1]) * 3600
+    if t.casefold() in _DURATION_WORDS:
+        return _DURATION_WORDS[t.casefold()]
     m = re.fullmatch(r"(\d+)\s*(小时|天|日|周|星期|月|年|h|d|w|y)", t, re.I)
     if m:
         return int(m.group(1)) * _DURATION_UNITS[m.group(2).lower()]
@@ -2182,7 +2847,7 @@ def parse_hit_count(text: str) -> Optional[int]:
     订阅永远不命中且不提示（静默失效）。
     """
     t = (text or "").strip()
-    m = re.fullmatch(r"(\d{1,3})\s*次", t)
+    m = re.fullmatch(r"(\d{1,3})\s*(?:次|x|hits?|times?)", t, re.I)
     if m:
         n = int(m.group(1))
     elif len(t) == 2 and t[1] == "次" and t[0] in _CN_COUNT:
@@ -2243,6 +2908,8 @@ class TimeWindow:
         return ok and (self.days is None or start_wd in self.days)
 
     def describe(self, lang: str = "zh") -> str:
+        from .ui_messages import ui
+
         en = lang == "en"
         bits = []
         if self.start is not None:
@@ -2251,24 +2918,37 @@ class TimeWindow:
                 bits.append(f"{self.start}:00-{self.start + 1}:00")
             elif end < self.start:
                 bits.append(
-                    f"{self.start}:00-{end}:00 next day" if en else f"{self.start}:00-次日{end}:00"
+                    ui("subscription.window.overnight", lang, start=self.start, end=end)
+                    if i18n.locale_view(lang)
+                    else (
+                        f"{self.start}:00-{end}:00 next day"
+                        if en
+                        else f"{self.start}:00-次日{end}:00"
+                    )
                 )
             else:
                 bits.append(f"{self.start}:00-{end}:00")
         if self.days:
-            if en:
+            if i18n.locale_view(lang):
+                bits.append(
+                    ui("subscription.window.days", lang, days="/".join(map(str, sorted(self.days))))
+                )
+            elif en:
                 days = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
                 bits.append("/".join(days[d - 1] for d in sorted(self.days)))
             else:
                 bits.append("周" + "/".join(map(str, sorted(self.days))))
         if self.at_hour is not None:
             hour = self.at_hour
-            bits.append(
-                f"daily at {hour} ({hour}:00-{hour}:59)"
-                if en
-                else f"每天{hour}点（{hour}:00-{hour}:59）"
-            )
-        return " ".join(bits) or ("All day" if en else "全天")
+            bits.append(ui("subscription.window.every_day", lang, hour=hour))
+
+        return " ".join(bits) or ui("subscription.window.all_day", lang)
+
+
+_WEEKDAY_IDS = {
+    name: i for i, name in enumerate(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), 1)
+}
+_EN_HOURS = re.compile(r"(\d{1,2})\s*-\s*(\d{1,2})")
 
 
 def parse_time_window(text: str) -> Optional[TimeWindow]:
@@ -2276,6 +2956,29 @@ def parse_time_window(text: str) -> Optional[TimeWindow]:
     t = text.strip().replace("：", ":")
     if not t:
         return None
+    if tc_chars := tc_filter_tokens("dun", "window_char"):
+        for src, dst in sorted(tc_chars.items(), key=lambda kv: len(kv[0]), reverse=True):
+            if src in t:
+                t = t.replace(src, dst)
+    if match := re.fullmatch(r"daily\s+(\d{1,2})", t, re.I):
+        hour = int(match[1])
+        return TimeWindow(at_hour=hour) if hour <= 23 else None
+    day, sep, tail = t.casefold().partition(" ")
+    if sep and all(word in _WEEKDAY_IDS for word in day.split("/")):
+        days = {_WEEKDAY_IDS[word] for word in day.split("/")}
+        if tail.isdecimal() and 0 <= (hour := int(tail)) <= 23:
+            return TimeWindow(days=days, start=hour, end=hour)
+        if match := _EN_HOURS.fullmatch(tail):
+            window = _range_window(int(match[1]), int(match[2]))
+            if window:
+                return (
+                    TimeWindow(start=0, end=24, days=days)
+                    if window.is_always
+                    else TimeWindow(window.start, window.end, days)
+                )
+        return None
+    if match := _EN_HOURS.fullmatch(t):
+        return _range_window(int(match[1]), int(match[2]))
     m = re.fullmatch(r"周([1-7](?:[/，][1-7])*)\s*(\d{1,2})点?", t)
     if m:
         days = {int(x) for x in re.split(r"[/，]", m.group(1))}

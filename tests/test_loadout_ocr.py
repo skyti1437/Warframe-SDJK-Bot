@@ -900,10 +900,8 @@ check(
     "幻离子 Prime 主射：总伤用校准后多重，通式多重读数仍会报差异",
     close(_phantasma_checks["总伤害"]["calc"], 922.2) and not _phantasma_checks["多重射击"]["ok"],
 )
-_phantasma_totals = dict.fromkeys(lo._ADD_FIELDS, 0.0)
-_phantasma_totals.update(
-    base_dmg=165, multishot=170, elements={"electricity": 60}, physical={}, faction_dmg_of={}
-)
+_phantasma_totals = dc.empty_mod_effects()
+_phantasma_totals.update(base_dmg=165, multishot=170, elements={"electricity": 60})
 _phantasma_spec = lo._mapped_damage_spec({"weapon": _phantasma_prime, "totals": _phantasma_totals})
 _phantasma_with_bonuses = {**_phantasma_spec, "singles": {"electricity": 60 + 225}}
 _phantasma_damage = lo._panel_damage_types(_phantasma_prime, _phantasma_with_bonuses)

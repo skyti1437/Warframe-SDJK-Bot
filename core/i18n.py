@@ -1,75 +1,744 @@
 # -*- coding: utf-8 -*-
-"""显示语言（v1.3.1 国际服英文）。
-
-- 语言只有两种：``zh``（默认，即 v1.3.0 以前的全部行为）与 ``en``。
-- 区服 ``region`` 目前固定为 ``intl``，只为以后扩展留位置，不对外提供设置。
-- 当前语言放在 contextvar 里：一条消息从分发到出图都在同一个任务上下文中，
-  ``asyncio.to_thread`` 会复制上下文，所以解析线程里也能读到正确的语言。
-- 文案就地双语：``L("突击", "Sortie")``。英文缺省时回落中文，保证不会出现空文案。
-"""
+"""实例级语言注册表与请求上下文。"""
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator, Optional
+from dataclasses import dataclass, field
+from itertools import count
+from threading import Lock
+from types import MappingProxyType
+from typing import Iterator, TypeVar
+
+from .logging_compat import logger
 
 LANGS = ("zh", "en")
 DEFAULT_LANG = "zh"
 REGION = "intl"
+TC_ALIASES = frozenset({"tc", "zh-tw", "zh-hant", "繁中", "繁體中文"})
+TC_LANGUAGE_COMMAND = "語言"
+TC_DEFAULT_COMMAND = "預設"
+TC_PRIME_PREFIX = "聖裝"
+TC_PAGE_PATTERN = r"（第\s*(\d+)/(\d+)\s*頁(?:[，,]\s*共\s*(\d+)[^\d）]*)?）"
+TC_INSTALL_GUIDE = "請在管理面板的語言選單選擇「繁體中文（安裝語言包）」。"
+T = TypeVar("T")
 
-_LANG: ContextVar[str] = ContextVar("sdjk_lang", default=DEFAULT_LANG)
-
-# 用户可见的语言写法 -> 规范码。只收明确的写法，避免把普通词误判成语言。
-_LANG_ALIASES = {
-    "zh": "zh",
-    "zh-cn": "zh",
-    "zh-hans": "zh",
-    "cn": "zh",
-    "chinese": "zh",
-    "中文": "zh",
-    "简中": "zh",
-    "简体中文": "zh",
-    "en": "en",
-    "eng": "en",
-    "english": "en",
-    "英文": "en",
-    "英语": "en",
-}
+_CODE = re.compile(r"[a-z][a-z0-9]{0,15}")
+_HTML_CODE = re.compile(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*")
+_RESERVED_SUFFIXES = frozenset({"pc", "ps", "xb", "sw", "w", "t", "r"})
+_DE_ICON = r"<(?:[A-Z][A-Z0-9_]+|Retro_TM)>"
+_DE_ICON_RUN = re.compile(r"[ \t]*(?:" + _DE_ICON + r"[ \t]*)+")
 
 
-def normalize_lang(word: object) -> Optional[str]:
-    """把用户输入的语言写法归一成 ``zh`` / ``en``；认不出返回 None。"""
-    if not isinstance(word, str):
-        return None
-    return _LANG_ALIASES.get(word.strip().lower())
+def strip_de_icons(value: str) -> str:
+    """剥离客户端图标标记，只整理紧邻标记的水平空白。"""
+
+    def spacing(match):
+        start, end = match.span()
+        spaced = match[0][0] in " \t" or match[0][-1] in " \t"
+        return (
+            " "
+            if spaced
+            and start
+            and end < len(value)
+            and not (value[start - 1] in "\r\n" or value[end] in "\r\n")
+            else ""
+        )
+
+    return _DE_ICON_RUN.sub(spacing, value)
+
+
+@dataclass(frozen=True)
+class LocaleFormatting:
+    layout: str = "standard"
+    currency: str = "grouped"
+    countdown: str = "compact"
+    line_break: str = "word"
+
+    def __post_init__(self):
+        for name, allowed in (
+            ("layout", ("standard", "traditional-chinese")),
+            ("currency", ("grouped", "compact-wan")),
+            ("countdown", ("compact", "localized")),
+            ("line_break", ("word", "character")),
+        ):
+            if getattr(self, name) not in allowed:
+                raise ValueError(name)
+
+
+_LEGACY_TC_FORMATTING = LocaleFormatting("traditional-chinese", "compact-wan", "localized", "word")
+
+
+@dataclass(frozen=True)
+class LocaleSpec:
+    id: str
+    config_value: str
+    html_lang: str
+    native_name: str
+    aliases: tuple[str, ...]
+    suffixes: tuple[str, ...]
+    wm: str = "en"
+    community: str = "en"
+    ui_fallback: str | None = "en"
+    font_profile: str | None = None
+    formatting: LocaleFormatting = LocaleFormatting()
+    font_fallback: str | None = None
+
+    def __post_init__(self):
+        for name in ("id", "config_value", "html_lang", "native_name", "wm", "community"):
+            if not isinstance(getattr(self, name), str):
+                raise ValueError(name)
+        for name in ("ui_fallback", "font_profile"):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, str):
+                raise ValueError(name)
+        for name in ("aliases", "suffixes"):
+            value = getattr(self, name)
+            if not isinstance(value, (list, tuple)) or any(
+                not isinstance(entry, str) or not entry.strip() for entry in value
+            ):
+                raise ValueError(name)
+            object.__setattr__(self, name, tuple(value))
+        if (
+            not _CODE.fullmatch(self.id)
+            or not _CODE.fullmatch(self.config_value)
+            or not _HTML_CODE.fullmatch(self.html_lang)
+            or not self.native_name.strip()
+            or not self.native_name.isprintable()
+            or not self.suffixes
+            or any(not _CODE.fullmatch(s) or s in _RESERVED_SUFFIXES for s in self.suffixes)
+            or len(set(self.suffixes)) != len(self.suffixes)
+            or self.wm
+            not in (
+                "en",
+                "zh-hans",
+                "zh-hant",
+                "ko",
+                "ru",
+                "de",
+                "fr",
+                "es",
+                "pt",
+                "pl",
+                "ja",
+                "uk",
+            )
+            or self.community not in ("en", "zh")
+            or (
+                self.font_profile is not None
+                and not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", self.font_profile)
+            )
+        ):
+            raise ValueError(self.id)
+
+
+@dataclass(frozen=True)
+class LocaleView:
+    spec: LocaleSpec
+    pack_id: str
+    version: str
+    terms: Mapping
+    messages: Mapping
+    panel: Mapping
+    missing_ui: frozenset[str]
+    term_values: Mapping = field(default_factory=lambda: MappingProxyType({}))
+    term_sources: Mapping = field(default_factory=lambda: MappingProxyType({}))
+    base_names: Mapping = field(default_factory=lambda: MappingProxyType({}))
+    commands: Mapping = field(default_factory=lambda: MappingProxyType({}))
+    command_aliases: Mapping = field(default_factory=lambda: MappingProxyType({}))
+    command_filters: Mapping = field(default_factory=lambda: MappingProxyType({}))
+    item_aliases: Mapping = field(default_factory=lambda: MappingProxyType({}))
+    protocol: int = 1
+    identity: object = field(default_factory=object, repr=False, compare=False)
+
+    @property
+    def generation(self):
+        # identity distinguishes two valid snapshots even if the active version is unchanged.
+        return self.pack_id, self.version, self.identity
+
+
+_REGISTRY_REVISIONS = count()
+
+
+class LocaleRegistry:
+    def __init__(self, specs, views=(), catalog=()):
+        views = tuple(views)
+        by_id, configs, aliases, suffixes = {}, {}, {}, {}
+        for spec in specs:
+            if spec.id in by_id or spec.config_value in configs:
+                raise ValueError(spec.id)
+            by_id[spec.id] = spec
+            configs[spec.config_value] = spec.id
+            for alias in (spec.id, spec.config_value, spec.html_lang, *spec.aliases):
+                key = alias.strip().casefold()
+                if aliases.setdefault(key, spec.id) != spec.id:
+                    raise ValueError(alias)
+            for suffix in spec.suffixes:
+                if suffix in suffixes:
+                    raise ValueError(suffix)
+                suffixes[suffix] = spec.id
+        for spec in by_id.values():
+            parent, seen = spec.ui_fallback, {spec.id}
+            while parent is not None:
+                if parent in seen or parent not in by_id:
+                    raise ValueError(parent)
+                seen.add(parent)
+                parent = by_id[parent].ui_fallback
+        self._specs = MappingProxyType(by_id)
+        self._configs = MappingProxyType(configs)
+        self._aliases = MappingProxyType(aliases)
+        self._suffixes = MappingProxyType(suffixes)
+        self._views = MappingProxyType({view.spec.id: view for view in views})
+        shared, admin, filters, items = {}, {}, {}, {}
+        for view in views:
+            for target, source in (
+                (shared, view.command_aliases),
+                (admin, admin_aliases(view)),
+                (filters, view.command_filters),
+                (items, view.item_aliases),
+            ):
+                for key, value in source.items():
+                    if target.setdefault(key, value) != value:
+                        raise ValueError(f"conflicting locale alias: {key}")
+        self.command_filters = MappingProxyType(filters)
+        self.command_aliases = MappingProxyType(shared)
+        self.admin_aliases = MappingProxyType(admin)
+        self.catalog = MappingProxyType({desc.pack_id: desc.panel_locale for desc in catalog})
+        self.pending_suffixes = MappingProxyType(
+            {
+                suffix: row.id
+                for row in self.catalog.values()
+                if row.id not in self._specs
+                for suffix in row.suffixes
+                if suffix not in self._suffixes
+            }
+        )
+        self.revision = next(_REGISTRY_REVISIONS)
+
+    @property
+    def specs(self):
+        return self._specs
+
+    @property
+    def configs(self):
+        return self._configs
+
+    @property
+    def suffixes(self):
+        return self._suffixes
+
+    @property
+    def views(self):
+        return self._views
+
+    def normalize(self, word):
+        return self._aliases.get(word.strip().casefold()) if isinstance(word, str) else None
+
+    def pending_locale(self, word):
+        if self.normalize(word) or not isinstance(word, str):
+            return None
+        key = word.strip().casefold()
+        return next(
+            (
+                row.id
+                for row in self.catalog.values()
+                if key
+                in (
+                    row.id,
+                    row.config_value,
+                    row.html_lang.casefold(),
+                    *(alias.casefold() for alias in row.aliases),
+                )
+            ),
+            "tc" if key in TC_ALIASES else None,
+        )
+
+
+ADMIN_COMMAND_WORDS = MappingProxyType(
+    {
+        "platform": "platform",
+        "defaultplatform": "platform",
+        "默认平台": "platform",
+        "平台": "platform",
+        "enable": "enable",
+        "on": "enable",
+        "开启": "enable",
+        "disable": "disable",
+        "off": "disable",
+        "关闭": "disable",
+        "status": "status",
+        "状态": "status",
+        "language": "language",
+        "lang": "language",
+        "语言": "language",
+        "menu": "menu",
+        "菜单": "menu",
+        "disablecmd": "disablecmd",
+        "禁用": "disablecmd",
+        "enablecmd": "enablecmd",
+        "启用": "enablecmd",
+        "disabled": "disabled",
+        "禁用列表": "disabled",
+        "alias": "alias",
+        "别名": "alias",
+        "digest": "digest",
+        "早报": "digest",
+        "锚点": "anchor",
+        "help": "help",
+        "帮助": "help",
+    }
+)
+ADMIN_RESET_WORDS = frozenset({"默认", "跟随", "default", "reset", "auto"})
+ADMIN_ALIAS_OPERATION_WORDS = MappingProxyType(
+    {
+        "添加": "add",
+        "删除": "remove",
+        "列表": "list",
+        "add": "add",
+        "remove": "remove",
+        "list": "list",
+    }
+)
+_ADMIN_RESERVED_WORDS = (
+    ADMIN_COMMAND_WORDS
+    | ADMIN_ALIAS_OPERATION_WORDS
+    | dict.fromkeys(ADMIN_RESET_WORDS, "reset")
+    | {"reload": "reload"}
+)
+
+
+def admin_aliases(view):
+    from .parser import command_word
+    from .ui_messages import ADMIN_ALIAS_OPERATIONS, ADMIN_WORDS
+
+    words = (*ADMIN_WORDS, *ADMIN_ALIAS_OPERATIONS, "language", "reset")
+    aliases = {}
+    for word in words:
+        alias = view.messages.get("admin.word." + word)
+        if alias is None:
+            alias = view.messages.get("admin.tc_word." + word)
+        if alias is None and view.spec.formatting.layout == "traditional-chinese":
+            alias = {"language": TC_LANGUAGE_COMMAND, "reset": TC_DEFAULT_COMMAND}.get(word)
+        if alias is None:
+            continue
+        key = command_word(alias)
+        if key in _ADMIN_RESERVED_WORDS:
+            if view.protocol == 2 and _ADMIN_RESERVED_WORDS[key] == word:
+                # 历史包可重用同义内建词，分发器仍用内建映射。
+                continue
+            raise ValueError(alias)
+        if not key or any(ch.isspace() for ch in key) or aliases.setdefault(key, word) != word:
+            raise ValueError(alias)
+    return aliases
+
+
+_BUILTINS = (
+    LocaleSpec(
+        "zh",
+        "cn",
+        "zh-CN",
+        "简体中文",
+        ("zh-hans", "chinese", "中文", "简中"),
+        ("cn", "zh"),
+        wm="zh-hans",
+        community="zh",
+    ),
+    LocaleSpec(
+        "en", "en", "en", "English", ("eng", "english", "英文", "英语"), ("en",), ui_fallback=None
+    ),
+)
+BUILTIN_REGISTRY = LocaleRegistry(_BUILTINS)
+_REGISTRY = ContextVar("sdjk_locales", default=BUILTIN_REGISTRY)
+_LANG = ContextVar("sdjk_lang", default=DEFAULT_LANG)
+
+_PANEL_KEYS = frozenset({"heading", "sync_hint", "save_error"})
+_PROTOCOL_MEMBERS = frozenset({"locale.json", "terms.json", "ui.json", "panel.json"})
+
+
+def _unique_object(pairs):
+    values = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError(key)
+        values[key] = value
+    return values
+
+
+def _locale_spec(metadata, protocol):
+    """协议 3 以显式上游服务、格式策略及可选字体策略声明能力。"""
+    if protocol == 3:
+        metadata.setdefault("aliases", [])
+    for key in ("aliases", "suffixes"):
+        if not isinstance(metadata.get(key), list):
+            raise ValueError(key)
+    if protocol == 3:
+        upstream = metadata.pop("upstream_lang", None)
+        formatting = metadata.pop("formatting", None)
+        font = metadata.pop("font", None)
+        if (
+            not isinstance(upstream, dict)
+            or upstream.keys() != {"wm", "community"}
+            or not isinstance(formatting, dict)
+            or formatting.keys() != {"layout", "currency", "countdown", "line_break"}
+            or metadata.keys()
+            - {
+                "id",
+                "config_value",
+                "html_lang",
+                "native_name",
+                "aliases",
+                "suffixes",
+                "ui_fallback",
+            }
+        ):
+            raise ValueError("locale.json")
+        if "en" != metadata.get("ui_fallback", "en"):
+            raise ValueError("ui_fallback")
+        if font is not None and (
+            not isinstance(font, dict)
+            or font.keys() != {"pack_id", "fallback"}
+            or not isinstance(font["pack_id"], str)
+            or font["fallback"] != "text"
+        ):
+            raise ValueError("font")
+        metadata.update(
+            upstream,
+            formatting=LocaleFormatting(**formatting),
+            font_profile=font["pack_id"] if font else None,
+            font_fallback=font["fallback"] if font else None,
+        )
+    elif protocol == 2 and metadata.get("id") == "tc":
+        metadata.update(formatting=_LEGACY_TC_FORMATTING, font_fallback="text")
+    try:
+        return LocaleSpec(**metadata)
+    except TypeError as exc:
+        raise ValueError("locale.json") from exc
+
+
+def _decode_locale(pack_id, snapshot, descriptor=None):
+    from .game_terms import validate_indexed_terms, validate_terms
+    from .parser import validate_command_catalog
+    from .ui_messages import validate_messages
+
+    members = set(snapshot.members)
+    if not _PROTOCOL_MEMBERS <= members:
+        raise ValueError(pack_id)
+
+    def read(member):
+        result = json.loads(snapshot.read_bytes(member), object_pairs_hook=_unique_object)
+        if not isinstance(result, dict):
+            raise ValueError(member)
+        return result
+
+    metadata = read("locale.json")
+    protocol = metadata.pop("protocol", None)
+    if type(protocol) is not int or protocol not in (1, 2, 3):
+        raise ValueError(pack_id)
+    if protocol >= 2 and members != _PROTOCOL_MEMBERS | {"commands.json"}:
+        raise ValueError(pack_id)
+    spec = _locale_spec(metadata, protocol)
+    if descriptor:
+        display = descriptor.panel_locale
+        if descriptor.locale_protocol != protocol and (
+            descriptor.locale_protocol is not None or protocol == 3
+        ):
+            raise ValueError("locale protocol")
+        if display and any(
+            getattr(display, key) != getattr(spec, key)
+            for key in ("id", "config_value", "html_lang", "native_name")
+        ):
+            raise ValueError("locale display")
+        if protocol == 3 and (
+            not display
+            or display.suffixes != spec.suffixes
+            or display.aliases != spec.aliases
+            or display.font_pack_id != spec.font_profile
+        ):
+            raise ValueError("locale display")
+    extensions = {}
+    if protocol == 1:
+        terms = validate_terms(read("terms.json"))
+    else:
+        terms, values, sources, base_names, item_aliases = validate_indexed_terms(
+            read("terms.json"), legacy=protocol == 2
+        )
+        commands, command_aliases, command_filters = validate_command_catalog(
+            read("commands.json"), legacy=protocol == 2
+        )
+        extensions = {
+            "term_values": values,
+            "term_sources": sources,
+            "base_names": base_names,
+            "commands": commands,
+            "command_aliases": command_aliases,
+            "command_filters": command_filters,
+            "item_aliases": item_aliases,
+        }
+    legacy_tc = (pack_id, snapshot.version, protocol) == ("locale-tc", "1.0.0", 2)
+    messages, missing = validate_messages(
+        read("ui.json"), protocol=protocol, spec=spec, legacy_tc=legacy_tc
+    )
+    if protocol >= 2 and missing:
+        raise ValueError(f"ui.json: missing {', '.join(sorted(missing))}")
+    panel = read("panel.json")
+    for key, value in panel.items():
+        if not isinstance(value, str) or not value.strip() or not key:
+            raise ValueError(key)
+    if not _PANEL_KEYS <= panel.keys():
+        raise ValueError(pack_id)
+    if protocol == 3:
+        from .webpanel import validate_panel_messages
+
+        validate_panel_messages(panel)
+        if descriptor and display.download_hint != panel.get("assets.download_hint"):
+            raise ValueError("locale download hint")
+    if missing:
+        logger.info(
+            "Locale %s %s uses reviewed English for missing UI IDs: %s",
+            spec.id,
+            snapshot.version,
+            ", ".join(sorted(missing)),
+        )
+    return LocaleView(
+        spec,
+        pack_id,
+        snapshot.version,
+        terms,
+        messages,
+        MappingProxyType(panel),
+        missing,
+        protocol=protocol,
+        **extensions,
+    )
+
+
+def locale_registry(views, catalog=()):
+    views = tuple(views)
+    return LocaleRegistry((*_BUILTINS, *(view.spec for view in views)), views, catalog)
+
+
+class LocaleProvider:
+    """从同一插件的受信活动包创建一个请求快照。"""
+
+    def __init__(self, manager):
+        self.manager = manager
+        self._published = BUILTIN_REGISTRY
+        self._publish_lock = Lock()
+        self._observed: tuple[LocaleView, ...] = ()
+        self._catalog = ()
+
+    def snapshot(self):
+        if self.manager is None:
+            return BUILTIN_REGISTRY
+        with self._publish_lock, self.manager._snapshot_lock:
+            return self._snapshot()
+
+    def _snapshot(self):
+        from .asset_packs import AssetPackError
+
+        try:
+            ids = self.manager.descriptor_ids("locale")
+            catalog = self.manager.locale_catalog()
+        except AssetPackError:
+            ids, catalog = (), ()
+        observed = tuple(
+            view for pack_id in ids if (view := self.manager.locale_snapshot(pack_id)) is not None
+        )
+        unchanged_catalog = catalog == self._catalog
+        if (
+            unchanged_catalog
+            and len(observed) == len(self._observed)
+            and all(a is b for a, b in zip(observed, self._observed, strict=True))
+        ):
+            return self._published
+        self._catalog = catalog
+
+        active = observed
+        accepted = []
+        registry = locale_registry((), catalog)
+        while active:
+            deferred = []
+            for view in active:
+                if (
+                    view.spec.ui_fallback is not None
+                    and view.spec.ui_fallback not in registry.specs
+                ):
+                    deferred.append(view)
+                    continue
+                try:
+                    views = [*accepted, view]
+                    registry = locale_registry(views, catalog)
+                except ValueError as exc:
+                    logger.warning(
+                        "Locale pack %s %s rejected: %s", view.pack_id, view.version, exc
+                    )
+                else:
+                    accepted.append(view)
+            if len(deferred) == len(active):
+                for view in deferred:
+                    logger.warning(
+                        "Locale pack %s %s rejected: unresolved ui_fallback %s",
+                        view.pack_id,
+                        view.version,
+                        view.spec.ui_fallback,
+                    )
+                break
+            active = deferred
+        self._observed = observed
+        if (
+            unchanged_catalog
+            and len(accepted) == len(self._published.views)
+            and all(self._published.views.get(view.spec.id) is view for view in accepted)
+        ):
+            return self._published
+        self._published = registry
+        return self._published
+
+    async def request(self):
+        import asyncio
+
+        return await asyncio.to_thread(self.snapshot)
+
+
+def registry() -> LocaleRegistry:
+    return _REGISTRY.get()
+
+
+@contextmanager
+def use_registry(view: LocaleRegistry):
+    token = _REGISTRY.set(view)
+    try:
+        yield view
+    finally:
+        _REGISTRY.reset(token)
+
+
+def normalize_lang(word: object) -> str | None:
+    return registry().normalize(word)
 
 
 def coerce_lang(value: object) -> str:
-    """存档、配置里读出的值：合法就用（配置写 cn / en，也接受 zh），否则回落默认中文。"""
     return normalize_lang(value) or DEFAULT_LANG
+
+
+def tc_page_pattern():
+    return _TC_PAGE_RE
+
+
+_TC_PAGE_RE = re.compile(TC_PAGE_PATTERN)
+
+
+def uses_tc_pack() -> bool:
+    """兼容旧调用方的繁中排版能力。"""
+    view = locale_view()
+    return bool(view and view.term_values and view.spec.formatting.layout == "traditional-chinese")
+
+
+def localized_commands():
+    view = locale_view()
+    return view.commands if view else {}
+
+
+def required_font_pack(lang=None):
+    spec = locale_spec(lang)
+    return spec.font_profile if spec.font_fallback == "text" else None
+
+
+def language_status(saved, locales=None, *, manager=None, cards=False):
+    """分别返回持久设置、请求语言与可执行的恢复动作。"""
+    locales = locales if locales is not None else registry()
+    saved = saved if isinstance(saved, str) and saved else None
+    actual = locales.normalize(saved)
+    status = {
+        "saved_language": saved,
+        "effective_language": actual or DEFAULT_LANG,
+        "reason": None,
+        "recovery_action": None,
+    }
+    if saved and not actual:
+        status.update(reason="pack_unavailable", recovery_action="restore_language_pack")
+    if cards and actual and (spec := locales.specs[actual]).font_fallback == "text":
+        from .render import locale_fonts
+
+        if locale_fonts(manager, spec.font_profile) is None:
+            status.update(reason="font_unavailable", recovery_action="restore_font_pack")
+    return status
+
+
+def install_guide(lang):
+    if isinstance(lang, str) and lang.casefold() in TC_ALIASES:
+        return TC_INSTALL_GUIDE
+    row = next(
+        (row for row in registry().catalog.values() if lang in (row.id, row.config_value)), None
+    )
+    return format_ui("language.pack_install_guide", language=row.native_name if row else lang)
 
 
 def current_lang() -> str:
     return _LANG.get()
 
 
+def locale_spec(lang=None) -> LocaleSpec:
+    return registry().specs[coerce_lang(current_lang() if lang is None else lang)]
+
+
+def locale_view(lang=None) -> LocaleView | None:
+    return registry().views.get(locale_spec(lang).id)
+
+
+def legacy_chinese_view():
+    """旧跨语言词表与命令查询仍绑定已发布的首包。"""
+    return registry().views.get("tc")
+
+
+def tc_commands():
+    """旧调用方可在内建语言上下文查询繁中命令目录。"""
+    view = legacy_chinese_view()
+    return view.commands if view else {}
+
+
+def format_ui(message_id: str, **args) -> str:
+    """使用当前请求语言的具名文案。"""
+    from .ui_messages import ui
+
+    return ui(message_id, **args)
+
+
+def generation():
+    view = locale_view()
+    return view.generation if view else None
+
+
+def upstream_lang(service: str, *, builtin_default=None) -> str:
+    spec = locale_spec()
+    if spec.id == "zh" and builtin_default is not None:
+        return builtin_default
+    if service == "wm":
+        return spec.wm
+    if service == "community":
+        return spec.community
+    raise ValueError(service)
+
+
 def is_en() -> bool:
-    return _LANG.get() == "en"
+    """第三语言未键化的旧调用统一沿用英文兼容值。"""
+    return current_lang() != "zh"
 
 
 @contextmanager
 def use_lang(lang: object) -> Iterator[str]:
-    """在 with 块内切换当前语言，退出时恢复。"""
-    token = _LANG.set(coerce_lang(lang))
+    token = set_lang(lang)
     try:
-        yield _LANG.get()
+        yield current_lang()
     finally:
-        _LANG.reset(token)
+        reset_lang(token)
 
 
 def set_lang(lang: object):
-    """不能用 with 的地方（异步生成器跨 yield）用它，配合 ``reset_lang`` 成对使用。"""
     return _LANG.set(coerce_lang(lang))
 
 
@@ -77,21 +746,42 @@ def reset_lang(token) -> None:
     _LANG.reset(token)
 
 
-def L(zh: str, en: Optional[str] = None) -> str:  # noqa: N802 - 短名便于就地双语
-    """就地双语文案：英文模式且给了英文时返回英文，否则返回中文。"""
-    if en is not None and _LANG.get() == "en":
-        return en
-    return zh
+async def localized_stream(stream, view, lang=None):
+    """每次进入生成器时恢复请求上下文，yield 给调用方之前退出作用域。"""
+    try:
+        while True:
+            with use_registry(view), use_lang(current_lang() if lang is None else lang):
+                try:
+                    result = await anext(stream)
+                except StopAsyncIteration:
+                    return
+            yield result
+    finally:
+        with use_registry(view), use_lang(current_lang() if lang is None else lang):
+            await stream.aclose()
+
+
+def L(zh: T, en: T | None = None) -> T:  # noqa: N802
+    return en if en is not None and is_en() else zh
 
 
 def lang_suffix(lang: object) -> str:
-    """面向用户的语言后缀写法：中文写 cn，英文写 en。"""
-    return "en" if coerce_lang(lang) == "en" else "cn"
+    return locale_spec(lang).suffixes[0]
 
 
 def lang_label(lang: object) -> str:
-    """语言的展示名（用当前语言写）。"""
-    lang = coerce_lang(lang)
-    if _LANG.get() == "en":
-        return "English" if lang == "en" else "Chinese"
-    return "英文" if lang == "en" else "中文"
+    spec = locale_spec(lang)
+    if spec.id in LANGS:
+        if locale_view():
+            return format_ui("language.name." + spec.id)
+        if is_en():
+            return "English" if spec.id == "en" else "Chinese"
+        return "英文" if spec.id == "en" else "中文"
+    return spec.native_name
+
+
+def saved_lang(value: object) -> str | None:
+    """离线或未挂载时保留旧存档偏好。"""
+    if not isinstance(value, str):
+        return None
+    return normalize_lang(value) or (value if _CODE.fullmatch(value) else None)

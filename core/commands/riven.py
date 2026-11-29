@@ -25,12 +25,19 @@ from .. import damage_calc as dc
 from .. import formatters as fmt
 from .. import riven_analysis as RA
 from ..api_client import WarframeAPIError, fuzzy_hits, public_error_text
-from ..i18n import L, is_en
+from .. import i18n
+from ..game_terms import game_label, tc_query_english, term
+from ..i18n import current_lang, is_en, uses_tc_pack
 from ..logging_compat import logger
 from ..request_queue import QueueUnavailable
+from ..ui_messages import ui
+from ..parser import RIVEN_STAT_ZH, tc_filter_tokens
 from .base import Action, Reply, _num, err_card
 from .market import _disp_name
-from .vision import _IMAGE_DOWNLOAD_ERROR, _ImageRejected, _vision_slot
+from .vision import (
+    _ImageRejected,
+    _vision_slot,
+)
 
 # 「词条范围」组合写法的归一：全角数字 / 加号走 NFKC，U+2212 减号另补一刀
 _COMBO_TRANS = str.maketrans({"−": "-", "－": "-"})
@@ -41,6 +48,50 @@ _TRAIT_ROLLS = {"3+1": "3+1-", "3+1-": "3+1-", "2+1": "2+1-", "2+1-": "2+1-"}
 # 行情是附加信息；家族解析与单次完整词条查询共用一个前台预算。
 RIVEN_ANALYSIS_PRICE_BUDGET_S = 3.0
 RIVEN_ANALYSIS_PRICE_REQUEST_TIMEOUT_S = 1.5
+
+
+def _analysis_example():
+    if uses_tc_pack():
+        return i18n.tc_commands()["analysis"].examples[0].partition(" ")[2].removesuffix(" -tc")
+    if is_en():
+        return "Ohma CriticalDamage82.8 Range1.6 -Heat45.8"
+    return "欧玛 暴伤82.8 范围1.6 攻速45.8 负滑暴81.3"
+
+
+def _analysis_stat_hint(sid):
+    if uses_tc_pack():
+        return fmt._stat_name(sid)
+    return fmt._stat_name(sid).replace(" ", "") if is_en() else RIVEN_STAT_ZH.get(sid, sid)
+
+
+def _riven_name(row):
+    if uses_tc_pack():
+        return riven_rating.weapon_label(row)
+    if is_en():
+        return row.get("en") or row.get("zh")
+    return row.get("zh") or row.get("en")
+
+
+def _riven_stat_input(token, lookup):
+    from ..parser import tc_filter
+
+    return (
+        lookup.get(token)
+        or lookup.get(token.casefold())
+        or (
+            tc_filter("wr", "stat", token) or fmt.tc_riven_stat_aliases().get(token)
+            if i18n.tc_commands()
+            else None
+        )
+    )
+
+
+def _riven_combo_token(token):
+    folded = _fold_combo(token)
+    for mark in tc_filter_tokens("wr", "neg_mark"):
+        if folded.endswith(mark):
+            return folded.removesuffix(mark) + "负"
+    return folded
 
 
 def _fold_combo(t: str) -> str:
@@ -62,7 +113,7 @@ def _target_argument(tokens, index):
         faction = dc.FACTION_ALIASES.get(tokens[start].lower())
         if faction is not None:
             return {"enemy": None, "faction": faction}, start + 1
-        raise riven_rating.CardError(L("请核对敌人名称", "Check the enemy name"))
+        raise riven_rating.CardError(ui("riven.recommend.check_the_enemy_name"))
     if option := dc.target_option(raw):
         if raw in dc._STANDARD_TARGET_WORDS:
             option.pop("headshot")
@@ -73,7 +124,8 @@ def _target_argument(tokens, index):
                 [_fold_combo(token).lower() for token in tokens[index : index + 3]]
             )
         except damage_engine.EngineError as exc:
-            raise riven_rating.CardError(str(exc)) from exc
+            message = ui("riven.recommend.weakpoint_input") if uses_tc_pack() else str(exc)
+            raise riven_rating.CardError(message) from exc
         if option:
             return option, index + end
     if faction := dc.FACTION_ALIASES.get(raw):
@@ -87,9 +139,20 @@ def _target_argument(tokens, index):
 def _card_parameters(tokens, *, target):
     mode = rank = polarity = None
     modes = riven_rating.MODES
+    if i18n.tc_commands():
+        modes = {
+            **modes,
+            **{
+                token: mode
+                for raw in tokens or ()
+                if (token := _fold_combo(raw).lower()) and (mode := riven_rating.tc_mode(token))
+            },
+        }
     content, arcanes, combat = [], [], {}
     exilus = None
-    tokens = tokens or []
+    tokens = list(tokens or ())
+    if i18n.tc_commands():
+        tokens = dc._tc_damage_arguments(tokens, "damage")
     folded = [_fold_combo(token).lower() for token in tokens]
     mode_tokens = {i for i, token in enumerate(folded) if token in modes}
     index = 0
@@ -115,27 +178,22 @@ def _card_parameters(tokens, *, target):
         if token in {"赋能", "arcane"}:
             arcane, index = dc.read_ranked_equipment(tokens, index, arcane=True)
             if arcane is None:
-                raise riven_rating.CardError(L("请核对赋能名称", "Check the Arcane name"))
+                raise riven_rating.CardError(ui("riven.recommend.check_the_arcane_name"))
             if not dc.arcane_rank_valid(arcane):
                 raise riven_rating.CardError(
-                    L(
-                        f"赋能等级应为 0–{arcane['max_rank']}",
-                        f"Arcane rank must be 0–{arcane['max_rank']}",
-                    )
+                    ui("riven.recommend.arcane_rank_must_be_0", max_rank=arcane["max_rank"])
                 )
             arcanes.append(arcane)
         elif token in {"扩展槽", "exilus"}:
             if exilus is not None:
-                raise riven_rating.CardError(L("扩展槽最多选一张 MOD", "Select one Exilus MOD"))
+                raise riven_rating.CardError(ui("riven.recommend.select_one_exilus_mod"))
             if index < len(tokens) and _fold_combo(tokens[index]).lower() in {"自动", "auto"}:
                 exilus = {"mode": "auto"}
                 index += 1
             else:
                 exilus, index = dc.read_ranked_equipment(tokens, index, arcane=False)
                 if exilus is None:
-                    raise riven_rating.CardError(
-                        L("请核对扩展槽 MOD 名称", "Check the Exilus MOD name")
-                    )
+                    raise riven_rating.CardError(ui("riven.recommend.check_the_exilus_mod_name"))
         elif (selection := _target_argument(tokens, index - 1))[0]:
             dc.merge_target_options(target, selection[0])
             index = selection[1]
@@ -147,14 +205,12 @@ def _card_parameters(tokens, *, target):
         elif token.startswith(("等级", "rank=")):
             value = re.fullmatch(r"(?:等级=?|rank=)([0-8])", token)
             if not value:
-                raise riven_rating.CardError(L("紫卡等级应为 0 到 8", "Rank must be 0–8"))
+                raise riven_rating.CardError(ui("riven.recommend.rank_must_be_0_8"))
             rank = int(value[1])
         elif token.startswith(("极性=", "polarity=")):
             polarity = riven_rating.POLARITIES.get(token.split("=", 1)[1])
             if polarity is None:
-                raise riven_rating.CardError(
-                    L("极性可填 madurai、vazarin 或 naramon", "Use madurai, vazarin, or naramon")
-                )
+                raise riven_rating.CardError(ui("riven.recommend.use_madurai_vazarin_or_naramon"))
         else:
             content.append(raw)
     options = damage_engine.combat_replay_options(combat)
@@ -177,12 +233,12 @@ async def _card_equipment(host, port, options):
     selected = dict(options)
     if arcanes := options.get("arcanes"):
         selected["arcanes"] = [
-            damage_engine.catalog_equipment(arc, equipment["arcanes"], L("赋能", "Arcane"))
+            damage_engine.catalog_equipment(arc, equipment["arcanes"], ui("rank.category_arcane"))
             for arc in arcanes
         ]
     if (exilus := options.get("exilus")) and exilus != {"mode": "auto"}:
         selected["exilus"] = damage_engine.catalog_equipment(
-            exilus, equipment["utilityMods"], L("扩展槽", "Exilus MOD")
+            exilus, equipment["utilityMods"], ui("riven.recommend.exilus_mod")
         )
     return selected
 
@@ -236,28 +292,29 @@ def _progress_notice(host, event):
         nonlocal sent
         if not sent and send is not None and event is not None:
             sent = True
-            text = L(
-                "⏳ 正在后台计算，预计需要数十秒至数分钟。复杂灵化循环单次求解最多约 10 分钟。",
-                "⏳ Calculating in the background. This usually takes seconds to a few minutes. "
-                "A complex Incarnon search can take up to about 10 minutes.",
-            )
+            text = ui("riven.recommend.calculating_in_the_background_this_usually_takes")
             platform_name = getattr(event, "get_platform_name", lambda: "")()
             if platform_name == "qq_official" and getattr(
                 getattr(event, "message_obj", None), "group_id", None
             ):
-                text += L(
-                    "QQ群的 5 分钟回复窗口内会自动发送结果，超时可重发同一条请求查询。",
-                    " Results are sent automatically within QQ's 5-minute group reply window. "
-                    "After that, resend the same request to check the result.",
-                )
+                text += ui("riven.recommend.results_are_sent_automatically_within_qq_s")
             else:
-                text += L("算完后自动发送结果。", " Results will be sent automatically.")
+                text += ui("riven.recommend.results_will_be_sent_automatically")
             await send(event, text)
 
     return notify
 
 
 def _recommendation_error(exc):
+    if uses_tc_pack():
+        if isinstance(exc, damage_engine.EngineTimeout):
+            return ui("riven.build.the_request_timed_out_try_again_shortly")
+        if isinstance(exc, damage_engine.EngineUnreachable):
+            return ui("riven.build.the_standalone_engine_is_offline_or_unreachable")
+        if isinstance(exc, QueueUnavailable):
+            return ui("riven.recommend.queue_unavailable")
+        if not isinstance(exc, portable_riven.CoverageUnavailable):
+            return ui("riven.recommend.execution_failed")
     if isinstance(
         exc,
         (
@@ -270,18 +327,12 @@ def _recommendation_error(exc):
     if isinstance(exc, (damage_engine.EngineError, QueueUnavailable)):
         detail = str(exc)
     else:
-        detail = L("引擎回执不完整，请重试", "The engine response was incomplete. Try again.")
-    return L(
-        f"独立引擎推荐暂不可用 · {detail}",
-        f"Standalone engine recommendations unavailable · {detail}",
-    )
+        detail = ui("riven.recommend.the_engine_response_was_incomplete_try_again")
+    return ui("riven.recommend.standalone_engine_recommendations_unavailable", detail=detail)
 
 
 def _loadout_engine_required():
-    return L(
-        "请管理员在后台「伤害引擎」启用完整模拟并连接独立引擎。",
-        "Ask an admin to enable Full Simulation under Damage Engine and connect the standalone engine.",
-    )
+    return ui("riven.recommend.ask_an_admin_to_enable_full_simulation")
 
 
 def _xh_element(toks: list[str]) -> tuple[Optional[str], Optional[str]]:
@@ -343,31 +394,13 @@ class RivenCommands:
         if not toks:
             _n_alias = len(self.client._aliases.get("lich_items", {}))
             return err_card(
-                L("没有写武器名", "No weapon name given"),
-                L(
-                    "按 xh 武器名 [元素] [数值] 的格式重发，例如「xh 赤毒怒雷」",
-                    'Resend as xh <weapon> [element] [min %], e.g. "xh Kuva Ayanga"',
-                ),
-                (L("用法", "Usage"), L("xh 武器名 [元素] [数值]", "xh <weapon> [element] [min %]")),
-                L(
-                    "· 示例　xh 赤毒怒雷 ｜ xh 信条弧电离子枪 辐射 ｜ xh 赤毒海克 50",
-                    "· Examples　xh Kuva Ayanga ｜ xh Tenet Arca Plasmor radiation ｜ xh Kuva Hek 50",
-                ),
-                (
-                    L("元素", "Elements"),
-                    L(
-                        "磁力/电击/毒素/火焰/冰冻/冲击/切割/辐射",
-                        "magnetic / electricity / toxin / heat / cold / impact / slash / radiation",
-                    ),
-                ),
-                (
-                    L("已收录", "Known weapons"),
-                    L(
-                        f"{_n_alias} 个中文写法（赤毒/信条/终幕三类）",
-                        f"{_n_alias} name entries (Kuva / Tenet / Coda)",
-                    ),
-                ),
-                title=L("玄骸拍卖", "Lich Weapon Auctions"),
+                ui("lich.no_weapon"),
+                ui("lich.no_weapon_fix"),
+                (ui("common.usage"), ui("lich.usage_text")),
+                ui("lich.examples"),
+                (ui("lich.elements_label"), ui("lich.elements_list")),
+                (ui("lich.known_label"), ui("lich.known_count", count=_n_alias)),
+                title=ui("lich.title"),
             )
         max_words = max(
             (len(name.split()) for name in self.client._aliases.get("lich_items", {})), default=1
@@ -396,18 +429,19 @@ class RivenCommands:
         if not slug:
             near = fuzzy_hits(first, list(self.client._aliases.get("lich_items", {})), n=3) or []
             return err_card(
-                L(f"未找到玄骸武器「{first}」", f'Lich weapon not found: "{first}"'),
-                L(
-                    "支持赤毒/信条/终幕三类，可只写后半段（如「怒雷」）；或照候选改名重发",
-                    "Kuva, Tenet and Coda weapons are supported; "
-                    'the second half alone also works (e.g. "Ayanga"), or resend using a suggestion',
-                ),
-                (L("你是不是想找", "Did you mean"), L("、", ", ").join(near)) if near else "",
-                title=L("玄骸拍卖", "Lich Weapon Auctions"),
+                ui("lich.not_found", query=first),
+                ui("lich.not_found_fix"),
+                (ui("common.did_you_mean"), ui("common.list_separator").join(near)) if near else "",
+                title=ui("lich.title"),
             )
 
         info = self.client.lich_weapon_info(slug)
-        name = (info.get("en") or slug) if is_en() else (info.get("zh") or slug)
+        if uses_tc_pack():
+            name = term(
+                f"asset:market/lich/{slug}", "name", official_en=info.get("en", "")
+            ).display()
+        else:
+            name = (info.get("en") or slug) if is_en() else (info.get("zh") or slug)
         kind = info.get("type") or "lich"
         toks_tail = toks[used:]
         want_eph = any("幻纹" in t or t.casefold() == "ephemera" for t in toks_tail)
@@ -430,15 +464,9 @@ class RivenCommands:
             # 市场侧失败要说清原因（限速/网络），不能糊成「内部错误」；原文只进日志
             logger.warning("[sdjk] 玄骸拍卖查询失败（%s）：%s", slug, exc)
             return err_card(
-                L(
-                    f"warframe.market 查询失败：{public_error_text(exc)}",
-                    f"warframe.market query failed: {public_error_text(exc)}",
-                ),
-                L(
-                    "多为市场限速（429）或网络抖动，稍等一两分钟重试即可",
-                    "Usually market rate limiting (429) or a network blip; retry in a minute or two",
-                ),
-                title=L("玄骸拍卖", "Lich Weapon Auctions"),
+                ui("lich.query_failed", error=public_error_text(exc)),
+                ui("lich.query_failed_fix"),
+                title=ui("lich.title"),
             )
         pool = auctions
         if want_eph:
@@ -460,60 +488,55 @@ class RivenCommands:
 
         filters = []
         if elem_cn:
-            filters.append(elem_cn if not is_en() else str(elem_en).capitalize())
+            filters.append(
+                fmt.lich_element_name(elem_en)
+                if uses_tc_pack()
+                else elem_cn
+                if not is_en()
+                else str(elem_en).capitalize()
+            )
         if min_dmg is not None:
-            filters.append(L(f"伤害≥{min_dmg}%", f"Damage ≥{min_dmg}%"))
+            filters.append(ui("lich.filter_damage", min_dmg=min_dmg))
         if want_eph:
-            filters.append(L("带幻纹", "With Ephemera"))
-        title = L(
-            f"{name} 玄骸拍卖（{len(pool)}条"
-            + ("，" + "·".join(filters) if filters else "")
-            + "）",
-            f"{name} Lich Weapon Auctions ({len(pool)} listings"
-            + (", " + " · ".join(filters) if filters else "")
-            + ")",
+            filters.append(ui("lich.filter_ephemera"))
+        rendered_filters = ""
+        if filters:
+            rendered_filters = (
+                ", " + " · ".join(filters) if current_lang() == "en" else "，" + "·".join(filters)
+            )
+        title = ui(
+            "lich.auctions.one" if len(pool) == 1 and current_lang() == "en" else "lich.auctions",
+            weapon=name,
+            count=len(pool),
+            filters=rendered_filters,
         )
         if not pool:
             if self.client.lich_unsupported(slug):
                 return self._xh_no_category(name, slug, kind, platform)
             elif not auctions:
                 lines = [
-                    L(
-                        "◆ 原因：该武器当前没有挂单（冷门武器挂单少，可过段时间再看）",
-                        "◆ Reason: this weapon has no listings right now (niche weapons have few; check back later)",
-                    ),
-                    L(
-                        "※ ⚠ 怎么改：过段时间重发；或换一把同系列武器查",
-                        "※ ⚠ How to fix: try again later, or check another weapon of the same line",
-                    ),
+                    ui("lich.no_listings"),
+                    ui("lich.no_listings_fix"),
                 ]
             else:
+                filt_sep = " · " if current_lang() == "en" else "·"
+                filt_txt = (
+                    ui("lich.no_matching_filter", filters=filt_sep.join(filters)) if filters else ""
+                )
                 lines = [
-                    L(
-                        "◆ 原因：暂无符合条件的挂单"
-                        + (f"（筛选：{'·'.join(filters)}）" if filters else ""),
-                        "◆ Reason: no listings match"
-                        + (f" (filter: {' · '.join(filters)})" if filters else ""),
-                    ),
-                    L(
-                        "※ ⚠ 怎么改：去掉元素 / 数值 / 幻纹筛选词，或放宽数值下限后重发",
-                        "※ ⚠ How to fix: drop the element / value / ephemera filters, or lower the minimum, then resend",
-                    ),
+                    ui("lich.no_matching_listings", filter=filt_txt),
+                    ui("lich.no_matching_fix"),
                 ]
             return Reply(
                 title,
                 lines,
-                footer=fmt.fmt_platform_footer(
-                    platform, L("warframe.market 玄骸", "warframe.market Lich Weapons")
-                ),
+                footer=fmt.fmt_platform_footer(platform, ui("lich.source")),
             )
         lines = fmt.fmt_lich_table(pool[:12], total=len(pool))
         return Reply(
             title,
             lines,
-            footer=fmt.fmt_platform_footer(
-                platform, L("warframe.market 玄骸", "warframe.market Lich Weapons")
-            ),
+            footer=fmt.fmt_platform_footer(platform, ui("lich.source")),
         )
 
     def _xh_no_category(self, name: str, slug: str, kind: str, platform: str) -> Reply:
@@ -527,55 +550,36 @@ class RivenCommands:
         db = self.client._lich_db()
         has = sum(1 for r in db.values() if r.get("wm") is True)
         total = len(db)
-        sibling = {"sister": "信条", "lich": "赤毒", "coda": "终幕"}.get(kind, "")
-        sibling_en = {"sister": "Tenet", "lich": "Kuva", "coda": "Coda"}.get(kind, "")
-        example = {
-            "sister": "xh 信条弧电离子枪",
-            "lich": "xh 赤毒怒雷",
-            "coda": "xh 信条弧电离子枪",
-        }.get(kind, "xh 信条弧电离子枪")
-        example_en = {
-            "sister": "xh Tenet Arca Plasmor",
-            "lich": "xh Kuva Ayanga",
-            "coda": "xh Tenet Arca Plasmor",
-        }.get(kind, "xh Tenet Arca Plasmor")
+        sibling_key = {
+            "sister": "lich.line_sister",
+            "lich": "lich.line_lich",
+            "coda": "lich.line_coda",
+        }.get(kind)
+        sibling = ui(sibling_key) if sibling_key else ""
+        example = (
+            {
+                "sister": "xh Tenet Arca Plasmor",
+                "lich": "xh Kuva Ayanga",
+                "coda": "xh Tenet Arca Plasmor",
+            }.get(kind, "xh Tenet Arca Plasmor")
+            if is_en()
+            else {
+                "sister": "xh 信条弧电离子枪",
+                "lich": "xh 赤毒怒雷",
+                "coda": "xh 信条弧电离子枪",
+            }.get(kind, "xh 信条弧电离子枪")
+        )
         return Reply(
-            L(
-                f"{name} 玄骸拍卖（市场无此类目）",
-                f"{name} Lich Weapon Auctions (No Market Category)",
-            ),
+            ui("lich.no_category_title", name=name),
             [
-                L(
-                    f"◆ 原因：warframe.market 没有「{name}」的拍卖类目",
-                    f'◆ Reason: warframe.market has no auction category for "{name}"',
-                ),
-                L(
-                    f"◆ 说明：这不是识别失败——中文名已正常匹配到 {slug}，是市场侧没这个类目"
-                    f"（已逐把核对全部 {total} 把玄骸武器：{has} 把有挂单、{total - has} 把没有）",
-                    f"◆ Note: this is not a recognition failure — the name matched {slug}; "
-                    f"the market simply has no such category "
-                    f"(all {total} lich weapons checked: {has} have listings, {total - has} do not)",
-                ),
-                L("◆ 替代路径", "◆ Alternatives"),
-                L(
-                    f"· 换一把同系列　发「{example}」",
-                    f'· Try another weapon of the same line　send "{example_en}"',
-                ),
-                L(
-                    f"· 网站自查　warframe.market/zh-hans/auctions/search"
-                    f"?type={kind}&weapon_url_name={slug}",
-                    f"· Check the site　warframe.market/auctions/search"
-                    f"?type={kind}&weapon_url_name={slug}",
-                ),
-                L(
-                    f"· 游戏内交易　这类武器（全部终幕 + 部分近战{sibling}）只能游戏内交易频道收",
-                    f"· In-game trading　these weapons (all Coda + some melee {sibling_en}) "
-                    "can only be bought in the trade chat",
-                ),
+                ui("lich.no_category_reason", name=name),
+                ui("lich.no_category_note", slug=slug, total=total, has=has, missing=total - has),
+                ui("lich.alternatives"),
+                ui("lich.alt_same_line", example=example),
+                ui("lich.alt_site", kind=kind, slug=slug),
+                ui("lich.alt_trade", sibling=sibling),
             ],
-            footer=fmt.fmt_platform_footer(
-                platform, L("warframe.market 玄骸", "warframe.market Lich Weapons")
-            ),
+            footer=fmt.fmt_platform_footer(platform, ui("lich.source")),
         )
 
     async def _lich_slug_by_riven(self, q: str) -> Optional[str]:
@@ -590,48 +594,36 @@ class RivenCommands:
         ``disposition`` 是取消前的旧值（wiki 静态表覆盖 WM，不再重抓），只用来告诉玩家
         已有紫卡数值缩放了多少（新值 = 旧值 × 1.2 / 原倾向）。
         """
-        query = parsed.content_str
+        query = tc_query_english(parsed.content_str)
         weapons = await self.client.wm_riven_weapons()
         unified = RA.UNIFIED_DISPOSITION
-        head = L(
-            f"◆ DE 已取消紫卡倾向：所有武器统一按 {unified:.2f}（{fmt._disp_dots(unified)}）计算",
-            f"◆ DE has removed riven dispositions: all weapons now use {unified:.2f} "
-            f"({fmt._disp_dots(unified)})",
+        head = ui(
+            "riven.disposition.de_has_removed_riven_dispositions_all_weapons",
+            unified=f"{unified:.2f}",
+            dots=fmt._disp_dots(unified),
         )
-        note = L(
-            "◆ 已有紫卡词条不变，数值按「1.2 / 原倾向」缩放；原倾向越低涨得越多",
-            '◆ Existing riven stats are unchanged; values scale by "1.2 / old disposition" '
-            "— the lower the old disposition, the bigger the increase",
-        )
+        note = ui("riven.disposition.existing_riven_stats_are_unchanged_values_scale")
         if not query:
             old = sorted(
                 [w for w in weapons if w.get("disposition")], key=lambda w: w["disposition"]
             )
 
             def _row(w: dict) -> str:
-                return (
-                    f"· {_disp_name(w)}　{w['disposition']:.2f}　×{unified / w['disposition']:.2f}"
-                )
+                return f"· {(_riven_name(w) if uses_tc_pack() else _disp_name(w))}　{w['disposition']:.2f}　×{unified / w['disposition']:.2f}"
 
             lines = [
                 head,
                 note,
-                L(
-                    "◆ 涨幅最大 Top8（原倾向最低）",
-                    "◆ Biggest Increases Top 8 (lowest old disposition)",
-                ),
-                L("　武器　原倾向　数值缩放", "　Weapon　Old Disp.　Value Scale"),
+                ui("riven.disposition.biggest_increases_top_8_lowest_old_disposition"),
+                ui("riven.disposition.weapon_old_disp_value_scale"),
             ]
             lines += [_row(w) for w in old[:8]]
-            lines += [
-                L(
-                    "◆ 降幅最大 Top5（原倾向最高）",
-                    "◆ Biggest Decreases Top 5 (highest old disposition)",
-                )
-            ] + [_row(w) for w in old[::-1][:5]]
-            lines.append(L("◆ 查单把武器：紫卡倾向 武器名", "◆ For one weapon: dispo <weapon>"))
+            lines += [ui("riven.disposition.biggest_decreases_top_5_highest_old_disposition")] + [
+                _row(w) for w in old[::-1][:5]
+            ]
+            lines.append(ui("riven.disposition.for_one_weapon_dispo_weapon"))
             return Reply(
-                L("紫卡倾向（已统一 1.2）", "Riven Dispositions (Unified 1.2)"),
+                ui("riven.disposition.riven_dispositions_unified_1_2"),
                 lines,
                 footer=fmt.fmt_platform_footer(platform),
             )
@@ -645,21 +637,21 @@ class RivenCommands:
                 hits = [w for w in weapons if w.get("url_name") == aurl]
                 stage = "alias"
         if not hits:
-            close = (
-                matching.suggest_zh(query, weapons, zh="en", en="zh")
-                if is_en()
-                else matching.suggest_zh(query, weapons)
-            )
+            if uses_tc_pack():
+                close = await self.client.suggest_riven_weapons(query)
+            else:
+                close = (
+                    matching.suggest_zh(query, weapons, zh="en", en="zh")
+                    if is_en()
+                    else matching.suggest_zh(query, weapons)
+                )
             return err_card(
-                L("未找到该武器", "Weapon not found"),
-                L(
-                    "照候选改名重发" if close else "换官方中文名或英文名重发",
-                    "Resend using one of the suggestions"
-                    if close
-                    else "Check the spelling and resend with the weapon's official English name",
-                ),
-                (L("你是不是想找", "Did you mean"), L("、", ", ").join(close)) if close else "",
-                title=L("紫卡倾向", "Riven Disposition"),
+                ui("riven.disposition.weapon_not_found"),
+                (ui("riven.weapon.suggestion_hint") if close else ui("riven.weapon.official_hint")),
+                (ui("riven.disposition.did_you_mean"), ui("common.list_separator").join(close))
+                if close
+                else "",
+                title=ui("riven.disposition.riven_disposition"),
             )
         logger.info(
             "[sdjk] 倾向武器解析：%s → %s（%s）", query, "/".join(matching.zh_names(hits)), stage
@@ -687,6 +679,8 @@ class RivenCommands:
             rt, gp = w.get("riven_type", ""), w.get("group", "")
             if not rt and not gp:
                 rt, gp = base_rt, base_gp
+            if uses_tc_pack():
+                return fmt.splice_class_name(RA.weapon_class(rt, gp))
             return fmt.riven_type_cn(rt, gp)
 
         def _scale(w: dict) -> str:
@@ -697,26 +691,26 @@ class RivenCommands:
         _h0 = hits[0]
         _d0 = float(_h0.get("disposition") or 0)
         lines = [
-            L(
-                f"◆ {_disp_name(_h0)}："
-                f"倾向 {unified:.2f}（{fmt._disp_dots(unified)}）｜{_cls(_h0)}",
-                f"◆ {_disp_name(_h0)}: "
-                f"Disposition {unified:.2f} ({fmt._disp_dots(unified)})｜{_cls(_h0)}",
+            ui(
+                "riven.disposition.disposition",
+                weapon=_riven_name(_h0) if uses_tc_pack() else _disp_name(_h0),
+                unified=f"{unified:.2f}",
+                dots=fmt._disp_dots(unified),
+                category=_cls(_h0),
             ),
-            L(
-                f"◆ 原倾向 {_d0:.2f} → 已有紫卡数值 ×{unified / _d0:.2f}",
-                f"◆ Old disposition {_d0:.2f} → existing riven values ×{unified / _d0:.2f}",
+            ui(
+                "riven.disposition.old_disposition_existing_riven_values",
+                old_disposition=f"{_d0:.2f}",
+                scale=f"{unified / _d0:.2f}",
             )
             if _d0 > 0
-            else L("◆ 原倾向：无数据", "◆ Old disposition: no data"),
+            else ui("riven.disposition.old_disposition_no_data"),
         ]
         if len(hits) > 1:
-            lines.append(L(f"◆ 同家族（共 {len(hits)} 种）", f"◆ Same family ({len(hits)} total)"))
-            lines.append(
-                L("　武器　原倾向　数值缩放　类别", "　Weapon　Old Disp.　Value Scale　Category")
-            )
+            lines.append(ui("riven.disposition.same_family_total", count=len(hits)))
+            lines.append(ui("riven.disposition.weapon_old_disp_value_scale_category"))
             lines += [
-                f"· {_disp_name(w)}　{_scale(w)}　"
+                f"· {_riven_name(w) if uses_tc_pack() else _disp_name(w)}　{_scale(w)}　"
                 # ★ 2026-09-24：带上 group —— WM 把曲翼枪械的 rivenType 也标成
                 #   rifle（翠雀显示成「步枪」），group 才是准的（曲翼枪械/守护武器）
                 f"{_cls(w)}"
@@ -724,13 +718,17 @@ class RivenCommands:
             ]
         lines.append(head)
         return Reply(
-            L(f"紫卡倾向：{query}", f"Riven Disposition: {query}"),
+            ui(
+                "riven.disposition.riven_disposition_detail",
+                query=_riven_name(_h0) if uses_tc_pack() else query,
+            ),
             lines,
             footer=fmt.fmt_platform_footer(platform),
         )
 
     # 「词条范围」的组合写法（用户口径：不写组合默认 3正1负）
     # 键 = **_fold_combo 归一后**的写法：`2+1` / `2+1-` / `2+1负` 三者同义（3+1 同）。
+    _DEFAULT_RANGE_COMBO = (3, 1)
     _RANGE_COMBOS = {
         "2+": (2, 0),
         "2+1": (2, 1),
@@ -777,10 +775,10 @@ class RivenCommands:
         """
         try:  # 服务器以包成员加载，相对导入才可靠（同 _h_riven_analysis）
             from .. import riven_analysis as RA
-            from ..parser import _STAT_LOOKUP, RIVEN_STAT_ZH
+            from ..parser import _STAT_LOOKUP
         except ImportError:  # pragma: no cover - 本地直跑
             from core import riven_analysis as RA
-            from core.parser import _STAT_LOOKUP, RIVEN_STAT_ZH
+            from core.parser import _STAT_LOOKUP
 
         cls = None
         scope = ""
@@ -790,6 +788,9 @@ class RivenCommands:
             t = (tok or "").strip()
             if not t:
                 continue
+            if i18n.tc_commands() and (official_class := fmt.tc_splice_class(t)):
+                cls, scope = official_class, fmt.splice_class_name(official_class, locale="tc")
+                continue
             if t in self._SPLICE_CLASSES:
                 cls = self._SPLICE_CLASSES[t]
                 scope = t
@@ -798,12 +799,14 @@ class RivenCommands:
                 cls = self._SPLICE_CLASSES_EN[t.lower()]
                 scope = t.capitalize()
                 continue
-            sid = _STAT_LOOKUP.get(t) or _STAT_LOOKUP.get(t.casefold())
+            sid = _riven_stat_input(t, _STAT_LOOKUP)
             if sid and stat is None:
                 stat = sid
                 continue
             weapon_toks.append(t)
-        query = " ".join(weapon_toks).strip()
+        if cls and uses_tc_pack():
+            scope = fmt.splice_class_name(cls)
+        query = tc_query_english(" ".join(weapon_toks).strip())
         if query:
             try:
                 weapon = await self.client.resolve_riven_weapon(query)
@@ -812,46 +815,38 @@ class RivenCommands:
             if not weapon:
                 tips = await self.client.suggest_riven_weapons(query)
                 return err_card(
-                    L(
-                        f"未找到紫卡武器或词条「{query}」",
-                        f'No riven weapon or stat found: "{query}"',
-                    ),
-                    L(
-                        "照候选改名重发"
+                    ui("riven.splice.no_riven_weapon_or_stat_found", query=query),
+                    (
+                        ui("riven.weapon.suggestion_hint")
                         if tips
-                        else "换官方中文名、武器类（步枪/霰弹枪/手枪/空战/近战）或词条名重发",
-                        "Resend using one of the suggestions"
-                        if tips
-                        else "Resend with the weapon's English name, a weapon class "
-                        "(rifle / shotgun / pistol / archgun / melee) or a stat name",
+                        else ui("riven.splice.search_hint")
                     ),
-                    (L("你是不是想找", "Did you mean"), L("、", ", ").join(tips)) if tips else "",
-                    title=L("紫卡融合", "Riven Splicing"),
+                    (ui("riven.disposition.did_you_mean"), ui("common.list_separator").join(tips))
+                    if tips
+                    else "",
+                    title=ui("riven.splice.riven_splicing"),
                 )
             cls = RA.weapon_class(weapon.get("riven_type", ""), weapon.get("group", ""))
             cls = RA.kitgun_mode_class(
                 weapon.get("en") or weapon.get("zh") or "", cls, weapon.get("riven_type") or ""
             )
-            name = _disp_name(weapon) if is_en() else weapon.get("zh") or weapon.get("en") or query
-            scope = L(
-                f"{name}（{fmt._SPLICE_CLASS_ZH.get(cls, cls)}）",
-                f"{name} ({cls.capitalize() if cls else cls})",
-            )
+            name = (
+                _riven_name(weapon)
+                if uses_tc_pack()
+                else (_disp_name(weapon) if is_en() else _riven_name(weapon))
+            ) or query
+            scope = ui("riven.splice.weapon_scope", name=name, category=fmt.splice_class_name(cls))
         recipes = RA.splice_recipes(cls, stat)
         title, lines = fmt.fmt_riven_splice(
             recipes,
             scope=scope,
-            stat_zh=(fmt._stat_name(stat) if is_en() else RIVEN_STAT_ZH.get(stat, ""))
-            if stat
-            else "",
+            stat_zh=fmt._stat_name(stat, cls or "") if stat else "",
             cls=cls,
         )
         return Reply(
             title,
             lines,
-            footer=fmt.fmt_platform_footer(
-                platform, L("Riven Splicer 配方", "Riven Splicer Recipes")
-            ),
+            footer=fmt.fmt_platform_footer(platform, ui("riven.splice.riven_splicer_recipes")),
         )
 
     async def _h_riven_ranges(self, parsed, event, platform) -> Reply:
@@ -870,7 +865,7 @@ class RivenCommands:
             from core import riven_pools as RP
             from core.parser import _STAT_LOOKUP
 
-        combo = (3, 1)
+        combo = self._DEFAULT_RANGE_COMBO
         stats: list[str] = []
         weapon_toks: list[str] = []
         bad_combo = ""
@@ -878,7 +873,7 @@ class RivenCommands:
             t = (tok or "").strip()
             if not t:
                 continue
-            nt = _fold_combo(t)
+            nt = _riven_combo_token(t)
             if nt in self._RANGE_COMBOS:
                 combo = self._RANGE_COMBOS[nt]
                 continue
@@ -886,52 +881,40 @@ class RivenCommands:
                 # 认识不出但**长得像组合**：别再当武器名的一部分（维护者 2026-10-24）
                 bad_combo = bad_combo or t
                 continue
-            sid = _STAT_LOOKUP.get(t) or _STAT_LOOKUP.get(t.casefold())
+            sid = _riven_stat_input(t, _STAT_LOOKUP)
             if sid:
                 stats.append(sid)
                 continue
             weapon_toks.append(t)
         if bad_combo:
             return err_card(
-                L(f"组合「{bad_combo}」不认识", f'Unknown combo "{bad_combo}"'),
-                L(
-                    "组合只有 3+1- / 3+ / 2+1- / 2+（也认 2+1 / 3+1 / 2+1负 / 3+1负）。"
-                    "例如「词条范围 冰凇 2+1」",
-                    'Only 3+1- / 3+ / 2+1- / 2+ are valid (2+1 / 3+1 also work). e.g. "rivenranges Glaive Prime 2+1"',
-                ),
+                ui("riven.ranges.unknown_combo", bad_combo=bad_combo),
+                ui("riven.ranges.only_3_1_3_2_1_2"),
                 (
-                    L("用法", "Usage"),
-                    L(
-                        "词条范围 武器名 [2+ / 2+1 / 2+1- / 3+ / 3+1 / 3+1-] [词条名…]",
-                        "rivenranges <weapon> [2+ / 2+1 / 2+1- / 3+ / 3+1 / 3+1-] [stat names…]",
-                    ),
+                    ui("common.usage"),
+                    ui("riven.ranges.rivenranges_weapon_2_2_1_2_1"),
                 ),
-                title=L("紫卡词条范围", "Riven Stat Ranges"),
+                title=ui("riven.ranges.riven_stat_ranges"),
             )
-        query = " ".join(weapon_toks).strip()
+        query = tc_query_english(" ".join(weapon_toks).strip())
         if not query:
             return err_card(
-                L("没有写武器名", "No weapon name given"),
-                L(
-                    "按 词条范围 武器名 [组合] [词条名…] 的格式重发，例如「词条范围 绝路Prime」"
-                    "「词条范围 冰凇 3+」「词条范围 绝路 基伤 多重 毒气 3+1-」",
-                    "Resend as rivenranges <weapon> [combo] [stat names…], "
-                    'e.g. "rivenranges Rubico Prime", "rivenranges Glaive 3+", '
-                    '"rivenranges Rubico Damage Multishot Toxin 3+1-"',
-                ),
+                ui("riven.ranges.no_weapon_name_given"),
+                ui("riven.ranges.resend_as_rivenranges_weapon_combo_stat_names"),
                 (
-                    L("用法", "Usage"),
-                    L(
-                        "词条范围 武器名 [2+ / 2+1 / 2+1- / 3+ / 3+1 / 3+1-] [词条名…]",
-                        "rivenranges <weapon> [2+ / 2+1 / 2+1- / 3+ / 3+1 / 3+1-] [stat names…]",
-                    ),
+                    ui("common.usage"),
+                    ui("riven.ranges.rivenranges_weapon_2_2_1_2_1"),
                 ),
-                title=L("紫卡词条范围", "Riven Stat Ranges"),
+                title=ui("riven.ranges.riven_stat_ranges"),
             )
         item = await self.client.resolve_riven_weapon(query)
         if not item:
             return await self._wm_suggest(query)
-        display = (_disp_name(item) if is_en() else item.get("zh") or item.get("en")) or query
+        display = (
+            _riven_name(item)
+            if uses_tc_pack()
+            else (_disp_name(item) if is_en() else _riven_name(item))
+        ) or query
         cls = RA.weapon_class(item.get("riven_type") or "", item.get("group") or "")
         root, members = RP.family_members(item.get("en") or "", matching.family_index_snapshot())
         pos, unc = RP.available(cls, root, members, positive=True)
@@ -940,12 +923,12 @@ class RivenCommands:
         pool = RP.class_pool(cls)
         spliced = [s for s in pos if (pool.get(s) or {}).get("spliced")]
         pos = [s for s in pos if s not in spliced]
-        only = stats or None
+        only = [RA.stat_id_for_class(stat, cls) for stat in stats]
         dropped: list[str] = []
         if only:
-            keep = set(stats)
+            keep = set(only)
             avail = set(pos) | set(spliced) | set(neg)
-            dropped = [fmt._stat_name(s) for s in stats if s not in avail]
+            dropped = [fmt._stat_name(s, cls or "") for s in only if s not in avail]
             pos = [s for s in pos if s in keep]
             spliced = [s for s in spliced if s in keep]
             neg = [s for s in neg if s in keep]
@@ -967,22 +950,19 @@ class RivenCommands:
         if RA.class_estimated(item.get("riven_type") or "", item.get("group") or ""):
             lines.insert(
                 0,
-                L(
-                    "※ ⚠ 武器类别未知，按步枪基值列估算（区间可能有偏差）",
-                    "※ ⚠ Weapon class unknown; estimated with the rifle base column (ranges may be off)",
-                ),
+                ui("riven.ranges.weapon_class_unknown_estimated_with_the_rifle"),
             )
         return Reply(
             title,
             lines,
-            footer=fmt.fmt_platform_footer(platform, L("紫卡词条池", "Riven Stat Pool")),
+            footer=fmt.fmt_platform_footer(platform, ui("riven.ranges.riven_stat_pool")),
         )
 
     def _riven_text_input(self, parsed, *, keep_weapon_spaces=False) -> _RivenInput:
         """解析手输字段，使文字与图片共用后续的分析规则。"""
-        from ..parser import RIVEN_STAT_ZH
-
         rev = {v: k for k, v in RIVEN_STAT_ZH.items()}
+        if i18n.tc_commands():
+            rev.update(fmt.tc_riven_stat_aliases())
         disp_override = 0.0  # 手输倾向（倾向0.95 / @0.95 / d0.95）
         stats_pos: list[tuple[str, float]] = []
         stats_neg: list[tuple[str, float]] = []
@@ -993,6 +973,7 @@ class RivenCommands:
         _stat_tok = r"([\u4e00-\u9fa5A-Za-z]{1,24}?)(\d+(?:\.\d+)?)"
         _en_neg = r"(?:negative|neg|curse)"
         _toks = [str(x).strip() for x in (parsed.content or [])]
+        negative_prefixes = ("负", "-", *tc_filter_tokens("wr", "neg_mark"))
         _pending_neg = False  # 英文独立的 neg / negative / curse 作用于下一个词条
         for _i, t in enumerate(_toks):
             if not t:
@@ -1000,8 +981,16 @@ class RivenCommands:
             if re.fullmatch(r"[?？]{2,}", t):
                 hidden += 1
                 continue
-            neg = t.startswith(("负", "-"))
-            body = t[1:] if neg else t
+            prefix = next(
+                (
+                    mark
+                    for mark in sorted(negative_prefixes, key=len, reverse=True)
+                    if t.startswith(mark)
+                ),
+                "",
+            )
+            neg = bool(prefix)
+            body = t[len(prefix) :]
             if not neg:
                 # 英文负词条前缀（与 wr 一致：neg / negative / curse）：
                 # 紧贴 `negHeat45.8` / `neg-Heat45.8`，或独立 `neg Heat45.8`；
@@ -1049,7 +1038,13 @@ class RivenCommands:
                 stats_pos.pop(_i)
                 stats_neg.append(_s)
 
-        weapon_name = (" " if keep_weapon_spaces else "").join(weapon_parts)
+        supplied = " ".join(weapon_parts)
+        canonical = tc_query_english(supplied)
+        weapon_name = (
+            canonical
+            if canonical != supplied
+            else (" " if keep_weapon_spaces else "").join(weapon_parts)
+        )
         return _RivenInput(
             weapon_name, stats_pos, stats_neg, hidden, disp_override, splice_unmatched_numeric
         )
@@ -1065,18 +1060,19 @@ class RivenCommands:
 
     async def _h_riven_traits(self, parsed, event, platform) -> Reply:
         """按武器列出词条推荐及出售参考。"""
-        title = L("词条推荐", "Riven Reroll Suggestions")
-        usage = L(
-            "词条推荐 武器名 [模式] [3+1- / 2+1-] [靶标参数]",
-            "riventraits <weapon> [mode] [3+1- / 2+1-] [target options]",
-        )
+        title = ui("riven.recommend.riven_reroll_suggestions")
+        usage = ui("riven.recommend.riventraits_weapon_mode_3_1_2_1")
         cfg = dict(getattr(self, "cfg", {}) or {})
         port = damage_engine.portable_port(cfg)
         target = {}
         roll = "3+1-"
         arguments = []
         for token in parsed.content or ():
-            if combo := _TRAIT_ROLLS.get(_fold_combo(token)):
+            folded = _fold_combo(token)
+            tc_combo = _riven_combo_token(token)
+            if tc_combo != folded:
+                folded = tc_combo.replace("负", "-")
+            if combo := _TRAIT_ROLLS.get(folded):
                 roll = combo
             else:
                 arguments.append(token)
@@ -1084,7 +1080,7 @@ class RivenCommands:
             content, mode, _, _, options = _card_parameters(arguments, target=target)
         except riven_rating.CardError as exc:
             return err_card(str(exc), usage, title=title)
-        query = " ".join(content)
+        query = tc_query_english(" ".join(content))
         choices = riven_rating.match_weapon(query)
         choices, builds, bundled_catalog = await asyncio.to_thread(
             portable_riven.bundled_weapons, query, choices, target, options
@@ -1117,7 +1113,7 @@ class RivenCommands:
                 if not choices:
                     return err_card(catalog_error, usage, title=title)
         if not choices:
-            return err_card(L("请核对武器名称", "Check the weapon name"), usage, title=title)
+            return err_card(ui("riven.recommend.check_the_weapon_name"), usage, title=title)
         lines = []
         on_solve = _progress_notice(self, event)
         for weapon in choices:
@@ -1152,19 +1148,9 @@ class RivenCommands:
                 ) as exc:
                     lines.append("· " + _recommendation_error(exc))
             elif port:
-                lines.append(
-                    L(
-                        "· 独立引擎暂不支持这把武器",
-                        "· The standalone engine does not support this weapon yet",
-                    )
-                )
+                lines.append(ui("riven.recommend.the_standalone_engine_does_not_support_this"))
             else:
-                lines.append(
-                    L(
-                        "· 启用独立引擎后可查看模拟词条推荐。",
-                        "· Enable the standalone engine to see simulated trait suggestions.",
-                    )
-                )
+                lines.append(ui("riven.recommend.enable_the_standalone_engine_to_see_simulated"))
             sale = await self.riven_sale.lookup(
                 str(cfg.get("riven_sale_sheet_url") or ""),
                 weapon,
@@ -1177,12 +1163,13 @@ class RivenCommands:
         return Reply(
             title,
             lines,
-            footer=fmt.fmt_platform_footer(platform, L("词条推荐", "Reroll suggestions")),
+            footer=fmt.fmt_platform_footer(platform, ui("riven.recommend.reroll_suggestions")),
         )
 
     async def _no_riven_loadout(
         self, query, mode, target, options, port, event, platform, title, report
     ):
+        query = tc_query_english(query)
         choices = riven_rating.match_weapon(query)
         choices, builds, bundled_catalog = await asyncio.to_thread(
             portable_riven.bundled_weapons, query, choices, target, options
@@ -1214,12 +1201,12 @@ class RivenCommands:
             ) as exc:
                 return report(_recommendation_error(exc))
         if not choices:
-            return report(L("请核对武器名", "Check the weapon name"))
+            return report(ui("riven.recommend.check_the_weapon_name_detail"))
         if len(choices) > 1:
-            names = L("、", ", ").join(riven_rating.weapon_label(row) for row in choices)
-            return report(
-                L(f"请指定武器变体，可选 {names}", f"Specify the weapon variant: {names}")
+            names = ui("common.list_separator").join(
+                riven_rating.weapon_label(row) for row in choices
             )
+            return report(ui("riven.recommend.specify_the_weapon_variant", names=names))
         (weapon,) = choices
         found = catalog.get(weapon["engine_id"])
         try:
@@ -1249,26 +1236,19 @@ class RivenCommands:
         return Reply(
             f"{title} · {riven_rating.weapon_label(weapon)}",
             lines,
-            footer=fmt.fmt_platform_footer(platform, L("参考配装", "Reference build")),
+            footer=fmt.fmt_platform_footer(platform, ui("riven.recommend.reference_build")),
         )
 
     async def _h_loadout_recommend(self, parsed, event, platform) -> Reply:
         """按模式提供参考配装，带实卡时锁卡重搜。"""
-        title = L("配卡推荐", "Build recommendations")
-        usage = L(
-            "配卡推荐 武器名 [模式] [靶标参数]。近战默认走主路线，远程灵化默认展示可用的灵化循环。"
-            "附紫卡图可按实卡配装，"
-            "还可加「赋能 主要·死首 5级」或「扩展槽 自动」。",
-            "loadoutrecommend <weapon> [mode] [target options]. Melee uses its default route. "
-            "Ranged Incarnon weapons default to the Incarnon cycle when available. "
-            'Attach a Riven screenshot to build around it. You can add "arcane Primary Deadhead 5" or "exilus auto".',
-        )
+        title = ui("riven.recommend.build_recommendations")
+        usage = ui("riven.recommend.loadoutrecommend_weapon_mode_target_options_melee_uses")
 
         def report(reason):
             return err_card(str(reason), usage, title=title)
 
         if RA.has_upgrade_preview_lines(parsed.content):
-            return Reply(raw_text=L(*RA.UPGRADE_PREVIEW_MESSAGE))
+            return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
 
         cfg = dict(getattr(self, "cfg", {}) or {})
         port = damage_engine.portable_port(cfg)
@@ -1288,9 +1268,9 @@ class RivenCommands:
         if has_card and not port:
             return report(_loadout_engine_required())
         if mode is None and has_card and not has_image:
-            return report(L("请指定使用模式", "Specify a play mode"))
+            return report(ui("riven.recommend.specify_a_play_mode"))
         if typed.hidden:
-            return report(L("请提供已确认的卡面词条", "Provide all confirmed card traits"))
+            return report(ui("riven.recommend.provide_all_confirmed_card_traits"))
         if not has_card:
             return await self._no_riven_loadout(
                 typed.weapon, mode, target, options, port, event, platform, title, report
@@ -1312,12 +1292,7 @@ class RivenCommands:
         card_choices = ()
         if has_image:
             if typed.positive or typed.negative:
-                return report(
-                    L(
-                        "修改词条时请直接发完整手输指令",
-                        "To edit a trait, send the full text command",
-                    )
-                )
+                return report(ui("riven.recommend.to_edit_a_trait_send_the_full"))
             read = await self._confirmed_riven_image(typed, event, platform)
             if isinstance(read, Reply):
                 return read
@@ -1328,31 +1303,24 @@ class RivenCommands:
                 picked = {row["engine_id"] for row in riven_rating.match_weapon(typed.weapon)}
                 choices = tuple(row for row in choices if row["engine_id"] in picked)
                 if not choices:
-                    return report(
-                        L(
-                            "指定武器与紫卡家族不匹配",
-                            "The selected weapon does not match this Riven family",
-                        )
-                    )
+                    return report(ui("riven.recommend.the_selected_weapon_does_not_match_this"))
             positive, negative = checked.positive, checked.negative
             if polarity is None:
                 polarity = riven_rating.POLARITIES.get(str(data.get("polarity") or "").lower())
         else:
             if not typed.positive:
-                return report(
-                    L("请附紫卡图或填写完整实值", "Attach a Riven or enter all of its traits")
-                )
+                return report(ui("riven.recommend.attach_a_riven_or_enter_all_of"))
             choices = riven_rating.match_weapon(typed.weapon)
             positive, negative = typed.positive, typed.negative
 
         if not choices:
-            return report(L("请核对武器名", "Check the weapon name"))
+            return report(ui("riven.recommend.check_the_weapon_name_detail"))
         automatic = has_image and not typed.weapon
         if len(choices) > 1 and not automatic:
-            options = L("、", ", ").join(riven_rating.weapon_label(row) for row in choices)
-            return report(
-                L(f"请指定武器变体，可选 {options}", f"Specify the weapon variant: {options}")
+            options = ui("common.list_separator").join(
+                riven_rating.weapon_label(row) for row in choices
             )
+            return report(ui("riven.recommend.specify_the_weapon_variant_detail", options=options))
 
         if not has_image:
             mode = mode or "base"
@@ -1390,17 +1358,12 @@ class RivenCommands:
                 scopes.append((weapon, label, scope, scenario))
 
         def no_card_coverage():
-            return report(
-                L(
-                    "该武器或模式暂无带紫卡配卡推荐",
-                    "Build recommendations with a Riven are unavailable for this weapon or mode",
-                )
-            )
+            return report(ui("riven.recommend.build_recommendations_with_a_riven_are_unavailable"))
 
         if not scopes:
             return report(mode_error) if mode_error else no_card_coverage()
         if typed.unmatched:
-            return report(L("请核对未识别的词条", "Check the unrecognised traits"))
+            return report(ui("riven.recommend.check_the_unrecognised_traits"))
         if rank is None:
 
             def magnitudes(rows):
@@ -1427,7 +1390,7 @@ class RivenCommands:
                 **riven_rating.rank_context((card_choices or choices)[0]),
             )
             if inference.status != "resolved":
-                return report(L(*inference.message))
+                return report(inference.message_for_locale())
             rank = inference.rank
         on_solve = _progress_notice(self, event)
 
@@ -1518,10 +1481,7 @@ class RivenCommands:
             score = result["scoringValues"]["actual"]
             if result["searchWork"]["limited"] and len(scopes) > 1:
                 raise damage_engine.EngineBuildError(
-                    L(
-                        "搜索未跑完，暂不能比较输出",
-                        "Search incomplete; output could not be compared",
-                    )
+                    ui("riven.recommend.search_incomplete_output_could_not_be_compared")
                 )
             if not math.isfinite(score) or score < 0:
                 raise ValueError("invalid build score")
@@ -1552,10 +1512,7 @@ class RivenCommands:
                 incomplete = True
                 continue
             groups.setdefault(context, []).append((score, weapon, result))
-        failed = L(
-            "本次没有得到与牌面和模式一致的配装，请重试",
-            "A build matching this card and mode was unavailable. Try again.",
-        )
+        failed = ui("riven.recommend.a_build_matching_this_card_and_mode")
         if not groups:
             if unsupported == len(scopes):
                 return no_card_coverage()
@@ -1581,9 +1538,10 @@ class RivenCommands:
             name = riven_rating.weapon_label(weapon)
             lines.insert(
                 1,
-                L(
-                    f"· 已按参考 DPS 自动选 {name}（同族共 {variant_count} 变体，可指定武器名切换）",
-                    f"· Selected {name} by reference DPS ({variant_count} variants in this family; name a weapon to switch)",
+                ui(
+                    "riven.recommend.selected_by_reference_dps_variants_in_this",
+                    name=name,
+                    variant_count=variant_count,
                 ),
             )
         elif len(compared) > 1:
@@ -1591,38 +1549,36 @@ class RivenCommands:
             names_en = " / ".join(row["name"] for row in compared.values())
             lines.insert(
                 1,
-                L(
-                    f"· 已比较 {len(compared)} 个变体（{names} | {names_en}），选出 DPS 最高的一套",
-                    f"· Highest DPS build among {len(compared)} tested variants ({names_en} | {names})",
+                ui(
+                    "riven.recommend.highest_dps_build_among_tested_variants",
+                    count=len(compared),
+                    variants=(
+                        ui("common.list_separator").join(
+                            riven_rating.weapon_label(row) for row in compared.values()
+                        )
+                        if uses_tc_pack()
+                        else ui("riven.loadout.variant_name_pair", zh_name=names, en_name=names_en)
+                    ),
                 ),
             )
         if len(groups) > 1:
-            lines.append(
-                L(
-                    "※ 候选有多组工况或攻击形态，仅在图示工况内比较输出。",
-                    "※ Candidates used different scenarios or attack forms. Scores were compared within the scenario shown.",
-                )
-            )
+            lines.append(ui("riven.recommend.candidates_used_different_scenarios_or_attack_forms"))
         if incomplete:
-            lines.append(L("※ 部分候选未完成计算。", "※ Some candidates did not finish."))
+            lines.append(ui("riven.recommend.some_candidates_did_not_finish"))
         if unsupported:
-            lines.append(
-                L("※ 部分候选暂无带卡覆盖。", "※ Riven search is unavailable for some candidates.")
-            )
+            lines.append(ui("riven.recommend.riven_search_is_unavailable_for_some_candidates"))
         if mode is None and context[0][0] == "cycle":
             lines.extend(portable_riven.live_cycle_hint(weapon, catalog[weapon["engine_id"]]))
         return Reply(
             f"{title} · {riven_rating.weapon_label(weapon)}",
             lines,
-            footer=fmt.fmt_platform_footer(
-                platform, L("按当前紫卡配装", "Built around your Riven")
-            ),
+            footer=fmt.fmt_platform_footer(platform, ui("riven.recommend.built_around_your_riven")),
         )
 
     async def _h_riven_analysis(self, parsed, event, platform) -> Reply:
         """紫卡文字或截图的常规指令入口。"""
         if RA.has_upgrade_preview_lines(parsed.content):
-            return Reply(raw_text=L(*RA.UPGRADE_PREVIEW_MESSAGE))
+            return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
         started = time.perf_counter()
         capability = getattr(self, "_can_send_actions", None)
         can_actions = callable(capability) and capability(event)
@@ -1640,8 +1596,8 @@ class RivenCommands:
         except riven_rating.CardError as exc:
             return err_card(
                 str(exc),
-                L("写明「对 敌人名」或使用默认标准靶", 'Enter "vs <enemy>" or use benchmark'),
-                title=L("紫卡分析", "Riven Analysis"),
+                ui("riven.analysis.enter_vs_enemy_or_use_benchmark"),
+                title=ui("riven.analysis.riven_analysis"),
             )
         typed = self._riven_text_input(replace(parsed, content=content) if target_args else parsed)
         if typed.weapon and (typed.positive or typed.negative):
@@ -1651,36 +1607,20 @@ class RivenCommands:
         # —— 图片识别路径 ——
         if not self._event_has_image(event):
             reply = err_card(
-                L(
-                    "没有给出武器名和词条数值，也没有附紫卡截图",
-                    "No weapon name or stat values given, and no riven screenshot attached",
-                ),
-                L(
-                    "按用法补全重发；也可直接发「紫卡分析 + 紫卡截图」",
-                    'Fill in the usage and resend, or send "rivenanalysis" with a riven screenshot',
-                ),
+                ui("riven.analysis.no_weapon_name_or_stat_values_given"),
+                ui("riven.analysis.fill_in_the_usage_and_resend_or"),
                 (
-                    L("用法", "Usage"),
-                    L(
-                        "紫卡分析 武器名 词条数值…（负词条加「负」前缀）",
-                        "rivenanalysis <weapon> <stat><value>… (prefix a negative stat with -; "
-                        "write stat names without spaces)",
-                    ),
+                    ui("common.usage"),
+                    ui("riven.analysis.rivenanalysis_weapon_stat_value_prefix_a_negative"),
                 ),
-                L(
-                    "· 示例　紫卡分析 欧玛 暴伤82.8 范围1.6 攻速45.8 负滑暴81.3",
-                    "· Example　rivenanalysis Ohma CriticalDamage82.8 Range1.6 -Heat45.8",
-                ),
-                title=L("紫卡分析", "Riven Analysis"),
+                ui("riven.analysis.example_rivenanalysis", example=_analysis_example()),
+                title=ui("riven.analysis.riven_analysis"),
             )
             if can_actions:
                 reply.actions.append(
                     Action(
-                        L("照示例发", "Send example"),
-                        L(
-                            "紫卡分析 欧玛 暴伤82.8 范围1.6 攻速45.8 负滑暴81.3",
-                            "rivenanalysis Ohma CriticalDamage82.8 Range1.6 -Heat45.8",
-                        ),
+                        ui("riven.analysis.send_example"),
+                        ui("riven.analysis.rivenanalysis", example=_analysis_example()),
                         mode="fill",
                     )
                 )
@@ -1695,7 +1635,7 @@ class RivenCommands:
     async def _confirmed_riven_image(self, typed, event, platform):
         chain = getattr(getattr(event, "message_obj", None), "message", None) or []
         if sum(type(part).__name__ == "Image" for part in chain) > 1:
-            return Reply(raw_text=L("请只附一张紫卡图", "Attach one Riven screenshot"))
+            return Reply(raw_text=ui("riven.analysis.attach_one_riven_screenshot"))
         blank = replace(typed, weapon="")
         started = time.perf_counter()
         data = await self._read_riven_image(blank, event, platform, False, started, for_search=True)
@@ -1713,7 +1653,7 @@ class RivenCommands:
 
         # 隔离模式按任务冷却；机器总并发预算仍共享，本地 OCR 另有单 worker 硬上限。
         _last = self._vision_last("riven")
-        _gate, _sender = self._vision_gate(event, L("紫卡识图", "Riven Scan"), task="riven")
+        _gate, _sender = self._vision_gate(event, ui("riven.analysis.riven_scan"), task="riven")
         if _gate is not None:
             return _gate
         _stamp = (
@@ -1727,7 +1667,7 @@ class RivenCommands:
             with _vision_slot(self, _busy_key):
                 imgs = await self._image_data_urls(event)
                 if not imgs:
-                    raise _ImageRejected(L(*_IMAGE_DOWNLOAD_ERROR))
+                    raise _ImageRejected("download")
                 if self._use_single_riven_ocr():
 
                     async def validate(observation):
@@ -1753,7 +1693,7 @@ class RivenCommands:
                     )
                     if reason:
                         self._vision_refund(_last, _sender, _stamp)
-                        return Reply(raw_text=reason)
+                        return Reply(raw_text=reader.reason_message(reason))
                     if for_search and data:
                         data["_single_card_pips"] = await self._detect_single_card_pips(imgs[0])
                 elif for_search:
@@ -1762,7 +1702,7 @@ class RivenCommands:
                     data = await self._extract_riven_from_image(imgs[0])
         except _ImageRejected as exc:
             self._vision_refund(_last, _sender, _stamp)
-            return Reply(raw_text=str(exc))
+            return Reply(raw_text=exc.player_message())
         except asyncio.CancelledError:
             self._vision_refund(_last, _sender, _stamp)
             raise
@@ -1770,19 +1710,13 @@ class RivenCommands:
             if _sender:  # 识别失败返还冷却（同识卡口径）
                 self._vision_refund(_last, _sender, _stamp)
             return err_card(
-                L(
-                    "图片识别失败（vision 渠道不可用或未配）",
-                    "Image recognition failed (vision channel unavailable or not configured)",
-                ),
-                L(
-                    "请按文字格式发送：紫卡分析 武器名 暴伤82.8 范围1.6 负滑暴81.3",
-                    "Send it in text form instead: rivenanalysis <weapon> CriticalDamage82.8 Range1.6 -Heat45.8",
-                ),
-                title=L("紫卡分析", "Riven Analysis"),
+                ui("riven.analysis.image_recognition_failed_vision_channel_unavailable_or"),
+                ui("riven.analysis.send_it_in_text_form_instead_rivenanalysis"),
+                title=ui("riven.analysis.riven_analysis"),
             )
         if reader.has_upgrade_preview(data):
             self._vision_refund(_last, _sender, _stamp)
-            return Reply(raw_text=L(*RA.UPGRADE_PREVIEW_MESSAGE))
+            return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
         local_result = data.get("_local_ocr")
         if isinstance(local_result, dict):
             state = local_result.get("state", local_result.get("recognition_state"))
@@ -1790,34 +1724,25 @@ class RivenCommands:
                 if _sender:
                     self._vision_refund(_last, _sender, _stamp)
                 local_lines = data.get("lines") or []
-                local_weapon = data.get("weapon") or L("未确认", "Unconfirmed")
+                local_weapon = data.get("weapon") or ui("riven.analysis.unconfirmed")
                 if state == "partial" and local_lines:
                     return Reply(
                         raw_text="\n".join(
                             [
-                                L(
-                                    "本地紫卡 OCR：请核对以下识别结果，尚未用于估价。",
-                                    "Local riven OCR: please check the result below; it has not been used for pricing.",
-                                ),
-                                L(f"武器：{local_weapon}", f"Weapon: {local_weapon}"),
+                                ui("riven.analysis.local_riven_ocr_please_check_the_result"),
+                                ui("riven.analysis.weapon", local_weapon=local_weapon),
                                 *[str(line) for line in local_lines[:8]],
-                                L(
-                                    "核对后可按文字格式发送「紫卡分析 武器名 词条数值…」。",
-                                    'After checking, send it as text: "rivenanalysis <weapon> <stat><value>…".',
-                                ),
+                                ui("riven.analysis.after_checking_send_it_as_text_rivenanalysis"),
                             ]
                         )
                     )
                 return err_card(
-                    L("本地紫卡 OCR 未能完成识别", "Local riven OCR could not finish"),
+                    ui("riven.analysis.local_riven_ocr_could_not_finish"),
                     str(
-                        local_result.get("message")
-                        or L(
-                            "请检查本地环境、模型与资源后重试",
-                            "Check the local environment, models and resources, then retry",
-                        )
+                        (local_result.get("message") if not uses_tc_pack() else None)
+                        or ui("riven.analysis.check_the_local_environment_models_and_resources")
                     ),
-                    title=L("紫卡分析", "Riven Analysis"),
+                    title=ui("riven.analysis.riven_analysis"),
                 )
         return data
 
@@ -1837,6 +1762,8 @@ class RivenCommands:
         from ..parser import RIVEN_STAT_ZH
 
         rev = {v: k for k, v in RIVEN_STAT_ZH.items()}
+        if i18n.tc_commands():
+            rev.update(fmt.tc_riven_stat_aliases())
         weapon_name, disp_override, hidden = typed.weapon, typed.disposition, typed.hidden
         stats_pos, stats_neg = list(typed.positive), list(typed.negative)
         splice_unmatched_numeric = typed.unmatched
@@ -1849,35 +1776,24 @@ class RivenCommands:
         def pending_image(reason: str, candidates=()) -> Reply:
             original = {key: image_data.get(key) for key in ("weapon", "positive", "negative")}
             rows = [
-                L(
-                    "紫卡识别结果待核对，尚未用于分析或估价。",
-                    "Riven recognition result needs checking; it has not been used for analysis or pricing.",
-                ),
+                ui("riven.analysis.riven_recognition_result_needs_checking_it_has"),
                 reason,
-                L("原始识别结构：", "Raw recognition structure: ")
+                ui("riven.analysis.raw_recognition_structure")
                 + json.dumps(original, ensure_ascii=False),
             ]
             original_lines = image_data.get("lines")
-            _lines_head = L("逐行原文：", "Line-by-line text:")
+            _lines_head = ui("riven.analysis.line_by_line_text")
             if isinstance(original_lines, str) and original_lines:
                 rows.extend([_lines_head, *original_lines.splitlines()])
             elif isinstance(original_lines, (list, tuple)) and original_lines:
                 rows.extend([_lines_head, *map(str, original_lines)])
             if candidates:
-                rows.append(
-                    L("代码推断候选（需确认）：", "Candidates inferred by code (please confirm):")
-                )
+                rows.append(ui("riven.analysis.candidates_inferred_by_code_please_confirm"))
                 rows.extend(candidates)
             rows.append(
-                L(
-                    "请核对原图后发送「配卡推荐 武器名 模式 词条数值… 等级N 极性=…」。",
-                    'Check the original image, then send "loadoutrecommend weapon mode traits rank=N polarity=…".',
-                )
+                ui("riven.analysis.check_the_original_image_then_send_loadoutrecommend")
                 if for_search
-                else L(
-                    "请核对原图后按文字格式发送「紫卡分析 武器名 词条数值…」。",
-                    'Please check the original image, then send it as text: "rivenanalysis <weapon> <stat><value>…".',
-                )
+                else ui("riven.analysis.please_check_the_original_image_then_send")
             )
             return Reply(raw_text="\n".join(rows))
 
@@ -1890,14 +1806,14 @@ class RivenCommands:
             from ..riven_ocr_reader import has_upgrade_preview
 
             if has_upgrade_preview(data):
-                return Reply(raw_text=L(*RA.UPGRADE_PREVIEW_MESSAGE))
+                return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
             if (data.get("_local_ocr") or {}).get("name_normalized"):
                 raw_name = data.get("weapon_raw") or ""
                 canonical_name = data.get("weapon") or ""
-                nearmiss_note = L(
-                    f"本地识别名「{raw_name}」→ 已按「{canonical_name}」计算（唯一数值可行候选）",
-                    f'Locally recognized name "{raw_name}" → calculated as "{canonical_name}" '
-                    "(the only numerically feasible candidate)",
+                nearmiss_note = ui(
+                    "riven.analysis.locally_recognized_name_calculated_as_the_only",
+                    raw_name=raw_name,
+                    canonical_name=canonical_name,
                 )
                 logger.info("[sdjk] 紫卡原名归一：状态=已采信，类别=唯一数值可行候选")
             stats_pos, stats_neg = self._normalize_llm_stats(data, rev)
@@ -1952,13 +1868,10 @@ class RivenCommands:
                     for matches in recognized
                 ]
                 if not names and not _user_name:
-                    return pending_image(L("请补武器名。", "Please provide the weapon name."))
+                    return pending_image(ui("riven.analysis.please_provide_the_weapon_name"))
                 if families and not set.intersection(*families):
                     return pending_image(
-                        L(
-                            "请核对卡面武器名，两个读图结果须指向同一家族。",
-                            "Check the card title. Both readers must identify the same weapon family.",
-                        )
+                        ui("riven.analysis.check_the_card_title_both_readers_must")
                     )
                 weapon_name = canonical or next(iter(sorted(literal_names)), _user_name)
             elif not _user_name:
@@ -2012,10 +1925,7 @@ class RivenCommands:
                         title_hits = exact_observed_name(title_name)
                         if main_hits and not any(w in title_hits for w in main_hits):
                             return pending_image(
-                                L(
-                                    "两路读到了不同的官方武器名，请核对卡片标题。",
-                                    "The two readers found different official weapon names; please check the card title.",
-                                )
+                                ui("riven.analysis.the_two_readers_found_different_official_weapon")
                             )
                         weapon_name = title_name
                         recognition["weapon_identity"].update(
@@ -2023,12 +1933,9 @@ class RivenCommands:
                         )
                     elif not main_hits and re.fullmatch(r"[A-Za-z\s-]+", _ai_name):
                         return pending_image(
-                            L(
-                                "只读到了拉丁词缀，尚未确认卡片武器名。",
-                                "Only the Latin suffix was read; the card's weapon name is unconfirmed.",
-                            )
+                            ui("riven.analysis.only_the_latin_suffix_was_read_the")
                         )
-            source_note = L("（图片识别）", "(image recognition)")
+            source_note = ui("riven.analysis.image_recognition")
             # ★ 2026-09-27：优先采信「卡面文字行」，而不是模型给的语义词条表。
             #   故障实证（服务器日志 01:11:52）：4 行卡面被吐成 7 条 —— 负词条
             #   那行拆成「触发」「持续」「触发时间」三份 + 凭空一条「滑暴」，
@@ -2200,7 +2107,7 @@ class RivenCommands:
                     and _n_line + hidden >= required_count
                 ):
                     stats_pos, stats_neg = _lp, _ln
-                    source_note = L("（图片识别·卡面逐行）", "(image recognition · line by line)")
+                    source_note = ui("riven.analysis.image_recognition_line_by_line")
                     stat_name_matches = line_name_matches
                     recognition["selected_stat_source"] = "line_read"
                     recognition["line_stat_normalization"] = line_name_matches
@@ -2217,7 +2124,7 @@ class RivenCommands:
                     )
                 elif _legal and semantic <= literal and _n_line >= _n_sem:
                     stats_pos, stats_neg = _lp, _ln
-                    source_note = L("（图片识别·卡面逐行）", "(image recognition · line by line)")
+                    source_note = ui("riven.analysis.image_recognition_line_by_line")
                     stat_name_matches = line_name_matches
                     recognition["selected_stat_source"] = "line_read"
                     recognition["line_stat_normalization"] = line_name_matches
@@ -2225,7 +2132,7 @@ class RivenCommands:
                     selection.update(selected="line_read", reason="complete_existing_superset")
                 elif _legal and not _sem_legal and not splice_input_incomplete:
                     stats_pos, stats_neg = _lp, _ln
-                    source_note = L("（图片识别·卡面逐行）", "(image recognition · line by line)")
+                    source_note = ui("riven.analysis.image_recognition_line_by_line")
                     stat_name_matches = line_name_matches
                     recognition["selected_stat_source"] = "line_read"
                     splice_input_incomplete = False
@@ -2234,59 +2141,36 @@ class RivenCommands:
                     selection.update(selected="semantic_json", reason="complete_existing_superset")
                 else:
                     splice_input_incomplete = True
-                if any(not n.startswith("无极性符号") for n in _notes):
+                if any(not RA.is_missing_polarity_note(note) for note in _notes):
                     splice_input_incomplete = True
                     selection.update(selected=None, reason="unparsed_suspected_line")
             if splice_input_incomplete:
-                return pending_image(
-                    L(
-                        "有词条名称、数值或原文行未确认，请核对后重发。",
-                        "Some stat names, values or text lines are unconfirmed; please check and resend.",
-                    )
-                )
+                return pending_image(ui("riven.analysis.some_stat_names_values_or_text_lines"))
             if not (stats_pos or stats_neg):
                 return pending_image(
-                    L(
-                        "没有读出可确认的词条，请核对后重发。",
-                        "No confirmable stats were read; please check and resend.",
-                    )
+                    ui("riven.analysis.no_confirmable_stats_were_read_please_check")
                 )
             if not weapon_name:
                 # ★ 2026-09-25 ruff F821 修复：原写成未定义的 `abbr`，这条路一走
                 #   就 NameError（用户拿到内部错误而不是下面这条提示）。
-                hint = " ".join(
-                    f"{fmt._stat_name(sid).replace(' ', '') if is_en() else RIVEN_STAT_ZH.get(sid, sid)}{num:g}"
-                    for sid, num in stats_pos
-                )
+                hint = " ".join(f"{_analysis_stat_hint(sid)}{num:g}" for sid, num in stats_pos)
                 return err_card(
-                    L(
-                        "图片识别到了词条但没读出武器名",
-                        "Stats were read from the image but the weapon name was not",
-                    ),
-                    L(
-                        f"请补武器名，按文字格式发送：紫卡分析 武器名 {hint}",
-                        f"Resend in text form: rivenanalysis <weapon> {hint}",
-                    ),
-                    title=L("紫卡分析", "Riven Analysis"),
+                    ui("riven.analysis.stats_were_read_from_the_image_but"),
+                    ui("riven.analysis.resend_in_text_form_rivenanalysis_weapon", hint=hint),
+                    title=ui("riven.analysis.riven_analysis"),
                 )
 
         count_cands = RA.count_candidates(len(stats_pos), len(stats_neg), hidden)
         if not count_cands or not (stats_pos or stats_neg):
             return err_card(
-                L(
-                    "紫卡词条应为 2~3 条正面 + 0~1 条负面，"
-                    f"当前解析到 {len(stats_pos)} 正 {len(stats_neg)} 负"
-                    + (f" + {hidden} 条未揭示" if hidden else ""),
-                    "A riven has 2-3 positive + 0-1 negative stats; "
-                    f"parsed {len(stats_pos)} positive, {len(stats_neg)} negative"
-                    + (f" + {hidden} unrevealed" if hidden else ""),
+                ui(
+                    "riven.analysis.invalid_stat_counts",
+                    positive=len(stats_pos),
+                    negative=len(stats_neg),
+                    hidden=(ui("riven.analysis.hidden_count", count=hidden) if hidden else ""),
                 ),
-                L(
-                    "核对词条条数后重发（负词条加「负」前缀）；截图发错也请重发",
-                    "Check the stat count and resend (prefix a negative stat with -); "
-                    "resend as well if you sent the wrong screenshot",
-                ),
-                title=L("紫卡分析", "Riven Analysis"),
+                ui("riven.analysis.check_the_stat_count_and_resend_prefix"),
+                title=ui("riven.analysis.riven_analysis"),
             )
         # ★ 2026-10-02 重复词条检测：紫卡同一条词条**不会出现两次**；出现两次
         #   几乎必是模型读改字（线上实证：`+44.9% ⚡电击伤害` 被两个渠道都读成
@@ -2299,26 +2183,12 @@ class RivenCommands:
         if for_search:
             if hidden or _dup_ids:
                 return pending_image(
-                    L(
-                        "请核对未揭示或重复的词条，再提交完整卡面。",
-                        "Check hidden or duplicate traits and resend the complete card.",
-                    )
+                    ui("riven.analysis.check_hidden_or_duplicate_traits_and_resend")
                 )
             from ..riven_ocr_reader import Fields
 
             return Fields(stats_pos, stats_neg, hidden, weapon_name)
-        dup_note = ""
         if _dup_ids:
-            dup_note = L(
-                "⚠ 同一词条出现两次（"
-                + "、".join(RIVEN_STAT_ZH.get(s, s) for s in _dup_ids)
-                + "）—— 紫卡不会有重复词条，其中一条很可能是识别错误"
-                "（常见：元素伤害被读成暴击伤害），请重发一次截图核对",
-                "⚠ The same stat appears twice ("
-                + ", ".join(fmt._stat_name(s) for s in _dup_ids)
-                + ") — a riven never has duplicate stats, so one is probably misread "
-                "(commonly an elemental damage read as Critical Damage); please resend the screenshot to check",
-            )
             logger.warning("[sdjk] 紫卡识别到重复词条：%s（共 %d 条）", _dup_ids, len(_all_stats))
         # ★ 2026-10-02 反转词条注脚（两条路径都要解释）：图片路径由 vision 按
         #   符号自动归负、人工输入由上面的自洽改判处理。行内**保留卡面符号**并
@@ -2327,22 +2197,14 @@ class RivenCommands:
         #   +后坐力 = 增加后坐力 = 负面；-后坐力 = 减少 = 正面）。
         if not inverted_note:
             if any(RA.is_inverted(s) for s, _ in stats_neg):
-                inverted_note = L(
-                    "「后坐力」是反转词条：+ 号 = 增加后坐力 = "
-                    "负面，区间按负面档系数计算"
-                    "（- 号 = 减少后坐力 = 正面）",
-                    "Recoil is an inverted stat: a + sign = more recoil = negative, "
-                    "so the range uses the negative-tier factor "
-                    "(a - sign = less recoil = positive)",
+                inverted_note = ui(
+                    "riven.analysis.is_an_inverted_stat_a_sign_more",
+                    recoil=game_label("/Lotus/Language/Labels/WEAPON_RECOIL", "后坐力", "Recoil"),
                 )
             elif any(RA.is_inverted(s) for s, _ in stats_pos):
-                inverted_note = L(
-                    "「后坐力」是反转词条：- 号 = 减少后坐力 = "
-                    "正面，区间按正面档系数计算"
-                    "（+ 号 = 增加后坐力 = 负面）",
-                    "Recoil is an inverted stat: a - sign = less recoil = positive, "
-                    "so the range uses the positive-tier factor "
-                    "(a + sign = more recoil = negative)",
+                inverted_note = ui(
+                    "riven.analysis.is_an_inverted_stat_a_sign_less",
+                    recoil=game_label("/Lotus/Language/Labels/WEAPON_RECOIL", "后坐力", "Recoil"),
                 )
         # 具体武器缺失的类别标题：保留已核对转录，不猜具体武器、不输出评级/行情。
         # 沿用类别字典，任何类别均适用；不按截图或拉丁词缀识别测试样本。
@@ -2359,16 +2221,10 @@ class RivenCommands:
                 "hidden": hidden,
             }
             reply = Reply(
-                L("紫卡识别", "Riven Scan"),
+                ui("riven.analysis.riven_scan_detail"),
                 [
-                    L(
-                        f"◆ 卡面类别：{weapon_name.strip()}",
-                        f"◆ Card category: {weapon_name.strip()}",
-                    ),
-                    L(
-                        "◆ 具体武器未确认；已保留词条，不进行武器评级、融合或行情查询。",
-                        "◆ The exact weapon is unconfirmed; stats are kept, with no weapon rating, splicing or price lookup.",
-                    ),
+                    ui("riven.analysis.card_category", category=weapon_name.strip()),
+                    ui("riven.analysis.the_exact_weapon_is_unconfirmed_stats_are"),
                     *[f"· {row}" for row in image_data.get("lines", [])],
                 ],
             )
@@ -2429,21 +2285,14 @@ class RivenCommands:
                     "[sdjk] 近形字兜底：状态=已采信，类别=唯一数值可行候选，倾向 %g",
                     _near_disp,
                 )
-                nearmiss_note = L(
-                    f"卡面识别名「{weapon_name.strip()}」→ 已按"
-                    f"「{weapon.get('zh') or weapon.get('en')}」计算"
-                    f"（数值与倾向 {_near_disp:g} 吻合）",
-                    f'Card name "{weapon_name.strip()}" → calculated as '
-                    f'"{weapon.get("en") or weapon.get("zh")}" '
-                    f"(values match disposition {_near_disp:g})",
+                nearmiss_note = ui(
+                    "riven.analysis.card_name_calculated_as_values_match_disposition",
+                    raw_name=weapon_name.strip(),
+                    disposition=f"{_near_disp:g}",
+                    weapon=_riven_name(weapon),
                 )
             elif _feas:
-                _near_names = [
-                    (c.get("en") or c.get("zh") or "")
-                    if is_en()
-                    else (c.get("zh") or c.get("en") or "")
-                    for c, _ in _feas
-                ]
+                _near_names = [_riven_name(candidate) or "" for candidate, _ in _feas]
         if not weapon:
             tips = await self.client.suggest_riven_weapons(weapon_name.strip())
             if not tips and _near_names:
@@ -2460,18 +2309,12 @@ class RivenCommands:
             #      **有**武器名、只是被 OCR 读成近形字（冰凇→冰松）时它照样弹出来，
             #      答非所问（群里当场质疑「你不识字啊」）。
             return err_card(
-                L(
-                    f"未找到紫卡武器「{weapon_name.strip()}」",
-                    f'Riven weapon not found: "{weapon_name.strip()}"',
-                ),
-                L(
-                    "照候选改名重发" if tips else "换官方中文名或英文名重发",
-                    "Resend using one of the suggestions"
-                    if tips
-                    else "Check the spelling and resend with the weapon's official English name",
-                ),
-                (L("你是不是想找", "Did you mean"), L("、", ", ").join(tips)) if tips else "",
-                title=L("紫卡分析", "Riven Analysis"),
+                ui("riven.analysis.riven_weapon_not_found", weapon=weapon_name.strip()),
+                (ui("riven.weapon.suggestion_hint") if tips else ui("riven.weapon.official_hint")),
+                (ui("riven.disposition.did_you_mean"), ui("common.list_separator").join(tips))
+                if tips
+                else "",
+                title=ui("riven.analysis.riven_analysis"),
             )
         cls = RA.weapon_class(weapon.get("riven_type", ""), weapon.get("group", ""))
         _kitgun_type = weapon.get("riven_type") or ""
@@ -2490,15 +2333,20 @@ class RivenCommands:
         #   墓指/响胆/凝视/虫置主要=步枪列，次要一律手枪列；非 kitgun 原样
         #   （Vinquibus (Primary) 仍是步枪列）。
         cls = RA.kitgun_mode_class(weapon.get("en") or weapon.get("zh") or "", cls, _kitgun_type)
+        dup_note = (
+            ui(
+                "riven.analysis.duplicate_stats",
+                stats=ui("common.list_separator").join(fmt._stat_name(s, cls) for s in _dup_ids),
+            )
+            if _dup_ids
+            else ""
+        )
         # ★ 2026-10-22：类别**推不出**时不再静默 —— 卡面明说按步枪估算（此前 13 把
         #   变体/形态条目被静默按步枪列算了很久）。判据：最终仍是步枪列**且**
         #   group/riven_type 都命不中表；kitgun 形态行虽也空字段，但上面那步已按
         #   腔体给了手枪列 ⇒ 不会被误报。
         class_est_note = (
-            L(
-                "⚠ 武器类别未知，按步枪基值估算",
-                "⚠ Weapon class unknown; estimated with the rifle base value",
-            )
+            ui("riven.analysis.weapon_class_unknown_estimated_with_the_rifle")
             if cls == "rifle"
             and RA.class_estimated(weapon.get("riven_type", ""), weapon.get("group", ""))
             else ""
@@ -2510,7 +2358,9 @@ class RivenCommands:
         legacy_disp = float(weapon.get("disposition") or 0)
         disp = disp_override or RA.UNIFIED_DISPOSITION
         name = (
-            _disp_name(weapon)
+            _riven_name(weapon)
+            if uses_tc_pack()
+            else _disp_name(weapon)
             if is_en()
             else weapon.get("zh") or weapon.get("en") or weapon["url_name"]
         )
@@ -2556,11 +2406,11 @@ class RivenCommands:
                             v = v10
                         else:
                             decimal_fix.append(
-                                L(
-                                    f"{RIVEN_STAT_ZH.get(sid, sid)}：原值 {RA.fmt_value(sid, v)}"
-                                    f" → 推断候选 {RA.fmt_value(sid, v10)}",
-                                    f"{'Damage' if sid == 'melee_damage' and cls != 'melee' else fmt._stat_name(sid)}: original {RA.fmt_value(sid, v)}"
-                                    f" → inferred candidate {RA.fmt_value(sid, v10)}",
+                                ui(
+                                    "riven.analysis.original_inferred_candidate",
+                                    original=RA.fmt_value(sid, v),
+                                    candidate=RA.fmt_value(sid, v10),
+                                    stat=fmt._stat_name(sid, cls),
                                 )
                             )
                 out.append((sid, v))
@@ -2573,10 +2423,7 @@ class RivenCommands:
             if isinstance(recognition, dict):
                 recognition["numeric_candidates"] = list(decimal_fix)
             return pending_image(
-                L(
-                    "区间提示小数点可能有误，尚无法从图片确认。",
-                    "The range hints at a possible decimal-point error that the image cannot confirm.",
-                ),
+                ui("riven.analysis.the_range_hints_at_a_possible_decimal"),
                 decimal_fix,
             )
         if image_data is not None:
@@ -2597,11 +2444,7 @@ class RivenCommands:
             }
             if not has_observed_lines:
                 return pending_image(
-                    L(
-                        "仅有语义词条表，缺少完整逐行原文，尚无法排除整行漏读。",
-                        "Only the semantic stat table exists, without the full line-by-line text; "
-                        "a missed line cannot be ruled out.",
-                    )
+                    ui("riven.analysis.only_the_semantic_stat_table_exists_without")
                 )
         # 下方用于判断条数的虚拟负面不能参与融合。
         splice_stats_pos = list(stats_pos)
@@ -2624,12 +2467,11 @@ class RivenCommands:
                 ):
                     stats_neg = [("damage_vs_corpus", 45.0)]
                     counts = (3, 1)
-                    neg_fix_note = L(
-                        "⚠ 卡面疑似有未被识别的负词条（常见写法"
-                        "「x0.55 对 Corpus 的伤害」这类乘数形式），"
-                        "已按 3正1负 的系数计算",
-                        "⚠ The card may have an unrecognized negative stat (commonly a multiplier form "
-                        'such as "x0.55 Damage to Corpus"); calculated with the 3 positive + 1 negative factor',
+                    neg_fix_note = ui(
+                        "riven.analysis.the_card_may_have_an_unrecognized_negative",
+                        faction=fmt._game_stat_text(
+                            "对 Corpus 的伤害", "Damage to Corpus", "damage_vs_corpus"
+                        ),
                     )
             except Exception:  # noqa: BLE001 —— 纠错失败不影响主流程
                 pass
@@ -2649,13 +2491,9 @@ class RivenCommands:
             iv = RA.disposition_interval(
                 stats_pos, stats_neg, cls, counts=counts, stat_multipliers=stat_multipliers
             )
-            verdict = L(
-                f"卡面数值与倾向 {disp:g} 不吻合",
-                f"card values do not match disposition {disp:g}",
-            )
-            infer_note = L(
-                f"⚠️ 卡面数值与倾向 {disp:g} 不吻合，请核对武器与词条",
-                f"⚠️ Card values do not match disposition {disp:g}; please check the weapon and stats",
+            verdict = ui("riven.analysis.card_values_do_not_match_disposition", disp=f"{disp:g}")
+            infer_note = ui(
+                "riven.analysis.card_values_do_not_match_disposition_please", disp=f"{disp:g}"
             )
             if iv[0] and not disp_override:
                 _old = [(mother_name, legacy_disp)] if legacy_disp > 0 else []
@@ -2663,16 +2501,11 @@ class RivenCommands:
                 _hit = [n for n, v in _old if iv[0] <= float(v) <= iv[1]]
                 if _hit:
                     legacy_verdict = True
-                    verdict = L(
-                        "疑似倾向取消前的旧截图",
-                        "likely an old screenshot from before dispositions were removed",
-                    )
-                    infer_note = L(
-                        f"⚠️ 卡面数值与取消前的旧倾向吻合（{'、'.join(_hit[:3])}）"
-                        f"—— 疑似倾向取消前的截图，游戏内数值已按 {disp:g} 缩放，请重新截图后再发",
-                        f"⚠️ Card values match the old pre-removal disposition ({', '.join(_hit[:3])}) "
-                        f"— likely a screenshot from before the removal; in-game values are now scaled to "
-                        f"{disp:g}, please take a new screenshot and resend",
+                    verdict = ui("riven.analysis.likely_an_old_screenshot_from_before_dispositions")
+                    infer_note = ui(
+                        "riven.analysis.card_values_match_the_old_pre_removal",
+                        disp=f"{disp:g}",
+                        old_disposition=ui("common.list_separator").join(_hit[:3]),
                     )
             # 识别模型可能干脆不念「？？？」那行（2026-10-24）⇒ 条数少一条、区间整体偏移。
             # 不是旧截图、**多一条正词条**就吻合 ⇒ 按多一条算并明说（同上方负词条兜底的闸门思路）
@@ -2687,17 +2520,16 @@ class RivenCommands:
             ):
                 counts = _more
                 verdict = infer_note = ""
-                hidden_fix_note = L(
-                    "⚠ 卡面疑似还有一条没读出的词条（融合时未选定的「？？？」或漏识别），"
-                    f"已按 {counts[0]}正{counts[1]}负 的系数计算",
-                    '⚠ The card may have one more unread stat (an unselected "???" from splicing, or a '
-                    f"missed read); calculated with the {counts[0]} positive + {counts[1]} negative factor",
+                hidden_fix_note = ui(
+                    "riven.analysis.the_card_may_have_one_more_unread",
+                    positive=counts[0],
+                    negative=counts[1],
                 )
         disp_note = (
-            L(
-                f"（已按手输倾向 {disp:g} 计算；DE 已统一为 {RA.UNIFIED_DISPOSITION:g}）",
-                f"(calculated with your manual disposition {disp:g}; DE has unified it to "
-                f"{RA.UNIFIED_DISPOSITION:g})",
+            ui(
+                "riven.analysis.calculated_with_your_manual_disposition_de_has",
+                disp=f"{disp:g}",
+                unified=f"{RA.UNIFIED_DISPOSITION:g}",
             )
             if disp_override
             else ""
@@ -2710,13 +2542,7 @@ class RivenCommands:
                 "adopted": False,
                 "notes": [n for n in (neg_fix_note, hidden_fix_note) if n],
             }
-            return pending_image(
-                L(
-                    "数值关系提示可能还有漏读词条，不能据此确认条数，请核对原图。",
-                    "The value relationships hint at more unread stats, so the count cannot be confirmed; "
-                    "please check the original image.",
-                )
-            )
+            return pending_image(ui("riven.analysis.the_value_relationships_hint_at_more_unread"))
 
         if check_only:
             from ..riven_ocr_reader import Fields
@@ -2786,22 +2612,23 @@ class RivenCommands:
                 "contained_alias",
             }:
                 label = (
-                    L("单字近名", "one-letter near match")
+                    ui("riven.analysis.one_letter_near_match")
                     if match["method"] == "one_edit"
-                    else L("原文含完整词名", "text contains the full stat name")
+                    else ui("riven.analysis.text_contains_the_full_stat_name")
                 )
-                note = L(
-                    f"{match['raw_name']} → {RIVEN_STAT_ZH.get(match['sid'], match['sid'])}"
-                    f"（{label}）",
-                    f"{match['raw_name']} → {fmt._stat_name(match['sid'])} ({label})",
+                note = ui(
+                    "riven.analysis.normalized_trait_name",
+                    raw_name=match["raw_name"],
+                    label=label,
+                    stat=fmt._stat_name(match["sid"], cls),
                 )
                 if note not in normalized_names:
                     normalized_names.append(note)
         infos = [
             t
             for t in (
-                L("词名按代码归一：", "Stat names normalized by code: ")
-                + L("；", "; ").join(normalized_names)
+                ui("riven.analysis.stat_names_normalized_by_code")
+                + ui("common.detail_separator").join(normalized_names)
                 if normalized_names
                 else "",
                 nearmiss_note,
@@ -2809,11 +2636,8 @@ class RivenCommands:
                 disp_note,
                 inverted_note,
                 (
-                    L(
-                        "已修正小数点（截图未读出点号）：",
-                        "Decimal point corrected (not read from the screenshot): ",
-                    )
-                    + L("、", ", ").join(decimal_fix)
+                    ui("riven.analysis.decimal_point_corrected_not_read_from_the")
+                    + ui("common.list_separator").join(decimal_fix)
                 )
                 if decimal_fix
                 else "",
@@ -2863,17 +2687,21 @@ class RivenCommands:
             footer=fmt.fmt_platform_footer(
                 platform,
                 (f"{source_note.strip('（）()')} · " if source_note else "")
-                + L(
-                    f"DE 属性基值公式 · 倾向统一 {RA.UNIFIED_DISPOSITION:g}",
-                    f"DE stat base-value formula · Disposition unified at {RA.UNIFIED_DISPOSITION:g}",
+                + ui(
+                    "riven.analysis.de_stat_base_value_formula_disposition_unified",
+                    disposition=f"{RA.UNIFIED_DISPOSITION:g}",
                 ),
             ),
         )
         replay_line = ""
         if target_args:
-            query = _disp_name(weapon) if is_en() else weapon.get("zh") or _disp_name(weapon)
-            command = L("配卡推荐", "loadoutrecommend")
-            line = L("· 所选靶标用于配装复算　", "· Replay with selected target　")
+            query = (
+                _riven_name(weapon)
+                if uses_tc_pack()
+                else (_disp_name(weapon) if is_en() else weapon.get("zh") or _disp_name(weapon))
+            )
+            command = ui("riven.analysis.loadoutrecommend")
+            line = ui("riven.analysis.replay_with_selected_target")
             replay_line = f"{line}{command} {query} {' '.join(target_args)}"
             lines.append(replay_line)
         reply.riven_splice = splice_preview
@@ -2899,7 +2727,9 @@ class RivenCommands:
                 title, [x.replace("~", "～") for x in full], reply.footer.replace("~", "～")
             )
         query_name = (
-            _disp_name(weapon)
+            _riven_name(weapon)
+            if uses_tc_pack()
+            else _disp_name(weapon)
             if is_en()
             else weapon.get("zh") or weapon.get("en") or weapon.get("url_name")
         )
@@ -2907,30 +2737,31 @@ class RivenCommands:
             reply.actions.extend(
                 [
                     Action(
-                        L("词条范围", "Stat Ranges"),
-                        L(f"词条范围 {query_name}", f"rivenranges {query_name}"),
+                        ui("button.riven_ranges"),
+                        ui("riven.analysis.rivenranges", query_name=query_name),
                     ),
                     Action(
-                        L("倾向", "Disposition"), L(f"倾向 {query_name}", f"dispo {query_name}")
+                        ui("riven.analysis.disposition"),
+                        ui("riven.analysis.dispo", query_name=query_name),
                     ),
                 ]
             )
             if len(riven_rating.match_weapon(query_name)) == 1:
                 reply.actions.append(
                     Action(
-                        L("参考配卡", "Reference build"),
-                        L(f"配卡推荐 {query_name}", f"loadoutrecommend {query_name}")
+                        ui("riven.analysis.reference_build"),
+                        ui("riven.analysis.loadoutrecommend_detail", query_name=query_name)
                         + (" " + " ".join(target_args) if target_args else ""),
                     )
                 )
             if price_ref is not None:
                 # 与卡上「匹配条件」同一组词条；wr 认短名与「负」前缀
-                words = [fmt._stat_name(s) for s in price_ref["pos"]] + [
-                    L("负", "neg ") + fmt._stat_name(s) for s in price_ref["neg"]
+                words = [fmt._stat_name(s, cls) for s in price_ref["pos"]] + [
+                    ui("riven.analysis.neg") + fmt._stat_name(s, cls) for s in price_ref["neg"]
                 ]
                 reply.actions.append(
                     Action(
-                        L("同词条拍卖", "Same-Stat Auctions"),
+                        ui("riven.analysis.same_stat_auctions"),
                         f"wr {query_name} {' '.join(words)}",
                     )
                 )

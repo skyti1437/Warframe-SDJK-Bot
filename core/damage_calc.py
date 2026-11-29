@@ -58,6 +58,8 @@ from typing import Optional
 
 try:
     from . import i18n, matching, paths  # core 包内正常导入
+    from .game_terms import game_label, language_term, tc_name_matches, term
+    from .ui_messages import ui
 except ImportError:
     # ★ 只在**非包上下文**（离线脚本把 core/ 当顶层路径）才回退绝对导入；
     #   包内失败 = 真错误，原样抛出（2026-09-25 事故：兜底把真错掩盖成
@@ -67,12 +69,19 @@ except ImportError:
     import i18n
     import matching
     import paths
-
-L = i18n.L  # 双语文案：L("中文", "English")，中文原文逐字不变
+    from game_terms import game_label, language_term, tc_name_matches, term
+    from ui_messages import ui
 
 
 def attack_rate_label(melee: bool) -> str:
-    return L("攻击速度", "Attack speed") if melee else L("射速", "Fire rate")
+    if i18n.uses_tc_pack():
+        key = "WEAPON_MELEE_FIRE_RATE" if melee else "WEAPON_FIRE_RATE"
+        return language_term(f"/Lotus/Language/Labels/{key}").text
+    return (
+        ui("damage.attack_rate_label.attack_speed")
+        if melee
+        else ui("damage.attack_rate_label.fire_rate")
+    )
 
 
 _DATA = Path(__file__).resolve().parent / "data"
@@ -236,18 +245,22 @@ def target_shield_override(enemy, mode):
 
 
 def defense_labels(enemy, no_overguard, shield_override):
-    labels = [L("去超宏", "No Overguard") if no_overguard else L("带超宏", "Overguard enabled")]
+    labels = [
+        ui("damage.defense_labels.no_overguard")
+        if no_overguard
+        else ui("damage.defense_labels.overguard_enabled")
+    ]
     if shield_override:
         labels.append(
-            L(
-                f"模拟有盾（基准 {shield_override:g}）",
-                f"Simulated shields ({shield_override:g} base)",
+            ui(
+                "damage.defense_labels.simulated_shields_base",
+                shield_override=f"{shield_override:g}",
             )
         )
     elif shield_override == 0 or not (enemy or {}).get("base_shield"):
-        labels.append(L("无盾", "No shields"))
+        labels.append(ui("damage.defense_labels.no_shields"))
     else:
-        labels.append(L("原生护盾", "Native shields"))
+        labels.append(ui("damage.defense_labels.native_shields"))
     return labels
 
 
@@ -280,31 +293,59 @@ def _best_by_name(query: str, items: list[dict], fuzzy: bool = True) -> Optional
     return None
 
 
+def _tc_equipment(query, named, by_path=None):
+    if not i18n.locale_view("tc") or query.isascii():
+        return None
+    hits = {}
+    for path, _, english in tc_name_matches(query):
+        record = by_path.get(path) if by_path is not None else None
+        if record is None:
+            record = named.get(_norm(english))
+            if isinstance(record, list):
+                record = record[0] if len(record) == 1 else None
+            if record:
+                ref = record.get("_source_unique_name") or record.get("uniqueName")
+                if ref and ref.casefold() != path:
+                    record = None
+        if record:
+            hits[id(record)] = record
+    return next(iter(hits.values())) if len(hits) == 1 else None
+
+
 def find_enemy_exact(query: str) -> Optional[dict]:
     """敌人在**归一化后完全相等**时命中（英文名、中文名或 aliases 额外叫法）。"""
     q = _norm(query)
     if not q:
         return None
-    return _lookup_index("enemies")[0].get(q)
+    index = _lookup_index("enemies")[0]
+    if hit := index.get(q):
+        return hit
+    if i18n.locale_view("tc") and not query.isascii():
+        names = [
+            name
+            for name, key in _ENEMY_NAME_TERMS.items()
+            if _norm(language_term(key, "tc").text) == q
+        ]
+        if len(names) == 1:
+            return index.get(_norm(names[0]))
+    return _tc_equipment(query, index)
 
 
 def enemy_miss_line(name: str, faction: Optional[str], enemy: Optional[dict] = None) -> str:
     """「对 XXX」认不出敌人时的卡面提示：按默认派系计，并列出常用敌人表里可用的名字。"""
     names = [_zh_or_name(e) for e in _load()["enemies"].values()]
     if enemy:  # 后面的词另外认出了敌人（如「对 Elite Lancer」→ Lancer）
-        how = L(
-            f"（已忽略），按「{_zh_or_name(enemy)}」计算",
-            f' (ignored), calculated using "{_zh_or_name(enemy)}"',
-        )
+        how = ui("damage.enemy_miss_line.ignored_calculated_using", value_1=_zh_or_name(enemy))
     else:
-        how = L(
-            f"，已按未指定敌人（{FACTION_ZH.get(faction, faction) or '默认派系'}）计算",
-            f", calculated as an unspecified enemy ({faction or 'default faction'})",
+        how = ui(
+            "damage.enemy_miss_line.calculated_as_an_unspecified_enemy",
+            value_1=(faction_label(faction) or ui("damage.target.default_faction")),
         )
-    return L(
-        f"⚠ 「{name}」不在常用敌人表{how}；可用的有：{'、'.join(n for n in names if n)}",
-        f'⚠ "{name}" is not in the common enemy list{how}; '
-        f"available: {', '.join(n for n in names if n)}",
+    return ui(
+        "damage.enemy_miss_line.is_in_common_enemy_list_available",
+        name=name,
+        how=how,
+        value_3=ui("common.list_separator").join((n for n in names if n)),
     )
 
 
@@ -366,6 +407,8 @@ def find_arcane(query: str, *, exact: bool = False) -> Optional[dict]:
     for rec in pool.values():
         if q == _norm(rec.get("zh")) or q == _norm(rec.get("name")):
             return rec
+    if hit := _tc_equipment(query, pool):
+        return hit
     if exact:
         return None
     hits = [r for r in pool.values() if q in _norm(r.get("zh")) or q in _norm(r.get("name"))]
@@ -386,7 +429,8 @@ def find_mod_exact(query: str) -> Optional[dict]:
     q = _norm(query)
     if not q:
         return None
-    return _lookup_index("mods")[0].get(q)
+    index = _lookup_index("mods")[0]
+    return index.get(q) or _tc_equipment(query, index)
 
 
 def find_mod_sub_unique(query: str) -> Optional[dict]:
@@ -449,6 +493,7 @@ ELEM_ALIASES = {
     "冰冻": "cold",
     "毒": "toxin",
     "毒素": "toxin",
+    **{key: key for key in ("electricity", "heat", "cold", "toxin")},
 }
 # 物理三系（长名在前，正则用它们做交替匹配）
 PHYS_ALIASES = {
@@ -457,6 +502,7 @@ PHYS_ALIASES = {
     "穿": "puncture",
     "切割": "slash",
     "切": "slash",
+    **{key: key for key in ("impact", "puncture", "slash")},
 }
 
 # 回响（赤毒 / 信条 / 终幕）加成元素关键词 → 伤害类型（b8 批）：正则接受的 11 个词全部映射。
@@ -473,6 +519,8 @@ VALENCE_ALIASES = {
     "磁力": "magnetic",
     "病毒": "viral",
     "爆炸": "blast",
+    **PHYS_ALIASES,
+    **{key: key for key in ("radiation", "magnetic", "viral", "blast")},
 }
 
 # 复合元素合成表（两两）
@@ -593,6 +641,22 @@ _CONDITIONAL_GRANT_EN = {
     "crit_damage": "Critical Damage",
     "condition_overload": "Damage per Status Type",
 }
+
+
+def _conditional_grant_label(grant):
+    if i18n.uses_tc_pack():
+        from .formatters import _stat_name
+
+        if grant == "fire_rate":
+            return attack_rate_label(False)
+        if grant == "condition_overload":
+            return language_term("/Lotus/Language/Labels/WEAPON_DAMAGE_IF_VICTIM_PROC_ACTIVE").text
+        sid = {"base_damage": "melee_damage", "crit_damage": "crit_damage"}.get(grant, grant)
+        return _stat_name(sid) if sid else ui("term.missing")
+    labels = _CONDITIONAL_GRANT_ZH if i18n.current_lang() == "zh" else _CONDITIONAL_GRANT_EN
+    return labels.get(grant, grant)
+
+
 # 弓 / 弩（射速 MOD 翻倍的武器类别，key = 小写 uniqueName）。
 # 依据：射速 MOD 卡面「(x2 for Bows)」、wiki Speed_Trigger 的「Fire rate (Bows)」列恰为步枪列 2 倍；
 # 弩：wiki Zhuge / Zhuge_Prime / Attica / Nagantaka / Nagantaka_Prime 均写
@@ -817,7 +881,7 @@ def find_weapon_exact(query: str) -> Optional[dict]:
     if not q:
         return None
     hit = _name_index().get(q)
-    return hit[0] if hit else None
+    return hit[0] if hit else _tc_equipment(query, _name_index(), _load()["weapons"])
 
 
 def _norm(s: str) -> str:
@@ -872,7 +936,7 @@ def find_weapon(query: str) -> tuple[dict | None, list[dict]]:
     exact = index.get(q) or index.get(matching.normalize(query))
     if exact:
         return min(exact, key=lambda v: v.get("masteryReq", 99)), []
-    if weapon := find_weapon_alias(query):
+    if weapon := _tc_equipment(query, index, _load()["weapons"]) or find_weapon_alias(query):
         return weapon, []
     weapons = _load()["weapons"]
     sub = [v for v in weapons.values() if q in _norm(v.get("zh")) or q in _norm(v.get("name"))]
@@ -1036,102 +1100,143 @@ def headshot_profile(
             "mult": 1.0,
             "landing": 1.0,
             "crit": False,
-            "src": L(
-                "该敌人没有头部弱点，爆头不成立，按身体计（" + (enemy.get("head_src") or "") + "）",
-                "This enemy has no head weak point, so headshots do not apply and body damage is "
-                "used (" + _src_en(enemy.get("head_src") or "", enemy) + ")",
+            "src": ui("damage.headshot_profile.no_head")
+            if i18n.uses_tc_pack()
+            else ui(
+                "damage.headshot_profile.enemy_no_head_weak_point_so",
+                value_1=(
+                    enemy.get("head_src") or ""
+                    if i18n.current_lang() == "zh"
+                    else _src_en(enemy.get("head_src") or "", enemy)
+                ),
             ),
-            "crit_note": L("无暴击爆头", "no critical headshot"),
+            "crit_note": ui("damage.headshot_profile.no_critical_headshot"),
             "formula": "",
         }
     hm = enemy.get("head_mul") if enemy else None
     if hm is not None:
         base = float(hm)
-        src = L(
-            f"该敌人头部 ×{base:g}（{enemy.get('head_src') or '敌人数据'}）",
-            f"Enemy head ×{base:g} ({_src_en(enemy.get('head_src') or '', enemy) or 'enemy data'})",
+        src = (
+            ui("damage.headshot_profile.head_enemy", base=f"{base:g}")
+            if i18n.uses_tc_pack()
+            else ui(
+                "damage.headshot_profile.enemy_head",
+                base=f"{base:g}",
+                value_2=(
+                    enemy.get("head_src") or "敌人数据"
+                    if i18n.current_lang() == "zh"
+                    else _src_en(enemy.get("head_src") or "", enemy) or "enemy data"
+                ),
+            )
         )
     else:
         base = HEADSHOT_BASE
-        src = L(
-            HEADSHOT_SOURCE + ("；该敌人未分类，按人形计" if enemy else ""),
-            HEADSHOT_SOURCE_EN + ("; enemy unclassified, treated as humanoid" if enemy else ""),
+        src = ui(
+            "damage.headshot_profile.value",
+            value_1=(
+                ui("damage.headshot_profile.humanoid_default", base=f"{base:g}")
+                if i18n.uses_tc_pack()
+                else (HEADSHOT_SOURCE if i18n.current_lang() == "zh" else HEADSHOT_SOURCE_EN)
+            ),
+            value_2=(
+                ui("damage.headshot_profile.enemy_unclassified_treated_as_humanoid")
+                if enemy
+                else ""
+            ),
         )
     part_base = base  # 敌人头部部位本身的倍率（武器覆盖时写进出处）
     ov = WEAPON_HEADSHOT_OVERRIDE.get(str(unique_name or "").lower(), {}).get(form_kind)
     if ov:
         base = float(ov[0])
-        src = L(
-            f"武器自带头部倍率 ×{base:g}，替换敌人头部倍率 ×{part_base:g}（爆头加成照乘；{ov[1]}）",
-            f"Weapon's own head multiplier ×{base:g}, replacing the enemy head multiplier "
-            f"×{part_base:g} (headshot bonuses still apply; {_src_en(ov[1])})",
+        src = (
+            ui(
+                "damage.headshot_profile.weapon_head_override",
+                base=f"{base:g}",
+                part_base=f"{part_base:g}",
+            )
+            if i18n.uses_tc_pack()
+            else ui(
+                "damage.headshot_profile.weapon_own_head_multiplier_replacing_enemy",
+                base=f"{base:g}",
+                part_base=f"{part_base:g}",
+                value_3=(ov[1] if i18n.current_lang() == "zh" else _src_en(ov[1])),
+            )
         )
     add = bonus_pct / 100.0 + evo_bonus + (0.0 if innate_mul else innate)
     mult = base * (1.0 + add) * (1.0 + (innate if innate_mul else 0.0))
-    formula = L(f"头部 ×{base:g}", f"head ×{base:g}")
+    formula = ui("damage.headshot_profile.head", base=f"{base:g}")
     if add:
-        formula += L(f" ×(1+{add * 100:g}% 爆头加成)", f" ×(1+{add * 100:g}% headshot bonus)")
+        formula += ui("damage.headshot_profile.headshot_bonus", value_1=f"{add * 100:g}")
     if innate_mul:
-        formula += L(
-            f" ×{1 + innate:g}（武器自带，独立乘算）",
-            f" ×{1 + innate:g} (weapon innate, separate multiplier)",
+        formula += ui(
+            "damage.headshot_profile.weapon_innate_separate_multiplier", value_1=f"{1 + innate:g}"
         )
     elif innate:
-        formula += L(
-            f"（含武器自带 +{innate * 100:g}%）", f" (incl. weapon innate +{innate * 100:g}%)"
-        )
+        formula += ui("damage.headshot_profile.incl_weapon_innate", value_1=f"{innate * 100:g}")
 
     if enemy and "head_crit" in enemy:
-        crit, why = bool(enemy["head_crit"]), L("该敌人逐条标注", "marked per enemy")
+        crit, why = bool(enemy["head_crit"]), ui("damage.headshot_profile.marked_per_enemy")
     elif faction in HEADCRIT_FACTIONS:
-        crit, why = True, L(f"{faction} 可触发", f"{faction} can trigger it")
+        crit, why = (
+            True,
+            ui(
+                "damage.headshot_profile.can_trigger_it",
+                faction=faction_label(faction) if i18n.uses_tc_pack() else faction,
+            ),
+        )
     elif faction in NO_HEADCRIT_FACTIONS:
         crit, why = (
             False,
-            L(
-                f"{faction} 人形/地面单位不触发",
-                f"{faction} humanoid / ground units cannot trigger it",
+            ui(
+                "damage.headshot_profile.humanoid_ground_units_cannot_trigger_it",
+                faction=faction_label(faction) if i18n.uses_tc_pack() else faction,
             ),
         )
     else:
         crit, why = (
             False,
-            L(
-                f"{faction or '该派系'} 能否暴击爆头未核实",
-                f"whether {faction or 'this faction'} can critical-headshot is unverified",
+            ui(
+                "damage.headshot_profile.whether_can_critical_headshot_is_unverified",
+                value_1=(
+                    (
+                        faction_label(faction)
+                        if faction
+                        else ui("damage.headshot_profile.this_faction")
+                    )
+                    if i18n.uses_tc_pack()
+                    else (
+                        faction or "该派系"
+                        if i18n.current_lang() == "zh"
+                        else faction or "this faction"
+                    )
+                ),
             ),
         )
     if crit and ov and base <= 1.0:
         crit, why = (
             False,
-            L(f"武器自带头部 ×{base:g}，不触发", f"weapon's own head ×{base:g}, cannot trigger it"),
+            ui("damage.headshot_profile.weapon_own_head_cannot_trigger_it", base=f"{base:g}"),
         )
     # 敌人头部 ×1 / ×1.5 仍是爆头部位：爆头效果照触发、暴击爆头按逐敌标注 / 派系默认（2026-10-26 维护者定；
     #   wiki Enemy_Body_Parts「Weak Point … should be assumed to count as headshots and apply the critical
     #   headshot bonus, unless marked otherwise」，* 标记的写进敌人 head_crit）
     hcc = float(enemy.get("head_cc_bonus") or 0.0) if enemy else 0.0
     if crit:
-        note = L(
-            f"含暴击爆头（头部暴击时暴伤 ×2；{why}",
-            f"includes critical headshots (head crits use ×2 crit damage; {why}",
-        )
-        note += L(
-            "）" if enemy else "，对 Corpus 人形无暴击爆头）",
-            ")" if enemy else ", no critical headshots against Corpus humanoids)",
+        note = ui("damage.headshot_profile.includes_critical_headshots_head_crits_use", why=why)
+        note += (
+            ui("damage.headshot_profile.value_2")
+            if enemy
+            else ui("damage.headshot_profile.no_critical_headshots_against_corpus_humanoids")
         )
         if hcc:
-            note = note[:-1] + L(
-                f"；该敌人头部另加暴击率 +{hcc * 100:g}%）",
-                f"; this enemy's head has extra crit chance +{hcc * 100:g}%)",
+            note = note[:-1] + ui(
+                "damage.headshot_profile.enemy_head_extra_crit_chance", value_1=f"{hcc * 100:g}"
             )
     else:
-        note = L(f"未计暴击爆头（{why}", f"critical headshots not counted ({why}")
+        note = ui("damage.headshot_profile.critical_headshots_counted", why=why)
         if not enemy and faction in ("Corpus", "Corpus Amalgam"):
-            note += L(
-                "；Osprey 等飞行单位实际可触发",
-                "; flying units such as Osprey can actually trigger it",
-            )
-        note += L("）", ")")
+            note += ui("damage.headshot_profile.flying_units_such_as_osprey_can")
+        note += ui("damage.headshot_profile.value_2")
     # 电/毒气 DoT 落点层（DOT_HEAD_LANDING）：1x 基数 × 爆头加成括号，不含头部基数与武器覆盖
     landing = (1.0 + add) * (1.0 + (innate if innate_mul else 0.0))
     return {
@@ -1304,16 +1409,19 @@ _STANDARD_TARGET_WORDS = {"三靶", "标准靶", "百夫长", "benchmark"}
 _RANKING_TARGET_WORDS = {"百夫长9999", "9999靶", "9999百夫长", "sp9999"}
 
 
-TARGET_HELP_ZH = [
-    "· 标准靶（默认） 170 级钢路凶魂百夫长 · 去超宏 · 无盾 · 躯干 · 30 秒",
-    "· 百夫长9999  9999 级钢路 · 带超宏 · 无盾 · 100% 爆头 · 瞄准 · 180 秒",
-    "· 预设后可加 有超宏 / 去超宏、有盾 / 无盾、普通（非钢路）",
-]
-TARGET_HELP_EN = [
-    "· benchmark (default)  Lv170 Steel Path Thrax Centurion · No Overguard · No shields · Body · 30 s",
-    "· sp9999  Lv9999 Steel Path · Overguard · No shields · 100% headshots · Aiming · 180 s",
-    "· Override a preset with overguard / nooverguard, shield / noshield, or normal (non-Steel Path)",
-]
+_TARGET_HELP_MESSAGES = (
+    "damage.help.target_default",
+    "damage.help.target_ranking",
+    "damage.help.target_overrides",
+)
+
+
+def target_help_lines(locale=None):
+    return [ui(key, locale) for key in _TARGET_HELP_MESSAGES]
+
+
+TARGET_HELP_ZH = target_help_lines("zh")
+TARGET_HELP_EN = target_help_lines("en")
 
 
 def default_target():
@@ -1344,7 +1452,7 @@ def target_option(token):
             "combat_options": {"weaponAiming": ranking},
             "enemy_miss": "",
         }
-    if match := re.fullmatch(r"(?:lv(\d{1,4})|(\d{1,4})级)", token):
+    if match := re.fullmatch(r"(?:lv(\d{1,4})|(\d{1,4})级?)", token):
         return {"level": int(match[1] or match[2])}
     if token in {"爆头", "头部", "headshot", "躯干", "不爆头", "body", "noheadshot"}:
         return {"headshot": token in {"爆头", "头部", "headshot"}}
@@ -1480,14 +1588,20 @@ def _mount_restriction(mod, weapon, extra):
         and "semi" in note
         and trigger.strip().lower() not in {"semi", "semi-auto"}
     ):
-        return L(
-            f"{label}：仅兼容半自动扳机（这把武器是 {trigger or '未知'}），效果未计入",
-            f"{label}: only compatible with Semi-Auto triggers (this weapon is {trigger or 'unknown'}), effect not counted",
+        return ui(
+            "damage.mount_restriction.compatible_semi_auto_triggers_weapon_is",
+            label=label,
+            value_2=(
+                _seg_name(trigger)
+                if i18n.uses_tc_pack()
+                else (trigger or "未知" if i18n.current_lang() == "zh" else trigger or "unknown")
+            ),
         )
     if weapon and weapon["name"].lower() in (extra.get("excludes_weapons") or ()):
-        return L(
-            f"{label}：卡面写明不适用于 {weapon['name']}，效果未计入",
-            f"{label}: the card states it does not apply to {weapon['name']}, effect not counted",
+        return ui(
+            "damage.mount_restriction.card_states_it_does_apply_to",
+            label=label,
+            name=_zh_or_name(weapon) if i18n.uses_tc_pack() else weapon["name"],
         )
     return ""
 
@@ -1512,9 +1626,7 @@ def _eligible_mods(mods, weapon, notes, validate):
         name = _norm(mod.get("name") or mod.get("zh"))
         asset = mod.get("_source_unique_name") or mod.get("uniqueName")
         if name in names or (asset and asset in assets):
-            notes.append(
-                L(f"{label}：重复 MOD，只计第一张", f"{label}: duplicate mod, counted once")
-            )
+            notes.append(ui("damage.eligible_mods.duplicate_mod_counted_once", label=label))
             continue
         compat = mod.get("compat") or ""
         if (
@@ -1531,9 +1643,11 @@ def _eligible_mods(mods, weapon, notes, validate):
                 weapon["name"], family_index
             ):
                 notes.append(
-                    L(
-                        f"{label}：不适用于{_zh_or_name(weapon)}（{compat}），未计入",
-                        f"{label}: incompatible with {_zh_or_name(weapon)} ({compat}), not counted",
+                    ui(
+                        "damage.eligible_mods.incompatible_counted",
+                        label=label,
+                        value_2=_zh_or_name(weapon),
+                        compat=compat,
                     )
                 )
                 continue
@@ -1545,10 +1659,7 @@ def _eligible_mods(mods, weapon, notes, validate):
         if family and family in families:
             other = families[family]
             notes.append(
-                L(
-                    f"{label}：与{other}互斥，只计{other}",
-                    f"{label}: mutually exclusive with {other}, only {other} counted",
-                )
+                ui("damage.eligible_mods.mutually_exclusive_counted", label=label, other=other)
             )
             continue
         if family:
@@ -1561,51 +1672,331 @@ def _eligible_mods(mods, weapon, notes, validate):
     return displayed, active
 
 
+_DAMAGE_NUMERIC_FIELDS = {
+    "basedmg": "base_dmg",
+    "multishot": "multishot",
+    "critchance": "crit_chance",
+    "critdmg": "crit_dmg",
+    "hsmult": "headshot_bonus",
+    "faction": "faction_dmg",
+    "basearmor": "base_armor",
+    "statusdmg": "status_dmg",
+    "statuschance": "status_chance",
+    "status": "status_types",
+    "galv": "galv_stacks",
+    "adaptation": "adapt",
+    "combo": "combo_hits",
+}
+_DAMAGE_STACKS = {"viral", "magnetic", "corrosive"}
+_DAMAGE_FORM_INPUTS = {
+    "base form": "base",
+    "alt fire": "alt_fire",
+    "charged": "charged",
+    "uncharged": "uncharged",
+    "semi-auto": "semi_auto",
+    "semi auto": "semi_auto",
+    "semiauto": "semi_auto",
+    "auto": "auto",
+}
+_DAMAGE_EVO_INPUTS = {
+    "damage": "基伤",
+    "crit": "暴击",
+    "critdmg": "暴伤",
+    "status": "触发",
+    "multishot": "多重",
+    "headshot": "爆头",
+    "firerate": "射速",
+    "reload": "装填",
+    "combo": "连击",
+    "punchthrough": "穿透",
+    "magazine": "弹匣",
+}
+_DAMAGE_EN_NUMBER = re.compile(
+    r"("
+    + "|".join(sorted((*_DAMAGE_NUMERIC_FIELDS, *_DAMAGE_STACKS, "fire"), key=len, reverse=True))
+    + r")\s*([+-]?\d+(?:\.\d+)?)(?:%|s)?$"
+)
+_DAMAGE_EN_VALENCE = re.compile(r"(?:kuva|tenet|coda)-?([a-z]+)(\d+(?:\.\d+)?)%?$")
+
+
+def _set_damage_duration(spec, target, duration):
+    seconds = min(FIRE_SECONDS_MAX, max(FIRE_SECONDS_MIN, duration))
+    target["fire_seconds"] = seconds
+    if seconds != duration:
+        spec["notes"].append(
+            ui(
+                "damage.set_damage_duration.duration_is_clamped_to",
+                value_1=f"{FIRE_SECONDS_MIN:g}",
+                value_2=f"{FIRE_SECONDS_MAX:g}",
+                duration=f"{duration:g}",
+                seconds=f"{seconds:g}",
+            )
+        )
+
+
 def parse_args(
-    tokens: list[str], *, target_overrides=None, validate_mods=True
+    tokens: list[str],
+    *,
+    target_overrides=None,
+    validate_mods=True,
+    route="damage",
+    apply_stacks=True,
 ) -> tuple[dict, list[str]]:
     """把 content tokens 拆成 (spec, 武器名 tokens)。"""
     token = _PARSE_DATA.set(_load())
     try:
-        return _parse_args(tokens, target_overrides=target_overrides, validate_mods=validate_mods)
+        return _parse_args(
+            tokens,
+            target_overrides=target_overrides,
+            validate_mods=validate_mods,
+            route=route,
+            apply_stacks=apply_stacks,
+        )
     finally:
         _PARSE_DATA.reset(token)
 
 
-def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[dict, list[str]]:
-    spec: dict = {
-        **default_target(),
-        "base_armor": None,
-        "base_dmg": 0.0,
-        "multishot": 0.0,
-        "crit_chance": 0.0,
-        "crit_dmg": 0.0,
-        "final_crit_multiplier_bonus": 0.0,
+def _tc_damage_arguments(tokens, route):
+    """只规范化参数槽，武器、MOD、敌人与原始文本保留到各自解析器。"""
+    from .parser import tc_filter_tokens
+
+    words = tc_filter_tokens(route, "option")
+    units = tc_filter_tokens(route, "unit")
+    valence_prefixes = tc_filter_tokens(route, "valence_prefix")
+    element_words = {
+        language_term(key, "tc").text.casefold(): kind
+        for kind, key in _DAMAGE_TYPE_TERMS.items()
+        if kind in VALENCE_ALIASES or kind in _DAMAGE_STACKS
+    }
+    valence_words = {
+        prefix + word: f"{canonical}-{element}"
+        for prefix, canonical in valence_prefixes.items()
+        for word, element in element_words.items()
+        if element in VALENCE_ALIASES
+    }
+    factions = {}
+    with i18n.use_lang("tc"):
+        missing_label = ui("term.missing")
+        for alias, faction in FACTION_ALIASES.items():
+            if alias.isascii() and len(alias) > 1:
+                label = faction_label(faction)
+                if label != missing_label:
+                    factions[label.casefold()] = alias
+    options = {**element_words, **factions, **words}
+    result = []
+    for token in tokens:
+        normalized = token.casefold()
+        if normalized in options:
+            result.append(options[normalized])
+            continue
+        if "=" in normalized:
+            stem, rhs = normalized.split("=", 1)
+            if stem in options:
+                result.append(f"{options[stem]}={rhs}")
+                continue
+        match = re.fullmatch(r"([^0-9@=+\-]*)([@=+\-]?[0-9][0-9.]*)([^0-9]*)", normalized)
+        if match:
+            stem, number, unit = match.groups()
+            if valence := valence_words.get(stem):
+                result.append(valence + number + unit)
+                continue
+            if stem in options or unit in units:
+                result.append((options.get(stem) or stem) + number + units.get(unit, unit))
+                continue
+        result.append(token)
+    return result
+
+
+_MOD_ADD_FIELDS = (
+    "base_dmg",
+    "multishot",
+    "crit_chance",
+    "crit_dmg",
+    "headshot_bonus",
+    "magazine_pct",
+    "reload_pct",
+    "status_dmg",
+    "status_chance",
+    "heavy_dmg",
+    "initial_combo",
+    "punch_through",
+    "crit_per_combo",
+    "status_per_combo",
+    "dmg_per_status",
+    "throw_dmg",
+)
+
+
+def empty_mod_effects() -> dict:
+    return {
+        **dict.fromkeys(_MOD_ADD_FIELDS, 0.0),
+        "fire_rate_pct": 0.0,
+        "fire_rate_mod_pct": 0.0,  # 弓和弩只翻倍卡面射速
+        "crit_chance_heavy": 0.0,
         "faction_dmg": 0.0,
         "singles": {},
         "physical": {},
         "physical_convert": {},
-        "headshot_bonus": 0.0,
-        "fire_rate_pct": 0.0,
-        "magazine_pct": 0.0,
-        "reload_pct": 0.0,
-        # 其中来自**射速 MOD 卡面**的部分（弓/弩翻倍只作用于它，见 BOW_CLASS_UNIQUE）
-        "fire_rate_mod_pct": 0.0,
-        "status_dmg": 0.0,
-        "status_chance": 0.0,
-        # v1.9：随连击/随异常层数（狂怒 / 创口溃烂 / 异况超量）
-        "crit_per_combo": 0.0,
-        "status_per_combo": 0.0,
-        "dmg_per_status": 0.0,
-        "status_types": None,
-        # 架势（近战专用槽位；决定每段倍率与强制异常）
-        "stance": None,
-        # 条件触发（On Kill / On Headshot …）：只展示，不折进数值
         "conditional": [],
-        # 派系 MOD（灭亡/歼灭类）按派系分桶：[[派系名, 百分比], ...]；
-        # calculate 按最终派系取匹配项并入 faction_dmg（2026-10-06 修：
-        # 旧版把「灭亡 Corpus」折进通用桶，打 Grineer 也生效）
+        "stance": None,
         "faction_dmg_of": [],
+        "throw_max_stacks": 0,
+        "no_fire_rate_mod": False,
+    }
+
+
+def apply_mod_effects(spec, mods):
+    """按槽位顺序累计已装备 MOD 的效果。识卡传入已确认等级的 effects。"""
+    for m in mods:
+        eff = m.get("effects") or {}
+        for key in _MOD_ADD_FIELDS:
+            spec[key] += eff.get(key, 0.0)
+        spec["fire_rate_pct"] += eff.get("fire_rate", 0.0)
+        spec["fire_rate_mod_pct"] += eff.get("fire_rate", 0.0)
+        # 斩铁：`+120% 暴击几率（重击时 x2）` → 重击额外再吃一份
+        _hm = float(eff.get("heavy_crit_mult") or 1.0)
+        if _hm > 1.0:
+            spec["crit_chance_heavy"] += eff.get("crit_chance", 0.0) * (_hm - 1.0)
+        # 物理转换（彗星弹等）：把 X% 物理伤害「搬」到该类型，总量不变
+        for el, pct in (eff.get("physical_convert") or {}).items():
+            spec["physical_convert"][el] = spec["physical_convert"].get(el, 0.0) + pct
+        # 条件触发：只记录，绝不折进数值
+        conditional = eff.get("conditional") or ()
+        if conditional and i18n.uses_tc_pack():
+            spec["conditional"].append(
+                f"{_zh_or_name(m)}{ui('common.label_separator')}"
+                + ui("damage.card_lines.conditional_triggers_stacks_unmodeled")
+            )
+        else:
+            for c in conditional:
+                spec["conditional"].append(
+                    f"{_zh_or_name(m)}{ui('common.label_separator')}"
+                    + str(c).replace("\\n", " ").replace("\r", "").replace("\n", " ")
+                )
+        # 架势：单独存，不参与上面的数值折算
+        if (m.get("compat") or "") == "Stance":
+            spec["stance"] = m
+        # 奋力一掷：连续投掷的投掷伤害加成（每层 X%，最多 N 层）
+        if eff.get("throw_max_stacks"):
+            spec["throw_max_stacks"] = max(
+                int(spec["throw_max_stacks"]), int(eff["throw_max_stacks"])
+            )
+        # 元素 / 物理 / 派系（这几项原先在循环外，被补丁误并进赋能循环了）
+        _fac_of = str(eff.get("faction_of") or "")
+        if eff.get("faction_mul"):  # 派系 MOD 是倍率写法（x1.3）
+            _fac_pct = (eff["faction_mul"] - 1) * 100
+        else:
+            _fac_pct = eff.get("faction_dmg", 0.0)
+        if _fac_of and _fac_pct:
+            # 灭亡/歼灭类：按派系分桶，calculate 按最终派系取用
+            # （2026-10-06 修：旧版折进通用桶，打任意派系都生效）
+            spec["faction_dmg_of"].append([_fac_of, _fac_pct])
+        else:
+            spec["faction_dmg"] += _fac_pct
+        for el, pct in (eff.get("elements") or {}).items():
+            if el in _PHYS_TYPES:
+                # 数据层历史双写（wfsim 同步把物理类型也写进 elements）——
+                # 物理加成只走 physical 通道（同类型基值乘区），这里跳过防重复
+                continue
+            spec["singles"][el] = spec["singles"].get(el, 0.0) + pct
+        for el, pct in (eff.get("physical") or {}).items():
+            spec["physical"][el] = spec["physical"].get(el, 0.0) + pct
+        note = eff.get("note") or ""
+        if note:
+            spec["notes"].append(f"{_zh_or_name(m)}{ui('common.label_separator')}{note}")
+            if "fire rate cannot be modified" in note.lower():
+                spec["no_fire_rate_mod"] = True
+
+
+_RANKED_CONDITION_NUMBER = re.compile(r"(Stacks up to )?([+-]?\d+(?:\.\d+)?)(%|x\b)?")
+
+
+def _ranked_stack_rules(mod):
+    rules = mod_extra(mod).get("conditionals") or ()
+    rank = mod.get("rank", mod.get("max_rank"))
+    if not rules or rank == mod.get("max_rank"):
+        return rules
+    levels = (mod.get("levels") or (find_mod_exact(mod["name"]) or {}).get("levels")) or []
+    if type(rank) is not int or not 0 <= rank < len(levels):
+        return ()
+
+    # 普通条件的结构化规则是满级数据。只有文字模板吻合时，才从等级行读取同一数值槽。
+    def source_text(level):
+        return " ".join(" ".join(level.get("conditional") or ()).split())
+
+    maximum, current = source_text(levels[-1]), source_text(levels[rank])
+
+    def template(text):
+        return _RANKED_CONDITION_NUMBER.sub(r"\1#\3", text)
+
+    if template(maximum) != template(current):
+        return ()
+    numbers = list(
+        zip(
+            _RANKED_CONDITION_NUMBER.findall(maximum),
+            _RANKED_CONDITION_NUMBER.findall(current),
+            strict=True,
+        )
+    )
+    ranked = []
+    for rule in rules:
+        value = rule.get("value")
+        if not rule.get("mappable") or value is None:
+            continue
+        values = {float(new[1]) for old, new in numbers if old[2] == "%" and float(old[1]) == value}
+        if len(values) != 1:
+            continue
+        cap = rule.get("max_stacks")
+        if cap is not None:
+            caps = {int(new[1]) for old, new in numbers if old[0] and old[1] == str(cap)}
+            if len(caps) == 1:
+                cap = caps.pop()
+            elif caps:
+                continue
+        ranked.append({**rule, "value": values.pop(), "max_stacks": cap})
+    return ranked
+
+
+def apply_galvanized_stacks(spec, mods):
+    """在未计层的配装上按请求折算，最多计入卡面上限。"""
+    if spec.get("galv_stacks") is not None:
+        for m in mods:
+            for cond in _ranked_stack_rules(m):
+                if not cond.get("mappable") or not cond.get("field"):
+                    continue
+                # 层数 null = 来源原文没写（P4-A：不当作已证的 1 层），按 1 层计并在卡面注明
+                _cap_known = cond.get("max_stacks") is not None
+                cap = int(cond.get("max_stacks") or 1)
+                n = cap if spec["galv_stacks"] == -1 else max(0, min(int(spec["galv_stacks"]), cap))
+                if n <= 0:
+                    continue
+                add = float(cond.get("value") or 0.0) * n
+                _fk = _EFFECT_TO_SPEC.get(cond["field"], cond["field"])
+                spec[_fk] = spec.get(_fk, 0.0) + add
+                _mn = m.get("zh") or m.get("name")  # 比对键（galv_mods），不随语言变
+                _grant = cond.get("grants")
+                _grant_label = _conditional_grant_label(_grant)
+                spec["galv_applied"].append(
+                    f"{_zh_or_name(m)} {_grant_label} +{add:.1f}%"
+                    + (
+                        ui("damage.parse_args.stacks", n=n, cap=cap)
+                        if _cap_known
+                        else ui("damage.parse_args.stack_count_stated_in_source_counted")
+                    )
+                )
+                if _mn not in spec["galv_mods"]:
+                    spec["galv_mods"].append(_mn)
+
+
+def _parse_args(
+    tokens: list[str], *, target_overrides, validate_mods, route, apply_stacks
+) -> tuple[dict, list[str]]:
+    spec: dict = {
+        **default_target(),
+        "base_armor": None,
+        **empty_mod_effects(),
+        "final_crit_multiplier_bonus": 0.0,
+        "status_types": None,
         # 镀层堆叠（mods_wfsim_extra 结构化条件）：None=未指定，-1=满层，N=N 层
         "galv_stacks": None,
         "galv_applied": [],
@@ -1614,16 +2005,7 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
         "heavy": False,
         "adapt": None,
         "_armor": 0.0,
-        # 近战专用：重击伤害 MOD（一击必杀）、初始连击（邪恶蓄力）、穿透
-        "heavy_dmg": 0.0,
-        "initial_combo": 0.0,
-        "punch_through": 0.0,
-        # 斩铁类「重击时 x2」：重击额外获得的暴击几率加成
-        "crit_chance_heavy": 0.0,
-        # 奋力一掷类：连续投掷每层 +X% 投掷伤害，最多 throw_max_stacks 层
-        "throw_dmg": 0.0,
         "throw_stacks": 3,
-        "throw_max_stacks": 0,
         # 赋能按实际等级折算常驻值。
         "arcanes": [],
         "arcane_texts": [],
@@ -1635,7 +2017,6 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
         "form": None,
         # 部署（Archgun）：None=默认（地面/大气）/ archwing / atmosphere
         "deployment": None,
-        "no_fire_rate_mod": False,
         "notes": [],
         "unknown": [],
         "enemy_miss": "",  # 「对 XXX」里认不出的敌人名（卡面提示可用敌人）
@@ -1655,17 +2036,15 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
     tks = [t for t in tokens if t.strip()]
     if len(tks) > MAX_ARG_TOKENS:
         spec["notes"].append(
-            L(
-                f"参数过多：只解析前 {MAX_ARG_TOKENS} 个词，其余忽略",
-                f"Too many arguments: only the first {MAX_ARG_TOKENS} words are parsed, "
-                "the rest are ignored",
-            )
+            ui("damage.parse_args.too_many_arguments_first_words_parsed", value_1=MAX_ARG_TOKENS)
         )
         tks = tks[:MAX_ARG_TOKENS]
     _long = [t for t in tks if len(t) > MAX_TOKEN_LEN]
     if _long:
         spec["unknown"].extend(t[:MAX_TOKEN_LEN] + "…" for t in _long)
         tks = [t for t in tks if len(t) <= MAX_TOKEN_LEN]
+    if i18n.tc_commands():
+        tks = _tc_damage_arguments(tks, route)
     tokens = tks  # 下文「进化 <关键词>」按下标取 tokens[i+1]，须与 tks 同一份列表
     i = 0
     while i < len(tks):
@@ -1673,23 +2052,49 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
         low = t.lower()
         nxt = tks[i + 1] if i + 1 < len(tks) else ""
         num_next = re.fullmatch(_NUM + r"%?", nxt)
-        if low in {"对", "vs"}:  # 「对 重机枪手」的介词：丢掉，但记下「下一个词是敌人」
+        pair = f"{low} {nxt.casefold()}"
+        damage_num = _DAMAGE_EN_NUMBER.fullmatch(low)
+        paired_num = None if damage_num else _DAMAGE_EN_NUMBER.fullmatch(pair)
+        if low in {"对", "vs", "versus"}:  # 「对 重机枪手」的介词：丢掉，但记下「下一个词是敌人」
             enemy_hint_pos = len(name_tokens)
             enemy_hint_raw = i + 1
             i += 1
             continue
         # 「对 百夫长」允许明确指定敌人；独立出现的「百夫长」才加载整套预设。
         option = {} if i == enemy_hint_raw and low == "百夫长" else target_option(low)
+        if pair == "steel path":
+            option = {"steel_path": True}
+            i += 1
         if option:
             merge_target_options(target, option)
             if "enemy" in option and i == enemy_hint_raw:
                 enemy_hint_pos = None
-        elif low in ("火剥甲", "火焰剥甲"):
+        elif low in ("火剥甲", "火焰剥甲", "strip"):
             spec["heat_strip"] = True
         elif re.fullmatch(r"(病毒|磁力|腐蚀)(\d{1,2})层?", low):
             m_st = re.fullmatch(r"(病毒|磁力|腐蚀)(\d{1,2})层?", low)
             key = {"病毒": "viral", "磁力": "magnetic", "腐蚀": "corrosive"}[m_st.group(1)]
             spec[key] = min(10, max(1, int(m_st.group(2))))
+        elif hit := damage_num or paired_num:
+            key, raw = hit.groups()
+            value = float(raw)
+            if key in _DAMAGE_STACKS:
+                spec[key] = min(10, max(1, int(value)))
+            elif key == "fire":
+                _set_damage_duration(spec, target, value)
+            else:
+                field = _DAMAGE_NUMERIC_FIELDS[key]
+                spec[field] = (
+                    int(value)
+                    if field in ("combo_hits", "status_types", "galv_stacks", "adapt")
+                    else value
+                )
+            i += paired_num is not None
+        elif (bonus := _DAMAGE_EN_VALENCE.fullmatch(low)) and bonus[1] in VALENCE_ALIASES:
+            spec["lich_bonus"] = {"element": VALENCE_ALIASES[bonus[1]], "pct": float(bonus[2])}
+        elif form := _DAMAGE_FORM_INPUTS.get(pair) or _DAMAGE_FORM_INPUTS.get(low):
+            spec["form"] = form
+            i += pair in _DAMAGE_FORM_INPUTS
         elif low in ("灵化", "灵化形态", "开灵化", "incarnon"):
             spec["form"] = "incarnon"
         elif low in ("基础形态", "基础面板", "base"):
@@ -1703,24 +2108,14 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
         elif re.fullmatch(r"开火" + _NUM + r"(秒|s)?", low):
             # 火焰单例累加的开火时长（2026-10-10 第三批，见 steady_state_dps）
             _fs = float(re.search(_NUM, low).group(1))
-            seconds = min(FIRE_SECONDS_MAX, max(FIRE_SECONDS_MIN, _fs))
-            target["fire_seconds"] = seconds
-            if seconds != _fs:
-                spec["notes"].append(
-                    L(
-                        f"输出时长按 {FIRE_SECONDS_MIN:g}–{FIRE_SECONDS_MAX:g} 秒取值："
-                        f"{_fs:g} → {seconds:g}",
-                        f"Duration is clamped to {FIRE_SECONDS_MIN:g}–{FIRE_SECONDS_MAX:g} s: "
-                        f"{_fs:g} → {seconds:g}",
-                    )
-                )
-        elif low in ("空战", "空战模式"):
+            _set_damage_duration(spec, target, _fs)
+        elif low in ("空战", "空战模式", "aerial"):
             spec["deployment"] = "archwing"
-        elif low in ("地面", "大气", "地面模式"):
+        elif low in ("地面", "大气", "地面模式", "ground"):
             spec["deployment"] = "atmosphere"
-        elif low == "进化" and tokens[i + 1 : i + 2]:
+        elif low in ("进化", "evolve") and nxt:
             # 进化 <关键词>：灵化进化选项（下一 token），可多次出现
-            spec["evo_keys"].append(str(tokens[i + 1]))
+            spec["evo_keys"].append(_DAMAGE_EVO_INPUTS.get(nxt.casefold().replace(" ", ""), nxt))
             i += 1
         elif re.fullmatch(
             r"进化(基伤|伤害|暴击|暴伤|触发|多重|爆头|射速|装填|连击|穿透|弹匣)", low
@@ -1773,15 +2168,16 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
         elif re.fullmatch(r"(异常|异常种类|异常数)" + _NUM, low):
             # 异况超量 / 镀层战术 按「目标身上异常种类数」加成
             spec["status_types"] = int(float(re.search(_NUM, low).group(1)))
-        elif re.fullmatch(r"满镀层|镀层满", low):
+        elif re.fullmatch(r"满镀层|镀层满|maxgalv", low):
             # 镀层堆叠：每张已装的镀层类卡按各自的满层数计入
             spec["galv_stacks"] = -1
         elif re.fullmatch(r"镀层" + _NUM, low):
             spec["galv_stacks"] = int(float(re.search(_NUM, low).group(1)))
         elif re.fullmatch(r"连击" + _NUM, low):
             spec["combo_hits"] = int(float(re.search(_NUM, low).group(1)))
-        elif low in ("重击", "重击攻击"):
+        elif low in ("重击", "重击攻击") or pair == "heavy attack" or (low == "heavy" and not nxt):
             spec["heavy"] = True
+            i += pair == "heavy attack"
         elif low in {"赋能", "arcane"}:
             rec, i = read_ranked_equipment(tks, i + 1, arcane=True)
             if rec and arcane_rank_valid(rec):
@@ -1790,13 +2186,10 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
                     spec["arcane_texts"].append(f"{rec.get('zh') or rec['name']}：{rec['text']}")
             elif rec:
                 spec["errors"].append(
-                    L(
-                        f"赋能等级应为 0–{rec['max_rank']}",
-                        f"Arcane rank must be 0–{rec['max_rank']}",
-                    )
+                    ui("riven.recommend.arcane_rank_must_be_0", max_rank=rec["max_rank"])
                 )
             else:
-                spec["errors"].append(L(f"未找到赋能「{nxt}」", f'Arcane "{nxt}" not found'))
+                spec["errors"].append(ui("damage.parse_args.arcane_found", nxt=nxt))
             continue
         elif option := combat_option(low):
             key, value = option
@@ -1829,8 +2222,8 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
             i += 1
         else:
             m_fac = re.fullmatch(r"对?([GgCcIi])系?" + _NUM + r"%?", t)
-            elem_m = re.fullmatch(r"(" + "|".join(ELEM_ALIASES) + r")" + _NUM + r"%?", t)
-            phys_m = re.fullmatch(r"(" + "|".join(PHYS_ALIASES) + r")" + _NUM + r"%?", t)
+            elem_m = re.fullmatch(r"(" + "|".join(ELEM_ALIASES) + r")" + _NUM + r"%?", low)
+            phys_m = re.fullmatch(r"(" + "|".join(PHYS_ALIASES) + r")" + _NUM + r"%?", low)
             if m_fac:  # 对G30 / C30 这类派系 MOD 加成
                 spec["faction_dmg"] = float(m_fac.group(2))
             elif elem_m:
@@ -1948,116 +2341,9 @@ def _parse_args(tokens: list[str], *, target_overrides, validate_mods) -> tuple[
         spec["mods"], weapon_rec, spec["notes"], validate_mods
     )
 
-    # 只有成功装备的卡参与普通折算和后续镀层堆叠。
-    for m in active_mods:
-        eff = m.get("effects") or {}
-        spec["base_dmg"] += eff.get("base_dmg", 0.0)
-        spec["multishot"] += eff.get("multishot", 0.0)
-        spec["crit_chance"] += eff.get("crit_chance", 0.0)
-        spec["crit_dmg"] += eff.get("crit_dmg", 0.0)
-        spec["headshot_bonus"] += eff.get("headshot_bonus", 0.0)
-        spec["fire_rate_pct"] += eff.get("fire_rate", 0.0)
-        spec["fire_rate_mod_pct"] += eff.get("fire_rate", 0.0)
-        spec["magazine_pct"] += eff.get("magazine_pct", 0.0)
-        spec["reload_pct"] += eff.get("reload_pct", 0.0)
-        # 状态伤害（Elementalist 类）只影响 DoT，不影响直伤
-        spec["status_dmg"] += eff.get("status_dmg", 0.0)
-        # 触发率（相对加成，作用在武器基础触发率上）→ 用于异常覆盖率
-        spec["status_chance"] += eff.get("status_chance", 0.0)
-        # 近战专用：重击伤害独立乘区；初始连击抬高重击倍率的起手层数
-        spec["heavy_dmg"] += eff.get("heavy_dmg", 0.0)
-        spec["initial_combo"] += eff.get("initial_combo", 0.0)
-        spec["punch_through"] += eff.get("punch_through", 0.0)
-        # 斩铁：`+120% 暴击几率（重击时 x2）` → 重击额外再吃一份
-        _hm = float(eff.get("heavy_crit_mult") or 1.0)
-        if _hm > 1.0:
-            spec["crit_chance_heavy"] += eff.get("crit_chance", 0.0) * (_hm - 1.0)
-        # v1.9：随连击加成的暴击/触发（狂怒、创口溃烂）
-        spec["crit_per_combo"] += eff.get("crit_per_combo", 0.0)
-        spec["status_per_combo"] += eff.get("status_per_combo", 0.0)
-        # 异况超量类：目标身上每种异常 +N% 直伤（进**基伤组**，wiki CO 原式）
-        spec["dmg_per_status"] += eff.get("dmg_per_status", 0.0)
-        # 物理转换（彗星弹等）：把 X% 物理伤害「搬」到该类型，总量不变
-        for el, pct in (eff.get("physical_convert") or {}).items():
-            spec["physical_convert"][el] = spec["physical_convert"].get(el, 0.0) + pct
-        # 条件触发：只记录，绝不折进数值
-        for c in eff.get("conditional") or []:
-            spec["conditional"].append(
-                f"{_zh_or_name(m)}{L('：', ': ')}"
-                + str(c).replace("\\n", " ").replace("\r", "").replace("\n", " ")
-            )
-        # 架势：单独存，不参与上面的数值折算
-        if (m.get("compat") or "") == "Stance":
-            spec["stance"] = m
-        # 奋力一掷：连续投掷的投掷伤害加成（每层 X%，最多 N 层）
-        spec["throw_dmg"] += eff.get("throw_dmg", 0.0)
-        if eff.get("throw_max_stacks"):
-            spec["throw_max_stacks"] = max(
-                int(spec["throw_max_stacks"]), int(eff["throw_max_stacks"])
-            )
-        # 元素 / 物理 / 派系（这几项原先在循环外，被补丁误并进赋能循环了）
-        _fac_of = str(eff.get("faction_of") or "")
-        if eff.get("faction_mul"):  # 派系 MOD 是倍率写法（x1.3）
-            _fac_pct = (eff["faction_mul"] - 1) * 100
-        else:
-            _fac_pct = eff.get("faction_dmg", 0.0)
-        if _fac_of and _fac_pct:
-            # 灭亡/歼灭类：按派系分桶，calculate 按最终派系取用
-            # （2026-10-06 修：旧版折进通用桶，打任意派系都生效）
-            spec["faction_dmg_of"].append([_fac_of, _fac_pct])
-        else:
-            spec["faction_dmg"] += _fac_pct
-        for el, pct in (eff.get("elements") or {}).items():
-            if el in _PHYS_TYPES:
-                # 数据层历史双写（wfsim 同步把物理类型也写进 elements）——
-                # 物理加成只走 physical 通道（同类型基值乘区），这里跳过防重复
-                continue
-            spec["singles"][el] = spec["singles"].get(el, 0.0) + pct
-        for el, pct in (eff.get("physical") or {}).items():
-            spec["physical"][el] = spec["physical"].get(el, 0.0) + pct
-        note = eff.get("note") or ""
-        if note:
-            spec["notes"].append(f"{_zh_or_name(m)}{L('：', ': ')}{note}")
-            if "fire rate cannot be modified" in note.lower():
-                spec["no_fire_rate_mod"] = True
-
-    # 镀层堆叠（mods_wfsim_extra.json 结构化条件，「镀层N / 满镀层」显式带入）：
-    # 条件堆叠默认不计入（同赋能原则），用户指定层数才折算；
-    # 每层值取满级 rankMax（伤害指令的 MOD 一律按满级口径）
-    if spec.get("galv_stacks") is not None:
-        for m in active_mods:
-            extra = mod_extra(m)
-            for cond in extra.get("conditionals") or []:
-                if not cond.get("mappable") or not cond.get("field"):
-                    continue
-                # 层数 null = 来源原文没写（P4-A：不当作已证的 1 层），按 1 层计并在卡面注明
-                _cap_known = cond.get("max_stacks") is not None
-                cap = int(cond.get("max_stacks") or 1)
-                n = cap if spec["galv_stacks"] == -1 else max(0, min(int(spec["galv_stacks"]), cap))
-                if n <= 0:
-                    continue
-                add = float(cond.get("value") or 0.0) * n
-                _fk = _EFFECT_TO_SPEC.get(cond["field"], cond["field"])
-                spec[_fk] = spec.get(_fk, 0.0) + add
-                _mn = m.get("zh") or m.get("name")  # 比对键（galv_mods），不随语言变
-                _grant = cond.get("grants")
-                _grant_label = L(
-                    _CONDITIONAL_GRANT_ZH.get(_grant, _grant),
-                    _CONDITIONAL_GRANT_EN.get(_grant, _grant),
-                )
-                spec["galv_applied"].append(
-                    f"{_zh_or_name(m)} {_grant_label} +{add:.1f}%"
-                    + (
-                        L(f"（{n}/{cap} 层）", f" ({n}/{cap} stacks)")
-                        if _cap_known
-                        else L(
-                            "（层数原文未写，按 1 层）",
-                            " (stack count not stated in the source, counted as 1)",
-                        )
-                    )
-                )
-                if _mn not in spec["galv_mods"]:
-                    spec["galv_mods"].append(_mn)
+    apply_mod_effects(spec, active_mods)
+    if apply_stacks:
+        apply_galvanized_stacks(spec, active_mods)
 
     # 赋能：**只有能被解析成无条件数值的部分才计入**。武器赋能绝大多数是
     # 「On X: Y% chance for +Z」这种条件触发（如 Arcane Fury），把它们当常驻加成
@@ -2320,42 +2606,26 @@ def _apply_incarnon_form(spec: dict, w: dict) -> dict:
     inc = _load_incarnon_forms().get(key)
     if not inc:
         if form == "incarnon":
-            spec["notes"].append(
-                L(
-                    "该武器没有已收录的灵化形态数据，仍按基础形态计算",
-                    "No Incarnon form data on record for this weapon; calculated as the base form",
-                )
-            )
+            spec["notes"].append(ui("damage.apply_incarnon_form.no_incarnon_form_data_on_record"))
         return w
     if form == "base":
-        spec["notes"].append(
-            L(
-                "形态：基础形态（可用「灵化」切到灵化形态）",
-                'Form: base form (add "incarnon" to switch to the Incarnon form)',
-            )
-        )
+        spec["notes"].append(ui("damage.apply_incarnon_form.form_base_form_add_incarnon_to"))
         return w
     if form != "incarnon":  # None = 默认原型
-        spec["notes"].append(
-            L(
-                "形态：基础形态（默认；该武器有灵化形态，可加「灵化」切换）",
-                'Form: base form (default; this weapon has an Incarnon form, add "incarnon" to '
-                "switch)",
-            )
-        )
+        spec["notes"].append(ui("damage.apply_incarnon_form.form_base_form_default_weapon_an"))
         return w
     if inc.get("kind") == "melee_native" and not inc.get("damage_conversion"):
         speed = float(inc["attack_speed_multiplier"])
         reach = float(inc["range_bonus_m"])
         spec["notes"].extend(
             [
-                L(
-                    f"形态：原生近战灵化（仅普通攻击）；攻速 +{(speed - 1) * 100:g}%",
-                    f"Form: native melee Incarnon (normal attacks only); +{(speed - 1) * 100:g}% attack speed",
+                ui(
+                    "damage.apply_incarnon_form.form_native_melee_incarnon_normal_attacks",
+                    value_1=f"{(speed - 1) * 100:g}",
                 ),
-                L(
-                    f"攻击范围 +{reach:g} 米仅作说明；额外攻击、启用与持续时间未计入",
-                    f"Range +{reach:g} m is informational; extra attacks, activation and duration are not modeled",
+                ui(
+                    "damage.apply_incarnon_form.range_is_informational_extra_attacks_activation",
+                    reach=f"{reach:g}",
                 ),
             ]
         )
@@ -2374,28 +2644,18 @@ def _apply_incarnon_form(spec: dict, w: dict) -> dict:
         speed_mult = float(inc["attack_speed_multiplier"])
         w2["fireRate"] = float(w.get("fireRate") or 0.0) * speed_mult
         spec["notes"].append(
-            L(
-                f"形态：原生近战灵化（已激活，仅普通攻击）；冲击转穿刺，攻速独立 ×{speed_mult:g}",
-                "Form: native melee Incarnon (active, normal attacks only); Impact converted to "
-                f"Puncture, attack speed separately ×{speed_mult:g}",
+            ui(
+                "damage.apply_incarnon_form.form_native_melee_incarnon_active_normal",
+                speed_mult=f"{speed_mult:g}",
             )
         )
         spec["notes"].append(
-            L(
-                f"攻击范围 +{float(inc.get('range_bonus_m') or 0.0):g} 米仅作说明，不模拟命中数量",
-                f"Attack range +{float(inc.get('range_bonus_m') or 0.0):g} m is informational "
-                "only; hit counts are not simulated",
+            ui(
+                "damage.apply_incarnon_form.attack_range_is_informational_hit_counts",
+                value_1=f"{float(inc.get('range_bonus_m') or 0.0):g}",
             )
         )
-        spec["notes"].append(
-            L(
-                "本次未计重击、震地、重击震地、虚空尖刺及启用/持续时间；"
-                "物理伤害词条组合、可选进化攻速暂不支持",
-                "Not counted this time: heavy attack, slam, heavy slam, Void spikes, activation / "
-                "duration; physical damage mod combinations and optional evolution attack speed "
-                "are not supported yet",
-            )
-        )
+        spec["notes"].append(ui("damage.apply_incarnon_form.counted_time_heavy_attack_slam_heavy"))
         return w2
     if inc.get("kind") == "melee_buff":
         # Genesis EVO I 的近战伤害与压迫点同桶，不是另一套基础伤害面板。
@@ -2403,19 +2663,9 @@ def _apply_incarnon_form(spec: dict, w: dict) -> dict:
         bonus = float(inc.get("damage_mod_pct") or 0.0)
         spec["base_dmg"] += bonus
         spec["notes"].append(
-            L(
-                f"形态：近战灵化（已激活）；EVO I 基伤 +{bonus:g}%（与基伤 MOD 加算）",
-                f"Form: melee Incarnon (active); EVO I base damage +{bonus:g}% (additive with "
-                "base damage mods)",
-            )
+            ui("damage.apply_incarnon_form.form_melee_incarnon_active_evo_base", bonus=f"{bonus:g}")
         )
-        spec["notes"].append(
-            L(
-                "本次仅计基伤加成；灵化额外攻击、触发与范围/移动等能力、启用及持续时间未计入",
-                "Only the base damage bonus is counted this time; extra Incarnon attacks, status, "
-                "range / mobility abilities, activation and duration are not counted",
-            )
-        )
+        spec["notes"].append(ui("damage.apply_incarnon_form.base_damage_bonus_is_counted_time"))
         return w
     w2 = dict(w)
     dmg = dict(inc.get("damage") or {})
@@ -2438,37 +2688,35 @@ def _apply_incarnon_form(spec: dict, w: dict) -> dict:
     if pr.get("magazine") and pr.get("reload_seconds"):
         w2["magazineSize"] = float(pr["magazine"])
         w2["reloadTime"] = float(pr["reload_seconds"])
-    txt = L(
-        f"形态：灵化形态（基础 {dmg.get('total', 0):g}）",
-        f"Form: Incarnon form (base {dmg.get('total', 0):g})",
+    txt = ui(
+        "damage.apply_incarnon_form.form_incarnon_form_base", value_1=f"{dmg.get('total', 0):g}"
     )
     if pr.get("magazine"):
         # 枪械灵化没有时限，打空灵化弹药或手动切回才结束；再次灵化要靠命中重新充能（wiki 各 Incarnon
         # Genesis 页）—— 持续 DPS 按「打空即切回再切灵化」算，是上限
-        txt += L(
-            f"；灵化弹药 {pr['magazine']:g} 发，持续 DPS 按打空后立即再灵化估算（实际需重新充能，为上限）",
-            f"; Incarnon ammo {pr['magazine']:g} shots, sustained DPS assumes re-entering Incarnon "
-            "right after emptying it (needs recharging in practice, so this is an upper bound)",
+        txt += ui(
+            "damage.apply_incarnon_form.incarnon_ammo_shots_sustained_dps_assumes",
+            magazine=f"{pr['magazine']:g}",
         )
     rad = inc.get("radial") or {}
     if rad.get("damage"):
-        txt += L(
-            f" + 范围段 {rad['damage'].get('total', 0):g}"
-            f"（半径 {rad.get('radius_m', 0):g}m，单独结算）",
-            f" + radial segment {rad['damage'].get('total', 0):g}"
-            f" (radius {rad.get('radius_m', 0):g}m, resolved separately)",
+        txt += ui(
+            "damage.apply_incarnon_form.radial_segment_radius_resolved_separately",
+            value_1=f"{rad['damage'].get('total', 0):g}",
+            value_2=f"{rad.get('radius_m', 0):g}",
         )
     if inc.get("forced_procs"):
-        txt += L(
-            "；强制异常：" + "、".join(TYPE_ZH.get(x, x) for x in inc["forced_procs"]),
-            "; forced procs: " + ", ".join(_ty(x) for x in inc["forced_procs"]),
+        txt += ui(
+            "damage.apply_incarnon_form.forced_procs",
+            value_1=(
+                "、".join((TYPE_ZH.get(x, x) for x in inc["forced_procs"]))
+                if i18n.current_lang() == "zh"
+                else ", ".join((_ty(x) for x in inc["forced_procs"]))
+            ),
         )
     rc = inc.get("ricochet") or {}
     if rc.get("bounces"):
-        txt += L(
-            f"；弹跳 ×{rc['bounces']}（未计入伤害）",
-            f"; ricochet ×{rc['bounces']} (damage not counted)",
-        )
+        txt += ui("damage.apply_incarnon_form.ricochet_damage_counted", bounces=rc["bounces"])
     spec["notes"].append(txt)
     return w2
 
@@ -2621,13 +2869,10 @@ def cadence_fire_rate(w: dict, fr_mult: float = 1.0) -> tuple[float, str]:
     ct = float(w.get("chargeTime") or 0.0)
     if nock_only(w):
         rl = float(w.get("reloadTime") or 0.0)
-        return 1.0 / rl, L(
-            f"未蓄力点按：只付上弦 {rl:.3g}s ⇒ 有效射速 = 1/上弦 = {1.0 / rl:.3g} 发/s，射速加成不加快"
-            "（wiki 未单列，暂按此口径，未经实测）；持续 DPS = 爆发",
-            f"Uncharged taps: only the nock {rl:.3g}s is paid ⇒ effective fire rate = 1/nock = "
-            f"{1.0 / rl:.3g} shots/s, fire rate bonuses do not speed it up "
-            "(not listed separately on the wiki, this basis is provisional and untested); "
-            "sustained DPS = burst",
+        return 1.0 / rl, ui(
+            "damage.cadence_fire_rate.uncharged_taps_nock_is_paid_effective",
+            rl=f"{rl:.3g}",
+            value_2=f"{1.0 / rl:.3g}",
         )
     if ct > 0:
         ct_mod = ct / max(m, 0.1)
@@ -2637,40 +2882,38 @@ def cadence_fire_rate(w: dict, fr_mult: float = 1.0) -> tuple[float, str]:
             # 弹匣 1 的弓打不出这个射速；上弦改计进有效射速，持续 = 爆发）
             rl = float(w.get("reloadTime") or 0.0)
             eff = 1.0 / (ct_mod + rl)
-            return eff, L(
-                f"蓄力 {ct_mod:.3g}s + 上弦 {rl:.3g}s：有效射速 = 1/(蓄力 + 装填) = {eff:.3g} 发/s"
-                "（wiki Fire Rate 弓式；弹匣 1，爆发 = 持续）",
-                f"Charge {ct_mod:.3g}s + nock {rl:.3g}s: effective fire rate = 1/(charge + reload) "
-                f"= {eff:.3g} shots/s (wiki Fire Rate bow formula; magazine 1, burst = sustained)",
+            return eff, ui(
+                "damage.cadence_fire_rate.charge_nock_effective_fire_rate_charge",
+                ct_mod=f"{ct_mod:.3g}",
+                rl=f"{rl:.3g}",
+                eff=f"{eff:.3g}",
             )
         if w.get("chargeCadence") == "draw" or fr <= 0:
             eff = 1.0 / ct_mod
-            return eff, L(
-                f"蓄力 {ct_mod:.3g}s：有效射速 = 1/蓄力 = {eff:.3g} 发/s"
-                "（wiki Fire Rate：弓 / Lanka 不另付射速间隔；弓的上弦计入持续 DPS）",
-                f"Charge {ct_mod:.3g}s: effective fire rate = 1/charge = {eff:.3g} shots/s "
-                "(wiki Fire Rate: bows / Lanka pay no fire rate interval; the bow nock is counted "
-                "in sustained DPS)",
+            return eff, ui(
+                "damage.cadence_fire_rate.charge_effective_fire_rate_charge_shots",
+                ct_mod=f"{ct_mod:.3g}",
+                eff=f"{eff:.3g}",
             )
         eff = 1.0 / (ct_mod + 1.0 / (fr * m))
-        return eff, L(
-            f"蓄力 {ct_mod:.3g}s：有效射速 = 1/(蓄力 + 1/射速) = {eff:.3g} 发/s"
-            f"（面板射速 {fr * m:.3g}；wiki Fire Rate 蓄力武器式）",
-            f"Charge {ct_mod:.3g}s: effective fire rate = 1/(charge + 1/fire rate) = "
-            f"{eff:.3g} shots/s (panel fire rate {fr * m:.3g}; wiki Fire Rate charge-weapon formula)",
+        return eff, ui(
+            "damage.cadence_fire_rate.charge_effective_fire_rate_charge_fire",
+            ct_mod=f"{ct_mod:.3g}",
+            eff=f"{eff:.3g}",
+            value_3=f"{fr * m:.3g}",
         )
     n = int(w.get("burstCount") or 0)
     if n > 1 and fr > 0:
         d = float(w.get("burstDelay") or 0.0)
         eff = n / (1.0 / (fr * m) + (n - 1) * d / max(1.0, m))
-        return eff, L(
-            f"点射 {n} 发/次、发间 {d:g}s：有效射速 = {n}/(1/{fr * m:.3g} + {n - 1}×{d:g}"
-            + (f"/{m:.3g}" if m > 1 else "")
-            + f") = {eff:.3g} 发/s（面板射速 = 每秒点射次数；wiki Fire Rate §Burst）",
-            f"Burst of {n} shots, {d:g}s between shots: effective fire rate = "
-            f"{n}/(1/{fr * m:.3g} + {n - 1}×{d:g}"
-            + (f"/{m:.3g}" if m > 1 else "")
-            + f") = {eff:.3g} shots/s (panel fire rate = bursts per second; wiki Fire Rate §Burst)",
+        return eff, ui(
+            "damage.cadence_fire_rate.burst_of_shots_between_shots_effective",
+            n=n,
+            d=f"{d:g}",
+            value_3=f"{fr * m:.3g}",
+            value_4=n - 1,
+            value_5=f"/{m:.3g}" if m > 1 else "",
+            eff=f"{eff:.3g}",
         )
     return fr * m, ""
 
@@ -2691,6 +2934,22 @@ _EVO_KEY_EN = {
 }
 
 
+def _alt_form_label(form):
+    if i18n.uses_tc_pack():
+        if segment := _FORM_DISPLAY_SEGMENTS.get(form):
+            return _seg_name(segment)
+        return ui("damage.form.uncharged")
+    return ALT_FORM_KINDS[form] if i18n.current_lang() == "zh" else _ALT_FORM_EN[form]
+
+
+_FORM_DISPLAY_SEGMENTS = {
+    "alt_fire": "Alternate Fire",
+    "charged": "Charge",
+    "semi_auto": "Semi",
+    "auto": "Auto",
+}
+
+
 def _apply_alt_form(spec: dict, w: dict) -> dict:
     """非默认形态（副开火 / 蓄力 / 未蓄力 / 半自动 / 全自动）：用 weapon_attacks.json
     forms 里该形态的整套面板替换主段（伤害向量 / 暴击 / 触发 / 射速 / 多重），额外段在
@@ -2700,41 +2959,29 @@ def _apply_alt_form(spec: dict, w: dict) -> dict:
     if form not in ALT_FORM_KINDS:
         return w
     kind, rec = selected_form(spec, w)
-    label = L(ALT_FORM_KINDS[form], _ALT_FORM_EN.get(form, form))
+    label = _alt_form_label(form)
     if kind == "default":
         if _weapon_attacks_rec(w).get("main_form") == _ALT_FORM_WFSIM.get(form, form):
             # 默认主段本身就是这一形态（如 Nataruk 默认 = 快速射击 = 未蓄力）
             spec["notes"].append(
-                L(
-                    f"「{label}」即该武器的默认主段，按默认形态计算",
-                    f'"{label}" is this weapon\'s default main segment, calculated as the default '
-                    "form",
-                )
+                ui("damage.apply_alt_form.is_weapon_default_main_segment_calculated", label=label)
             )
         else:
             spec["notes"].append(
-                L(
-                    f"该武器没有「{label}」形态数据（wiki 未收录），仍按默认形态计算",
-                    f'No "{label}" form data for this weapon (not covered by the wiki); calculated '
-                    "as the default form",
-                )
+                ui("damage.apply_alt_form.no_form_data_weapon_covered_by", label=label)
             )
         return w
     main = rec.get("main") or {}
     _key = next((k for k, v in (_weapon_attacks_rec(w).get("forms") or {}).items() if v is rec), "")
     if form == "charged" and "perfect" in _key:
         # 数据是「完美射击」：标签照实写；用户写的是满蓄力 / 蓄力 ⇒ 明说没有普通满蓄力数据
-        label = L("完美射击", "Perfect Shot")
+        label = (
+            _seg_name("Perfect Shot")
+            if i18n.uses_tc_pack()
+            else ui("damage.apply_alt_form.perfect_shot")
+        )
         if spec.get("form_word") not in _PERFECT_WORDS:
-            spec["notes"].append(
-                L(
-                    "该武器的蓄力数据只收录了「完美射击」（掐准时机松手），普通满蓄力未收录，"
-                    "以下按完美射击计算",
-                    'Only the "Perfect Shot" (release at the exact moment) is on record for this '
-                    "weapon's charge data, a normal full charge is not recorded; calculated as a "
-                    "Perfect Shot below",
-                )
-            )
+            spec["notes"].append(ui("damage.apply_alt_form.perfect_shot_release_at_exact_moment"))
     w2 = dict(w)
     if main.get("damage"):
         w2["damage"] = dict(main["damage"])
@@ -2743,25 +2990,31 @@ def _apply_alt_form(spec: dict, w: dict) -> dict:
             w2[src] = main[src]
     set_form_cadence(w2, rec)
     _ftot = (main.get("damage") or {}).get("total", 0)
-    txt = L(
-        f"形态：{label}（{rec.get('name') or ''} 基础 {_ftot:g}",
-        f"Form: {label} ({rec.get('name') or ''} base {_ftot:g}",
+    txt = ui(
+        "damage.apply_alt_form.form_base",
+        label=label,
+        value_2=rec.get("name") or "",
+        ftot=f"{_ftot:g}",
     )
     if rec.get("charge_seconds"):
         # 蓄力节奏（b6 批起建模）：cadence_fire_rate 按 wiki Fire Rate 换算有效射速
-        txt += L(
-            f"，蓄力 {rec['charge_seconds']:g}s，DPS 已计蓄力时间",
-            f", charge {rec['charge_seconds']:g}s, DPS includes charge time",
+        txt += ui(
+            "damage.apply_alt_form.charge_dps_includes_charge_time",
+            charge_seconds=f"{rec['charge_seconds']:g}",
         )
     if (rec.get("burst") or {}).get("count", 0) > 1:
-        txt += L(f"，点射 {rec['burst']['count']} 发/次", f", {rec['burst']['count']}-shot burst")
-    txt += L("）", ")")
+        txt += ui("damage.apply_alt_form.shot_burst", count=rec["burst"]["count"])
+    txt += ui("damage.headshot_profile.value_2")
     if rec.get("segments"):
-        txt += L("；范围/集束段换成该形态的", "; radial / cluster segments use this form's")
+        txt += ui("damage.apply_alt_form.radial_cluster_segments_use_form")
     if rec.get("forced_procs"):
-        txt += L(
-            "；强制异常：" + "、".join(TYPE_ZH.get(x, x) for x in rec["forced_procs"]),
-            "; forced procs: " + ", ".join(_ty(x) for x in rec["forced_procs"]),
+        txt += ui(
+            "damage.apply_incarnon_form.forced_procs",
+            value_1=(
+                "、".join((TYPE_ZH.get(x, x) for x in rec["forced_procs"]))
+                if i18n.current_lang() == "zh"
+                else ", ".join((_ty(x) for x in rec["forced_procs"]))
+            ),
         )
     spec["notes"].append(txt)
     return w2
@@ -2876,7 +3129,7 @@ def _apply_deployment(spec: dict, w: dict) -> dict:
             atks = list(w2.get("attacks") or [])
             atks.append(
                 {
-                    "name": L("空战范围伤害", "Archwing Radial Damage"),
+                    "name": ui("damage.apply_deployment.archwing_radial_damage"),
                     "damage": dict(a["radial_damage"]),
                     "total": a["radial_damage"].get("total"),
                     "shot_type": "AoE",
@@ -2884,14 +3137,14 @@ def _apply_deployment(spec: dict, w: dict) -> dict:
             )
             w2["attacks"] = atks
         spec["notes"].append(
-            L("部署：空战（Archwing）面板", "Deployment: Archwing panel")
+            ui("damage.apply_deployment.deployment_archwing_panel")
             + (
-                L("；另有空战范围伤害段", "; plus an Archwing radial damage segment")
+                ui("damage.apply_deployment.plus_an_archwing_radial_damage_segment")
                 if a.get("radial_damage")
                 else ""
             )
             + (
-                L("；弹匣按空战值", "; magazine uses the Archwing value")
+                ui("damage.apply_deployment.magazine_uses_archwing_value")
                 if a.get("magazine")
                 else ""
             )
@@ -2899,11 +3152,7 @@ def _apply_deployment(spec: dict, w: dict) -> dict:
         return w2
     if mode == "atmosphere":
         spec["notes"].append(
-            L(
-                "部署：地面/大气（Gravimag 默认面板）（可用「空战」切到空战面板）",
-                'Deployment: ground / atmosphere (Gravimag default panel) (use "aerial" to switch '
-                "to the Archwing panel)",
-            )
+            ui("damage.apply_deployment.deployment_ground_atmosphere_gravimag_default_panel")
         )
     return w
 
@@ -2965,10 +3214,9 @@ def _apply_panel_overrides(spec: dict, weapon: dict) -> dict:
         kind = next((k for kw, k in _EVO_KEY_KINDS if kw in key), None)
         if not (kind or numbered):
             spec["notes"].append(
-                L(
-                    f"未认识的进化关键词「{key}」（可用：基伤/暴击/暴伤/触发/多重/爆头/射速/装填/连击）",
-                    f'Unknown evolution keyword "{key}" (available: damage / crit / critdmg / '
-                    "status / multishot / headshot / firerate / reload / combo)",
+                ui(
+                    "damage.apply_panel_overrides.unknown_evolution_keyword_available_damage_crit",
+                    key=key,
                 )
             )
             continue
@@ -2988,20 +3236,23 @@ def _apply_panel_overrides(spec: dict, weapon: dict) -> dict:
                 if tier in used_tiers and opt.get("selection") == "choose_one":
                     continue
                 if numbered or any(e.get("kind") == kind for e in opt.get("effects") or []):
-                    picked = (tier, opt)
+                    picked = (tier, index, opt)
                     break
             if picked:
                 break
         if not picked:
             spec["notes"].append(
-                L(
-                    f"进化「{key}」：该武器没有匹配的选项（或所在层已选过 —— 同层只能选一个）",
-                    f'Evolution "{_EVO_KEY_EN.get(key, key)}": no matching option for this weapon '
-                    "(or that tier already has a pick; only one per tier)",
+                ui(
+                    "damage.apply_panel_overrides.evolution_no_matching_option_weapon_or",
+                    key=(
+                        key
+                        if i18n.uses_tc_pack() or i18n.current_lang() == "zh"
+                        else _EVO_KEY_EN.get(key, key)
+                    ),
                 )
             )
             continue
-        tier, opt = picked
+        tier, position, opt = picked
         used_ids.add(opt.get("id"))
         if opt.get("selection") == "choose_one":
             used_tiers.add(tier)
@@ -3019,51 +3270,62 @@ def _apply_panel_overrides(spec: dict, weapon: dict) -> dict:
                 continue
             if kind2 == "flat_base_damage":
                 scale_damage(v)
-                applied.append(L(f"基伤+{v:g}", f"Base Dmg +{v:g}"))
+                applied.append(ui("damage.apply_panel_overrides.base_dmg", v=f"{v:g}"))
             elif kind2 == "flat_base_crit_chance":
                 w["criticalChance"] = float(w.get("criticalChance") or 0.0) + v
-                applied.append(L(f"暴击率+{v * 100:g}%", f"Crit Chance +{v * 100:g}%"))
+                applied.append(
+                    ui("damage.apply_panel_overrides.crit_chance", value_1=f"{v * 100:g}")
+                )
             elif kind2 == "flat_base_crit_multiplier":
                 w["criticalMultiplier"] = float(w.get("criticalMultiplier") or 1.0) + v
-                applied.append(L(f"暴伤+{v:g}x", f"Crit Dmg +{v:g}x"))
+                applied.append(ui("damage.apply_panel_overrides.crit_dmg", v=f"{v:g}"))
             elif kind2 == "flat_base_status_chance":
                 w["procChance"] = float(w.get("procChance") or 0.0) + v
-                applied.append(L(f"触发+{v * 100:g}%", f"Status Chance +{v * 100:g}%"))
+                applied.append(
+                    ui("damage.apply_panel_overrides.status_chance", value_1=f"{v * 100:g}")
+                )
             elif kind2 == "flat_base_multishot":
                 w["multishot"] = float(w.get("multishot") or 1.0) + v
-                applied.append(L(f"多重+{v:g}", f"Multishot +{v:g}"))
+                applied.append(ui("damage.apply_panel_overrides.multishot", v=f"{v:g}"))
             elif kind2 == "fire_rate_bonus":
                 w["fireRate"] = float(w.get("fireRate") or 0.0) * (1 + v)
-                applied.append(L(f"射速+{v * 100:g}%", f"Fire Rate +{v * 100:g}%"))
+                applied.append(ui("damage.apply_panel_overrides.fire_rate", value_1=f"{v * 100:g}"))
             elif kind2 == "headshot_damage":
                 spec["evo_headshot"] += v
-                applied.append(L(f"爆头伤害+{v * 100:g}%", f"Headshot Dmg +{v * 100:g}%"))
+                applied.append(
+                    ui("damage.apply_panel_overrides.headshot_dmg", value_1=f"{v * 100:g}")
+                )
             elif kind2 == "initial_combo":
                 spec["initial_combo"] = float(spec.get("initial_combo") or 0.0) + v
-                applied.append(L(f"初始连击+{v:g}", f"Initial Combo +{v:g}"))
+                applied.append(ui("damage.apply_panel_overrides.initial_combo", v=f"{v:g}"))
             elif kind2 == "flat_base_magazine":
                 w["magazineSize"] = float(w.get("magazineSize") or 0.0) + v
-                applied.append(L(f"弹匣+{v:g}", f"Magazine +{v:g}"))
+                applied.append(ui("damage.apply_panel_overrides.magazine", v=f"{v:g}"))
             else:
                 shown.append(e)
         if spec.get("_scan_inferred_evolutions"):
             if applied:
                 spec["notes"].append(
-                    L(
-                        "截图面板反推 " + "、".join(applied),
-                        "Screenshot panel matched " + ", ".join(applied),
+                    ui(
+                        "damage.apply_panel_overrides.screenshot_panel_matched",
+                        value_1=ui("common.list_separator").join(applied),
                     )
                 )
             continue
+        label = opt.get("name")
+        if i18n.uses_tc_pack() and (path := weapon.get("uniqueName")):
+            label = term(f"{path}/evolution/{tier}-{position}", "name").display()
+        elif i18n.uses_tc_pack():
+            label = ui("term.missing")
         line = (
-            L(
-                f"EVO{tier} {opt.get('name')}：{'、'.join(applied)}",
-                f"EVO{tier} {opt.get('name')}: {', '.join(applied)}",
+            ui(
+                "damage.apply_panel_overrides.evo",
+                tier=tier,
+                value_2=label,
+                value_3=ui("common.list_separator").join(applied),
             )
             if applied
-            else L(
-                f"EVO{tier} {opt.get('name')}：未计入", f"EVO{tier} {opt.get('name')}: not counted"
-            )
+            else ui("damage.apply_panel_overrides.evo_counted", tier=tier, value_2=label)
         )
         # 未计入的效果按类别计数显示（evolutions.json 由 build_evolutions 从 wiki 生成：conditional = 带条件，
         # form_scoped = 只对灵化形态生效，other = 计算器不建模的其余效果）
@@ -3079,24 +3341,32 @@ def _apply_panel_overrides(spec: dict, weapon: dict) -> dict:
         }
         _cnt: dict = {}
         for e in shown:
-            _lbl = L(
-                _EVO_SKIP_ZH.get(str(e.get("kind")), str(e.get("kind"))),
-                _EVO_SKIP_EN.get(str(e.get("kind")), str(e.get("kind"))),
+            _lbl = (
+                ui(_EVO_SKIP_MESSAGES.get(e.get("kind"), "damage.evolution.other"))
+                if i18n.uses_tc_pack()
+                else (
+                    _EVO_SKIP_ZH.get(str(e.get("kind")), str(e.get("kind")))
+                    if i18n.current_lang() == "zh"
+                    else _EVO_SKIP_EN.get(str(e.get("kind")), str(e.get("kind")))
+                )
             )
             _cnt[_lbl] = _cnt.get(_lbl, 0) + 1
         spec["notes"].append(
             line
             + (
-                L("｜未计入：", "｜Not counted: ")
-                + L("；", "; ").join(f"{k}" + (f" ×{v}" if v > 1 else "") for k, v in _cnt.items())
+                ui("damage.apply_panel_overrides.counted")
+                + ui("common.section_separator").join(
+                    f"{k}" + (f" ×{v}" if v > 1 else "") for k, v in _cnt.items()
+                )
                 if shown
                 else ""
             )
         )
         spec.setdefault("conditional", []).append(
-            L(
-                f"EVO{tier} {opt.get('name')}（条件部分未计入）",
-                f"EVO{tier} {opt.get('name')} (conditional part not counted)",
+            ui(
+                "damage.apply_panel_overrides.evo_conditional_part_counted",
+                tier=tier,
+                value_2=label,
             )
         ) if shown else None
 
@@ -3107,38 +3377,38 @@ def _apply_panel_overrides(spec: dict, weapon: dict) -> dict:
         val = lich.get(wkey)
         if not val:
             spec["notes"].append(
-                L(
-                    "该武器不是赤毒/信条/终幕系列，无回响加成",
-                    "This weapon is not a Kuva / Tenet / Coda weapon, no Valence bonus",
-                )
+                ui("damage.apply_panel_overrides.weapon_is_kuva_tenet_coda_weapon")
             )
         else:
             elem = lb.get("element")
             if not elem:
                 elem = next((e for e in val["elements"] if e != "impact"), val["elements"][0])
                 spec["notes"].append(
-                    L(
-                        f"回响加成元素未指定，按 {elem} 估算（可写 赤毒元素名N 指定）",
-                        f"Valence bonus element not specified, estimated as {_ty(elem)} "
-                        "(specify it with e.g. kuvaheat30)",
+                    ui(
+                        "damage.apply_panel_overrides.valence_bonus_element_specified_estimated_as",
+                        elem=(elem if i18n.current_lang() == "zh" else _ty(elem)),
                     )
                 )
             elif elem not in val["elements"]:
                 spec["notes"].append(
-                    L(
-                        f"回响加成元素 {elem} 不在可滚列表里（"
-                        + "、".join(val["elements"])
-                        + "），已按原值应用",
-                        f"Valence bonus element {_ty(elem)} is not in the rollable list ("
-                        + ", ".join(_ty(e) for e in val["elements"])
-                        + "), applied as given",
+                    ui(
+                        "damage.apply_panel_overrides.valence_bonus_element_is_in_rollable",
+                        elem=(elem if i18n.current_lang() == "zh" else _ty(elem)),
+                        value_2=(
+                            "、".join(val["elements"])
+                            if i18n.current_lang() == "zh"
+                            else ", ".join((_ty(e) for e in val["elements"]))
+                        ),
                     )
                 )
             scale_damage(total0 * lb["pct"] / 100.0, elem=elem)
             spec["notes"].append(
-                L(
-                    f"回响加成：{elem} +{lb['pct']:g}%（{val['min']:g}-{val['max']:g}%）",
-                    f"Valence bonus: {_ty(elem)} +{lb['pct']:g}% ({val['min']:g}-{val['max']:g}%)",
+                ui(
+                    "damage.apply_panel_overrides.valence_bonus",
+                    elem=(elem if i18n.current_lang() == "zh" else _ty(elem)),
+                    pct=f"{lb['pct']:g}",
+                    min=f"{val['min']:g}",
+                    max=f"{val['max']:g}",
                 )
             )
 
@@ -3210,10 +3480,7 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
             "ok": False,
             "mods": spec.get("mods") or [],
             "unknown": spec.get("unknown") or [],
-            "error": L(
-                "没拿到这把武器的基础数据（武器名为空或数据缺失）",
-                "Could not get this weapon's base data (weapon name empty or data missing)",
-            ),
+            "error": ui("damage.calculate_for_card.could_get_weapon_base_data_weapon"),
         }
     inc = _load_incarnon_forms().get(str(weapon.get("uniqueName") or "").lower()) or {}
     native_normal_only = spec.get("form") == "incarnon" and inc.get("kind") == "melee_native"
@@ -3222,48 +3489,35 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
         # 中文原文写的是这把武器的名字（古声 = Ruvox）；英文取数据里的英文名
         _native = inc.get("base_name") or "Ruvox"
         native_zh = inc.get("base_zh") or _native
+        native_tc = _zh_or_name(weapon) if i18n.uses_tc_pack() else None
+        native_label = native_tc or (native_zh if i18n.current_lang() == "zh" else _native)
         if inc.get("damage_conversion") and (
             any(float(v) != 0 for v in (spec.get("physical") or {}).values())
             or spec.get("physical_convert")
         ):
-            error = L(
-                "古声灵化与物理伤害词条的转换顺序尚未确认，本次不计算该组合",
-                f"The conversion order between {_native}'s Incarnon form and physical damage mods "
-                "is unconfirmed, this combination is not calculated",
+            error = ui(
+                "damage.calculate_for_card.conversion_order_between_incarnon_form_physical",
+                native=native_tc or ("" if i18n.current_lang() == "zh" else _native),
             )
-            help_text = L(
-                "移除冲击/穿刺/切割增伤或物理转换词条，或加「基础形态」计算。",
-                'Remove Impact / Puncture / Slash damage bonuses or physical conversion mods, or add "base form" to calculate.',
-            )
+            help_text = ui("damage.calculate_for_card.remove_impact_puncture_slash_damage_bonuses")
         elif spec.get("heavy"):
-            error = L(
-                f"{native_zh}灵化目前仅支持普通攻击，重击与震地形态尚未收录",
-                f"{_native}'s Incarnon form currently supports normal attacks only; heavy attack "
-                "and slam forms are not recorded yet",
+            error = ui(
+                "damage.calculate_for_card.incarnon_form_currently_supports_normal_attacks",
+                native_zh=native_label,
             )
-            help_text = L(
-                "移除「重击」查看普通攻击，或加「基础形态」计算重击。",
-                'Remove "heavy" to see the normal attack, or add "base form" to calculate the heavy attack.',
-            )
+            help_text = ui("damage.calculate_for_card.remove_heavy_to_see_normal_attack")
         elif inc.get("attack_speed_stacking") == "unverified" and spec.get("fire_rate_pct"):
-            error = L(
-                f"{native_zh}灵化攻速与其它攻速加成的叠加方式尚未确认",
-                f"How {_native}'s Incarnon attack speed stacks with other attack speed bonuses is unconfirmed",
+            error = ui(
+                "damage.calculate_for_card.how_incarnon_attack_speed_stacks_other",
+                native_zh=native_label,
             )
-            help_text = L(
-                "移除其它攻速加成，或加「基础形态」计算。",
-                'Remove other attack speed bonuses, or add "base form" to calculate.',
-            )
+            help_text = ui("damage.calculate_for_card.remove_other_attack_speed_bonuses_or")
         elif any("射速" in key or "攻速" in key for key in spec.get("evo_keys") or []):
-            error = L(
-                f"{native_zh}可选进化攻速的叠加方式尚未确认，本次不计算该组合",
-                f"How {_native}'s optional evolution attack speed stacks is unconfirmed, "
-                "this combination is not calculated",
+            error = ui(
+                "damage.calculate_for_card.how_optional_evolution_attack_speed_stacks",
+                native_zh=native_label,
             )
-            help_text = L(
-                "移除进化射速参数，或加「基础形态」查看现有基础形态计算。",
-                'Remove the evolution fire rate argument, or add "base form" to see the existing base-form calculation.',
-            )
+            help_text = ui("damage.calculate_for_card.remove_evolution_fire_rate_argument_or")
         if error:
             return {
                 "ok": False,
@@ -3310,14 +3564,15 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
     strip_note = []
     if strip:
         strip_note.append(
-            L(
-                f"腐蚀{spec['corrosive']}层 −{strip * 100:.0f}%",
-                f"Corrosive {spec['corrosive']} stacks −{strip * 100:.0f}%",
+            ui(
+                "damage.calculate_for_card.corrosive_stacks",
+                corrosive=spec["corrosive"],
+                value_2=f"{strip * 100:.0f}",
             )
         )
     if spec["heat_strip"]:
         strip = 1 - (1 - strip) * (1 - HEAT_STRIP)
-        strip_note.append(L("火剥甲 −50%", "Heat armor strip −50%"))
+        strip_note.append(ui("damage.calculate_for_card.heat_armor_strip"))
     armor_eff = armor * (1 - strip)
     dr = damage_reduction(armor_eff) if armor_eff > 0 else 0.0
     dr_raw = damage_reduction(armor) if armor > 0 else 0.0
@@ -3388,21 +3643,13 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
 
     if spec["dmg_per_status"] and _n_types and _co_mode != "additive_with_base_damage":
         spec["notes"].append(
-            L(
-                "异况超量类口径：该武器"
-                + (
-                    "为独立乘区（不与基伤 MOD 相加）"
+            ui(
+                "damage.calculate_for_card.condition_overload_basis_weapon_wiki_condition",
+                value_1=(
+                    ui("damage.calculate_for_card.separate_multiplier_added_to_base_damage")
                     if _co_mode == "independent"
-                    else "不吃此类加成"
-                )
-                + "（wiki「Condition Overload (Mechanic)」攻击目录）",
-                "Condition Overload basis: this weapon "
-                + (
-                    "has a separate multiplier (not added to base damage mods)"
-                    if _co_mode == "independent"
-                    else "does not benefit from this bonus"
-                )
-                + ' (wiki "Condition Overload (Mechanic)" attack list)',
+                    else ui("damage.calculate_for_card.does_benefit_bonus")
+                ),
             )
         )
 
@@ -3450,13 +3697,11 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
     _combo_tier = combo_multiplier(_combo_eff, venka=_is_venka)[0]
     if float(spec.get("initial_combo") or 0.0) > 0:
         spec["notes"].append(
-            L(
-                f"初始连击 {int(spec['initial_combo'])} 是连击数下限：按 max(连击 "
-                f"{int(spec['combo_hits'])}, 初始 {int(spec['initial_combo'])}) = {_combo_eff} 计，"
-                "不与连击数相加（wiki Melee）",
-                f"Initial combo {int(spec['initial_combo'])} is the combo floor: counted as "
-                f"max(combo {int(spec['combo_hits'])}, initial {int(spec['initial_combo'])}) = "
-                f"{_combo_eff}, not added to the combo count (wiki Melee)",
+            ui(
+                "damage.calculate_for_card.initial_combo_is_combo_floor_counted",
+                value_1=int(spec["initial_combo"]),
+                value_2=int(spec["combo_hits"]),
+                combo_eff=_combo_eff,
             )
         )
 
@@ -3540,11 +3785,9 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
         dots[el] = dmg_tick * DOT_SECONDS
     if spec["headshot"] and head_landing != 1.0 and any(e in dots for e in DOT_HEAD_LANDING):
         spec["notes"].append(
-            L(
-                f"电/毒气 DoT 爆头另乘落点层 ×{head_landing:g}（1x 基数 × 爆头加成；"
-                "wiki Enemy Body Parts §Notes）",
-                f"Electricity / Gas DoT headshots take an extra landing multiplier "
-                f"×{head_landing:g} (1x base × headshot bonus; wiki Enemy Body Parts §Notes)",
+            ui(
+                "damage.calculate_for_card.electricity_gas_dot_headshots_take_an",
+                head_landing=f"{head_landing:g}",
             )
         )
 
@@ -3559,17 +3802,11 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
     _seg_ms = min(ms, _orb_cap) if _orb_cap > 0 else ms
     if _orb_cap > 0:
         spec["notes"].append(
-            L(
-                f"拟成枪系多重（当前 ×{ms:.3g}）= 出膛预合并：只一次爆炸，伤害 × min(多重, {_orb_cap:g}) = ×{_seg_ms:.3g}"
-                "（期望值），暴击 / 触发按一次判定；合并伤害、奇点 DoT 不吃多重、未计入 DPS"
-                "（wiki Synoid Simulor：240/480/720/960，上限 960；普通拟成枪按同机制 200/400/600/800"
-                " 属推论）",
-                f"Simulor-type orb multishot (currently ×{ms:.3g}) = pre-merged on launch: only "
-                f"one explosion, damage × min(multishot, {_orb_cap:g}) = ×{_seg_ms:.3g} "
-                "(expected value); crit / status are rolled once; merged damage and singularity "
-                "DoT do not scale with multishot and are not included in DPS "
-                "(wiki Synoid Simulor: 240/480/720/960, capped at 960; the regular Simulor is "
-                "inferred to follow the same mechanism at 200/400/600/800)",
+            ui(
+                "damage.calculate_for_card.simulor_type_orb_multishot_currently_pre",
+                ms=f"{ms:.3g}",
+                orb_cap=f"{_orb_cap:g}",
+                seg_ms=f"{_seg_ms:.3g}",
             )
         )
     fire_rate = weapon.get("fireRate") or 0.0
@@ -3583,9 +3820,9 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
     _fr_mult = 1.0
     rate_label = attack_rate_label(weapon.get("category") == "Melee")
     if spec["no_fire_rate_mod"]:
-        fr_note = L(
-            f"{rate_label}不可修改，增减已忽略",
-            f"{rate_label.lower()} cannot be modified, changes ignored",
+        fr_note = ui(
+            "damage.calculate_for_card.cannot_be_modified_changes_ignored",
+            rate_label=(rate_label if i18n.current_lang() == "zh" else rate_label.lower()),
         )
     elif spec["fire_rate_pct"]:
         # 只按基础射速乘算（不含其它射速 MOD 的叠加细节）
@@ -3596,13 +3833,16 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
             # 弓/弩：射速 MOD 卡面「(x2 for Bows)」⇒ MOD 部分翻倍（负射速卡同样翻倍）；
             # 赋能/镀层叠层/进化等非 MOD 卡来源不翻倍（翻倍条款只写在射速 MOD 卡面上）
             _fr_pct += _fr_mod
-            fr_note = L(
-                f"含射速 {_fr_pct:+g}%（弓/弩：射速 MOD {_fr_mod:+g}% ×2）",
-                f"incl. fire rate {_fr_pct:+g}% (bow / crossbow: fire rate mod {_fr_mod:+g}% ×2)",
+            fr_note = ui(
+                "damage.calculate_for_card.incl_fire_rate_bow_crossbow_fire",
+                fr_pct=f"{_fr_pct:+g}",
+                fr_mod=f"{_fr_mod:+g}",
             )
         else:
-            fr_note = L(
-                f"含{rate_label} {_fr_pct:+g}%", f"incl. {rate_label.lower()} {_fr_pct:+g}%"
+            fr_note = ui(
+                "damage.calculate_for_card.incl",
+                rate_label=(rate_label if i18n.current_lang() == "zh" else rate_label.lower()),
+                fr_pct=f"{_fr_pct:+g}",
             )
         _fr_mult = max(0.05, 1 + _fr_pct / 100.0)
         fire_rate *= _fr_mult
@@ -3772,12 +4012,7 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
                 "head": _h_health * e_heavy_head * head_mult,
             }
         else:
-            spec["notes"].append(
-                L(
-                    "该武器没有重击数据（只有近战有）",
-                    "No heavy attack data for this weapon (melee only)",
-                )
-            )
+            spec["notes"].append(ui("damage.calculate_for_card.no_heavy_attack_data_weapon_melee"))
 
     # 多段判定：一把武器常有多段独立伤害（投掷命中 / 投掷爆炸 / 充能投掷 /
     # 震地 / 重击震地 / 灵化形态 / 次级开火…），**各段单独走一遍完整公式**。
@@ -3924,10 +4159,10 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
         _hslam_type = "electricity" if weapon.get("throwDamage") else "blast"
         _hspec_slam = {**spec, "base_dmg": spec["base_dmg"] + spec["heavy_dmg"]}
         for _lbl, _sv, _ty, _sp in (
-            (L("震地攻击（估算）", "Slam Attack (est.)"), 2.0 * _wtot, _slam_type, spec),
+            (ui("damage.calculate_for_card.slam_attack_est"), 2.0 * _wtot, _slam_type, spec),
             # 重击震地 = 3× 武器伤害 × 重击连击倍率，吃「重击伤害」加成（同上 attacks 段口径）
             (
-                L("重击震地（估算）", "Heavy Slam (est.)"),
+                ui("damage.calculate_for_card.heavy_slam_est"),
                 3.0 * _wtot * _combo_tier,
                 _hslam_type,
                 _hspec_slam,
@@ -4093,7 +4328,7 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
         _me = crit_expectation(_mcc, _mcm)
         mode_segments.append(
             {
-                "name": _seg.get("name") or L("范围伤害", "Radial Damage"),
+                "name": _seg.get("name") or ui("damage.calculate_for_card.radial_damage"),
                 "damage": _sd,
                 "total": _sv,
                 "health": sum(_pth.values()),
@@ -4130,11 +4365,9 @@ def calculate_for_card(spec: dict, weapon: dict) -> dict:
 
     if _head_skipped:
         spec["notes"].append(
-            L(
-                "爆头时另有爆炸段（" + "、".join(_head_skipped) + "），写「爆头」计入含段合计",
-                "Headshots also trigger explosion segments ("
-                + ", ".join(_head_skipped)
-                + '); add "headshot" to include them in the segment total',
+            ui(
+                "damage.calculate_for_card.headshots_also_trigger_explosion_segments_add",
+                value_1=ui("common.list_separator").join(_head_skipped),
             )
         )
     # 含段合计：主段每次扳机 + 同一扳机的其它阶段（in_total，见上方口径）
@@ -4681,13 +4914,29 @@ def adapt_damage(per_type: dict[str, float], levels: int) -> tuple[float, dict]:
     return sum(remaining.values()), resisted
 
 
-DAMAGE_DISCLAIMER = "※ ⚠ 伤害为估算值，以游戏内表现为准。"
-DAMAGE_DISCLAIMER_EN = "※ ⚠ Estimated damage may differ in-game."
+def evolution_command(code: str) -> str:
+    return ui("damage.command.evolution", code=code)
+
+
+def form_command(form: str) -> str:
+    if i18n.uses_tc_pack():
+        if form == "alt_fire":
+            return language_term("/Lotus/Language/Labels/WEAPON_ALT_FIRE").text
+        if form == "incarnon":
+            return language_term("/Lotus/Language/Mods/ZarimanRifleAltFireUnlockEvo").text
+    return ui(_FORM_COMMANDS[form])
+
+
+_FORM_COMMANDS = {
+    "base": "damage.command.form.base",
+    "alt_fire": "damage.command.form.alt_fire",
+    "incarnon": "damage.command.form.incarnon",
+}
 
 
 def damage_disclaimer() -> str:
     """免责声明（按当前语言）。"""
-    return L(DAMAGE_DISCLAIMER, DAMAGE_DISCLAIMER_EN)
+    return ui("damage.disclaimer")
 
 
 # 持续 DPS 考虑凤殁灵化的降速和其他武器的起转。
@@ -4803,69 +5052,189 @@ _TYPE_EN = {
 }
 
 
+_DAMAGE_TYPE_TERMS = {
+    "impact": "/Lotus/Language/Game/DT_IMPACT_NoIcon",
+    "puncture": "/Lotus/Language/Game/DT_PUNCTURE_NoIcon",
+    "slash": "/Lotus/Language/Game/DT_SLASH_NoIcon",
+    "cold": "/Lotus/Language/Game/DT_FREEZE_NoIcon",
+    "electricity": "/Lotus/Language/Game/DT_ELECTRICITY_NoIcon",
+    "heat": "/Lotus/Language/Game/DT_FIRE_NoIcon",
+    "toxin": "/Lotus/Language/Game/DT_POISON_NoIcon",
+    "blast": "/Lotus/Language/Game/DT_EXPLOSION_NoIcon",
+    "corrosive": "/Lotus/Language/Game/DT_CORROSIVE_NoIcon",
+    "gas": "/Lotus/Language/Game/DT_GAS_NoIcon",
+    "magnetic": "/Lotus/Language/Game/DT_MAGNETIC_NoIcon",
+    "radiation": "/Lotus/Language/Game/DT_RADIATION_NoIcon",
+    "viral": "/Lotus/Language/Game/DT_VIRAL_NoIcon",
+    "void": "/Lotus/Language/Game/DT_RADIANT_NoIcon",
+    "tau": "/Lotus/Language/Game/DT_SENTIENT_NoIcon",
+}
+
+_ENEMY_NAME_TERMS = {
+    "Lancer": "/Lotus/Language/Game/GrineerLancerRifle",
+    "Heavy Gunner": "/Lotus/Language/Game/GrineerBombardMinigun",
+    "Crewman": "/Lotus/Language/Game/RifleSpaceMan",
+    "Charger": "/Lotus/Language/Game/InfestedMeleeRunner",
+    "Runner": "/Lotus/Language/Game/InfestedRunner",
+    "Corrupted Heavy Gunner": "/Lotus/Language/Game/CorruptedHeavyGunner",
+    "MOA": "/Lotus/Language/Game/LaserCannonBiped",
+    "Leech Osprey": "/Lotus/Language/Game/LeechDrone",
+    "Isolator Bursa": "/Lotus/Language/Game/DispersionRiotMoaName",
+    "Nox": "/Lotus/Language/Game/ChemStrikeNox",
+    "Bombard": "/Lotus/Language/Game/GrineerBombardRocket",
+    "Grineer Warden": "/Lotus/Language/Game/WardenGrineer",
+    "Ancient Healer": "/Lotus/Language/Game/InfestedAncientHealer",
+    "Demolisher Devourer": "/Lotus/Language/Enemies/DemoDevourerName",
+    "Thrax Centurion": "/Lotus/Language/Zariman/DuviriMeleeAgent",
+    "Eidolon Teralyst": "/Lotus/Language/Enemies/TeralystName",
+    "Profit-Taker Orb": "/Lotus/Language/SolarisVenus/CamperSpiderName",
+    "Legacyte": "/Lotus/Language/1999/LegacyteName",
+    "Techrot Babau": "/Lotus/Language/1999/ProtoInfestedBabauName",
+}
+
+_ATTACK_SEGMENT_TERMS = {
+    "Incarnon Form": "/Lotus/Language/Mods/ZarimanRifleAltFireUnlockEvo",
+    "Slam Attack": "/Lotus/Language/Labels/AVATAR_SLAM_ATTACK",
+    "Throw": "/Lotus/Language/Menu/Loadout_FireModeThrow",
+    "Charged Throw": "/Lotus/Language/Menu/Loadout_FireModeTurboThrow",
+    "Charged Shot": "/Lotus/Language/Stats/ChargedShot",
+    "Quick Shot": "/Lotus/Language/Stats/QuickShot",
+    "Perfect Shot": "/Lotus/Language/Stats/PerfectShot",
+    "Radial Attack": "/Lotus/Language/Labels/AVATAR_RADIAL_ATTACK",
+    "Primary Fire": "/Lotus/Language/Labels/WEAPON_PRIMARY_FIRE",
+    "Alternate Fire": "/Lotus/Language/Labels/WEAPON_ALT_FIRE",
+    "Alt Fire": "/Lotus/Language/Labels/WEAPON_ALT_FIRE",
+    "Heavy Attack": "/Lotus/Language/Menu/Input_FIGHTER_SWING_HEAVY",
+    "Heavy Slam Attack": "/Lotus/Language/Labels/AVATAR_HEAVY_SLAM_ATTACK",
+}
+
+
+_TRIGGER_TERMS = {
+    "auto": "/Lotus/Language/Menu/Loadout_TriggerAuto",
+    "semi": "/Lotus/Language/Menu/Loadout_TriggerSemiAuto",
+    "semi-auto": "/Lotus/Language/Menu/Loadout_TriggerSemiAuto",
+    "burst": "/Lotus/Language/Menu/Loadout_TriggerBurst",
+    "charge": "/Lotus/Language/Menu/Loadout_TriggerCharge",
+    "held": "/Lotus/Language/Menu/Loadout_TriggerContinous",
+    "duplex": "/Lotus/Language/Menu/Loadout_TriggerSemiAutoFireOnUp",
+}
+_EVO_SKIP_MESSAGES = {
+    "conditional": "damage.evolution.conditional",
+    "form_scoped": "damage.evolution.form_scoped",
+}
+
+
 def _ty(k: str) -> str:
-    """伤害类型显示名（按当前语言）。"""
-    if i18n.is_en():
-        return _TYPE_EN.get(k, k)
-    return TYPE_ZH.get(k, k)
+    if i18n.uses_tc_pack():
+        if key := _DAMAGE_TYPE_TERMS.get(k):
+            return language_term(key).text
+        if k == "true":
+            return ui("damage.type.true")
+        return ui("damage.segment.unconfirmed")
+    if i18n.current_lang() == "zh":
+        return TYPE_ZH.get(k, k)
+    return _TYPE_EN.get(k, k)
 
 
-def _seg_name(n: str) -> str:
-    """分段显示名：英文模式直接用数据里的英文段名。"""
-    return n if i18n.is_en() else SEG_ZH.get(n, n)
+def _seg_name(name: str) -> str:
+    if i18n.uses_tc_pack():
+        key = _ATTACK_SEGMENT_TERMS.get(name) or _TRIGGER_TERMS.get(name.casefold())
+        return language_term(key).text if key else ui("damage.segment.unconfirmed")
+    return SEG_ZH.get(name, name) if i18n.current_lang() == "zh" else name
 
 
-def _zh_or_name(d: dict) -> str:
-    """带 zh 字段的数据条目：中文模式优先 zh，英文模式只用英文名。"""
-    if i18n.is_en():
-        return d.get("name") or d.get("zh") or ""
-    return d.get("zh") or d.get("name")
+_FACTION_RESIST_TERMS = {
+    "Corpus Amalgam": "/Lotus/Language/Stats/ResistKey_RK_CORPUS_AMALGAM_FACTION",
+    "Kuva Grineer": "/Lotus/Language/Stats/ResistKey_RK_GRINEER_KUVA_FACTION",
+    "Infested Deimos": "/Lotus/Language/Stats/ResistKey_RK_INFESTED_DEIMOS_FACTION",
+    "Zariman": "/Lotus/Language/Stats/ResistKey_RK_ZARIMAN_FACTION",
+    "Anarchs": "/Lotus/Language/TauPrequel/TauPrequelFinal/FactionAnarch",
+}
+
+
+def faction_label(faction):
+    if i18n.uses_tc_pack():
+        from .de_worldstate import faction_name
+
+        if key := _FACTION_RESIST_TERMS.get(faction):
+            return language_term(key).text
+        return faction_name(faction) if faction else ui("term.missing")
+    return FACTION_ZH.get(faction, faction) if i18n.current_lang() == "zh" else faction
+
+
+def _zh_or_name(row: dict) -> str:
+    """从已匹配记录取显示名称。"""
+    if i18n.uses_tc_pack():
+        if key := _ENEMY_NAME_TERMS.get(row.get("name")):
+            return language_term(key).text
+        if (
+            ref := row.get("_source_unique_name")
+            or row.get("game_ref")
+            or row.get("uniqueName")
+            or row.get("path")
+        ):
+            return term(ref, "name").display()
+        name = row.get("name") or ""
+        refs = [path for path, _, en in tc_name_matches(name) if en.casefold() == name.casefold()]
+        if len(refs) == 1:
+            return term(refs[0], "name", official_en=name).display()
+        return ui("term.missing")
+    if i18n.current_lang() != "zh":
+        return row.get("name") or row.get("zh") or ""
+    return row.get("zh") or row.get("name")
 
 
 def _fire_rate_ramp_note(weapon: dict, spec: dict, res: Optional[dict] = None) -> str:
     """射速曲线武器的持续 DPS 注明（没有曲线返回空串）。起转类只在默认形态注明（曲线只建在默认形态）。"""
-    L = i18n.L
     name = str((weapon or {}).get("name") or "")
     _default = (res or {}).get("form_kind", "default") == "default" and spec.get(
         "form"
     ) != "incarnon"
     if spec.get("form") == "incarnon" and name in _FIRE_RATE_SPOOLDOWN:
         _n, _floor = _FIRE_RATE_SPOOLDOWN[name]
-        return L(
-            f"※ 灵化形态按住扳机时射速在 {_n} 发内由 100% 线性降到 {_floor:.0%}（停火重置）："
-            "爆发 DPS 按起始射速；实战 / 持续 DPS 按按住扳机打空弹池计入降速",
-            f"※ Incarnon form: while the trigger is held, fire rate drops linearly from 100% to "
-            f"{_floor:.0%} over {_n} shots (resets when you stop firing): burst DPS uses the "
-            "starting fire rate; practical / sustained DPS accounts for the drop while "
-            "emptying the magazine",
+        return ui(
+            "damage.fire_rate_ramp_note.incarnon_form_while_trigger_is_held",
+            n=_n,
+            floor=f"{_floor:.0%}",
         )
     if name in _FIRE_RATE_SPOOLUP and _default:
         _st, _inc, _ = _FIRE_RATE_SPOOLUP[name]
         _k = 1
         while _k < 200 and _st + _inc * (_k - 1) < 100 - 0.05:
             _k += 1
-        return L(
-            f"※ 开火需起转：第 1 发 {_st:g}% 射速、每发 +{_inc:g}%，第 {_k} 发满速（wiki）；"
-            "爆发 DPS 按满速，实战 / 持续 DPS 计入每个弹匣开头的起转（换弹后按重新起转计）",
-            f"※ Spools up when firing: shot 1 at {_st:g}% fire rate, +{_inc:g}% per shot, "
-            f"full speed at shot {_k} (wiki); burst DPS uses full speed, practical / sustained "
-            "DPS includes the spool-up at the start of each magazine (re-spools after reload)",
+        return ui(
+            "damage.fire_rate_ramp_note.spools_up_when_firing_shot_at",
+            st=f"{_st:g}",
+            inc=f"{_inc:g}",
+            k=_k,
         )
     if name in _FIRE_RATE_SPOOL_SHOTS and _default:
-        return L(
-            f"※ 该武器开火时需起转，约 {_FIRE_RATE_SPOOL_SHOTS[name]} 发后到满速（起始射速无公开数据），"
-            "以上按满速估算，短点射时实际更低",
-            f"※ This weapon spools up when firing, reaching full speed after about "
-            f"{_FIRE_RATE_SPOOL_SHOTS[name]} shots (starting fire rate is not public); the above "
-            "assumes full speed, so short bursts are lower in practice",
+        return ui(
+            "damage.fire_rate_ramp_note.weapon_spools_up_when_firing_reaching",
+            value_1=_FIRE_RATE_SPOOL_SHOTS[name],
         )
     if name in _DUPLEX and spec.get("form") != "incarnon":
-        return L(
-            "※ 双发扳机：按下打出第一发、松开时打出第二发，以上按面板射速估算",
-            "※ Duplex trigger: the first shot fires on press and the second on release; "
-            "the above is estimated from the panel fire rate",
-        )
+        return ui("damage.fire_rate_ramp_note.duplex_trigger_first_shot_fires_on")
     return ""
+
+
+def _armor_suffix(res):
+    if res["armor"] <= 0:
+        return ui("damage.target.unarmored")
+    suffix = ui("damage.target.reduction", reduction=f"{res.get('dr_raw', res['dr']) * 100:.1f}")
+    if res["armor"] >= 2700:
+        suffix += ui("damage.target.armor_cap")
+    return suffix
+
+
+def _reloadless_note(weapon, ammo_cost):
+    if ammo_cost <= 0:
+        return ui("damage.cadence.no_ammo")
+    if weapon.get("noReload"):
+        return ui("damage.cadence.no_reload")
+    if nock_only(weapon):
+        return ui("damage.cadence.nock")
+    return ui("damage.cadence.bow")
 
 
 def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None) -> list[str]:
@@ -4875,39 +5244,33 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
     （病毒/磁力加伤、腐蚀与火剥甲、DoT）。卡面把这两处显式写出来，
     免得用户以为「换了元素数值却一样」是算错了。
     """
-    L = i18n.L
-    _en = i18n.is_en()
-    _sep = ", " if _en else "、"  # 列表分隔
+    _en = i18n.current_lang() != "zh"
+    _sep = ui("common.list_separator")
     if res and res.get("ok") is False:  # 绝不返回空：出错也要有卡面
         out = [
-            L(
-                f"◆ 原因：{res.get('error') or '数据缺失，无法计算'}",
-                f"◆ Reason: {res.get('error') or 'Data missing, cannot calculate'}",
+            ui(
+                "damage.card_lines.reason",
+                value_1=(res.get("error") or ui("damage.error.missing_data")),
             )
         ]
         if res.get("unknown"):
             out.append(
-                L(
-                    "◆ 未识别（已忽略）：" + "、".join(res["unknown"]),
-                    "◆ Unrecognized (ignored): " + ", ".join(res["unknown"]),
+                ui(
+                    "damage.card_lines.unrecognized_ignored",
+                    value_1=ui("common.list_separator").join(res["unknown"]),
                 )
             )
         out.append(
-            L(
-                "※ ⚠ 怎么改："
-                + (res.get("help") or "换英文名或完整中文名再试；「伤害」不带参数可看用法。"),
-                "※ ⚠ How to fix: "
-                + (
-                    res.get("help")
-                    or 'Try the exact English name and retry; send "damage" with no arguments for usage.'
-                ),
+            ui(
+                "damage.card_lines.how_to_fix",
+                value_1=(res.get("help") or ui("damage.error.help")),
             )
         )
         return out
     # 头部与「面板口径」都按**实际参与计算**的面板（形态/进化已套用），库值只取名字与 MR
     pw = res.get("weapon_eff") or weapon or {}
     melee = weapon.get("category") == "Melee"
-    hit_label = L("单次命中", "Per Hit") if melee else L("单发", "Per Shot")
+    hit_label = ui("damage.card_lines.per_hit") if melee else ui("damage.card_lines.per_shot")
     rate_label = attack_rate_label(melee)
     dt = pw.get("damage") or {}
     base_parts = _sep.join(
@@ -4917,7 +5280,7 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
         and v > 0
         and k not in ("total", "cinematic", "shieldDrain", "healthDrain", "energyDrain")
     )
-    if _en:
+    if _en and not i18n.uses_tc_pack():
         # 英文名称与数值之间要有空格（"Impact 5, Slash 10"）
         base_parts = ", ".join(
             f"{_ty(k)} {round(v, 1):g}"
@@ -4928,40 +5291,51 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
         )
     mod_bits = []
     if spec["base_dmg"]:
-        mod_bits.append(L(f"基伤{spec['base_dmg']:+g}%", f"Base Dmg {spec['base_dmg']:+g}%"))
+        mod_bits.append(ui("damage.card_lines.base_dmg", base_dmg=f"{spec['base_dmg']:+g}"))
     if spec["multishot"]:
-        mod_bits.append(L(f"多重+{spec['multishot']:g}%", f"Multishot +{spec['multishot']:g}%"))
+        mod_bits.append(ui("damage.card_lines.multishot", multishot=f"{spec['multishot']:g}"))
     if spec["crit_chance"]:
-        mod_bits.append(
-            L(f"暴率+{spec['crit_chance']:g}%", f"Crit Chance +{spec['crit_chance']:g}%")
-        )
+        mod_bits.append(ui("damage.card_lines.crit_chance", crit_chance=f"{spec['crit_chance']:g}"))
     if spec["crit_dmg"]:
-        mod_bits.append(L(f"暴伤+{spec['crit_dmg']:g}%", f"Crit Dmg +{spec['crit_dmg']:g}%"))
+        mod_bits.append(ui("damage.card_lines.crit_dmg", crit_dmg=f"{spec['crit_dmg']:g}"))
     if final_crit_bonus := spec.get("final_crit_multiplier_bonus"):
         mod_bits.append(
-            L(f"最终暴伤+{final_crit_bonus:g}倍", f"Final Crit Mult +{final_crit_bonus:g}x")
+            ui("damage.card_lines.final_crit_mult", final_crit_bonus=f"{final_crit_bonus:g}")
         )
     if spec["faction_dmg"]:
-        mod_bits.append(L(f"派系+{spec['faction_dmg']:g}%", f"Faction +{spec['faction_dmg']:g}%"))
+        mod_bits.append(ui("damage.card_lines.faction", faction_dmg=f"{spec['faction_dmg']:g}"))
     _singles = spec.get("singles") or {}
     for el, pct in _singles.items():
-        mod_bits.append(L(f"{TYPE_ZH.get(el, el)}+{pct:g}%", f"{_ty(el)} +{pct:g}%"))
+        mod_bits.append(
+            ui(
+                "damage.card_lines.value",
+                value_1=(TYPE_ZH.get(el, el) if i18n.current_lang() == "zh" else _ty(el)),
+                pct=f"{pct:g}",
+            )
+        )
     if len(_singles) > 1 and res.get("pools"):
         # 顺带标出合成结果，免得用户以为「火90冰30」是两项独立伤害
         mod_bits.append(
-            L(
-                "合成 " + "、".join(f"{TYPE_ZH.get(k, k)}+{v:g}%" for k, v in res["pools"].items()),
-                "Combined " + ", ".join(f"{_ty(k)} +{v:g}%" for k, v in res["pools"].items()),
+            ui(
+                "damage.card_lines.combined",
+                value_1=(
+                    "、".join((f"{TYPE_ZH.get(k, k)}+{v:g}%" for k, v in res["pools"].items()))
+                    if i18n.current_lang() == "zh"
+                    else ", ".join((f"{_ty(k)} +{v:g}%" for k, v in res["pools"].items()))
+                ),
             )
         )
     for el, pct in res["physical"].items():
-        mod_bits.append(L(f"{TYPE_ZH.get(el, el)}+{pct:g}%", f"{_ty(el)} +{pct:g}%"))
+        mod_bits.append(
+            ui(
+                "damage.card_lines.value",
+                value_1=(TYPE_ZH.get(el, el) if i18n.current_lang() == "zh" else _ty(el)),
+                pct=f"{pct:g}",
+            )
+        )
     if spec.get("headshot_bonus"):
         mod_bits.append(
-            L(
-                f"爆头倍率+{spec['headshot_bonus']:g}%",
-                f"Headshot Mult +{spec['headshot_bonus']:g}%",
-            )
+            ui("damage.card_lines.headshot_mult", headshot_bonus=f"{spec['headshot_bonus']:g}")
         )
     cc = pw.get("criticalChance") or 0.0
     cm = pw.get("criticalMultiplier") or 1.0
@@ -4976,10 +5350,8 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
     _fr_eff = res.get("fire_rate_eff")
     if _fr_eff is not None and abs(_fr_eff - res["fire_rate"]) > 1e-6:
         # 点射 / 蓄力：面板射速 ≠ 每秒有效射弹数（DPS 用后者，算式见备注）
-        rate_unit = L("次/秒", "attacks/s") if melee else L("发/s", "shots/s")
-        _fr_txt += L(
-            f"（有效 {_fr_eff:.3g} {rate_unit}）", f" (effective {_fr_eff:.3g} {rate_unit})"
-        )
+        rate_unit = ui("damage.card_lines.attacks") if melee else ui("damage.card_lines.shots")
+        _fr_txt += ui("damage.card_lines.effective", fr_eff=f"{_fr_eff:.3g}", rate_unit=rate_unit)
 
     ssr = res.get("steady") or {}
     crit_exp = res["crit_exp"]
@@ -4995,68 +5367,53 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
     # ==================================================================
     # —— 卡首答案（≤4 行）：实战 / 爆发 / 持续 DPS + 击杀 ——
     kv: list[str] = []
-    kv.append(
-        L(
-            "· 内置估算",
-            "· Built-in estimate",
-        )
-    )
+    kv.append(ui("damage.card_lines.built_in_estimate"))
     if set(spec.get("combat_options", ())) - {"comboTier", "weaponAiming"}:
-        kv.append(
-            L(
-                "※ 手填距离、散布和剥甲参数仅供独立复算",
-                "※ Manual range, spread and armor strip settings require standalone replay",
-            )
-        )
+        kv.append(ui("damage.card_lines.manual_range_spread_armor_strip_settings"))
     if spec.get("combat_options", {}).get("weaponAiming"):
-        kv.append(L("· 瞄准触发由独立引擎计算", "· Aiming effects use the standalone engine"))
+        kv.append(ui("damage.card_lines.aiming_effects_use_standalone_engine"))
     if ssr.get("dps_total"):
         kv.append(
-            L(
-                f"◆ 实战 DPS：≈ {ssr['dps_total']:.0f}"
-                f"｜直伤 {ssr['dps_direct']:.0f} + DoT {ssr['dps_dot']:.0f}",
-                f"◆ Practical DPS: ≈ {ssr['dps_total']:.0f}"
-                f"｜Direct {ssr['dps_direct']:.0f} + DoT {ssr['dps_dot']:.0f}",
+            ui(
+                "damage.card_lines.practical_dps_direct_dot",
+                dps_total=f"{ssr['dps_total']:.0f}",
+                dps_direct=f"{ssr['dps_direct']:.0f}",
+                dps_dot=f"{ssr['dps_dot']:.0f}",
             )
         )
     _ssb = res.get("steady_burst") or {}
     if _ssb.get("dps_total"):
         kv.append(
-            L(
-                f"◆ 实战 DPS（短点射重置降速）：≈ {_ssb['dps_total']:.0f}"
-                f"｜直伤 {_ssb['dps_direct']:.0f} + DoT {_ssb['dps_dot']:.0f}（按起始射速，未计停火间隙）",
-                f"◆ Practical DPS (short bursts reset the drop): ≈ {_ssb['dps_total']:.0f}"
-                f"｜Direct {_ssb['dps_direct']:.0f} + DoT {_ssb['dps_dot']:.0f}"
-                " (at starting fire rate, pauses not counted)",
+            ui(
+                "damage.card_lines.practical_dps_short_bursts_reset_drop",
+                dps_total=f"{_ssb['dps_total']:.0f}",
+                dps_direct=f"{_ssb['dps_direct']:.0f}",
+                dps_dot=f"{_ssb['dps_dot']:.0f}",
             )
         )
     if _dseg:
         # 直击 0（Simulor 系，b7 批）：DPS 按含段合计（各段自带暴击期望）
         kv.append(
-            L(
-                f"◆ 爆发 DPS：{_dseg['crit']:.0f}（含暴击）"
-                + (
-                    f"｜{_dseg['nocrit']:.0f}（无暴击）"
+            ui(
+                "damage.card_lines.burst_dps_crit_direct_hit_summed",
+                crit=f"{_dseg['crit']:.0f}",
+                value_2=(
+                    ui("damage.hit.no_crit_suffix", damage=f"{_dseg['nocrit']:.0f}")
                     if abs(_dseg["crit"] - _dseg["nocrit"]) > 1e-9
                     else ""
-                )
-                + "｜直击 0，按含段合计",
-                f"◆ Burst DPS: {_dseg['crit']:.0f} (with crit)"
-                + (
-                    f"｜{_dseg['nocrit']:.0f} (no crit)"
-                    if abs(_dseg["crit"] - _dseg["nocrit"]) > 1e-9
-                    else ""
-                )
-                + "｜Direct hit 0, summed over segments",
+                ),
             )
         )
     else:
         kv.append(
-            L(
-                f"◆ 爆发 DPS：{dps * location_crit:.0f}（含暴击）"
-                + (f"｜{dps:.0f}（无暴击）" if location_crit != 1.0 else ""),
-                f"◆ Burst DPS: {dps * location_crit:.0f} (with crit)"
-                + (f"｜{dps:.0f} (no crit)" if location_crit != 1.0 else ""),
+            ui(
+                "damage.card_lines.burst_dps_crit",
+                value_1=f"{dps * location_crit:.0f}",
+                value_2=(
+                    ui("damage.hit.no_crit_suffix", damage=f"{dps:.0f}")
+                    if location_crit != 1.0
+                    else ""
+                ),
             )
         )
     if _dseg:
@@ -5071,79 +5428,54 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
         _ac = float(1.0 if res.get("ammo_cost") is None else res["ammo_cost"])
         if res.get("no_cycle"):
             kv.append(
-                L(
-                    f"◆ 持续 DPS：≈ {_sus:.0f}"
-                    + (
-                        "（该形态不耗弹，无装填循环）"
-                        if _ac <= 0
-                        else "（不装填：射击间隔只看射速，面板装填时间不起作用；wiki 葬铭 Notes）"
-                        if pw.get("noReload")
-                        else "（未蓄力点按：每发一次上弦，循环已含装填）"
-                        if nock_only(pw)
-                        else "（弓：有效射速已按 1/(蓄力 + 上弦) 含装填，爆发 = 持续）"
-                    ),
-                    f"◆ Sustained DPS: ≈ {_sus:.0f}"
-                    + (
-                        " (this form uses no ammo, no reload cycle)"
-                        if _ac <= 0
-                        else " (no reload: shot interval depends on fire rate only, panel reload time "
-                        "has no effect; wiki Notes)"
-                        if pw.get("noReload")
-                        else " (uncharged taps: one nock per shot, cycle already includes reload)"
-                        if nock_only(pw)
-                        else " (bow: effective fire rate already uses 1/(charge + nock) incl. reload, "
-                        "burst = sustained)"
-                    ),
+                ui(
+                    "damage.card_lines.sustained_dps",
+                    sus=f"{_sus:.0f}",
+                    value_2=(_reloadless_note(pw, _ac)),
                 )
             )
         else:
             kv.append(
-                L(
-                    f"◆ 持续 DPS：≈ {_sus:.0f}"
-                    # 弹匣 = wiki 弹药口径（b8 批 MAGAZINE_FIX）；每发耗弹 ≠ 1 时写出折算发数
-                    + (
-                        f"（弹匣 {res['magazine']:g} ÷ 每发耗 {_ac:g} 弹 = "
-                        f"{res['magazine'] / _ac:.3g} 发"
+                ui(
+                    "damage.card_lines.sustained_dps_reload_cycle",
+                    sus=f"{_sus:.0f}",
+                    value_2=(
+                        ui(
+                            "damage.cadence.ammo_cost",
+                            magazine=f"{res['magazine']:g}",
+                            ammo=f"{_ac:g}",
+                            shots=f"{res['magazine'] / _ac:.3g}",
+                        )
                         if _ac != 1.0
-                        else f"（{res['magazine']:.0f} 发弹匣"
-                    )
-                    + f" + 装填 {res['reload']:.1f}s 循环）",
-                    f"◆ Sustained DPS: ≈ {_sus:.0f}"
-                    + (
-                        f" (magazine {res['magazine']:g} ÷ {_ac:g} ammo per shot = "
-                        f"{res['magazine'] / _ac:.3g} shots"
-                        if _ac != 1.0
-                        else f" ({res['magazine']:.0f}-shot magazine"
-                    )
-                    + f" + {res['reload']:.1f}s reload cycle)",
+                        else ui("damage.cadence.magazine", size=f"{res['magazine']:.0f}")
+                    ),
+                    reload=f"{res['reload']:.1f}",
                 )
             )
     _ramp = _fire_rate_ramp_note(weapon, spec, res)
     if _ramp and _sus:
         kv.append(_ramp)
     if res.get("hp") is not None:
-        _pool = L(f"血量 {res['hp']:.0f}", f"HP {res['hp']:.0f}")
+        _pool = ui("damage.card_lines.hp", hp=f"{res['hp']:.0f}")
         if res.get("shield_hp"):
             _pool = (
-                L(
-                    f"护盾 {res['shield_hp']:.0f}（{res['shield_shots']} 次命中） → ",
-                    f"Shield {res['shield_hp']:.0f} ({res['shield_shots']} hits) → ",
+                ui(
+                    "damage.card_lines.shield_hits",
+                    shield_hp=f"{res['shield_hp']:.0f}",
+                    shield_shots=res["shield_shots"],
                 )
                 + _pool
             )
         if (og := res.get("overguard")) and og["pool"]:
-            _pool = L(f"超宏 {og['pool']:.0f} → ", f"Overguard {og['pool']:.0f} → ") + _pool
-        hit = L("爆头", "head") if res["headshot"] else L("身体", "body")
+            _pool = ui("damage.card_lines.overguard", pool=f"{og['pool']:.0f}") + _pool
+        hit = ui("damage.card_lines.head") if res["headshot"] else ui("damage.card_lines.body")
         count = (
-            L(f"平均命中 {res['shots']} 次", f"avg {res['shots']} hits")
+            ui("damage.card_lines.avg_hits", shots=res["shots"])
             if melee
-            else L(f"平均 {res['shots']} 发", f"avg {res['shots']} shots")
+            else ui("damage.card_lines.avg_shots", shots=res["shots"])
         )
         kv.append(
-            L(
-                f"◆ 击杀：{count}（{hit}、含暴击期望）｜目标{_pool}",
-                f"◆ Kills: {count} ({hit}, with crit expectation)｜Target {_pool}",
-            )
+            ui("damage.card_lines.kills_crit_expectation_target", count=count, hit=hit, pool=_pool)
         )
     lines: list[str] = kv[:]
 
@@ -5151,32 +5483,32 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
     sing: list[str] = []
     _mult = res["multishot_total"]
     _merged = _mult <= 1 and abs(pt - res["health"]) < 0.5
-    _row = L(
-        f"· 对血　{res['health']:.0f}（无暴击）", f"· vs Health　{res['health']:.0f} (no crit)"
-    )
+    _row = ui("damage.card_lines.vs_health_no_crit", health=f"{res['health']:.0f}")
     if _merged and crit_exp != 1.0:
-        _row += L(f"｜{pt * crit_exp:.0f}（含暴击）", f"｜{pt * crit_exp:.0f} (with crit)")
+        _row += ui("damage.card_lines.crit", value_1=f"{pt * crit_exp:.0f}")
     sing.append(_row)
-    sing.append(L(f"· 对盾　{res['shield']:.0f}", f"· vs Shield　{res['shield']:.0f}"))
+    sing.append(ui("damage.card_lines.vs_shield", shield=f"{res['shield']:.0f}"))
     if not _merged:
-        _crit_txt = L(f"｜{pt:.0f}（无暴击）", f"｜{pt:.0f} (no crit)") if crit_exp != 1.0 else ""
+        _crit_txt = ui("damage.card_lines.no_crit", pt=f"{pt:.0f}") if crit_exp != 1.0 else ""
         _lab = (
-            L("每次攻击", "Per attack")
+            ui("damage.card_lines.per_attack")
             if melee
-            else L(f"每次扳机（多重 ×{_mult:.2f}）", f"Per trigger (multishot ×{_mult:.2f})")
+            else ui("damage.card_lines.per_trigger_multishot", mult=f"{_mult:.2f}")
             if _mult > 1
-            else L("单发", "Per shot")
+            else ui("damage.card_lines.per_shot_2")
         )
         sing.append(
-            L(
-                f"· {_lab}　{pt * crit_exp:.0f}（含暴击）{_crit_txt}",
-                f"· {_lab}　{pt * crit_exp:.0f} (with crit){_crit_txt}",
+            ui(
+                "damage.card_lines.crit_2",
+                lab=_lab,
+                value_2=f"{pt * crit_exp:.0f}",
+                crit_txt=_crit_txt,
             )
         )
     # 多段合计：主段 + 各额外段（范围/AoE/集束…），段吃同样的 MOD 乘区
     _st = res.get("segments_total")
     if _st and _st.get("n_segments"):
-        _parts = [L(f"主段 {_st['main']:.0f}", f"Main {_st['main']:.0f}")]
+        _parts = [ui("damage.card_lines.main", main=f"{_st['main']:.0f}")]
         _detail = []
         for _m in res.get("modes") or []:
             _pv = float(_m.get("per_trigger_health") or 0.0)
@@ -5184,128 +5516,117 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
                 continue
             _extra = []
             if _m.get("radius_m"):
-                _extra.append(L(f"半径 {_m['radius_m']:g}m", f"radius {_m['radius_m']:g}m"))
+                _extra.append(ui("damage.card_lines.radius", radius_m=f"{_m['radius_m']:g}"))
             if float(_m.get("count") or 1.0) != 1.0:
-                unit = L("次命中", "hits") if melee else L("颗", "pcs")
+                unit = ui("damage.card_lines.hits") if melee else ui("damage.card_lines.pcs")
                 _extra.append(f"×{float(_m['count']):g} {unit}")
             if not melee and _m.get("takes_multishot") is False:
-                _extra.append(L("不吃多重", "no multishot"))
+                _extra.append(ui("damage.card_lines.no_multishot"))
             if _m.get("takes_condition_overload"):
-                _extra.append(L("吃异况超量", "affected by Condition Overload"))
+                _extra.append(ui("damage.card_lines.affected_by_condition_overload"))
             _detail.append(
                 f"{_seg_name(_m['name'])} {_pv:.0f}"
                 + (f"（{'、'.join(_extra)}）" if not _en and _extra else "")
                 + (f" ({', '.join(_extra)})" if _en and _extra else "")
             )
         sing.append(
-            L(
-                f"· 含段合计　{_st['total']:.0f}（含暴击）＝" + " + ".join(_parts + _detail),
-                f"· Total with segments　{_st['total']:.0f} (with crit) = "
-                + " + ".join(_parts + _detail),
+            ui(
+                "damage.card_lines.total_segments_crit",
+                total=f"{_st['total']:.0f}",
+                value_2=" + ".join(_parts + _detail),
             )
         )
-        sing.append(
-            L(
-                "　段是独立命中实例，各吃同一套 MOD 乘区；范围段按命中中心（100%）计，边缘会衰减",
-                "　Segments are separate hit instances, each using the same MOD multipliers; "
-                "area segments count the hit center (100%), edges fall off",
-            )
-        )
+        sing.append(ui("damage.card_lines.segments_separate_hit_instances_each_using"))
     _hce = res.get("head_crit_exp") or crit_exp
     sing.append(
-        L(
-            f"· 爆头期望　{res['health'] * _hce * res['head_mult']:.0f}"
-            f"（含暴击{'与暴击爆头' if res.get('head_crit') else ''}；爆头倍率 ×{res['head_mult']:.2f}）",
-            f"· Headshot expectation　{res['health'] * _hce * res['head_mult']:.0f}"
-            f" (with crit{' and head crit' if res.get('head_crit') else ''}; "
-            f"headshot mult ×{res['head_mult']:.2f})",
+        ui(
+            "damage.card_lines.headshot_expectation_crit_headshot_mult",
+            value_1=f"{res['health'] * _hce * res['head_mult']:.0f}",
+            value_2=(ui("damage.card_lines.head_crit") if res.get("head_crit") else ""),
+            head_mult=f"{res['head_mult']:.2f}",
         )
     )
     if basis := res.get("head_src"):
         # 卡面保留弱点倍率的依据，数据源和完整倍率公式供后台查阅。
         basis = re.sub(r"（wiki .*）(?=；|$)| \(wiki .*\)(?=;|$)", "", basis)
-        sing.append(L(f"　爆头口径：{basis}", f"　Headshot basis: {basis}"))
+        sing.append(ui("damage.card_lines.headshot_basis", basis=basis))
         if spec.get("headshot") and res.get("head_crit_note"):
             sing.append(f"　{res['head_crit_note']}")
     sing.append(
-        L(
-            f"· 暴击期望　×{crit_exp:.2f}"
-            f"（暴率 {res['crit_cc'] * 100:.0f}% ×暴伤 {res['crit_cm']:.2f}）"
-            f"｜{hit_label} {res['health'] * crit_exp:.0f}",
-            f"· Crit expectation　×{crit_exp:.2f}"
-            f" (crit chance {res['crit_cc'] * 100:.0f}% × crit dmg {res['crit_cm']:.2f})"
-            f"｜{hit_label.capitalize()} {res['health'] * crit_exp:.0f}",
+        ui(
+            "damage.card_lines.crit_expectation_crit_chance_crit_dmg",
+            crit_exp=f"{crit_exp:.2f}",
+            value_2=f"{res['crit_cc'] * 100:.0f}",
+            crit_cm=f"{res['crit_cm']:.2f}",
+            hit_label=(hit_label if i18n.current_lang() == "zh" else hit_label.capitalize()),
+            value_5=f"{res['health'] * crit_exp:.0f}",
         )
     )
     top = sorted(res["per_type_health"].items(), key=lambda kv_: -kv_[1])[:4]
     if len(top) > 1:
         sing.append(
-            L("· 明细　", "· Breakdown　") + _sep.join(f"{_ty(k)} {v:.0f}" for k, v in top if v > 0)
+            ui("damage.card_lines.breakdown")
+            + _sep.join(f"{_ty(k)} {v:.0f}" for k, v in top if v > 0)
         )
     if res["dots"]:
         sing.append(
-            L("· 异常 DoT　", "· Status DoT　")
+            ui("damage.card_lines.status_dot")
             + _sep.join(
                 f"{_ty(k)} {v:.0f}" for k, v in sorted(res["dots"].items(), key=lambda kv_: -kv_[1])
             )
-            + L("（6s 总量，含暴击期望）", " (6s total, with crit expectation)")
+            + ui("damage.card_lines.total_crit_expectation")
         )
     if ssr.get("dps_total"):
         bits = [
-            L(
-                f"{ssr['status_chance'] * 100:.0f}%（{ssr['procs_per_sec']:.2f} 次/秒）",
-                f"{ssr['status_chance'] * 100:.0f}% ({ssr['procs_per_sec']:.2f} procs/s)",
+            ui(
+                "damage.card_lines.procs",
+                value_1=f"{ssr['status_chance'] * 100:.0f}",
+                procs_per_sec=f"{ssr['procs_per_sec']:.2f}",
             )
         ]
         if ssr.get("viral_stacks"):
             bits.append(
-                L(
-                    f"病毒 {ssr['viral_stacks']:.0f} 层 ×{ssr['viral_mult']:.2f}",
-                    f"Viral {ssr['viral_stacks']:.0f} stacks ×{ssr['viral_mult']:.2f}",
+                ui(
+                    "damage.card_lines.viral_stacks",
+                    viral_stacks=f"{ssr['viral_stacks']:.0f}",
+                    viral_mult=f"{ssr['viral_mult']:.2f}",
                 )
             )
         if ssr.get("corrosive_stacks"):
             bits.append(
-                L(
-                    f"腐蚀剥甲 {ssr['strip'] * 100:.0f}%",
-                    f"Corrosive strips {ssr['strip'] * 100:.0f}% armor",
-                )
+                ui("damage.card_lines.corrosive_strips_armor", value_1=f"{ssr['strip'] * 100:.0f}")
             )
         if ssr.get("cm_bonus"):
             if ssr.get("frozen_share"):
                 bits.append(
-                    L(
-                        f"冰满层冻结 {ssr['frozen_share'] * 100:.0f}% 时间"
-                        f"（+1.0/阶梯均值 +{ssr['cm_bonus']:.2f}暴伤）",
-                        f"Cold at max stacks, frozen {ssr['frozen_share'] * 100:.0f}% of the time"
-                        f" (+1.0 / stepped avg +{ssr['cm_bonus']:.2f} crit dmg)",
+                    ui(
+                        "damage.card_lines.cold_at_max_stacks_frozen_of",
+                        value_1=f"{ssr['frozen_share'] * 100:.0f}",
+                        cm_bonus=f"{ssr['cm_bonus']:.2f}",
                     )
                 )
             else:
                 bits.append(
-                    L(f"冰 +{ssr['cm_bonus']:.2f}暴伤", f"Cold +{ssr['cm_bonus']:.2f} crit dmg")
+                    ui("damage.card_lines.cold_crit_dmg", cm_bonus=f"{ssr['cm_bonus']:.2f}")
                 )
         if ssr.get("cc_bonus"):
             bits.append(
-                L(
-                    f"穿刺 +{ssr['cc_bonus'] * 100:.0f}%暴率",
-                    f"Puncture +{ssr['cc_bonus'] * 100:.0f}% crit chance",
-                )
+                ui("damage.card_lines.puncture_crit_chance", value_1=f"{ssr['cc_bonus'] * 100:.0f}")
             )
         if ssr.get("heat_stacks"):
             bits.append(
-                L(
-                    f"火 {ssr['heat_stacks']:.1f} 层"
-                    + (
-                        f"（{'持续攻击' if melee else '开火'} {ssr['fire_seconds']:g} 秒平均）"
+                ui(
+                    "damage.card_lines.heat_stacks",
+                    heat_stacks=f"{ssr['heat_stacks']:.1f}",
+                    value_2=(
+                        ui(
+                            "damage.card_lines.heat_average_attack"
+                            if melee
+                            else "damage.card_lines.heat_average_fire",
+                            seconds=f"{ssr['fire_seconds']:g}",
+                        )
                         if ssr.get("heat_refreshed")
-                        else "（层数分别到期）"
-                    ),
-                    f"Heat {ssr['heat_stacks']:.1f} stacks"
-                    + (
-                        f" (average over {ssr['fire_seconds']:g} s of {'attacking' if melee else 'firing'})"
-                        if ssr.get("heat_refreshed")
-                        else " (stacks expire individually)"
+                        else ui("damage.card_lines.heat_stacks_expire")
                     ),
                 )
             )
@@ -5315,8 +5636,8 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
             if v > 0
         )
         if det:
-            bits.append(L(f"DoT：{det}", f"DoT: {det}"))
-        sing.append(L("· 触发　", "· Procs　") + "｜".join(bits))
+            bits.append(ui("damage.card_lines.dot", det=det))
+        sing.append(ui("damage.card_lines.procs_2") + "｜".join(bits))
     lines.append(f"◆ {hit_label}")
     lines += sing
 
@@ -5325,151 +5646,145 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
     hv = res.get("heavy")
     if hv:
         spec_rows.append(
-            L(
-                f"· 重击　连击 {hv['combo_hits']} → ×{hv['multiplier']:.1f}"
-                f"｜单次命中 {hv['health']:.0f}｜含暴击 {hv['health_crit']:.0f}"
-                f"｜爆头 {hv['head']:.0f}" + "（重击会清空连击数）",
-                f"· Heavy Attack　Combo {hv['combo_hits']} → ×{hv['multiplier']:.1f}"
-                f"｜Per hit {hv['health']:.0f}｜With crit {hv['health_crit']:.0f}"
-                f"｜Headshot {hv['head']:.0f}" + " (heavy attacks reset the combo count)",
+            ui(
+                "damage.card_lines.heavy_attack_combo_per_hit_crit",
+                combo_hits=hv["combo_hits"],
+                multiplier=f"{hv['multiplier']:.1f}",
+                health=f"{hv['health']:.0f}",
+                health_crit=f"{hv['health_crit']:.0f}",
+                head=f"{hv['head']:.0f}",
             )
         )
         if hv.get("initial_combo"):
             spec_rows.append(
-                L(
-                    f"　初始连击 {hv['initial_combo']} 是下限（清空后按每秒 40 回到该值），"
-                    "不与连击数相加",
-                    f"　Initial combo {hv['initial_combo']} is a floor (after a reset it returns "
-                    "to that value at 40 per second), not added to the combo count",
+                ui(
+                    "damage.card_lines.initial_combo_is_floor_reset_it",
+                    initial_combo=hv["initial_combo"],
                 )
             )
     og = res.get("overguard")
     if og:
-        line = L(
-            f"· 对超宏　{og['damage']:.0f}（含暴击 {og['crit']:.0f}）"
-            f"｜磁力 ×{og['mag_mult']:.2f}"
-            "｜超宏不吃护甲与派系弱点、免疫异常（虚空 +50%）",
-            f"· vs Overguard　{og['damage']:.0f} (with crit {og['crit']:.0f})"
-            f"｜Magnetic ×{og['mag_mult']:.2f}"
-            "｜Overguard ignores armor and faction weakness, is immune to status (Void +50%)",
+        line = ui(
+            "damage.card_lines.vs_overguard_crit_magnetic_overguard_ignores",
+            damage=f"{og['damage']:.0f}",
+            crit=f"{og['crit']:.0f}",
+            mag_mult=f"{og['mag_mult']:.2f}",
         )
         if og.get("pool"):
             count = math.ceil(og["pool"] / og["crit"]) if og["crit"] > 0 else "—"
             hits = (
-                L(f"命中 {count} 次打穿", f"{count} hits to break")
+                ui("damage.card_lines.hits_to_break", count=count)
                 if melee
-                else L(f"{count} 发打穿", f"{count} shots to break")
+                else ui("damage.card_lines.shots_to_break", count=count)
             )
-            line += L(
-                f"｜超宏池 {og['pool']:.0f} → {hits}",
-                f"｜Overguard pool {og['pool']:.0f} → {hits}",
-            )
+            line += ui("damage.card_lines.overguard_pool", pool=f"{og['pool']:.0f}", hits=hits)
         spec_rows.append(line)
     ad = res.get("adapt")
     if ad:
         who = _sep.join(f"{_ty(k)} −{v * 100:.0f}%" for k, v in ad["resisted"].items())
         spec_rows.append(
-            L(
-                f"· 适应　Sentient {ad['levels']} 层：{who}"
-                f" → 有效伤害 ×{ad['factor']:.2f}"
-                "（虚空伤害可重置适应）",
-                f"· Adaptation　Sentient {ad['levels']} stacks: {who}"
-                f" → effective damage ×{ad['factor']:.2f}"
-                " (Void damage can reset adaptation)",
+            ui(
+                "damage.card_lines.adaptation_sentient_stacks_effective_damage_void",
+                levels=ad["levels"],
+                who=who,
+                factor=f"{ad['factor']:.2f}",
             )
         )
     if spec_rows:
-        lines.append(L("◆ 专项判定", "◆ Special Checks"))
+        lines.append(ui("damage.card_lines.special_checks"))
         lines += spec_rows
 
     # —— 输入回显：武器 / 面板 / 配卡 / 目标 / 弱点 / MOD / 赋能 / 架势 … ——
     inp: list[str] = []
-    inp.append(
-        L(
-            f"· 武器　{weapon.get('zh') or weapon['name']}（{weapon['name']}）"
-            f"｜MR{weapon.get('masteryReq', 0)}",
-            f"· Weapon　{weapon['name']}｜MR{weapon.get('masteryReq', 0)}",
+    if i18n.uses_tc_pack():
+        inp.append(
+            ui(
+                "damage.card.weapon",
+                weapon=_zh_or_name(weapon),
+                mastery=weapon.get("masteryReq", 0),
+            )
         )
-    )
+    else:
+        inp.append(
+            ui(
+                "damage.card_lines.weapon_mr",
+                value_1=(weapon.get("zh") or weapon["name"] if i18n.current_lang() == "zh" else ""),
+                name=weapon["name"],
+                value_3=weapon.get("masteryReq", 0),
+            )
+        )
     inp.append(
-        L(
-            f"· 面板　基伤 {dt.get('total', 0):g}"
-            + (f"（{base_parts}）" if base_parts else "")
-            + f"｜暴击 {cc * 100:g}% ×{cm:g}"
-            + f"｜{rate_label} {_fr_txt}"
-            + (f"（{res['fire_note']}）" if res.get("fire_note") else "")
-            + (f"｜多重 {ms:g}" if ms and ms > 1 else ""),
-            f"· Panel　Base dmg {dt.get('total', 0):g}"
-            + (f" ({base_parts})" if base_parts else "")
-            + f"｜Crit {cc * 100:g}% ×{cm:g}"
-            + f"｜{rate_label} {_fr_txt}"
-            + (f" ({res['fire_note']})" if res.get("fire_note") else "")
-            + (f"｜Multishot {ms:g}" if ms and ms > 1 else ""),
+        ui(
+            "damage.card_lines.panel_base_dmg_crit",
+            value_1=f"{dt.get('total', 0):g}",
+            value_2=(ui("damage.panel.details", details=base_parts) if base_parts else ""),
+            value_3=f"{cc * 100:g}",
+            cm=f"{cm:g}",
+            rate_label=rate_label,
+            fr_txt=_fr_txt,
+            value_7=(
+                ui("damage.panel.details", details=res["fire_note"]) if res.get("fire_note") else ""
+            ),
+            value_8=(ui("damage.panel.multishot_suffix", value=f"{ms:g}") if ms and ms > 1 else ""),
         )
     )
     if mod_bits:
-        inp.append(L(f"· 配卡　{'、'.join(mod_bits)}", f"· Build　{', '.join(mod_bits)}"))
-    _fac_name = FACTION_ZH.get(res["faction"], res["faction"]) if not _en else res["faction"]
+        inp.append(
+            ui("damage.card_lines.build", value_1=ui("common.list_separator").join(mod_bits))
+        )
+    _fac_name = faction_label(res["faction"])
     inp.append(
-        L(
-            f"· 目标　{_fac_name}"
-            f" {res['level']}级｜护甲 {res['armor']:.0f}"
-            + (
-                f"（减免 {res.get('dr_raw', res['dr']) * 100:.1f}%）"
-                + ("［已达 2700 上限］" if res["armor"] >= 2700 else "")
-                if res["armor"] > 0
-                else "（无护甲）"
-            ),
-            f"· Target　{_fac_name}"
-            f" Lv {res['level']}｜Armor {res['armor']:.0f}"
-            + (
-                f" ({res.get('dr_raw', res['dr']) * 100:.1f}% reduction)"
-                + (" [2700 cap reached]" if res["armor"] >= 2700 else "")
-                if res["armor"] > 0
-                else " (no armor)"
-            ),
+        ui(
+            "damage.card_lines.target_lv_armor",
+            fac_name=_fac_name,
+            level=res["level"],
+            armor=f"{res['armor']:.0f}",
+            value_4=(_armor_suffix(res)),
         )
     )
     en = res.get("enemy")
     defense = " · ".join(defense_labels(en, not res.get("overguard"), res.get("shield_override")))
-    difficulty = L("钢铁之路", "Steel Path") if res["steel_path"] else L("普通", "Normal")
-    hit = L("爆头", "Headshots") if res["headshot"] else L("躯干", "Body")
+    difficulty = (
+        game_label("/Lotus/Language/Labels/HardModeShort", "钢铁之路", "Steel Path")
+        if res["steel_path"]
+        else ui("subscription.rule.normal")
+    )
+    hit = ui("damage.card_lines.headshots") if res["headshot"] else ui("damage.card_lines.body_2")
     seconds = spec["fire_seconds"]
-    window = L(f"{seconds:g} 秒", f"{seconds:g} s")
+    window = ui("damage.card_lines.value_2", seconds=f"{seconds:g}")
     inp.append(f"　{difficulty} · {defense} · {hit} · {window}")
     if en:
         nm = _zh_or_name(en)
         inp.append(
-            L(
-                f"　敌人：{nm}（基准 {en.get('base_level')} 级 / "
-                f"血量 {en.get('base_health'):.0f}"
-                + (f" / 护盾 {en.get('base_shield'):.0f}" if en.get("base_shield") else "")
-                + (f" / 护甲 {en.get('base_armor'):.0f}" if en.get("base_armor") else "")
-                + "）",
-                f"　Enemy: {nm} (base Lv {en.get('base_level')} / "
-                f"HP {en.get('base_health'):.0f}"
-                + (f" / Shield {en.get('base_shield'):.0f}" if en.get("base_shield") else "")
-                + (f" / Armor {en.get('base_armor'):.0f}" if en.get("base_armor") else "")
-                + ")",
+            ui(
+                "damage.card_lines.enemy_base_lv_hp",
+                nm=nm,
+                value_2=en.get("base_level"),
+                value_3=f"{en.get('base_health'):.0f}",
+                value_4=(
+                    ui("damage.enemy.shield", value=f"{en['base_shield']:.0f}")
+                    if en.get("base_shield")
+                    else ""
+                ),
+                value_5=(
+                    ui("damage.enemy.armor", value=f"{en['base_armor']:.0f}")
+                    if en.get("base_armor")
+                    else ""
+                ),
             )
         )
     if res["fac_weak"] or res["fac_resist"]:
-        weak_txt = _sep.join(_ty(k) for k in res["fac_weak"]) or L("无", "None")
-        res_txt = _sep.join(_ty(k) for k in res["fac_resist"]) or L("无", "None")
+        weak_txt = _sep.join(_ty(k) for k in res["fac_weak"]) or ui("common.none")
+        res_txt = _sep.join(_ty(k) for k in res["fac_resist"]) or ui("common.none")
         inp.append(
-            L(
-                f"· 派系弱点　{weak_txt} ×1.5｜抗性：{res_txt} ×0.5",
-                f"· Faction weakness　{weak_txt} ×1.5｜Resists: {res_txt} ×0.5",
-            )
+            ui("damage.card_lines.faction_weakness_resists", weak_txt=weak_txt, res_txt=res_txt)
         )
         if res["fac_weak"]:
-            hit = [_ty(k) for k in res["hit_weak"]] or [
-                L("（本配卡没用到）", "(not used by this build)")
-            ]
+            hit = [_ty(k) for k in res["hit_weak"]] or [ui("damage.card_lines.by_build")]
             inp.append(
-                L(
-                    f"　本配卡吃到加成的：{'、'.join(hit)}",
-                    f"　Bonus applied in this build: {', '.join(hit)}",
+                ui(
+                    "damage.card_lines.bonus_applied_in_build",
+                    value_1=ui("common.list_separator").join(hit),
                 )
             )
     if res.get("arcanes"):
@@ -5491,21 +5806,26 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
             )
         ]
         for index, arc in enumerate(res["arcanes"]):
-            name = arc.get("zh") or arc["name"]
             rank = arc.get("rank", arc.get("max_rank"))
-            inp.append(L(f"· 赋能　{name} · {rank} 级", f"· Arcane　{arc['name']} · Rank {rank}"))
+            inp.append(
+                ui(
+                    "damage.card_lines.arcane_rank",
+                    name=(_zh_or_name(arc)),
+                    rank=rank,
+                )
+            )
             eff = arcane_level_effects(arc)
             if reload := eff.get("reload_pct"):
-                inp.append(
-                    L(f"　常驻装填速度 +{reload:g}%", f"　Passive reload speed +{reload:g}%")
-                )
+                inp.append(ui("damage.card_lines.passive_reload_speed", reload=f"{reload:g}"))
             if head := eff.get("headshot_bonus"):
-                inp.append(L(f"　常驻爆头加成 +{head:g}%", f"　Passive headshot bonus +{head:g}%"))
+                inp.append(ui("damage.card_lines.passive_headshot_bonus", head=f"{head:g}"))
             if arc in _cond:
-                inp.append(
-                    L("　条件触发和叠层未计入", "　Conditional triggers and stacks are unmodeled")
-                )
-            if index < 2 and (conditional := " ".join(eff.get("conditional") or ())):
+                inp.append(ui("damage.card_lines.conditional_triggers_stacks_unmodeled"))
+            if (
+                not i18n.uses_tc_pack()
+                and index < 2
+                and (conditional := " ".join(eff.get("conditional") or ()))
+            ):
                 text = re.sub(r"<[A-Z][A-Z0-9_]*>", "", conditional.replace("\\n", " "))
                 inp.append("　" + " ".join(text.split())[:110])
     if res.get("mods"):
@@ -5518,100 +5838,105 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
             _zname = f"{m.get('zh') or m.get('name')}"  # galv_mods 记的是中文优先名，比对用
             # 架势没有数值效果（数据在 wiki 侧），但有独立的「架势」行，先认出来
             if (m.get("compat") or "") == "Stance":
-                tag.append(L(f"{name}（架势）", f"{name} (Stance)"))
+                tag.append(ui("damage.card_lines.stance", name=name))
                 continue
             if not m.get("numeric") or not eff:
-                tag.append(L(f"{name}（未计入）", f"{name} (not counted)"))
+                tag.append(ui("damage.card_lines.counted", name=name))
                 continue
             where = []
             if eff.get("magazine_pct"):
-                where.append(L("弹匣容量", "Magazine capacity"))
+                where.append(ui("damage.card_lines.magazine_capacity"))
             if eff.get("reload_pct"):
-                where.append(L("装填速度", "Reload speed"))
+                where.append(ui("damage.card_lines.reload_speed"))
             if eff.get("base_dmg"):
-                where.append(L("基伤·加算", "Base Dmg · additive"))
+                where.append(ui("damage.card_lines.base_dmg_additive"))
             if eff.get("multishot"):
-                where.append(L("多重·加算", "Multishot · additive"))
+                where.append(ui("damage.card_lines.multishot_additive"))
             if eff.get("fire_rate"):
-                tag_rate = rate_label if melee else L("射速", "Fire Rate")
+                tag_rate = rate_label if melee else ui("damage.card_lines.fire_rate")
                 where.append(
-                    L(f"{tag_rate}·不可修改，已忽略", f"{tag_rate} · cannot be modified, ignored")
+                    ui("damage.card_lines.cannot_be_modified_ignored", tag_rate=tag_rate)
                     if spec.get("no_fire_rate_mod")
-                    else L(f"{tag_rate}·加算", f"{tag_rate} · additive")
+                    else ui("damage.card_lines.additive", tag_rate=tag_rate)
                 )
             if eff.get("crit_chance"):
-                where.append(L("暴率·加算", "Crit Chance · additive"))
+                where.append(ui("damage.card_lines.crit_chance_additive"))
             if eff.get("crit_dmg"):
-                where.append(L("暴伤·加算", "Crit Dmg · additive"))
+                where.append(ui("damage.card_lines.crit_dmg_additive"))
             if eff.get("elements"):
-                where.append(L("元素·先相加后合成", "Elements · summed then combined"))
+                where.append(ui("damage.card_lines.elements_summed_then_combined"))
             if eff.get("physical"):
-                where.append(L("物理·仅同类型", "Physical · same type only"))
+                where.append(ui("damage.card_lines.physical_same_type"))
             if eff.get("headshot_bonus"):
-                where.append(L("爆头倍率", "Headshot Mult"))
+                where.append(ui("damage.card_lines.headshot_mult_2"))
             if eff.get("faction_mul") or eff.get("faction_dmg"):
-                where.append(L("派系·独立乘区", "Faction · separate multiplier"))
+                where.append(ui("damage.card_lines.faction_separate_multiplier"))
             if eff.get("dmg_per_status"):
-                where.append(L("基伤组·按异常种类数", "Base Dmg group · per status type"))
+                where.append(ui("damage.card_lines.base_dmg_group_per_status_type"))
             if eff.get("crit_per_combo"):
-                where.append(L("暴率·随连击倍率", "Crit Chance · scales with combo multiplier"))
+                where.append(ui("damage.card_lines.crit_chance_scales_combo_multiplier"))
             if eff.get("status_per_combo"):
-                where.append(L("触发率·随连击倍率", "Status Chance · scales with combo multiplier"))
+                where.append(ui("damage.card_lines.status_chance_scales_combo_multiplier"))
             if eff.get("heavy_dmg"):
-                where.append(L("基伤组·仅重击", "Base Dmg group · heavy attacks only"))
+                where.append(ui("damage.card_lines.base_dmg_group_heavy_attacks"))
             if eff.get("initial_combo"):
-                where.append(L("初始连击·下限", "Initial Combo · floor"))
+                where.append(ui("damage.card_lines.initial_combo_floor"))
             if eff.get("physical_convert"):
-                where.append(L("物理转换·总量不变", "Physical conversion · total unchanged"))
+                where.append(ui("damage.card_lines.physical_conversion_total_unchanged"))
             if eff.get("status_dmg"):
-                where.append(L("状态伤害·不增加直伤", "Status Damage · adds no direct damage"))
+                where.append(ui("damage.card_lines.status_damage_adds_no_direct_damage"))
             if eff.get("punch_through"):
                 where.append(
-                    L(
-                        f"穿透 +{eff['punch_through']:g} 米（未折算 DPS）",
-                        f"Punch Through +{eff['punch_through']:g} m (not converted to DPS)",
+                    ui(
+                        "damage.card_lines.punch_through_converted_to_dps",
+                        punch_through=f"{eff['punch_through']:g}",
                     )
                 )
             if eff.get("conditional"):
                 _galv_in = _zname in (res.get("galv_mods") or [])
                 where.append(
-                    L(
-                        "含条件触发(镀层已计入)" if _galv_in else "含条件触发(未计入)",
-                        "Has conditional effects (Galvanized stacks counted)"
+                    (
+                        ui("damage.card_lines.conditional_effects_galvanized_stacks_counted")
                         if _galv_in
-                        else "Has conditional effects (not counted)",
+                        else ui("damage.card_lines.conditional_effects_counted")
                     )
                 )
             tag.append(
-                L(
-                    f"{name}（{'、'.join(where) or '未计入'}）",
-                    f"{name} ({', '.join(where) or 'not counted'})",
+                ui(
+                    "damage.card_lines.value_3",
+                    name=name,
+                    value_2=(
+                        ui("common.list_separator").join(where) or ui("damage.mods.not_counted")
+                    ),
                 )
             )
-        inp.append(L("· MOD　", "· Mods　") + "｜".join(tag))
+        inp.append(ui("damage.card_lines.mods") + "｜".join(tag))
     _stc = res.get("stance")
     if _stc:
         _p = _sep.join(_ty(k) for k in _stc["procs"])
         inp.append(
-            L(
-                f"· 架势　{_stc['zh'] or _stc['name']}（{_stc['combo']}）"
-                f" 每段 ×{_stc['mult']:.2f}" + (f"｜强制异常 {_p}" if _p else "｜无强制异常"),
-                f"· Stance　{_stc['name'] or _stc['zh']} ({_stc['combo']})"
-                f" ×{_stc['mult']:.2f} per hit"
-                + (f"｜Forced procs: {_p}" if _p else "｜No forced procs"),
+            ui(
+                "damage.card_lines.stance_per_hit",
+                value_1=(_zh_or_name(_stc)),
+                combo=_stc["combo"],
+                mult=f"{_stc['mult']:.2f}",
+                value_4=(
+                    ui("damage.stance.forced_suffix", procs=_p)
+                    if _p
+                    else ui("damage.stance.no_forced_suffix")
+                ),
             )
         )
     if res.get("status_types"):
         inp.append(
-            L(
-                f"· 异况超量类　按目标身上 {res['status_types']} 种异常计（用「异常N」改）",
-                f"· Condition Overload　Counted as {res['status_types']} status types on the "
-                'target (change with "status N")',
+            ui(
+                "damage.card_lines.condition_overload_counted_as_status_types",
+                status_types=res["status_types"],
             )
         )
     # galv_mods 记的是中文优先名（比对键）；conditional 前缀按当前语言的显示名
     _gm = tuple(
-        f"{_zh_or_name(m)}{L('：', ': ')}"
+        f"{_zh_or_name(m)}{ui('common.label_separator')}"
         for m in res.get("mods") or []
         if f"{m.get('zh') or m.get('name')}" in (res.get("galv_mods") or [])
     )
@@ -5619,54 +5944,55 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
     for _c in _cond[:3]:
         # MOD 英文原文夹着 <DT_GAS_COLOR> 这类游戏富文本标记：只在展示时剥掉，不改记录
         _c = re.sub(r"<[A-Z][A-Z0-9_]*>", "", _c)
-        inp.append(
-            L(f"· 条件触发　未计入：{_c}", f"· Conditional　Not counted: {_c}").replace("\\n", " ")
-        )
+        inp.append(ui("damage.card_lines.conditional_counted", c=_c).replace("\\n", " "))
     if len(_cond) > 3:
         inp.append(
-            L(
-                f"· 条件触发　…另有 {len(_cond) - 3} 条条件触发未计入",
-                f"· Conditional　…and {len(_cond) - 3} more conditional effects not counted",
+            ui(
+                "damage.card_lines.conditional_more_conditional_effects_counted",
+                value_1=len(_cond) - 3,
             )
         )
     _galv = res.get("galv_applied") or []
     if _galv:
         inp.append(
-            L(
-                "· 镀层　堆叠已计入：" + "｜".join(_galv[:4]) + ("｜…" if len(_galv) > 4 else ""),
-                "· Galvanized　Stacks counted: "
-                + "｜".join(_galv[:4])
-                + ("｜…" if len(_galv) > 4 else ""),
+            ui(
+                "damage.card_lines.galvanized_stacks_counted",
+                value_1="｜".join(_galv[:4]),
+                value_2="｜…" if len(_galv) > 4 else "",
             )
         )
     if res["strip_note"]:
         inp.append(
-            L(
-                f"· 剥甲　{'、'.join(res['strip_note'])}"
-                f" → 护甲 {res['armor']:.0f}→{res['armor_eff']:.0f}"
-                f"（减免 {res['dr_raw'] * 100:.1f}%→{res['dr'] * 100:.1f}%）",
-                f"· Armor Strip　{', '.join(res['strip_note'])}"
-                f" → Armor {res['armor']:.0f}→{res['armor_eff']:.0f}"
-                f" (reduction {res['dr_raw'] * 100:.1f}%→{res['dr'] * 100:.1f}%)",
+            ui(
+                "damage.card_lines.armor_strip_armor_reduction",
+                value_1=ui("common.list_separator").join(res["strip_note"]),
+                armor=f"{res['armor']:.0f}",
+                armor_eff=f"{res['armor_eff']:.0f}",
+                value_4=f"{res['dr_raw'] * 100:.1f}",
+                value_5=f"{res['dr'] * 100:.1f}",
             )
         )
     st_bits = []
     if res["viral"]:
         st_bits.append(
-            L(
-                f"病毒{res['viral']}层（对血 ×{res['viral_mult']:.2f}）",
-                f"Viral {res['viral']} stacks (vs health ×{res['viral_mult']:.2f})",
+            ui(
+                "damage.card_lines.viral_stacks_vs_health",
+                viral=res["viral"],
+                viral_mult=f"{res['viral_mult']:.2f}",
             )
         )
     if res["magnetic"]:
         st_bits.append(
-            L(
-                f"磁力{res['magnetic']}层（对盾 ×{res['mag_mult']:.2f}）",
-                f"Magnetic {res['magnetic']} stacks (vs shield ×{res['mag_mult']:.2f})",
+            ui(
+                "damage.card_lines.magnetic_stacks_vs_shield",
+                magnetic=res["magnetic"],
+                mag_mult=f"{res['mag_mult']:.2f}",
             )
         )
     if st_bits:
-        inp.append(L(f"· 状态加伤　{'、'.join(st_bits)}", f"· Status bonus　{', '.join(st_bits)}"))
+        inp.append(
+            ui("damage.card_lines.status_bonus", value_1=ui("common.list_separator").join(st_bits))
+        )
     # 面板口径：顶层伤害取自 attacks 里哪一段（弓箭=蓄力、爆炸=含范围段…）
     # —— 不同计算器对「基础伤害」的口径常不同（有的面板对弓显示未蓄力、
     # 对 lich 默认套 +60% 回响、爆炸只显示直击段），显式标注免得被当算错。
@@ -5678,10 +6004,7 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
     _card_inc = _load_incarnon_forms().get(str(pw.get("uniqueName") or "").lower()) or {}
     if res.get("form_kind") == "incarnon" and _card_inc.get("kind") == "melee_native":
         _ats = []
-        _basis_row = L(
-            "· 面板口径　本表主段 = 灵化普通攻击",
-            "· Panel basis　Main segment of this table = Incarnon normal attack",
-        )
+        _basis_row = ui("damage.card_lines.panel_basis_main_segment_of_table")
     if len(_ats) > 1 and not pw.get("_panel_derived"):
         _main_d = {
             k: float(v)
@@ -5720,30 +6043,33 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
         if _basis:
             _basis_name = _seg_name(_basis)
             _others = [_seg_name(n) for n in _all_names if n != _basis]
-            _basis_row = L(
-                f"· 面板口径　本表主段 = {_basis_name}"
-                f"（该武器另有段：{'、'.join(SEG_ZH.get(n, n) for n in _all_names if n != _basis)}）",
-                f"· Panel basis　Main segment of this table = {_basis_name}"
-                f" (other segments on this weapon: {', '.join(_others)})",
+            _basis_row = ui(
+                "damage.card_lines.panel_basis_main_segment_of_table_2",
+                basis_name=_basis_name,
+                value_2=(
+                    "、".join((SEG_ZH.get(n, n) for n in _all_names if n != _basis))
+                    if i18n.current_lang() == "zh"
+                    else ", ".join(_others)
+                ),
             )
         else:
             # 顶层伤害不等于任何单段 → 它把多段合并了（爆炸/蓄力武器常见，
             # warframe-items 的顶层 damage 就是这么给的）。这是数据源口径，
             # 逐把核对 wiki 前先如实标注，避免被当成算错。
-            _basis_row = L(
-                "· 面板口径　本表基础伤害含多段合并（"
-                + "、".join(SEG_ZH.get(n, n) for n in _all_names)
-                + "）——下限请以「含段合计」行拆分为准",
-                "· Panel basis　Base damage in this table merges multiple segments ("
-                + ", ".join(_all_names)
-                + ') — for the floor, use the split in the "Total with segments" row',
+            _basis_row = ui(
+                "damage.card_lines.panel_basis_base_damage_in_table",
+                value_1=(
+                    "、".join((SEG_ZH.get(n, n) for n in _all_names))
+                    if i18n.current_lang() == "zh"
+                    else ", ".join(_seg_name(n) for n in _all_names)
+                ),
             )
     modes = res.get("modes") or []
     if _basis_row and not (_basis_name and modes):
         inp.append(_basis_row)  # 有分段表且认出主段时，并进分段区块标题
     if alts:
         inp.append(
-            L("· 同类候选　", "· Similar　")
+            ui("damage.card_lines.similar")
             + _sep.join(_zh_or_name(v) if _en else (v.get("zh") or v.get("name", "")) for v in alts)
         )
     for n in res.get("notes") or []:
@@ -5753,52 +6079,50 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
         _nz = _note_zh(n) if not _en else n.replace(". ", "; ").rstrip(".").strip()
         _fp = next((p for p in ("形态：", "Form: ") if _nz.startswith(p)), None)
         if _fp:
-            inp.append(L(f"· 形态　{_nz[len(_fp) :]}", f"· Form　{_nz[len(_fp) :]}"))
+            inp.append(ui("damage.card_lines.form", value_1=_nz[len(_fp) :]))
         else:
-            inp.append(L(f"· 说明　{_nz}", f"· Notes　{_nz}"))
+            inp.append(ui("damage.card_lines.notes", nz=_nz))
     if res["steel_path"]:
         kill_count = (
-            L("击杀所需命中次数", "hits to kill") if melee else L("击杀发数", "shots-to-kill")
+            ui("damage.card_lines.hits_to_kill") if melee else ui("damage.card_lines.shots_to_kill")
         )
         inp.append(
-            L(
-                f"· 钢路　敌人血量/护盾 ×2.5（护甲已不加成），影响{kill_count}，伤害数值照常计算",
-                f"· Steel Path　Enemy health / shield ×2.5 (armor no longer scales), affects {kill_count}",
-            )
+            ui("damage.card_lines.steel_path_enemy_health_shield_armor", kill_count=kill_count)
         )
-    lines.append(L("◆ 输入", "◆ Input"))
+    lines.append(ui("damage.card_lines.input"))
     lines += inp
 
     # —— 分段表：多段判定（投掷 / 投掷爆炸 / 充能投掷 / 震地…各段类型构成常常完全不同）——
     if modes:
         lines.append(
-            L(
-                f"◆ 分段（{len(modes)} 段"
-                + (f"，主段 {_basis_name}" if _basis_name else "")
-                + "，含元素/派系/护甲）",
-                f"◆ Segments ({len(modes)}"
-                + (f", main {_basis_name}" if _basis_name else "")
-                + ", incl. element / faction / armor)",
+            ui(
+                "damage.card_lines.segments_incl_element_faction_armor",
+                value_1=len(modes),
+                value_2=(
+                    ui("damage.card_lines.main_segment", name=_basis_name) if _basis_name else ""
+                ),
             )
         )
         recs = []
         for m in modes[:8]:
             _top = max((m["damage"] or {"?": 0}).items(), key=lambda kv_: kv_[1])
-            _tag = L("同普通", "same as normal") if m.get("same_as_main") else _ty(_top[0])
+            _tag = ui("damage.card_lines.same_as_normal") if m.get("same_as_main") else _ty(_top[0])
             _fo = m.get("falloff")
             # 兜底：段结构来自多份数据源，裸数字也按衰减比例读（不许因形状不同崩卡）
             _rv = _fo.get("reduction") if isinstance(_fo, dict) else _fo
             _redu = float(_rv) if isinstance(_rv, (int, float)) else 0.0
             recs.append(
                 (
-                    L(
-                        f"{m['name']}（{_tag}{m['total']:g}）",
-                        f"{m['name']} ({_tag} {m['total']:g})",
+                    ui(
+                        "damage.card_lines.value_4",
+                        name=_seg_name(m["name"]) if i18n.uses_tc_pack() else m["name"],
+                        tag=_tag,
+                        total=f"{m['total']:g}",
                     ),
                     f"{m['health']:.0f}",
                     f"{m['health_crit']:.0f}",
                     f"{_redu * 100:.0f}%" if _redu > 0 else "",
-                    L("持续伤害单跳值，未计入 DPS", "DoT tick value, not counted in DPS")
+                    ui("damage.card_lines.dot_tick_value_counted_in_dps")
                     if m.get("shot_type") == "DoT"
                     else "",
                 )
@@ -5806,13 +6130,19 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
         _has_fo = any(r[3] for r in recs)
         _has_dot = any(r[4] for r in recs)
         lines.append(
-            L(
-                f"　段　{hit_label}　含暴击"
-                + (("　距离衰减" if melee else "　射程衰减") if _has_fo else "")
-                + ("　备注" if _has_dot else ""),
-                f"　Segment　{hit_label}　With Crit"
-                + ("　Falloff" if _has_fo else "")
-                + ("　Notes" if _has_dot else ""),
+            ui(
+                "damage.card_lines.segment_crit",
+                hit_label=hit_label,
+                value_2=(
+                    (
+                        ui("damage.card_lines.distance_falloff")
+                        if melee
+                        else ui("damage.card_lines.range_falloff")
+                    )
+                    if _has_fo
+                    else ""
+                ),
+                value_3=(ui("damage.card_lines.notes_2") if _has_dot else ""),
             )
         )
         for r in recs:
@@ -5824,10 +6154,7 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
             lines.append("· " + "　".join(cells).rstrip("　"))
         if len(modes) > 8:
             lines.append(
-                L(
-                    f"· 另有 {len(modes) - 8} 个攻击段未列出",
-                    f"· {len(modes) - 8} more attack segments omitted",
-                )
+                ui("damage.card_lines.more_attack_segments_omitted", value_1=len(modes) - 8)
             )
 
     # —— 警示 / 注脚 ——
@@ -5841,23 +6168,13 @@ def card_lines(weapon: dict, spec: dict, res: dict, alts: Optional[list] = None)
         )
     if res.get("unknown"):
         lines.append(
-            L(
-                "※ ⚠ 未识别（已忽略）："
-                + "、".join(res["unknown"])
-                + "；该词条没进 MOD 名表，如有误请换官方名再试",
-                "※ ⚠ Unrecognized (ignored): "
-                + ", ".join(res["unknown"])
-                + "; not in the MOD name table, if wrong please retry with the official name",
+            ui(
+                "damage.card_lines.unrecognized_ignored_in_mod_name_table",
+                value_1=ui("common.list_separator").join(res["unknown"]),
             )
         )
     if _singles:
-        lines.append(
-            L(
-                "※ 元素合成口径按火、冰、电、毒配对。游戏内组合受 MOD 槽位顺序和自带元素影响。",
-                "※ Elements pair in Heat, Cold, Electricity and Toxin order. "
-                "In-game combinations depend on MOD slot order and innate elements.",
-            )
-        )
+        lines.append(ui("damage.card_lines.elements_pair_in_heat_cold_electricity"))
     return lines
 
 
@@ -5868,7 +6185,17 @@ def card_footer(weapon: Optional[dict], res: dict) -> str:
     """
     if not weapon or not res or res.get("ok") is False:
         return ""
-    if i18n.is_en():
+    if i18n.uses_tc_pack():
+        enemy = res.get("enemy")
+        target = ui(
+            "damage.footer.target",
+            faction=faction_label(res.get("faction")),
+            level=res.get("level", ""),
+        )
+        if enemy:
+            target = f"{_zh_or_name(enemy)} · {target}"
+        return ui("damage.footer.against", weapon=_zh_or_name(weapon), target=target)
+    if i18n.current_lang() != "zh":
         _wn = weapon.get("name") or weapon.get("zh") or ""
         _fac = str(res.get("faction") or "").strip()
         _en_enemy = res.get("enemy")

@@ -10,7 +10,9 @@ steelpath / descendia / incursions；另迁 _valence_note（效价快照说明�
 from __future__ import annotations
 
 from .. import formatters as fmt
-from ..i18n import L
+from ..game_terms import game_label
+from ..render import CardPage, CardSemantics
+from ..ui_messages import ui
 from .base import Reply
 
 
@@ -27,14 +29,24 @@ class ProgressCommands:
 
     async def _h_deep(self, parsed, event, platform) -> Reply:
         data = await self.client.deep_archimedea(platform, raise_on_error=True)
-        title, lines = fmt.fmt_archimedea(data, L("深层科研", "Deep Archimedea"))
+        title, lines = fmt.fmt_archimedea(
+            data,
+            game_label(
+                "/Lotus/Language/Entrati/ConquestSetup_Title", "深层科研", "Deep Archimedea"
+            ),
+        )
         return Reply(
             title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data))
         )
 
     async def _h_temporal(self, parsed, event, platform) -> Reply:
         data = await self.client.temporal_archimedea(platform, raise_on_error=True)
-        title, lines = fmt.fmt_archimedea(data, L("时光科研", "Temporal Archimedea"))
+        title, lines = fmt.fmt_archimedea(
+            data,
+            game_label(
+                "/Lotus/Language/1999/ConquestSetup_Title", "时光科研", "Temporal Archimedea"
+            ),
+        )
         return Reply(
             title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data))
         )
@@ -52,10 +64,7 @@ class ProgressCommands:
             lines,
             footer=fmt.fmt_platform_footer(
                 platform,
-                L(
-                    "来源 wiki Steel Essence 页（每周轮换 8 件循环）",
-                    "Source: wiki Steel Essence page (weekly 8-item rotation)",
-                ),
+                ui("steel_shop.source"),
             ),
         )
 
@@ -71,10 +80,7 @@ class ProgressCommands:
             lines,
             footer=fmt.fmt_platform_footer(
                 platform,
-                L(
-                    "来源 wiki.warframe.com/w/Riven_Sliver · 中文名取 DE 官方 language 表",
-                    "Source: wiki.warframe.com/w/Riven_Sliver · names from the DE official language table",
-                ),
+                ui("sliver_shop.source"),
             ),
         )
 
@@ -86,10 +92,7 @@ class ProgressCommands:
         from datetime import datetime, timezone
 
         raw = data.get("valence_snapshot") or ""
-        _missing = L(
-            "※ 元素与加成尚未取得，后台自动获取，以游戏内为准",
-            "※ Elements and bonuses are not available yet; they are fetched automatically in the background, in-game values prevail",
-        )
+        _missing = ui("rotation.snapshot_unavailable")
         if not raw:
             return _missing
         try:
@@ -100,11 +103,7 @@ class ProgressCommands:
             snap = snap.replace(tzinfo=timezone.utc)
         stale = snap < window_start
         when = fmt.format_time(snap)
-        flag = (
-            L("（上一轮快照，数值可能已变）", " (previous-round snapshot, values may have changed)")
-            if stale
-            else L("（本轮快照）", " (this round's snapshot)")
-        )
+        flag = ui("rotation.snapshot_previous") if stale else ui("rotation.snapshot_current")
         from ..api_client import WarframeClient
 
         try:
@@ -113,22 +112,18 @@ class ProgressCommands:
             same = False
         if not stale and same:
             # 快照时刻在本轮、数值却与上一轮相同 ⇒ wiki 还没人更新（见 valence_values_stale）
-            flag = L(
-                "（数值疑似仍是上一轮：wiki 尚未完整更新，可能已变）",
-                " (values look like the previous round: the wiki is not fully updated yet, they may have changed)",
-            )
-        return L(
-            f"※ 元素与加成为 {when} 快照{flag}：wiki 武器页玩家上报值"
-            f"（无官方 API，后台自动获取），以游戏内商店为准",
-            f"※ Elements and bonuses are a {when} snapshot{flag}: player-reported values from "
-            f"wiki weapon pages (no official API, fetched automatically), the in-game shop prevails",
-        )
+            flag = ui("rotation.snapshot_stale")
+        return ui("rotation.snapshot_note", v1=when, v2=flag)
 
     async def _h_descendia(self, parsed, event, platform) -> Reply:
         data = await self.client.descendia(platform)
-        title, lines = fmt.fmt_descendia(data)
+        semantic = CardPage("descendia", "descendia", "DESCENDIA")
+        title, lines = fmt.fmt_descendia(data, semantic=semantic)
         return Reply(
-            title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data))
+            title,
+            lines,
+            footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data)),
+            semantic=CardSemantics((semantic,)),
         )
 
     async def _h_incursions(self, parsed, event, platform) -> Reply:

@@ -416,18 +416,13 @@ for kw in ("词条范围", "紫卡范围", "紫卡词条范围"):
     check(f"「{kw}」路由到 ranges", p.command == "ranges", str(p.command))
     toks = [t for t in (p.content or []) if t.strip()]
     check(f"「{kw}」参数切分", toks == ["绝路Prime", "基伤", "多重", "3+1-"], str(toks))
-check("不写组合时默认 3正1负（handler 常量）", (3, 1) == (3, 1))
+from core.commands.riven import RivenCommands  # noqa: E402
+
+check("不写组合时默认 3正1负", RivenCommands._DEFAULT_RANGE_COMBO == (3, 1))
 check(
-    "默认组合在 handler 的映射表里可取",
-    (3, 1)
-    in set.__call__(
-        getattr(
-            __import__("core.commands.riven", fromlist=["RivenCommands"]).RivenCommands,
-            "_RANGE_COMBOS",
-            {},
-        ).values()
-    )
-    or True,
+    "默认组合在指令映射和有效系数表中",
+    RivenCommands._DEFAULT_RANGE_COMBO == RivenCommands._RANGE_COMBOS["3+1"]
+    and set(RivenCommands._RANGE_COMBOS.values()) == set(RA.FACTOR),
 )
 
 # 别名表能认出卡面短名（用户照抄卡面）

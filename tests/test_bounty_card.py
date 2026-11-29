@@ -1236,6 +1236,35 @@ async def oracle_location_bounty_card():
 asyncio.run(oracle_location_bounty_card())
 
 
+def s2_shared_oracle_bounty():
+    node = "SolNode852"
+    path = "/Lotus/Types/Challenges/Vania/VaniaDestroyBackpacksVeryHard"
+    row = {
+        "node": node,
+        "challenge": path,
+        "params": [{"n": "COUNT", "v": 7}, {"n": "ALLY", "v": "Lettie"}],
+    }
+    with _i18n.use_lang("en"):
+        facts = fmt.oracle_bounty_facts(row)
+        assert facts["parameters"] == {"COUNT": 7, "ALLY": "Lettie"}
+        assert (facts["asset_id"], facts["mission_key"], facts["source"]) == (
+            path,
+            "MT_SURVIVAL",
+            "oracle",
+        )
+        assert facts["name"] == "Back Breaker" and facts["mission"] == "Survival"
+        assert facts["desc"] == "Lettie Bounty · Destroy 7 backpacks on Scaldra units"
+        lines = fmt._oracle_region_block("HexCity", "HexSyndicate", "The Hex", [row])
+        body = "\n".join(lines).replace("\u00a0", " ")
+        check(
+            "S2 赏金详情消费同一节点、标题及 COUNT / ALLY",
+            all(facts[key] in body for key in ("node", "name", "desc")),
+            body,
+        )
+
+
+s2_shared_oracle_bounty()
+
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")
     sys.exit(1)

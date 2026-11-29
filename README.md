@@ -117,7 +117,7 @@
 2. 在 AstrBot 插件市场搜索 **Warframe SDJKBOT** 安装；或者把本仓库放到 `data/plugins/astrbot_plugin_warframe_sdjkbot/`，再执行 `pip install -r requirements.txt`（只有 httpx 和 pillow 两个依赖）。
 3. 重载插件，在群里发 `帮助` 试试。
 
-**不需要额外操作就能出图**：插件自带常用 6763 字的中文字体。想让生僻字也能显示，到运维面板「外观」页点「下载完整字库」（约 40 MB），或导入任意你喜欢的中文字体。字体存在插件数据目录，插件更新不会丢。
+图片卡随包带 SC Regular，覆盖一级 3,500 字和业务语料。运维面板支持安装增强简中双档字库或导入自己的字体。Wiki 查询默认附结构化简卡，安装完整 Wiki 资料包后显示已收录的长文。
 
 ## 配置
 

@@ -26,6 +26,18 @@ else:
 MAX_PROMPT_LENGTH = 16000
 
 
+_VISION_CONTRACTS_EN = {
+    "riven_json": "Return one JSON object with the card’s weapon name in weapon and the complete stat lines in stat_lines. Preserve signs, decimals, units, multipliers, and unknown slots.",
+    "riven_lines": "Transcribe each stat line exactly, preserving signs, values, and units. Omit numbering and explanations.",
+    "scan_main": "Return one JSON object with weapon, capacity, mods, panel, and arcanes. Each mod includes name, drain, color, and polarity. Keep the panel units, thousands separators, and both values around arrows. List damage by row in damage_rows.",
+    "scan_title": "Return only the text after the slash in the top-left title bar. Use one nonempty line of up to 40 characters.",
+    "scan_panel": "Return panel labels and values line by line, or JSON with panel or rows. Preserve all values, units, and both sides of arrows on the same line.",
+    "scan_mods": "Return one line per equipped mod as name | drain. Include the stance and omit empty slots and inventory mods. List equipped Arcanes on separate lines if needed.",
+    "scan_tiles": "Return JSON with slots. Each entry includes tile, state, name, drain, and mark. Transcribe each slot’s card and drain and use visible markers to confirm empty or locked slots.",
+    "scan_arcanes": "Transcribe each equipped Arcane name on its own line. Preserve Primary, Secondary, and Melee prefixes and separators.",
+}
+
+
 TASKS = {
     "riven_json": {
         "label": "紫卡主读",
@@ -60,6 +72,14 @@ TASKS = {
         "contract": "只逐行照抄已装备的赋能名称，保留主要/次要/近战等前缀及间隔点；不要JSON、编号或解释。",
     },
 }
+
+
+for _task, _info in TASKS.items():
+    _info.update(
+        label_key="vision.task." + _task + ".label",
+        contract_key="vision.task." + _task + ".contract",
+        contract_en=_VISION_CONTRACTS_EN[_task],
+    )
 
 
 class PromptConflict(ValueError):

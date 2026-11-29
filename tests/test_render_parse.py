@@ -298,7 +298,7 @@ try:
         _huge = dict(_st[0], nodeCn="超长节点名压力测试" * 5)
         _t2, _l2 = _F.fmt_void_storms([_huge, *_st[1:]])
         _png2 = _rend.render(_t2, _l2, "国际服")
-        check("九重天卡：超长节点名触发宽度安全阀 ⇒ 退回逐行折行", not bool(_rend._table_mode))
+        check("九重天卡：超长节点名在列内折行，表格继续对齐", bool(_rend._table_mode))
         _w2 = _Image.open(_png2).size[0]
         check("九重天卡：极端数据下卡宽封顶 1500（不越界）", _w2 <= 1500, str(_w2))
 
@@ -612,7 +612,6 @@ check(
 # 画出来就是 .notdef 豆腐块 —— 所以渲染层**继续剥掉 ✦**，formatter 改用有字形的 ★。
 _FD = Path(__file__).resolve().parent.parent / "core" / "data" / "fonts"
 _SUB_R = _FD / "NotoSansCJKsc-Subset-Regular.otf"
-_SUB_B = _FD / "NotoSansCJKsc-Subset-Bold.otf"
 _CHARSET = (
     Path(__file__).resolve().parent.parent / "scripts" / "font_subset_charset.txt"
 ).read_text(encoding="utf-8")
@@ -624,9 +623,13 @@ def _has_glyph(font, ch: str) -> bool:
     return not (m.size == nd.size and bytes(m) == bytes(nd))
 
 
-if R.Image is not None and _SUB_R.exists() and _SUB_B.exists():
-    _fr = R.ImageFont.truetype(str(_SUB_R), 40)
-    _fb = R.ImageFont.truetype(str(_SUB_B), 40)
+if R.Image is not None and _SUB_R.exists():
+    from unittest.mock import patch as _font_patch
+
+    with _tempfile_rp.TemporaryDirectory() as _font_tmp, _font_patch.object(R._Fonts, "SYSTEM", []):
+        _fonts = R.ImageRenderer(Path(_font_tmp)).fonts
+        _fr, _fb = (_fonts.get(slot, 20) for slot in ("regular", "bold"))
+        check("随包两槽实际共用 Regular", _fr is _fb)
     check(
         "✦ 子集字体无字形（渲染层剥掉它的前提）",
         not _has_glyph(_fr, "✦") and not _has_glyph(_fb, "✦"),
