@@ -3011,7 +3011,10 @@ def tc_field_findings(row, frozen_terms, shared_terms, *, reviewed=None):
         if row["route"] == "dun":
             excluded.extend(
                 (m.start(), m.end())
-                for m in re.finditer(r"(?<=（)Asia/Shanghai(?=）)|(?<=#)[0-9a-f]{8}\b", value)
+                for m in re.finditer(
+                    r"(?<=[（(])(?:UTC|[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)+)(?=[）)])|(?<=#)[0-9a-f]{8}\b",
+                    value,
+                )
             )
         if field.startswith("plain["):
             for action in row["actions"]:

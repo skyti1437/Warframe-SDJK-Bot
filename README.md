@@ -1,13 +1,15 @@
-# AstrBot 插件 · Warframe SDJKBOT v1.3.6（`astrbot_plugin_warframe_sdjkbot`）
+# AstrBot 插件 · Warframe SDJKBOT v1.3.7（`astrbot_plugin_warframe_sdjkbot`）
 
-**简体中文** | [English](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.en.md)
+**简体中文** | [English](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.en.md) | [问题反馈 (Issues)](https://github.com/skyti1437/Warframe-SDJK-Bot/issues)
 
 在 QQ 群（以及 Telegram、Discord、Slack、KOOK 等聊天平台）里查 Warframe 的一切：**世界状态、市场价、遗物与部件、伤害计算、配卡截图识别、紫卡分析、玄骸拍卖、奸商预测、蹲点推送**——
 回复渲染成 Orokin 风格的图片卡片，后台还带一个可视化的运维面板。
-回复可选**简体中文或英文**（国际服），英文模式下节点、任务、物品、武器、派系等优先使用 DE 官方英文名，详见下文「显示语言」。
+回复可选**简体中文、英文或繁體中文**（国际服；繁體中文可在运维面板按需安装官方语言与字体包），节点、任务、物品、武器、派系等优先使用 DE 官方译名，详见下文「显示语言」。
 
 指令是**自由参数式**的：`主指令 + 内容 + 附加项`，顺序随意、空格分隔。比如 `伤害 绝路 镀层3`、`遗物 出库`、`仲裁 生存 高效` 都行。
 发送 `帮助` 查看完整指令表——共 **59 个主指令**。
+
+> 使用过程中如果遇到指令异常、翻译/数值偏差、卡面显示问题或有功能建议，欢迎到 [GitHub Issues](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) 提一下 Issue 反馈（附上触发指令、截图或报错日志更方便定位）。
 
 ---
 
@@ -323,6 +325,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## 问题反馈
+
+使用过程中如果发现任何 Bug、指令解析异常、翻译/数值对不上、卡片显示瑕疵，或有想要的新功能，都欢迎前往 [GitHub Issues](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) 提交 Issue 反馈。提交时如能顺手附上**触发指令、插件版本号、卡片截图或后台报错日志**，会更容易快速复现和修复。
 
 ---
 

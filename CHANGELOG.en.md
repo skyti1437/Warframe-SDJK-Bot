@@ -6,6 +6,17 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.3.7
+
+**Official Traditional Chinese Language/Font Packs, Trilingual Visual Polish & Package Slimming**
+
+- **Traditional Chinese support (optional official packs)**: Added Traditional Chinese language and companion font packs built directly from DE's official Traditional Chinese client terminology (no automated Simplified-to-Traditional conversion). Choose Simplified Chinese, English, or Traditional Chinese on first setup in the admin panel, or install the packs anytime from the header or Maintenance view; supports per-chat `.language tc`, per-message `-tc`, and common Traditional Chinese command aliases, with independent panel and chat reply languages.
+- **Smaller install footprint & on-demand packs**: Bundled cards now ship a compact SC Regular subset covering 3,500 common Han characters plus card vocabulary, while the enhanced SC Regular/Bold pack and full bilingual Wiki article pack can be downloaded or imported on demand in the admin panel. Without the Wiki article pack, Wiki lookups still return structured cards across 7 categories (Warframes, weapons, Mods, Arcanes, Relics, drops, and gameplay); user fonts live in the plugin data directory and persist across updates.
+- **Trilingual card styling, layout & data alignment**:
+  - Unified color semantics and layout across all 59 commands in Simplified Chinese, Traditional Chinese, and English: removed unintended highlighting and inline chips from cycle words, boss names, Conclave challenges, ordinary reward rows, and footnotes; added unified physical/elemental/Void coloring on damage and build panels, aligned English two-column KV layouts, layered news list styling, and mission-type highlights on Synthesis targets;
+  - `timers` now shows live status for all 5 open-world cycles; Riven analysis, stat ranges, and splicing now strictly separate weapon classes (Rifle / Pistol / Shotgun / Melee / Archgun); `wm` / `wr` price filters support lower bounds and ranges; `rank` clearly separates warframe.market rankings from DE weekly Riven rankings; `ducats` supports trilingual tier shortcuts (`primejunk` / `100` / `45` / `15`); added missing Simplified Chinese event descriptions, English Void Storm Proxima regions, and stable Varzia relic sorting.
+- **Build scan, damage recalculation & push reliability fixes**: Fixed physical conversion Mod stacking and base-panel inference in build scans as well as `scandamage` max-Galvanized recalculation using confirmed Mods and ranks; fixed failure backoff for Steel Path, Varzia, 1999 Calendar, and Nightwave push tasks, atomic group config writes, and localized validation errors in the Settings panel.
+
 ## v1.3.6
 
 **Pure-Rust Standalone Damage Engine & 3-Platform Support (Version Bump Note)**

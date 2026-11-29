@@ -1,12 +1,14 @@
 # AstrBot Plugin · Warframe SDJKBOT (`astrbot_plugin_warframe_sdjkbot`)
 
-[简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.md) | **English** | [Changelog](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.en.md)
+[简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.md) | **English** | [Changelog](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.en.md) | [Report an Issue](https://github.com/skyti1437/Warframe-SDJK-Bot/issues)
 
 Look up Warframe from your group chat on QQ, Telegram, Discord, Slack, KOOK and other platforms supported by AstrBot: **world state, market prices, relics and parts, damage calculation, build screenshot reading, riven analysis, Kuva / Tenet / Coda weapon auctions, Baro Ki'Teer predictions and event subscriptions**. Replies are rendered as Orokin-style image cards, and the plugin ships with an admin panel inside the AstrBot dashboard.
 
-Replies can be in **Simplified Chinese or English** (international servers only). English mode uses DE's official English names for nodes, missions, items, weapons and factions wherever the plugin has them.
+Replies can be in **Simplified Chinese, English, or Traditional Chinese** (international servers only; Traditional Chinese is available via optional official language and font packs in the admin panel). English and Traditional Chinese modes use DE's official names for nodes, missions, items, weapons and factions wherever available.
 
 Commands take **free-form arguments**: `command + content + modifiers`, in any order, separated by spaces. There are **59 main commands**; send `wfhelp` for the full list.
+
+> Found a bug, translation or calculation discrepancy, card layout glitch, or have a feature request? Please open an issue on [GitHub Issues](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) (including the command you sent, screenshots, or error logs helps a lot).
 
 Version history: [CHANGELOG.en.md](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.en.md) ([简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.md)).
 
@@ -227,6 +229,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## Feedback & Issues
+
+If you run into any bugs, unexpected command behavior, translation or calculation inaccuracies, card rendering issues, or have suggestions while using the plugin, please open an issue on [GitHub Issues](https://github.com/skyti1437/Warframe-SDJK-Bot/issues). Attaching the command used, plugin version, screenshots, or logs makes troubleshooting much faster.
 
 ---
 
