@@ -6,6 +6,14 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.3.8
+
+**Update the standalone Rust damage engine from the admin panel**
+
+- The **Damage engine** page now offers **Check for engine updates**. In Full Simulation mode, admins can install the Rust bundle for their host. The update takes effect after verification and a successful startup check. If the update fails, the previous engine resumes. Linux x86_64, Linux arm64, and macOS arm64 are supported.
+- Riven analysis, build recommendations, and trait recommendations use caches and precomputed results that match the running engine. If the installed engine has no matching precomputed results, the plugin calculates them live. The first query can take longer.
+- After installing this plugin version, admins can install compatible engine updates from the panel without updating the plugin.
+
 ## v1.3.7
 
 **Official Traditional Chinese Language/Font Packs, Trilingual Visual Polish & Package Slimming**
