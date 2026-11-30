@@ -5127,9 +5127,6 @@ def inventory_callsites(path, *, scope=None):
         ("damage_engine", "", "literal_fstring"): (
             "独立引擎安装器使用的 release tag 和下载地址常量",
             {
-                "f'https://raw.githubusercontent.com/skyti1437/warframe-damage-engine/{PORTABLE_RUST_TAG}/downloads'": 1,
-                "f'https://raw.githubusercontent.com/skyti1437/warframe-damage-engine/{PORTABLE_TAG}/downloads'": 1,
-                "f'portable-rust-{PORTABLE_FINGERPRINT}'": 1,
                 "f'portable-{PORTABLE_FINGERPRINT}'": 1,
                 "f'{REPO}/tree/{PORTABLE_TAG}'": 1,
             },
@@ -5191,7 +5188,7 @@ def inventory_callsites(path, *, scope=None):
                 "f'target/release/{NAME}'": 1,
             },
         ),
-        ("damage_engine", "portable_request", "literal_fstring"): (
+        ("damage_engine", "_portable_http", "literal_fstring"): (
             "本机引擎 HTTP 调用地址",
             {
                 "f'http://127.0.0.1:{port}{path}'": 1,

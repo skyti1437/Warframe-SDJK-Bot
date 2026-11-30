@@ -947,6 +947,15 @@ async def test_live_recommendations_use_separate_routes_and_persistent_cache():
         return _live_reply(body)
 
     async def matrix_http(request):
+        if request.url.path == "/api/health":
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "schemaVersion": 3,
+                    **damage_engine.LEGACY_PORTABLE_IDENTITY.fields(),
+                },
+            )
         assert request.method == "POST" and request.url.path == "/api/trait-matrix"
         assert request.extensions["timeout"]["read"] == 600
         assert host.damage_engine.simulations.active == 1
@@ -2288,6 +2297,15 @@ async def test_legacy_view_does_not_override_live_fallback():
     status = 404
 
     async def trait_endpoint(request):
+        if request.url.path == "/api/health":
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "schemaVersion": 3,
+                    **damage_engine.LEGACY_PORTABLE_IDENTITY.fields(),
+                },
+            )
         assert request.url.path == "/api/trait-matrix"
         calls.append(request.url.path)
         return httpx.Response(status, json={"error": {"message": "endpoint not found"}})
@@ -4398,6 +4416,45 @@ async def test_riven_analysis_keeps_target_for_reference():
     assert finish.await_args.kwargs["target_args"] == ["百夫长9999", "有盾"]
 
 
+async def test_running_engine_identity_gates_bundled_data_and_request_cache():
+    with TemporaryDirectory() as root:
+        service = damage_engine.EngineService(Path(root))
+        service.portable_release.mkdir(parents=True)
+        (service.portable_release / "manifest.json").write_text("{}")
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        @damage_engine.portable_operation
+        async def select(service, port, *, blocked=False):
+            key = damage_engine.portable_replay_fingerprint({"weapon": "/Weapon"})
+            cached = portable_riven._load_bundled(portable_riven.BUNDLED_BUILDS)
+            if blocked:
+                entered.set()
+                await release.wait()
+            return key, cached is not None
+
+        old_key, bundled = await select(service, 8765)
+        assert bundled
+        old_request = asyncio.create_task(select(service, 8765, blocked=True))
+        await entered.wait()
+        service.portable_generation += 1
+        service.portable_identity = damage_engine.EngineIdentity(
+            "fedcba0987654321", damage_engine.PORTABLE_DATA
+        )
+        new_key, bundled = await select(service, 8765)
+        assert new_key != old_key and not bundled
+        release.set()
+        try:
+            await old_request
+        except damage_engine.EngineVersionMismatch:
+            pass
+        else:
+            raise AssertionError("切换后旧版请求仍然返回结果")
+        service.portable_generation += 1
+        service.portable_identity = damage_engine.LEGACY_PORTABLE_IDENTITY
+        assert await select(service, 8765) == (old_key, True)
+
+
 if __name__ == "__main__":
     test_weapon_index()
     test_related_weapon_snapshot()
@@ -4460,4 +4517,5 @@ if __name__ == "__main__":
     asyncio.run(test_spread_and_auxiliary_replay())
     asyncio.run(test_riven_build_uses_same_auxiliary_loadout())
     asyncio.run(test_riven_analysis_keeps_target_for_reference())
+    asyncio.run(test_running_engine_identity_gates_bundled_data_and_request_cache())
     print("武器识别、模式别名、引擎推荐、持久缓存与实卡重搜通过")

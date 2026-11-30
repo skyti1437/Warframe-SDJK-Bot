@@ -8,43 +8,16 @@ import platform
 import re
 import sys
 import zipfile
+from contextlib import contextmanager
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
 # 验收包只含服务、冻结输入和原生模块。按成员读取，既不信任归档路径也不解压符号链接。
 MAX_BUNDLE_SIZE = 60 * 1024 * 1024
 MAX_UNPACKED_SIZE = 160 * 1024 * 1024
-PORTABLE_ASSETS = {
-    "darwin-arm64": (
-        "portable-runtime-mac-arm64.zip",
-        "c37bd92cd26dc54d4736c20e3439aee61540eb6105d2aa205512c0e9c6b8cc1f",
-        2369576,
-    ),
-    "linux-x86_64": (
-        "portable-runtime-linux-x86_64.zip",
-        "daf8eed28cc8b3b6668222c9d9cce71b65f23d5e0f63841a589d46970a07d361",
-        2465818,
-    ),
-}
 RUST_RUNTIME = "rust-standalone"
 RUST_BINARY = "wfcore-server"
-RUST_STANDALONE_ASSETS: dict[str, tuple[str, str, int]] = {
-    "darwin-arm64": (
-        "portable-rust-darwin-arm64.zip",
-        "0ddcd607e9d1b61b38816b45bf41dca61dca44511c4083f5047ff8ef8bcfadef",
-        1663594,
-    ),
-    "linux-x86_64": (
-        "portable-rust-linux-x86_64.zip",
-        "e27607239109c3ae9847e89a93b374460082d7056cf8835c7600790e2d3a4fbc",
-        2008316,
-    ),
-    "linux-arm64": (
-        "portable-rust-linux-arm64.zip",
-        "325309cffa72c72253020e3ef9007c93548121b24f259080b9a8e6f3e1a62542",
-        1840401,
-    ),
-}
 SHA256 = re.compile(r"[a-f0-9]{64}")
 UPSTREAM_REVISION = "d62e4ae56387e241d512dcf9176f3bfd3d426de7"
 UPSTREAM_DATA = (
@@ -61,6 +34,123 @@ class InstallIssue(ValueError):
         self.detail_code = detail_code
         self.params = params
         self.diagnostic = diagnostic
+
+
+RELEASE_REPO = "https://github.com/skyti1437/warframe-damage-engine"
+RELEASE_DOWNLOAD = RELEASE_REPO + "/releases/download/"
+RELEASE_MANIFEST = RELEASE_REPO + "/releases/latest/download/release-rust.json"
+SUPPORTED_RUST_PLATFORMS = frozenset(("darwin-arm64", "linux-x86_64", "linux-arm64"))
+FINGERPRINT_FORMAT = re.compile(r"[a-f0-9]{16}")
+DATA_VERSION_FORMAT = re.compile(r"[0-9]{4}(?:\.[0-9]{2}){4}")
+UPSTREAM_FORMAT = re.compile(r"[a-f0-9]{40}")
+UPSTREAM_REPO = "https://raw.githubusercontent.com/superexboom/warframe-weapon-loadout-build"
+MAX_RELEASE_MANIFEST_SIZE = 64 * 1024
+
+
+@dataclass(frozen=True)
+class EngineIdentity:
+    fingerprint: str
+    data_version: str
+
+    def fields(self):
+        return {"engineFingerprint": self.fingerprint, "buildLabel": self.data_version}
+
+
+@dataclass(frozen=True)
+class RustRelease:
+    tag: str
+    identity: EngineIdentity
+    upstream: str
+    digest: str
+    name: str
+    sha256: str
+    size: int
+
+    @property
+    def url(self):
+        return RELEASE_DOWNLOAD + self.tag + "/" + self.name
+
+
+def engine_identity(fingerprint, data_version):
+    if not (
+        isinstance(fingerprint, str)
+        and FINGERPRINT_FORMAT.fullmatch(fingerprint)
+        and isinstance(data_version, str)
+        and DATA_VERSION_FORMAT.fullmatch(data_version)
+    ):
+        raise ValueError("运行包指纹或数据标记无效")
+    return EngineIdentity(fingerprint, data_version)
+
+
+def parse_rust_release(data, platform):
+    try:
+        identity = engine_identity(data["engineFingerprint"], data["dataVersion"])
+        tag = "portable-rust-" + identity.fingerprint
+        upstream = data["upstream"]
+        digest = data["runtimeDigest"]
+        fields = {
+            "runtime": RUST_RUNTIME,
+            "binary": RUST_BINARY,
+            "upstream": upstream,
+            "dataVersion": identity.data_version,
+            "runtimeDigest": digest,
+        }
+        assets = data["assets"]
+        if (
+            data["tag"] != tag
+            or not UPSTREAM_FORMAT.fullmatch(upstream)
+            or not FINGERPRINT_FORMAT.fullmatch(digest)
+            or any(data[key] != value for key, value in fields.items())
+            or not isinstance(assets, dict)
+        ):
+            raise ValueError
+        for key in SUPPORTED_RUST_PLATFORMS & assets.keys():
+            asset = assets[key]
+            if (
+                asset["platform"] != key
+                or asset["name"] != "portable-rust-" + key + ".zip"
+                or asset["fingerprint"] != identity.fingerprint
+                or not SHA256.fullmatch(asset["sha256"])
+                or type(asset["size"]) is not int
+                or not 0 < asset["size"] <= MAX_BUNDLE_SIZE
+                or any(asset[field] != value for field, value in fields.items())
+            ):
+                raise ValueError
+    except (KeyError, ValueError, TypeError):
+        raise InstallIssue("release_manifest_invalid", "独立引擎发行清单字段无效") from None
+    if platform not in SUPPORTED_RUST_PLATFORMS or platform not in assets:
+        raise InstallIssue("platform_unsupported", "当前平台暂无匹配的公开运行包")
+    asset = assets[platform]
+    return RustRelease(
+        tag, identity, upstream, digest, asset["name"], asset["sha256"], asset["size"]
+    )
+
+
+async def fetch_rust_release(client):
+    async with client.stream("GET", RELEASE_MANIFEST) as response:
+        response.raise_for_status()
+        payload = bytearray()
+        async for chunk in response.aiter_bytes(chunk_size=8192):
+            payload.extend(chunk)
+            if len(payload) > MAX_RELEASE_MANIFEST_SIZE:
+                raise InstallIssue("release_manifest_invalid", "独立引擎发行清单超过体积上限")
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        raise InstallIssue("release_manifest_invalid", "独立引擎发行清单不是合法 JSON") from None
+    return parse_rust_release(data, current_platform())
+
+
+def read_bundle_manifest(path, digest):
+    # 手动导入先校验管理员提供的摘要，再接受包内身份。
+    with checked_bundle(path, digest) as stream, zipfile.ZipFile(stream) as archive:
+        entry = archive.getinfo("manifest.json")
+        if entry.file_size > MAX_RELEASE_MANIFEST_SIZE:
+            raise InstallIssue("manifest_invalid", "独立引擎运行包清单超过体积上限")
+        value = json.loads(archive.read(entry))
+    if not isinstance(value, dict):
+        raise InstallIssue("manifest_invalid", "独立引擎运行包清单无效")
+    return value
 
 
 def current_platform() -> str:
@@ -116,14 +206,15 @@ async def download_file(client, url, path, limit, expected=None):
     return count
 
 
-async def download_inputs(client, dest, files, remaining):
+async def download_inputs(client, dest, files, remaining, *, revision=UPSTREAM_REVISION):
+    base = UPSTREAM_REPO + "/" + revision
     slots = asyncio.Semaphore(4)
 
     async def fetch(name, digest):
         async with slots:
             path = dest / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            return await download_file(client, f"{UPSTREAM_DATA}/{name}", path, remaining, digest)
+            return await download_file(client, f"{base}/{name}", path, remaining, digest)
 
     sizes = await asyncio.gather(
         *(fetch(name, digest) for name, digest in files.items()), return_exceptions=True
@@ -135,7 +226,8 @@ async def download_inputs(client, dest, files, remaining):
         raise InstallIssue("data_size_limit", "引擎数据超过安装体积上限")
 
 
-def unpack(bundle, dest, expected, fingerprint, data_version):
+@contextmanager
+def checked_bundle(bundle, expected):
     if not SHA256.fullmatch(expected):
         raise InstallIssue("bundle_digest_required", "请填写收到的运行包 SHA-256")
     if bundle.stat().st_size > MAX_BUNDLE_SIZE:
@@ -147,6 +239,21 @@ def unpack(bundle, dest, expected, fingerprint, data_version):
         if digest.hexdigest() != expected:
             raise InstallIssue("bundle_digest_mismatch", "运行包 SHA-256 不一致")
         stream.seek(0)
+        yield stream
+
+
+def unpack(
+    bundle,
+    dest,
+    expected,
+    fingerprint,
+    data_version,
+    *,
+    upstream_revision=UPSTREAM_REVISION,
+    runtime_digest=None,
+    require_rust=False,
+):
+    with checked_bundle(bundle, expected) as stream:
         with zipfile.ZipFile(stream) as archive:
             members = archive.infolist()
             names = {m.filename for m in members}
@@ -155,16 +262,23 @@ def unpack(bundle, dest, expected, fingerprint, data_version):
                 raise InstallIssue(
                     "archive_entries_invalid", "独立引擎运行包文件有重复或超过解包上限"
                 )
+            if archive.getinfo("manifest.json").file_size > MAX_RELEASE_MANIFEST_SIZE:
+                raise InstallIssue("manifest_invalid", "独立引擎运行包清单超过体积上限")
             manifest = json.loads(archive.read("manifest.json"))
             if not isinstance(manifest, dict):
                 raise InstallIssue("manifest_invalid", "独立引擎运行包清单无效")
             runtime = manifest.get("runtime", "python")
+            if require_rust and runtime != RUST_RUNTIME:
+                raise InstallIssue("rust_bundle_required", "请换用纯 Rust 运行包")
             if runtime == RUST_RUNTIME:
                 if (
                     manifest.get("fingerprint") != fingerprint
                     or manifest.get("dataVersion") != data_version
                     or manifest.get("platform") != current_platform()
                     or manifest.get("binary") != RUST_BINARY
+                    or manifest.get("upstream") != upstream_revision
+                    or runtime_digest is not None
+                    and manifest.get("runtimeDigest") != runtime_digest
                 ):
                     raise InstallIssue(
                         "rust_manifest_mismatch", "独立引擎运行包的版本、系统或启动程序不匹配"
@@ -202,7 +316,7 @@ def unpack(bundle, dest, expected, fingerprint, data_version):
             if not isinstance(upstream, list) or len(upstream) > 64:
                 raise InstallIssue("upstream_list_invalid", "上游数据清单无效")
             if upstream and (
-                manifest.get("upstream") != UPSTREAM_REVISION
+                manifest.get("upstream") != upstream_revision
                 or any(
                     not isinstance(name, str) or not name.startswith("data/") for name in upstream
                 )

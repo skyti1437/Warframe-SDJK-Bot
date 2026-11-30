@@ -87,7 +87,6 @@ HEADSHOT_REQUIRED_WEAPONS = frozenset(
 )
 RESULT_TTL_S = 600
 _LIVE_CACHE_FORMAT = 3
-_ENGINE_IDENTITY = {"engineFingerprint": FINGERPRINT, "buildLabel": damage_engine.PORTABLE_DATA}
 _SLOT_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sdjk-slots")
 LIVE_CACHE_ENTRY_BYTES = 512 * 1024
 SOLVE_TIMEOUT_S = 600
@@ -446,6 +445,8 @@ def _bundled_document(path, modified, size):
 
 
 def _load_bundled(name):
+    if damage_engine.current_portable_identity() != damage_engine.LEGACY_PORTABLE_IDENTITY:
+        return None
     path = paths.PKG_DATA / name
     try:
         info = path.stat()
@@ -476,6 +477,8 @@ def _bundled_weapons(path, modified, size):
 
 
 def bundled_weapons(query, choices, target, options):
+    if damage_engine.current_portable_identity() != damage_engine.LEGACY_PORTABLE_IDENTITY:
+        return choices, None, {}
     """从随包目录解析武器，沿用指令的武器别名和变体规则。"""
     variant = bundled_variant(target, options)
     if not query or variant is None:
@@ -1015,10 +1018,11 @@ async def bundled_traits(target=None, options=None):
 
 
 def _reported_identity(reply, *, empty_is_missing=False):
-    fields = {key: reply[key] for key in _ENGINE_IDENTITY if key in reply}
+    identity = damage_engine.current_portable_identity().fields()
+    fields = {key: reply[key] for key in identity if key in reply}
     if empty_is_missing:
         fields = {key: value for key, value in fields.items() if value not in (None, "")}
-    if any(value != _ENGINE_IDENTITY[key] for key, value in fields.items()):
+    if any(value != identity[key] for key, value in fields.items()):
         raise damage_engine.EngineVersionMismatch(
             ui("riven.build.the_standalone_engine_reported_a_different_version")
         )
@@ -1026,7 +1030,10 @@ def _reported_identity(reply, *, empty_is_missing=False):
 
 
 def _has_live_identity(result):
-    return all(result.get(key) == value for key, value in _ENGINE_IDENTITY.items())
+    return all(
+        result.get(key) == value
+        for key, value in damage_engine.current_portable_identity().fields().items()
+    )
 
 
 class _LiveEngineIdentity:
@@ -1039,8 +1046,9 @@ class _LiveEngineIdentity:
         self.confirmed = True
 
     async def verify(self, reply, *, empty_is_missing=False):
+        identity = damage_engine.current_portable_identity().fields()
         fields = _reported_identity(reply, empty_is_missing=empty_is_missing)
-        if fields == _ENGINE_IDENTITY:
+        if fields == identity:
             return reply
         if self.health is None:
             try:
@@ -1051,7 +1059,7 @@ class _LiveEngineIdentity:
                 health = {}
             self.health = _reported_identity(health, empty_is_missing=True)
         fields = {**self.health, **fields}
-        if fields != _ENGINE_IDENTITY:
+        if fields != identity:
             self.confirmed = False
         return {**reply, **fields}
 
@@ -1295,6 +1303,7 @@ async def _reference_traits(host, event, port, mode, catalog_weapon, options, ro
     )
 
 
+@damage_engine.portable_operation
 async def recommendation_result(
     host,
     event,
@@ -1565,7 +1574,7 @@ def check_result(result, request):
         for before, after in zip(expected_stats, actual_stats)
     )
     if (
-        result["engineFingerprint"] != FINGERPRINT
+        result["engineFingerprint"] != damage_engine.current_portable_identity().fingerprint
         or result["weapon"]["path"] != request["weapon"]
         or result["fireMode"] != request["fireMode"]
         or result["scoreMetric"] != "windowedDps"
@@ -1652,6 +1661,7 @@ async def _solve_analysis(port, request, *, rank=None):
         raise
 
 
+@damage_engine.portable_operation
 async def analyze(
     host,
     event,
@@ -1752,6 +1762,7 @@ def _riven_build_request(analysis, catalog):
     }
 
 
+@damage_engine.portable_operation
 async def build_riven(
     host, event, port, mode, card, polarity, catalog, *, source_disposition, options, on_solve
 ):
@@ -2171,11 +2182,12 @@ def _serration_alternative(request):
     return None
 
 
+@damage_engine.portable_operation
 async def _mod_gains(
     service, port, request, *, baseline_request=None, persistent=False, unspecified_polarity=False
 ):
     """用完整配装和各槽留空时的同靶 DPS 作对照。"""
-    fields = [FINGERPRINT, port, request, baseline_request]
+    fields = [damage_engine.current_portable_identity().fields(), port, request, baseline_request]
     if unspecified_polarity:
         fields.append("unspecifiedRivenPolarity")
     identity = hashlib.sha256(json.dumps(fields, sort_keys=True).encode())
@@ -2613,8 +2625,10 @@ async def _riven_slot_plan(port, result, weapon, *, engine=None):
     }
 
 
+@damage_engine.portable_operation
 async def build_view(host, port, result, *, with_riven=False, options=None):
     """展示按目标选出的配装、单卡影响与灵化。"""
+    _reported_identity(result, empty_is_missing=True)
     build = result["actual" if with_riven else "baseline"]
     plan = build["forma"]
     slots = _build_slots(build, with_riven=with_riven, stance=result.get("stance"))
@@ -3092,6 +3106,8 @@ def _comparison_catalog():
 
 def prepared_replay_request(result, options):
     """按预计算底表的实际槽位重建请求，再叠加本次指定的辅装和工况。"""
+    if result.get("engineFingerprint") != FINGERPRINT:
+        return None
     if not isinstance(
         options, dict
     ) or options.keys() - damage_engine.PortableReplayOptions.__optional_keys__ - {

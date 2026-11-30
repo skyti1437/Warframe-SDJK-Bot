@@ -505,7 +505,7 @@ class LocaleBranchGuard(unittest.TestCase):
             "core/commands/scan.py": (6, "75f36a924911debf"),
             "core/commands/wiki_misc.py": (7, "41146f3ca57bfddd"),
             "core/damage_calc.py": (29, "569a33bb7c9fec45"),
-            "core/damage_engine.py": (9, "27ad20a21b297519"),
+            "core/damage_engine.py": (9, "4240891aec5a5a4f"),
             "core/de_worldstate.py": (37, "853614854c872117"),
             "core/drops.py": (2, "0492fa300f4f4486"),
             "core/formatters.py": (81, "fac2cc3f6600c05c"),

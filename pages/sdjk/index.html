@@ -767,6 +767,7 @@
     <div id="engineInstallState" class="result" aria-live="polite"></div>
     <div class="vpBar">
       <button class="sm" id="engineInstall" disabled>下载并部署</button>
+      <button class="sm" id="engineCheckRelease" disabled>检查引擎更新</button>
       <button class="sm" id="engineCheck" disabled>检查已保存服务</button>
       <a id="engineSource" target="_blank" rel="noopener noreferrer" hidden>源码与安装说明</a>
     </div>
@@ -3314,12 +3315,12 @@
     ["vision.limit.no_live", "没有可用渠道，本页真调不会发送", "No providers are available. A live test would send no request"],
     ["vision.limit.live", "本页真调最多依次尝试 {steps} 路（渠道方法调用上限 {calls} 次，不是费用上限）", "The live test tries up to {steps} channels in order and calls provider methods at most {calls} times. Actual HTTP requests and costs may vary"],
     ["engine.action.import_upgrade", "导入并升级", "Import and upgrade"],
-    ["engine.action.upgrade", "升级到纯 Rust 引擎", "Upgrade to standalone Rust engine"],
+    ["engine.action.upgrade", "升级引擎", "Upgrade engine"],
     ["engine.action.import_install", "导入并部署", "Import and deploy"],
     ["engine.action.install", "下载并部署", "Download and deploy"],
     ["engine.state.running", "正在准备运行包和数据…", "Preparing the runtime and data…"],
     ["engine.state.choose_port", "选择完整模拟并保存本机端口后，即可下载。", "Select Full Simulation and save a local port to enable downloads."],
-    ["engine.state.upgrade", "本机引擎可升级到纯 Rust 版", "The local engine can be upgraded to standalone Rust"],
+    ["engine.state.upgrade", "本机引擎有可安装的更新", "An engine update is available"],
     ["engine.state.started", "本机引擎已启动", "Local engine running"],
     ["engine.state.installed", "本机版本已安装", "Local build installed"],
     ["engine.state.available", "本机版本待安装", "Local build available"],
@@ -8312,11 +8313,23 @@
   $("engineSave").onclick = () => saveScope("engine", $("engineSaveResult"));
   $("engineDiscard").onclick = () => discardScope("engine", $("engineSaveResult"));
   let enginePoll = 0;
+  // 引擎发行状态由面板自带译文，兼容现有冻结语言包。
+  function engineReleaseAvailable(version) {
+    return localText("可安装 " + version, "Available " + version, null, {}, { tc: "可安裝 " + version });
+  }
+  function engineReleaseCheckFailed() {
+    return localText("发行清单暂不可用，请稍后重试。", "The release manifest is unavailable. Try again later.",
+      null, {}, { tc: "發行清單暫時無法讀取，請稍後重試。" });
+  }
   function engineInstallFeedback(d) {
     const row = d.install_error, detail = "engine.install.detail." + row.detail_code;
+    const explanation = row.detail_code === "release_manifest_invalid"
+      ? localText("独立引擎发行清单无效", "The engine release manifest is invalid.",
+        null, {}, { tc: "獨立引擎發行清單無效" })
+      : catalog.has(detail) ? templateText(detail, lang => receiptArgs(row.detail_params, lang)) : null;
     return el("span", {},
       templateText("error." + row.code, lang => receiptArgs(row.params, lang), !row.detail_code ? d.error : undefined),
-      catalog.has(detail) ? el("span", {}, " · ", templateText(detail, lang => receiptArgs(row.detail_params, lang))) : "",
+      explanation ? el("span", {}, " · ", explanation) : "",
       row.diagnostic ? rawText(" · " + row.diagnostic) : "");
   }
   function engineTask(d) {
@@ -8333,17 +8346,29 @@
     $("engineDownloadHint").replaceChildren(templateText("word.engine_platform_requirements", {}));
     const action = upgrade ? (d.local_bundle ? "import_upgrade" : "upgrade")
       : d.local_bundle ? "import_install" : "install";
-    install.replaceChildren(templateText("engine.action." + action, {}));
+    const rustUpgrade = upgrade && d.runtime === "rust-standalone";
+    install.replaceChildren(rustUpgrade && !d.local_bundle
+      ? localText("升级引擎", "Upgrade engine", null, {}, { tc: "升級引擎" })
+      : templateText("engine.action." + action, {}));
     const status = d.running ? "running" : !portable ? "choose_port" : upgrade ? "upgrade" : d.started
       ? "started" : d.installed ? "installed" : d.local_bundle || d.download_supported ? "available" : "unavailable";
     out.replaceChildren(d.install_error?.code
       ? engineInstallFeedback(d)
       : d.error ? templateText("error.engine.check_failed", {})
-      : templateText("engine.state." + status, {}),
-      portable && d.release ? " · " + d.release.slice(0, 7) : "");
+      : status === "upgrade" && rustUpgrade
+        ? localText("本机引擎有可安装的更新", "An engine update is available",
+          null, {}, { tc: "本機引擎有可安裝的更新" })
+        : templateText("engine.state." + status, {}),
+      portable && d.release ? " · " + d.release : "",
+      portable && d.available_release ? " · " : "",
+      portable && d.available_release ? engineReleaseAvailable(d.available_release) : "");
     out.className = "result " + (d.error ? "s-stale" : d.installed ? "s-ok" : "hint");
     install.disabled = !portable || d.running || (!upgrade &&
       (d.installed || !(d.local_bundle || d.download_supported)));
+    const checkRelease = $("engineCheckRelease");
+    checkRelease.replaceChildren(localText("检查引擎更新", "Check for engine updates",
+      null, {}, { tc: "檢查引擎更新" }));
+    checkRelease.disabled = !portable || d.running || !d.download_supported;
     $("engineCheck").disabled = d.running;
     if (d.running && curView === "engine") enginePoll = setTimeout(engineStatus, 2000);
   }
@@ -8369,6 +8394,21 @@
       $("engineInstall").disabled = false;
     }
   };
+  $("engineCheckRelease").onclick = (e) => busy(e.currentTarget, async () => {
+    const out = $("engineCheckResult");
+    out.replaceChildren(templateText("engine.checking", {}));
+    try {
+      const d = await bridge.apiPost("damage_engine_action", { action: "check_release" });
+      if (!d.ok) throw new Error();
+      engineTask(d);
+      out.className = "result " + (d.release_error ? "s-stale" : "s-ok");
+      out.replaceChildren(d.release_error ? engineReleaseCheckFailed()
+        : engineReleaseAvailable(d.available_release));
+    } catch (e) {
+      out.className = "result s-stale";
+      out.replaceChildren(engineReleaseCheckFailed());
+    }
+  });
   $("engineCheck").onclick = (e) => busy(e.currentTarget, async () => {
     const out = $("engineCheckResult");
     out.replaceChildren(templateText("engine.checking", {}));

@@ -1772,9 +1772,9 @@ check(
     and all(
         text in html
         for text in (
-            '["engine.action.upgrade", "升级到纯 Rust 引擎", "Upgrade to standalone Rust engine"]',
+            '["engine.action.upgrade", "升级引擎", "Upgrade engine"]',
             '["engine.action.import_upgrade", "导入并升级", "Import and upgrade"]',
-            '["engine.state.upgrade", "本机引擎可升级到纯 Rust 版"',
+            '["engine.state.upgrade", "本机引擎有可安装的更新"',
         )
     )
     and re.search(r"install\.disabled\s*=.*\(!upgrade\s*&&\s*\(d\.installed", _engine_task)
@@ -8250,7 +8250,7 @@ async def _portable_engine_download_checks():
     from hashlib import sha256
     from io import BytesIO
     from types import SimpleNamespace
-    from unittest.mock import patch
+    from unittest.mock import AsyncMock
     from zipfile import ZipFile
 
     from core import damage_engine as engine
@@ -8263,129 +8263,54 @@ async def _portable_engine_download_checks():
         "THIRD_PARTY_NOTICES.md": b"notices",
         "portable-views.json": b"{}",
         "analysis-statics.json": b"{}",
-        "data/reference.json": b'{"test":true}',
     }
-    frozen = "data/reference.json"
-    platform = f"{portable_install.sys.platform}-{portable_install.platform.machine()}"
-    version = f"{sys.version_info.major}.{sys.version_info.minor}"
     manifest = {
-        "platform": platform,
-        "python": version,
+        "platform": f"{sys.platform}-{portable_install.platform.machine()}",
+        "python": f"{sys.version_info.major}.{sys.version_info.minor}",
         "fingerprint": engine.PORTABLE_FINGERPRINT,
         "dataVersion": engine.PORTABLE_DATA,
-        "upstream": portable_install.UPSTREAM_REVISION,
         "files": {name: sha256(data).hexdigest() for name, data in files.items()},
     }
-
-    def make_bundle(split):
-        output = BytesIO()
-        with ZipFile(output, "w") as archive:
-            for name, data in files.items():
-                if not split or name != frozen:
-                    archive.writestr(name, data)
-            archive.writestr(
-                "manifest.json",
-                json.dumps({**manifest, "upstreamFiles": [frozen] if split else []}),
-            )
-        return output.getvalue()
-
-    asset_name = "test-portable.zip"
-    public = make_bundle(True)
-    requests = []
-    downloads = {
-        f"{engine.PORTABLE_DOWNLOADS}/{asset_name}": public,
-        f"{portable_install.UPSTREAM_DATA}/{frozen}": files[frozen],
-    }
-
-    def serve(request):
-        url = str(request.url)
-        requests.append(url)
-        return httpx.Response(200, content=downloads[url])
-
-    factory = httpx.AsyncClient
-
-    def client(**kwargs):
-        return factory(transport=httpx.MockTransport(serve), **kwargs)
-
-    async def probe(cwd, *args, **_kwargs):
-        assert args == (sys.executable, "launch.py", "--probe")
-        assert (cwd / frozen).read_bytes() == files[frozen]
-        return json.dumps(
-            {
-                "engineFingerprint": engine.PORTABLE_FINGERPRINT,
-                "buildLabel": engine.PORTABLE_DATA,
-            }
-        ).encode()
-
-    async def start(port):
-        assert port == 8765
-
-    config = {"damage_engine_mode": "simulation", "damage_engine_portable_port": 8765}
+    output = BytesIO()
+    with ZipFile(output, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+        archive.writestr("manifest.json", json.dumps(manifest))
+    bundle = output.getvalue()
     with tempfile.TemporaryDirectory() as scratch:
-        with (
-            patch.object(engine, "portable_asset") as choose_asset,
-            patch.object(engine.httpx, "AsyncClient", side_effect=client),
-        ):
-            for name in ("公开", "字节数错误", "摘要错误", "手动", "旧包升级"):
-                choose_asset.return_value = (
-                    asset_name,
-                    sha256(public).hexdigest(),
-                    len(public) + (name == "字节数错误"),
-                )
-                service = engine.EngineService(Path(scratch) / name)
-                service._run = probe
-                service.ensure_portable = start
-                cfg = dict(config)
-                manual = name in {"手动", "旧包升级"}
-                if manual:
-                    bundle = make_bundle(False)
-                    service.root.mkdir(parents=True)
-                    (service.root / "portable-runtime.zip").write_bytes(bundle)
-                    cfg["damage_engine_portable_bundle_sha256"] = sha256(bundle).hexdigest()
-                if name == "旧包升级":
-                    service.portable_release.mkdir()
-                    (service.portable_release / "manifest.json").write_bytes(b"{}")
-                    (service.portable_release / "launch.py").write_bytes(b"old launcher")
-                panel = W.WebPanel(SimpleNamespace(cfg=cfg, damage_engine=service), PLUGIN)
-                status = await panel.damage_engine_status()
-                assert status["source_url"] == f"{engine.REPO}/tree/{engine.PORTABLE_TAG}"
-                assert service.status()["source_url"] == status["source_url"]
-
-                async def get_body():
-                    return {"action": "install", "confirmed": True}
-
-                panel._body = get_body
-                requests.clear()
-                if name == "摘要错误":
-                    downloads[f"{portable_install.UPSTREAM_DATA}/{frozen}"] = b"changed"
-                status = await panel.damage_engine_action()
-                assert status["running"] and status["backend"] == "portable"
-                assert status["source_url"] == f"{engine.REPO}/tree/{engine.PORTABLE_TAG}"
-                await service.task
-                if name in {"摘要错误", "字节数错误"}:
-                    reason = "摘要" if name == "摘要错误" else "字节数"
-                    check(
-                        f"{name}时不启用半安装目录",
-                        not service.portable_installed() and reason in service.error,
-                    )
-                    check("下载失败清理临时目录", not list(service.root.iterdir()))
-                elif name == "旧包升级":
-                    check(
-                        "导入旧版 Python 包时保留已有安装并提示更换 Rust 包",
-                        "请换用纯 Rust 运行包" in service.error
-                        and service.portable_upgrade_available()
-                        and (service.portable_release / "launch.py").read_bytes()
-                        == b"old launcher",
-                    )
-                else:
-                    check(
-                        f"{name}安装与探针成功", service.portable_installed() and not service.error
-                    )
-                expected_requests = [] if manual else list(downloads)
-                if name == "字节数错误":
-                    expected_requests = expected_requests[:1]
-                check(f"{name}安装使用预期下载来源", requests == expected_requests)
-                await service.close()
+        service = engine.EngineService(Path(scratch))
+        service._run = AsyncMock(return_value=json.dumps(engine.LEGACY_PORTABLE_IDENTITY.fields()))
+        service._ensure_portable_locked = AsyncMock()
+        service.root.mkdir(parents=True)
+        (service.root / "portable-runtime.zip").write_bytes(bundle)
+        cfg = {
+            "damage_engine_mode": "simulation",
+            "damage_engine_portable_port": 8765,
+            "damage_engine_portable_bundle_sha256": sha256(bundle).hexdigest(),
+        }
+        panel = W.WebPanel(SimpleNamespace(cfg=cfg, damage_engine=service), PLUGIN)
+        check(
+            "便携面板指向独立引擎发行仓",
+            (await panel.damage_engine_status())["source_url"] == engine.REPO + "/releases",
+        )
+        panel._body = AsyncMock(return_value={"action": "install", "confirmed": True})
+        status = await panel.damage_engine_action()
+        assert status["running"] and status["backend"] == "portable"
+        await service.task
+        check(
+            "手动导入旧版 Python 包及探针成功", service.portable_installed() and not service.error
+        )
+        service._run.assert_awaited_once()
+        assert service._run.await_args.args[1:] == (sys.executable, "launch.py", "--probe")
+        service.install(cfg)
+        await service.task
+        check(
+            "已有 Python 安装时拒绝以旧包覆盖并保留原安装",
+            service.portable_runtime() == "python"
+            and "请换用纯 Rust 运行包" in service.error
+            and service.portable_upgrade_available(),
+        )
+        await service.close()
 
 
 asyncio.run(_portable_engine_download_checks())
@@ -8402,33 +8327,33 @@ async def _rust_standalone_engine_checks():
     from core import damage_engine as engine
     from core import portable_install
 
-    official_assets = {
-        "darwin-arm64": (
-            "portable-rust-darwin-arm64.zip",
-            "0ddcd607e9d1b61b38816b45bf41dca61dca44511c4083f5047ff8ef8bcfadef",
-            1663594,
-        ),
-        "linux-x86_64": (
-            "portable-rust-linux-x86_64.zip",
-            "e27607239109c3ae9847e89a93b374460082d7056cf8835c7600790e2d3a4fbc",
-            2008316,
-        ),
-        "linux-arm64": (
-            "portable-rust-linux-arm64.zip",
-            "325309cffa72c72253020e3ef9007c93548121b24f259080b9a8e6f3e1a62542",
-            1840401,
-        ),
-    }
-    check(
-        "纯 Rust 正式运行包三端元数据精确匹配",
-        portable_install.RUST_STANDALONE_ASSETS == official_assets,
-    )
-    check(
-        "纯 Rust 正式下载基址固定到 Rust 标签",
-        engine.PORTABLE_RUST_TAG == "portable-rust-535ed49f5a51149d"
-        and engine.PORTABLE_RUST_DOWNLOADS
-        == "https://raw.githubusercontent.com/skyti1437/warframe-damage-engine/portable-rust-535ed49f5a51149d/downloads",
-    )
+    def release_manifest(platform, name, bundle, *, size=None):
+        identity = engine.LEGACY_PORTABLE_IDENTITY
+        fields = {
+            "binary": portable_install.RUST_BINARY,
+            "dataVersion": identity.data_version,
+            "runtime": portable_install.RUST_RUNTIME,
+            "runtimeDigest": "3ea749df5c3de728",
+            "upstream": portable_install.UPSTREAM_REVISION,
+        }
+        return json.dumps(
+            {
+                **fields,
+                "tag": "portable-rust-" + identity.fingerprint,
+                "engineFingerprint": identity.fingerprint,
+                "assets": {
+                    platform: {
+                        **fields,
+                        "platform": platform,
+                        "name": name,
+                        "fingerprint": identity.fingerprint,
+                        "sha256": sha256(bundle).hexdigest(),
+                        "size": len(bundle) if size is None else size,
+                    }
+                },
+            }
+        ).encode()
+
     binary = portable_install.RUST_BINARY
     defaults = f"data/export/{engine.PORTABLE_DATA}/incarnon_defaults.json"
     packed = {
@@ -8495,32 +8420,31 @@ async def _rust_standalone_engine_checks():
         root = Path(scratch)
         for system, machine, key in platforms:
             host.platform = system
-            asset_name = official_assets[key][0]
-            asset_url = f"{engine.PORTABLE_RUST_DOWNLOADS}/{asset_name}"
+            asset_name = f"portable-rust-{key}.zip"
+            asset_url = (
+                portable_install.RELEASE_DOWNLOAD
+                + "portable-rust-"
+                + engine.PORTABLE_FINGERPRINT
+                + "/"
+                + asset_name
+            )
             with (
                 patch.object(portable_install, "sys", host),
                 patch.object(engine, "sys", host),
                 patch.object(portable_install.platform, "machine", return_value=machine),
-                patch.dict(engine.RUST_STANDALONE_ASSETS, clear=True),
             ):
                 check(
                     f"{system}-{machine} 平台映射为 {key}",
                     portable_install.current_platform() == key,
                 )
-                host.version_info = (3, 12, 0)
-                legacy_asset = engine.PORTABLE_ASSETS.get(f"{system}-{machine}")
-                check(f"{key} 的 Python 3.12 公开包回退", engine.portable_asset() == legacy_asset)
                 for version in ((3, 10, 22), (3, 13, 1)):
                     host.version_info = version
-                    assert engine.portable_asset() is None
                     label = f"{key} / Python {'.'.join(map(str, version))}"
                     for split in (True, False):
                         mode = "拆分下载" if split else "手动完整包"
                         service = engine.EngineService(root / key / str(version[1]) / mode)
                         service._run = probe
-                        service._portable_health = AsyncMock(
-                            side_effect=[engine.EngineUnreachable("待启动"), {"ok": True}]
-                        )
+                        service._portable_health = AsyncMock(return_value={"ok": True})
                         child = SimpleNamespace(returncode=None)
                         spawn = AsyncMock(return_value=child)
                         bundle = make_bundle(packed, upstream) if split else make_bundle(files)
@@ -8528,9 +8452,10 @@ async def _rust_standalone_engine_checks():
                         config = dict(cfg)
                         requests.clear()
                         downloads.clear()
-                        assets = {}
                         if split:
-                            assets[key] = (asset_name, digest, len(bundle))
+                            downloads[portable_install.RELEASE_MANIFEST] = release_manifest(
+                                key, asset_name, bundle
+                            )
                             downloads[asset_url] = bundle
                             downloads.update(
                                 {
@@ -8543,13 +8468,9 @@ async def _rust_standalone_engine_checks():
                             (service.root / "portable-runtime.zip").write_bytes(bundle)
                             config["damage_engine_portable_bundle_sha256"] = digest
                         with (
-                            patch.dict(engine.RUST_STANDALONE_ASSETS, assets),
                             patch.object(engine.httpx, "AsyncClient", side_effect=client),
                             patch.object(engine.asyncio, "create_subprocess_exec", spawn),
                         ):
-                            assert engine.portable_asset() == assets.get(key)
-                            with patch.object(host, "version_info", (3, 12, 0)):
-                                assert engine.portable_asset() == assets.get(key, legacy_asset)
                             service.install(config)
                             await service.task
                         release = service.portable_release
@@ -8582,9 +8503,14 @@ async def _rust_standalone_engine_checks():
             patch.object(engine.httpx, "AsyncClient", side_effect=client),
         ):
             bundle = make_bundle(packed, upstream)
-            name = official_assets["linux-arm64"][0]
-            asset = (name, sha256(bundle).hexdigest(), len(bundle))
-            url = f"{engine.PORTABLE_RUST_DOWNLOADS}/{name}"
+            name = "portable-rust-linux-arm64.zip"
+            url = (
+                portable_install.RELEASE_DOWNLOAD
+                + "portable-rust-"
+                + engine.PORTABLE_FINGERPRINT
+                + "/"
+                + name
+            )
             downloads = {f"{portable_install.UPSTREAM_DATA}/{n}": d for n, d in upstream.items()}
             legacy_files = {
                 "launch.py": b"legacy launcher",
@@ -8602,7 +8528,7 @@ async def _rust_standalone_engine_checks():
                 await probe(cwd, *args, **kwargs)
                 return b'{"ok":false}'
 
-            for mode in ("自动升级", "导入升级", "下载失败", "探针失败", "切换失败"):
+            for mode in ("自动升级", "导入升级", "下载失败", "字节数错误", "探针失败", "切换失败"):
                 service = engine.EngineService(root / mode)
                 release = service.portable_release
                 for filename, contents in legacy_files.items():
@@ -8625,21 +8551,22 @@ async def _rust_standalone_engine_checks():
 
                 service._stop = AsyncMock(side_effect=stop)
                 service._run = AsyncMock(side_effect=reject_probe if mode == "探针失败" else probe)
-                service._portable_health = AsyncMock(
-                    side_effect=[engine.EngineUnreachable("待启动"), {"ok": True}]
-                )
+                service._portable_health = AsyncMock(return_value={"ok": True})
                 spawn = AsyncMock(return_value=new)
                 config = dict(cfg)
-                assets = {"linux-arm64": asset}
                 if mode == "导入升级":
                     local = make_bundle(files)
                     (service.root / "portable-runtime.zip").write_bytes(local)
                     config["damage_engine_portable_bundle_sha256"] = sha256(local).hexdigest()
-                    assets.clear()
                 downloads[url] = b"broken" if mode == "下载失败" else bundle
+                downloads[portable_install.RELEASE_MANIFEST] = release_manifest(
+                    "linux-arm64",
+                    name,
+                    bundle,
+                    size=len(bundle) + 1 if mode == "字节数错误" else None,
+                )
                 requests.clear()
                 with (
-                    patch.dict(engine.RUST_STANDALONE_ASSETS, assets, clear=True),
                     patch.object(engine.asyncio, "create_subprocess_exec", spawn),
                     patch.object(Path, "rename", fail_switch if mode == "切换失败" else rename),
                 ):
@@ -8655,20 +8582,21 @@ async def _rust_standalone_engine_checks():
                     await service.task
                     after = service.status(config)
                 if mode in {"自动升级", "导入升级"}:
+                    active = service.portable_release
                     service._stop.assert_awaited_once_with(old)
                     spawn.assert_awaited_once()
                     check(
-                        f"{mode}停止旧进程并在原目录启动 Rust",
+                        f"{mode}保留旧目录并在独立目录启动 Rust",
                         not service.error
                         and old.returncode == 0
                         and service.portable_child is new
-                        and spawn.await_args.args == (str(release / binary), "--port", "8765")
-                        and (release / binary).read_bytes() == packed[binary]
-                        and not (release / "launch.py").exists()
+                        and spawn.await_args.args == (str(active / binary), "--port", "8765")
+                        and (active / binary).read_bytes() == packed[binary]
+                        and (release / "launch.py").read_bytes() == legacy_files["launch.py"]
                         and after["installed"]
                         and after["started"]
                         and after["runtime"] == "rust-standalone"
-                        and not after["upgrade_available"],
+                        and (mode == "导入升级" or not after["upgrade_available"]),
                         service.error,
                     )
                 else:
@@ -8683,18 +8611,11 @@ async def _rust_standalone_engine_checks():
                         and not (release / binary).exists(),
                         service.error,
                     )
-                    if mode == "切换失败":
-                        service._stop.assert_awaited_once_with(old)
-                        check(
-                            "切换失败后恢复原目录并清空旧进程句柄",
-                            "切换失败" in service.error and service.portable_child is None,
-                        )
-                    else:
-                        service._stop.assert_not_awaited()
-                        check(
-                            f"{mode}保持旧进程运行",
-                            after["started"] and service.portable_child is old,
-                        )
+                    service._stop.assert_not_awaited()
+                    check(
+                        f"{mode}保持旧进程运行",
+                        after["started"] and service.portable_child is old,
+                    )
                     if mode == "下载失败":
                         service._run.assert_not_awaited()
                 check(
@@ -8702,7 +8623,9 @@ async def _rust_standalone_engine_checks():
                 )
                 check(
                     f"{mode}使用预期取包方式",
-                    not requests if mode == "导入升级" else requests[:1] == [url],
+                    not requests
+                    if mode == "导入升级"
+                    else requests[:2] == [portable_install.RELEASE_MANIFEST, url],
                 )
                 service._stop = AsyncMock()
                 await service.close()
@@ -9306,6 +9229,7 @@ async def _s4_regression_receipts(root):
     (service.root / "portable-runtime.zip").touch()
     try:
         with (
+            patch.object(engine, "read_bundle_manifest", return_value={"runtime": "python"}),
             patch.object(engine, "unpack", return_value=({}, 0)),
             patch.object(
                 service, "_run", AsyncMock(return_value=b'{"ok": true, "buildLabel": "old"}')

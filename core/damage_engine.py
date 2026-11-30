@@ -7,15 +7,17 @@ import asyncio
 import json
 import math
 import os
-import platform
 import re
 import shutil
 import signal
 import sys
 import zipfile
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import wraps
 from hashlib import sha256
+from inspect import signature
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -30,9 +32,15 @@ from .ui_messages import ui
 from . import damage_calc as dc
 from .cache import TTLCache
 from .portable_install import (
-    PORTABLE_ASSETS,
+    FINGERPRINT_FORMAT,
+    SUPPORTED_RUST_PLATFORMS,
+    UPSTREAM_FORMAT,
+    UPSTREAM_REVISION,
+    EngineIdentity,
+    fetch_rust_release,
+    engine_identity,
+    read_bundle_manifest,
     RUST_RUNTIME,
-    RUST_STANDALONE_ASSETS,
     InstallIssue,
     current_platform,
     download_file,
@@ -50,11 +58,8 @@ PORTABLE_FINGERPRINT = "535ed49f5a51149d"
 PORTABLE_DATA = "2026.08.13.13.24"
 PORTABLE_TAG = f"portable-{PORTABLE_FINGERPRINT}"
 PORTABLE_SOURCE_URL = f"{REPO}/tree/{PORTABLE_TAG}"
-PORTABLE_DOWNLOADS = (
-    f"https://raw.githubusercontent.com/skyti1437/warframe-damage-engine/{PORTABLE_TAG}/downloads"
-)
-PORTABLE_RUST_TAG = f"portable-rust-{PORTABLE_FINGERPRINT}"
-PORTABLE_RUST_DOWNLOADS = f"https://raw.githubusercontent.com/skyti1437/warframe-damage-engine/{PORTABLE_RUST_TAG}/downloads"
+LEGACY_PORTABLE_IDENTITY = EngineIdentity(PORTABLE_FINGERPRINT, PORTABLE_DATA)
+_ACTIVE_PORTABLE_DIR = re.compile(r"portable-rust-[a-f0-9]{16}-[a-z0-9_]{8}")
 NAME = "warframe-damage-engine"
 SEARCH_PATH = "/api/compute/optimize"
 SEARCH_META_PATH = "/api/meta"
@@ -408,9 +413,76 @@ def weakpoint_target_option(tokens):
     return {}, 0
 
 
+@dataclass(frozen=True)
+class _PortableOperation:
+    service: EngineService
+    port: int
+    generation: int
+    identity: EngineIdentity
+
+    def check(self):
+        if self.service.portable_generation != self.generation:
+            raise EngineVersionMismatch(
+                ui("engine.portable_health.local_standalone_engine_version_does_match")
+            )
+
+
+_portable_operation = ContextVar("_portable_operation", default=None)
+
+
+def current_portable_identity():
+    operation = _portable_operation.get()
+    return operation.identity if operation is not None else LEGACY_PORTABLE_IDENTITY
+
+
+def portable_operation(function):
+    """同一条指令及其缓存、重算和渲染共享已确认的引擎身份。"""
+    parameters = signature(function)
+
+    @wraps(function)
+    async def pinned(*args, **kwargs):
+        arguments = parameters.bind(*args, **kwargs).arguments
+        host = arguments.get("host", arguments.get("self"))
+        service = arguments.get("service", getattr(host, "damage_engine", None))
+        port = arguments.get("port", portable_port(getattr(host, "cfg", None)))
+        if not port or not isinstance(service, EngineService):
+            return await function(*args, **kwargs)
+        current = _portable_operation.get()
+        if current is not None and current.service is service and current.port == port:
+            current.check()
+            return await function(*args, **kwargs)
+        async with service.lock:
+            generation = service.portable_generation
+            identity = service.portable_identity
+            managed = service.portable_installed()
+            if not managed and port in service._external_portable_identities:
+                identity = service._external_portable_identities[port]
+        if not managed:
+            try:
+                health = await service.external_portable_health(port)
+                identity = engine_identity(health.get("engineFingerprint"), health["buildLabel"])
+                if service.portable_generation == generation:
+                    service._external_portable_identities[port] = identity
+            except (ValueError, KeyError):
+                pass  # 保留旧版离线配卡以及不带完整身份的旧服务。
+        operation = _PortableOperation(service, port, generation, identity)
+        token = _portable_operation.set(operation)
+        try:
+            operation.check()
+            result = await function(*args, **kwargs)
+            operation.check()
+            return result
+        finally:
+            _portable_operation.reset(token)
+
+    return pinned
+
+
 def portable_replay_fingerprint(request: dict) -> str:
     """给同引擎同配装的离线对照生成跨主机身份，包含所有已传装备和战斗参数。"""
-    identity = json.dumps([PORTABLE_FINGERPRINT, request], sort_keys=True, allow_nan=False)
+    identity = json.dumps(
+        [current_portable_identity().fingerprint, request], sort_keys=True, allow_nan=False
+    )
     return sha256(identity.encode()).hexdigest()
 
 
@@ -562,23 +634,28 @@ def portable_port(cfg) -> int:
     return value if type(value) is int and 0 < value < 65536 else 0
 
 
-def portable_asset():
-    if asset := RUST_STANDALONE_ASSETS.get(current_platform()):
-        return asset
-    if sys.version_info[:2] == (3, 12):
-        return PORTABLE_ASSETS.get(f"{sys.platform}-{platform.machine()}")
-    return None
-
-
-def _portable_download_base(name: str) -> str:
-    if any(name == filename for filename, _, _ in RUST_STANDALONE_ASSETS.values()):
-        return PORTABLE_RUST_DOWNLOADS
-    return PORTABLE_DOWNLOADS
-
-
 async def portable_request(port, path, body=None, *, timeout=12.0):
     if type(port) is not int or not 0 < port < 65536:
         raise EngineError(ui("engine.portable_request.check_standalone_engine_port"))
+    operation = _portable_operation.get()
+    if operation is not None and operation.port != port:
+        operation = None
+    if operation is not None:
+        operation.check()
+    result = await _portable_http(port, path, body, timeout=timeout)
+    if operation is not None:
+        operation.check()
+        if path != "/api/health" and any(
+            result.get(key) not in (None, "", value)
+            for key, value in operation.identity.fields().items()
+        ):
+            raise EngineVersionMismatch(
+                ui("engine.portable_health.local_standalone_engine_version_does_match")
+            )
+    return result
+
+
+async def _portable_http(port, path, body, *, timeout):
     try:
         async with httpx.AsyncClient(
             timeout=timeout, follow_redirects=False, trust_env=False
@@ -738,10 +815,14 @@ async def portable_catalog(service, port, *, include_unavailable=False):
     return weapons, enemies
 
 
+@portable_operation
 async def _portable_catalog(service, port, *, include_unavailable=False):
     async def fetch():
         result = await portable_request(port, "/api/catalog", timeout=8)
-        if result.get("buildLabel") != PORTABLE_DATA or result.get("schemaVersion") != 3:
+        if (
+            result.get("buildLabel") != current_portable_identity().data_version
+            or result.get("schemaVersion") != 3
+        ):
             raise EngineError(ui("engine.fetch.local_standalone_engine_data_version_does"))
         catalog = {row["path"]: row for row in result["weapons"]}
         fields = (
@@ -799,7 +880,9 @@ async def _portable_catalog(service, port, *, include_unavailable=False):
                     )
         return weapons, enemies, equipment
 
-    weapons, enemies, equipment = await service.portable_catalog.get_or_fetch(str(port), 600, fetch)
+    weapons, enemies, equipment = await service.portable_catalog.get_or_fetch(
+        portable_replay_fingerprint({"port": port}), 600, fetch
+    )
     if not include_unavailable:
         weapons = {
             path: row
@@ -1086,7 +1169,7 @@ async def _resolve_scan_context(service, port, request, catalog_weapon, spec):
     probe.pop("defenseSnapshot", None)
     if "arcanes" in probe:
         probe["arcanes"] = [{**arc, "stacks": 0} for arc in probe["arcanes"]]
-    key = json.dumps([port, probe, panel, modes, alternatives], sort_keys=True)
+    key = portable_replay_fingerprint({"scan": [port, probe, panel, modes, alternatives]})
 
     async def fetch():
         matches = []
@@ -1114,7 +1197,7 @@ async def _resolve_scan_context(service, port, request, catalog_weapon, spec):
                         ui("engine.fetch.panel_matching_is_temporarily_unavailable_specify")
                     ) from exc
                 if (
-                    result.get("buildLabel") != PORTABLE_DATA
+                    result.get("buildLabel") != current_portable_identity().data_version
                     or result.get("selection", {}).get("fireMode") != mode["index"]
                     or (result.get("incarnonChoices") or {}) != route
                 ):
@@ -1170,6 +1253,7 @@ async def _best_scan_replay(port, request, routes, drains):
     return best[1], best[2]
 
 
+@portable_operation
 async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
     """按手填配装或识卡确认的槽位复算。"""
     try:
@@ -1353,7 +1437,8 @@ def validate_fixed_replay(result, request, *, require_build_label=True):
         )
     context = window["context"]
     dps = window["windowDps"]
-    allowed_labels = (PORTABLE_DATA,) if require_build_label else (PORTABLE_DATA, None, "")
+    build_label = current_portable_identity().data_version
+    allowed_labels = (build_label,) if require_build_label else (build_label, None, "")
     if (
         result.get("buildLabel") not in allowed_labels
         or result["damageModel"] != request.get("damageModel", "target")
@@ -1860,7 +1945,7 @@ def _version(data: dict) -> dict:
 
 
 async def _finish_compute(request):
-    # 断开 HTTP 客户端不会停止服务里的计算。调用方取消时也要等本次计算收尾再让位。
+    # 取消调用方后，已经开始的引擎计算或解包线程仍需收尾。
     task = asyncio.create_task(request)
     try:
         return await asyncio.shield(task)
@@ -2038,7 +2123,14 @@ class EngineService:
         self.portable_child_port = 0
         self._configured_port: int | None = None
         self._installing_port = 0
-        self.portable_release = self.root / PORTABLE_TAG
+        self._portable_legacy_release = self.root / PORTABLE_TAG
+        self._portable_active = self.root / "active-rust.json"
+        self.portable_release = self._read_portable_active()
+        self.portable_identity = self._read_portable_identity(self.portable_release)
+        self.portable_generation = 0
+        self._external_portable_identities = {}
+        self._rust_release = None
+        self._release_error = None
         self.token = None
         self.closed = False
         self._install_error = None
@@ -2088,20 +2180,24 @@ class EngineService:
         }
         if portable_port(cfg):
             return {
-                "source_url": PORTABLE_SOURCE_URL,
+                "source_url": REPO + "/releases",
                 "installed": self.portable_installed(),
                 "running": self.task is not None and not self.task.done(),
                 "started": self.portable_child is not None
                 and self.portable_child.returncode is None,
                 "error": self.error,
                 "install_error": error,
-                "release": PORTABLE_FINGERPRINT,
-                "build": PORTABLE_DATA,
+                "release": self.portable_identity.fingerprint
+                if self.portable_installed()
+                else None,
+                "build": self.portable_identity.data_version if self.portable_installed() else None,
+                "available_release": self._rust_release.tag if self._rust_release else None,
+                "release_error": str(self._release_error) if self._release_error else None,
                 "backend": "portable",
                 "runtime": self.portable_runtime(),
                 "upgrade_available": self.portable_upgrade_available(),
                 "local_bundle": (self.root / "portable-runtime.zip").is_file(),
-                "download_supported": portable_asset() is not None,
+                "download_supported": current_platform() in SUPPORTED_RUST_PLATFORMS,
             }
         return {
             "source_url": PORTABLE_SOURCE_URL,
@@ -2178,6 +2274,33 @@ class EngineService:
         self.task = asyncio.create_task(self._install(cfg))
         return self.status()
 
+    def _read_portable_active(self):
+        try:
+            record = json.loads(self._portable_active.read_bytes())
+            name = record["directory"]
+            if isinstance(name, str) and _ACTIVE_PORTABLE_DIR.fullmatch(name):
+                release = self.root / name
+                manifest = json.loads((release / "manifest.json").read_bytes())
+                identity = engine_identity(manifest["fingerprint"], manifest["dataVersion"])
+                if (
+                    manifest.get("runtime") == RUST_RUNTIME
+                    and record["fingerprint"] == identity.fingerprint
+                    and record["dataVersion"] == identity.data_version
+                    and name.startswith("portable-rust-" + identity.fingerprint + "-")
+                ):
+                    return release
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return self._portable_legacy_release
+
+    @staticmethod
+    def _read_portable_identity(release):
+        try:
+            manifest = json.loads((release / "manifest.json").read_bytes())
+            return engine_identity(manifest["fingerprint"], manifest["dataVersion"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return LEGACY_PORTABLE_IDENTITY
+
     def portable_installed(self):
         return (self.portable_release / "manifest.json").is_file()
 
@@ -2185,97 +2308,187 @@ class EngineService:
         return installed_runtime(self.portable_release)
 
     def portable_upgrade_available(self) -> bool:
+        if not self.portable_installed():
+            return False
+        if (self.root / "portable-runtime.zip").is_file():
+            return True
+        if self.portable_runtime() != RUST_RUNTIME:
+            return current_platform() in SUPPORTED_RUST_PLATFORMS
         return (
-            self.portable_installed()
-            and self.portable_runtime() != RUST_RUNTIME
-            and (
-                (self.root / "portable-runtime.zip").is_file()
-                or current_platform() in RUST_STANDALONE_ASSETS
-            )
+            self._rust_release is not None and self._rust_release.identity != self.portable_identity
         )
+
+    async def check_portable_release(self, cfg):
+        if portable_port(cfg) and (self.task is None or self.task.done()):
+            self._release_error = None
+            try:
+                async with httpx.AsyncClient(
+                    follow_redirects=True, timeout=httpx.Timeout(12.0, connect=6.0)
+                ) as client:
+                    release = await asyncio.wait_for(fetch_rust_release(client), 16)
+                if self.task is None or self.task.done():
+                    self._rust_release = release
+            except (InstallIssue, httpx.HTTPError, asyncio.TimeoutError) as exc:
+                self._release_error = _installation_issue(exc)
+                self._rust_release = None
+        return self.status(cfg)
 
     async def _install_portable(self, cfg, port):
         try:
             self.root.mkdir(parents=True, exist_ok=True)
-            upgrade = self.portable_upgrade_available()
-            if not self.portable_installed() or upgrade:
-                with TemporaryDirectory(prefix="portable-install-", dir=self.root) as tmp:
-                    dest = Path(tmp) / "runtime"
-                    dest.mkdir()
-                    bundle = self.root / "portable-runtime.zip"
-                    expected = (
-                        str(cfg.get("damage_engine_portable_bundle_sha256") or "").strip().lower()
-                    )
-                    async with httpx.AsyncClient(
-                        follow_redirects=True, timeout=httpx.Timeout(20.0, connect=6.0)
-                    ) as client:
-                        if not bundle.is_file():
-                            asset = portable_asset()
-                            if asset is None:
-                                raise InstallIssue(
-                                    "platform_unsupported",
-                                    "当前平台暂无匹配的公开运行包，支持 Linux x86_64 / arm64 与 macOS arm64",
-                                )
-                            name, expected, size = asset
-                            bundle = Path(tmp) / name
-                            received = await download_file(
-                                client,
-                                f"{_portable_download_base(name)}/{name}",
-                                bundle,
-                                size,
-                                expected,
-                            )
-                            if received != size:
-                                raise InstallIssue(
-                                    "bundle_size_mismatch",
-                                    "引擎运行包字节数不一致",
-                                    actual=received,
-                                    expected=size,
-                                )
-                        inputs, remaining = await asyncio.to_thread(
-                            unpack, bundle, dest, expected, PORTABLE_FINGERPRINT, PORTABLE_DATA
+            selected = self._rust_release
+            bundle = self.root / "portable-runtime.zip"
+            if (
+                not bundle.is_file()
+                and selected is not None
+                and self.portable_runtime() == RUST_RUNTIME
+                and self.portable_identity == selected.identity
+            ):
+                await self.ensure_portable(port)
+                return
+            with TemporaryDirectory(prefix="portable-install-", dir=self.root) as scratch:
+                tmp = Path(scratch)
+                dest = tmp / "runtime"
+                dest.mkdir()
+                async with httpx.AsyncClient(
+                    follow_redirects=True, timeout=httpx.Timeout(20.0, connect=6.0)
+                ) as client:
+                    if bundle.is_file():
+                        expected = (
+                            str(cfg.get("damage_engine_portable_bundle_sha256") or "")
+                            .strip()
+                            .lower()
                         )
-                        if upgrade and installed_runtime(dest) != RUST_RUNTIME:
-                            raise InstallIssue(
-                                "rust_bundle_required",
-                                "请换用纯 Rust 运行包，或移走本地 portable-runtime.zip 后重新下载",
+                        manifest = await asyncio.to_thread(read_bundle_manifest, bundle, expected)
+                        is_rust = manifest.get("runtime") == RUST_RUNTIME
+                        if is_rust:
+                            identity = engine_identity(
+                                manifest.get("fingerprint"), manifest.get("dataVersion")
                             )
-                        if inputs:
-                            await asyncio.wait_for(
-                                download_inputs(client, dest, inputs, remaining), 100
-                            )
-                    command = portable_command(dest, "--probe")
-                    raw = await self._run(dest, *command, input_bytes=b"", timeout=25)
-                    try:
-                        probe = json.loads(raw)
-                    except (ValueError, TypeError) as exc:
-                        raise InstallIssue("probe_invalid", "运行包探针回执不是合法 JSON") from exc
-                    if (
-                        not isinstance(probe, dict)
-                        or probe.get("ok", command[0] == sys.executable) is not True
-                        or probe.get("engineFingerprint") != PORTABLE_FINGERPRINT
-                        or probe.get("buildLabel") != PORTABLE_DATA
-                    ):
-                        raise InstallIssue(
-                            "probe_version_mismatch",
-                            "运行包探针的版本不符",
-                            fingerprint=PORTABLE_FINGERPRINT,
-                            build=PORTABLE_DATA,
-                        )
-                    async with self.lock:
-                        if self.portable_release.exists():
-                            await self._discard_child("portable_child")
-                            self._managed_health["portable_child"] = _ManagedHealth()
-                            backup = Path(tmp) / "backup"
-                            self.portable_release.rename(backup)
-                            try:
-                                dest.rename(self.portable_release)
-                            except OSError:
-                                backup.rename(self.portable_release)
-                                raise
+                            upstream = manifest.get("upstream")
+                            runtime_digest = manifest.get("runtimeDigest")
+                            if (
+                                not isinstance(upstream, str)
+                                or not UPSTREAM_FORMAT.fullmatch(upstream)
+                                or not isinstance(runtime_digest, str)
+                                or not FINGERPRINT_FORMAT.fullmatch(runtime_digest)
+                            ):
+                                raise InstallIssue("manifest_invalid", "独立引擎运行包清单无效")
                         else:
-                            dest.rename(self.portable_release)
-            await self.ensure_portable(port)
+                            if self.portable_installed():
+                                raise InstallIssue("rust_bundle_required", "请换用纯 Rust 运行包")
+                            identity = LEGACY_PORTABLE_IDENTITY
+                            upstream, runtime_digest = UPSTREAM_REVISION, None
+                    else:
+                        release = selected or await asyncio.wait_for(fetch_rust_release(client), 20)
+                        self._rust_release = release
+                        self._release_error = None
+                        if (
+                            self.portable_runtime() == RUST_RUNTIME
+                            and self.portable_identity == release.identity
+                        ):
+                            await self.ensure_portable(port)
+                            return
+                        is_rust = True
+                        identity, upstream, runtime_digest = (
+                            release.identity,
+                            release.upstream,
+                            release.digest,
+                        )
+                        bundle = tmp / release.name
+                        expected = release.sha256
+                        received = await download_file(
+                            client, release.url, bundle, release.size, expected
+                        )
+                        if received != release.size:
+                            raise InstallIssue(
+                                "bundle_size_mismatch",
+                                "引擎运行包字节数不一致",
+                                actual=received,
+                                expected=release.size,
+                            )
+                    # 解包线程先退出，再由临时目录的上下文清理中止的安装。
+                    inputs, remaining = await _finish_compute(
+                        asyncio.to_thread(
+                            unpack,
+                            bundle,
+                            dest,
+                            expected,
+                            identity.fingerprint,
+                            identity.data_version,
+                            upstream_revision=upstream,
+                            runtime_digest=runtime_digest,
+                            require_rust=is_rust,
+                        )
+                    )
+                    if inputs:
+                        await asyncio.wait_for(
+                            download_inputs(client, dest, inputs, remaining, revision=upstream), 100
+                        )
+
+                raw = await self._run(
+                    dest, *portable_command(dest, "--probe"), input_bytes=b"", timeout=25
+                )
+                try:
+                    probe = json.loads(raw)
+                except (ValueError, TypeError):
+                    raise InstallIssue("probe_invalid", "运行包探针回执不是合法 JSON") from None
+                if (
+                    not isinstance(probe, dict)
+                    or probe.get("ok", not is_rust) is not True
+                    or is_rust
+                    and (type(probe.get("schemaVersion")) is not int or probe["schemaVersion"] != 3)
+                    or any(probe.get(key) != value for key, value in identity.fields().items())
+                ):
+                    raise InstallIssue(
+                        "probe_version_mismatch",
+                        "运行包探针的版本不符",
+                        fingerprint=identity.fingerprint,
+                        build=identity.data_version,
+                    )
+
+                name = "portable-rust-" + identity.fingerprint + "-" + tmp.name.rsplit("-", 1)[-1]
+                candidate = self.root / name if is_rust else self._portable_legacy_release
+                record = tmp / "active"
+                record.write_text(
+                    json.dumps(
+                        {
+                            "directory": name,
+                            "fingerprint": identity.fingerprint,
+                            "dataVersion": identity.data_version,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                async with self.lock:
+                    if self.closed or self._configured_port not in (None, port):
+                        raise EngineError(
+                            ui("engine.ensure_portable.full_simulation_settings_have_changed")
+                        )
+                    dest.rename(candidate)
+                    previous = self.portable_release
+                    previous_identity = self.portable_identity
+                    had_child = (
+                        self.portable_child is not None and self.portable_child.returncode is None
+                    )
+                    self.portable_generation += 1
+                    try:
+                        await self._discard_child("portable_child")
+                        self._managed_health["portable_child"] = _ManagedHealth(port=port)
+                        await self._ensure_portable_locked(
+                            port, candidate, identity, force_spawn=True
+                        )
+                        if is_rust:
+                            record.replace(self._portable_active)
+                    except BaseException:
+                        await self._discard_child("portable_child")
+                        self._managed_health["portable_child"] = _ManagedHealth(port=port)
+                        shutil.rmtree(candidate, ignore_errors=True)
+                        if had_child and not self.closed and self._configured_port in (None, port):
+                            await self._ensure_portable_locked(port, previous, previous_identity)
+                        raise
+                    self.portable_release = candidate
+                    self.portable_identity = identity
         except (
             EngineError,
             httpx.HTTPError,
@@ -2287,24 +2500,42 @@ class EngineService:
         ) as exc:
             self._install_error = ("portable", _installation_issue(exc))
 
-    async def _portable_health(self, port, *, require_fingerprint):
+    async def external_portable_health(self, port):
+        value = await _portable_http(port, "/api/health", None, timeout=0.8)
+        return self._validate_portable_health(value, None, require_fingerprint=False)
+
+    async def _portable_health(self, port, *, require_fingerprint, identity=None):
         value = await portable_request(port, "/api/health", timeout=0.8)
+        expected = identity or (self.portable_identity if require_fingerprint else None)
+        return self._validate_portable_health(
+            value, expected, require_fingerprint=require_fingerprint
+        )
+
+    @staticmethod
+    def _validate_portable_health(value, expected, *, require_fingerprint):
         message = ui("engine.portable_health.local_standalone_engine_version_does_match")
-        if ("buildLabel" in value and value["buildLabel"] != PORTABLE_DATA) or (
-            "schemaVersion" in value and value["schemaVersion"] != 3
+        if (
+            "schemaVersion" in value
+            and (type(value["schemaVersion"]) is not int or value["schemaVersion"] != 3)
+            or expected
+            and value.get("buildLabel", expected.data_version) != expected.data_version
         ):
             raise EngineVersionMismatch(message)
         if (
             value.get("ok") is not True
             or "buildLabel" not in value
             or "schemaVersion" not in value
-            or (require_fingerprint and value.get("engineFingerprint") != PORTABLE_FINGERPRINT)
+            or require_fingerprint
+            and value.get("engineFingerprint") != expected.fingerprint
         ):
             raise EngineError(message)
         return value
 
     async def reconfigure_portable(self, port):
         """让过期请求退出，停止属于旧端口的安装或本机进程。"""
+        if self._configured_port != port:
+            self.portable_generation += 1
+            self._external_portable_identities.clear()
         self._configured_port = port
         task = self.task
         if self._installing_port and self._installing_port != port and task and not task.done():
@@ -2328,40 +2559,65 @@ class EngineService:
                 )
             if not self.portable_installed():
                 return
-            if self.portable_child is not None and self.portable_child_port != port:
-                await self._discard_child("portable_child")
-            if self._managed_health["portable_child"].port != port:
-                self._managed_health["portable_child"] = _ManagedHealth(port=port)
+            await self._ensure_portable_locked(port, self.portable_release, self.portable_identity)
 
-            async def spawn():
+    async def _ensure_portable_locked(self, port, release, identity, *, force_spawn=False):
+        if self.portable_child is not None and self.portable_child_port != port:
+            await self._discard_child("portable_child")
+        if self._managed_health["portable_child"].port != port:
+            self._managed_health["portable_child"] = _ManagedHealth(port=port)
+
+        async def spawn():
+            if force_spawn:
                 try:
-                    command = portable_command(self.portable_release, "--port", str(port))
-                except ValueError as exc:
-                    if not isinstance(exc, InstallIssue):
-                        exc = InstallIssue("manifest_invalid", "独立引擎运行包清单无效")
-                    message = {"zh": str(exc)}.get(i18n.locale_spec().id) or ui(
-                        "engine.ensure_portable.invalid_runtime"
+                    _, writer = await asyncio.wait_for(
+                        asyncio.open_connection("127.0.0.1", port), 0.5
                     )
-                    raise EngineError(message, detail_code=exc.detail_code) from exc
-                with (self.root / "install.log").open("ab") as log:
-                    proc = await asyncio.create_subprocess_exec(
-                        *command,
-                        cwd=self.portable_release,
-                        start_new_session=True,
-                        stdout=log,
-                        stderr=log,
+                except OSError:
+                    pass
+                else:
+                    writer.close()
+                    await writer.wait_closed()
+                    raise EngineError(
+                        ui("engine.ensure_healthy.managed_engine_failed_startup_check"),
+                        detail_code="startup_check_failed",
                     )
-                self.portable_child_port = port
-                return proc
+            try:
+                command = portable_command(release, "--port", str(port))
+            except ValueError as exc:
+                if not isinstance(exc, InstallIssue):
+                    exc = InstallIssue("manifest_invalid", "独立引擎运行包清单无效")
+                message = {"zh": str(exc)}.get(i18n.locale_spec().id) or ui(
+                    "engine.ensure_portable.invalid_runtime"
+                )
+                raise EngineError(message, detail_code=exc.detail_code) from exc
+            with (self.root / "install.log").open("ab") as log:
+                proc = await asyncio.create_subprocess_exec(
+                    *command,
+                    cwd=release,
+                    start_new_session=True,
+                    stdout=log,
+                    stderr=log,
+                )
+            self.portable_child_port = port
+            return proc
 
-            await self._ensure_healthy(
-                "portable_child",
-                lambda: self._portable_health(port, require_fingerprint=True),
-                spawn,
-                attempts=80,
-                interval=0.25,
-                startup_timeout=20,
-            )
+        async def probe():
+            # 更新时要求新进程成功启动，避免命中同端口的其他进程。
+            if force_spawn and self.portable_child is None:
+                raise EngineUnreachable()
+            if identity == self.portable_identity:
+                return await self._portable_health(port, require_fingerprint=True)
+            return await self._portable_health(port, require_fingerprint=True, identity=identity)
+
+        await self._ensure_healthy(
+            "portable_child",
+            probe,
+            spawn,
+            attempts=80,
+            interval=0.25,
+            startup_timeout=20,
+        )
 
     async def _install(self, cfg: dict):
         phase = "download"

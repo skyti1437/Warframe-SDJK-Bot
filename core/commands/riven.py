@@ -1058,6 +1058,7 @@ class RivenCommands:
         status = local.status()
         return riven_read_selection(True, status) == "single"
 
+    @damage_engine.portable_operation
     async def _h_riven_traits(self, parsed, event, platform) -> Reply:
         """按武器列出词条推荐及出售参考。"""
         title = ui("riven.recommend.riven_reroll_suggestions")
@@ -1239,6 +1240,7 @@ class RivenCommands:
             footer=fmt.fmt_platform_footer(platform, ui("riven.recommend.reference_build")),
         )
 
+    @damage_engine.portable_operation
     async def _h_loadout_recommend(self, parsed, event, platform) -> Reply:
         """按模式提供参考配装，带实卡时锁卡重搜。"""
         title = ui("riven.recommend.build_recommendations")
@@ -1575,6 +1577,7 @@ class RivenCommands:
             footer=fmt.fmt_platform_footer(platform, ui("riven.recommend.built_around_your_riven")),
         )
 
+    @damage_engine.portable_operation
     async def _h_riven_analysis(self, parsed, event, platform) -> Reply:
         """紫卡文字或截图的常规指令入口。"""
         if RA.has_upgrade_preview_lines(parsed.content):

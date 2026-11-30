@@ -2539,6 +2539,8 @@ class WebPanel:
             return _panel_error("engine.unavailable", "伤害引擎管理器不可用", status=None, ok=False)
         if body.get("action") == "install" and body.get("confirmed") is True:
             return {"ok": True, **service.install(self.p.cfg or {})}
+        if body.get("action") == "check_release":
+            return {"ok": True, **await service.check_portable_release(self.p.cfg or {})}
         if body.get("action") == "check":
             try:
                 return await service.check(dict(self.p.cfg or {}))
