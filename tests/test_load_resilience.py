@@ -385,7 +385,7 @@ def _atomic_write_recovery():
             hook = (
                 patch("core.paths.tempfile.NamedTemporaryFile", partial_file)
                 if mode == "partial-write"
-                else patch("core.paths.os.replace", side_effect=OSError("fixture replace denied"))
+                else patch.object(Path, "replace", side_effect=OSError("fixture replace denied"))
             )
             try:
                 with hook:
