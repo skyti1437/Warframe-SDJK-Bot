@@ -6,6 +6,22 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.3.9
+
+**Cross-platform standalone Rust engine (Windows added), opt-in damage commands, Traditional Chinese OCR upgrade, and AstrBot v4.30 alignment**
+
+- **4-platform standalone damage engine & smaller plugin package**:
+  - Added native **Windows x86_64** support (statically linked CRT, no VC++ Redistributable required) to the standalone Rust damage engine alongside Linux x86_64, Linux arm64, and macOS arm64, with one-click panel installation and independent hot updates.
+  - Removed legacy bundled precomputed tables that became stale across engine updates, reducing the marketplace package from ~9.2 MB to ~6.8 MB.
+  - Unified all damage calculations onto the standalone Rust engine and retired the legacy built-in Python estimator. On fresh installs, the 4 engine-backed commands (`damage`, `scandamage`, `loadoutrecommend`, `riventraits`) are **disabled by default** in **Command Switches**; enabling any of them before installing the engine opens a prompt guiding admins to the **Damage Engine** page (existing legacy configs migrate smoothly).
+- **Local Riven OCR & Traditional Chinese recognition upgrades**:
+  - Added **Windows x86_64 (CPython 3.12)** one-click auto-deploy for Local Riven OCR, added 4 recognition modes (including local-first with cloud fallback), streamlined the panel setup to 2 steps, and deduplicated unsupported-platform notices.
+  - Upgraded official Traditional Chinese riven and loadout OCR to resolve directly to canonical English IDs across all 51 riven stats, fixing long-stat wrapping, duplicate-line misreads, and footer anchors; `riventraits` cards now display key reference arcane/mechanic drivers.
+- **AstrBot v4.28 → v4.30 alignment & reliability fixes**:
+  - Fixed group policy, subscription quota, and daily digest isolation under AstrBot `unique_session` while preserving existing archives.
+  - Aligned with AstrBot v4.30: localized sidebar view title, masked `damage_engine_token` input, single-select labels/subtitles, dynamic host theme color tokens, and literal QQ active progress messages.
+  - Fixed 12 world-state expiry window, rotation/Baro/valence, and trilingual subscription edge cases; hid the `loadoutrecommend` button on `analysis` cards when build recommendations are disabled; significantly sped up startup warmup and card rendering.
+
 ## v1.3.8
 
 **Update the standalone Rust damage engine from the admin panel**
