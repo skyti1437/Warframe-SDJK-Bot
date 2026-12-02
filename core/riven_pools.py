@@ -16,12 +16,12 @@ Public Export、warframe-public-export-plus（MIT）和 WM 挂单抽样生成。
 
 from __future__ import annotations
 
-import json
+import math
 import re
 from typing import Optional
 
 from . import paths
-from .logging_compat import logger
+from .damage_calc import _SKIP_TYPES, panel_damage, playable_weapon_rows
 from .riven_analysis import _BASE, _CLASS_IDX
 
 POOLS_NAME = "de/riven_pools.json"
@@ -31,25 +31,6 @@ PHYSICAL_STATS = ("impact_damage", "puncture_damage", "slash_damage")
 
 # 武器「守护」类别（weapons_stats.json 的 category）
 _SENTINEL_CAT = "sentinel"
-
-_POOLS: Optional[dict] = None
-
-
-def _load_pools() -> dict:
-    """惰性加载词条池证据表；缺失/损坏 ⇒ 空表（退化为「只按职业池列」，不阻断查询）。"""
-    global _POOLS
-    if _POOLS is None:
-        try:
-            raw = json.loads(paths.read_path(POOLS_NAME).read_text(encoding="utf-8"))
-            _POOLS = raw if isinstance(raw, dict) else {}
-        except Exception:  # noqa: BLE001 - 表缺失退回职业池，不阻断
-            logger.warning("[sdjk] 紫卡词条池表缺失/损坏，退化为仅按职业池过滤")
-            _POOLS = {}
-        logger.info(
-            "[sdjk] 紫卡词条池已加载：家族 %d 条",
-            len((_POOLS.get("families") or {}) if _POOLS else {}),
-        )
-    return _POOLS
 
 
 @paths.table_index("weapons_stats.json")
@@ -73,53 +54,29 @@ def class_pool(cls: str) -> dict:
     生成，已含 44.0.3 霰弹枪变焦、近战 9 个融合词条、近战「近战伤害」不出负面 —— 原先手工打的三处
     补丁（_POOL_EXTRA / _POOL_PATCH / _POOL_OVERRIDE）与新数据逐项一致，已删除。
     """
+    pools = paths.table_section(paths.load_table(POOLS_NAME), "class_pools")
+    limits = paths.table_section(pools, cls)
+    if not limits:
+        seed = paths.load_table(POOLS_NAME, root=paths.PKG_DATA)
+        limits = paths.table_section(paths.table_section(seed, "class_pools"), cls)
+    return {k: dict(v) for k, v in limits.items() if isinstance(v, dict)}
+
+
+@paths.table_index(POOLS_NAME)
+def _family_key_index(raw: dict) -> dict:
+    """索引和家族证据来自同一版本，兼容 name: 前缀与大小写。"""
     return {
-        k: dict(v) for k, v in ((_load_pools().get("class_pools") or {}).get(cls) or {}).items()
+        k.lower(): v for k, v in paths.table_section(raw, "families").items() if isinstance(v, dict)
     }
-
-
-def _pool_ids(cls: str) -> set:
-    """该职业**有**哪些词条（DE 官方现行紫卡模板）。
-
-    为什么不用 `_BASE` 的非 None 列当唯一判据：`_BASE` 是 wiki 表的手工转录，
-    `attack_speed` / `fire_rate` 两行数值相同且**列列都有值** ⇒ 单用它会让霰弹枪
-    同时列出「射速」与「攻速」（只有近战才有攻速）。DE 的导出池是按职业列的真源。
-    """
-    return set(class_pool(cls))
-
-
-_KEY_INDEX: Optional[dict] = None
-
-
-def _family_key_index() -> dict:
-    """``families`` 键的**小写索引**（小写键 → 真实键）。
-
-    为什么需要：生成器给「家族表里还没有的新武器」按 ``name:<英文名>`` 存键并**保留原大小写**
-    （如 ``name:Aksondol``），而 `matching.family_key` 对查不到的武器名返回**小写**形式
-    （``aksondol``）⇒ 精确查键必然落空，整条抽样证据被静默丢掉。
-    2026-10-26 部署实测：Aksondol（P1 新增武器）的「抽样注脚」从来不出现。
-    """
-    global _KEY_INDEX
-    if _KEY_INDEX is None:
-        fams = _load_pools().get("families") or {}
-        _KEY_INDEX = {str(k).lower(): k for k in fams}
-    return _KEY_INDEX
 
 
 def family_entry(family_root: str) -> dict:
     """家族证据行（按我方家族根查；查不到返回 {}）。"""
     if not family_root:
         return {}
-    fams = _load_pools().get("families") or {}
-    # 家族表里还没有的新武器，生成器按 `name:<英文名>` 存（family_members 对它们返回原名作根）
-    for key in (family_root, f"name:{family_root}"):
-        if key in fams:
-            return fams[key]
-    # 兜底：大小写无关（`family_key` 对新武器返回小写、生成器保留原大小写）
-    low = str(family_root).lower()
     idx = _family_key_index()
-    real = idx.get(low) or idx.get(f"name:{low}")
-    return (fams.get(real) or {}) if real else {}
+    family_root = family_root.lower()
+    return idx.get(family_root, idx.get(f"name:{family_root}", {}))
 
 
 def family_members(en: str, index=None) -> tuple[str, list[str]]:
@@ -140,24 +97,34 @@ def _family_weapons(members: list[str]) -> list[dict]:
     idx = _load_weapons()
     out = []
     for m in members:
-        out.extend(idx.get(_norm(m)) or [])
+        out.extend(playable_weapon_rows(idx.get(_norm(m)) or []))
     return out
 
 
-def _physical_shares(recs: list[dict]) -> dict[str, float]:
+def _physical_shares(recs: list[dict]) -> Optional[dict[str, float]]:
     """家族内**任一形态**上每种物理伤害的最大占比（wfsim：取家族所有形态的并集）。"""
-    best = {"impact": 0.0, "puncture": 0.0, "slash": 0.0}
+    best = {}
     for v in recs:
-        for a in v.get("attacks") or []:
-            dmg = a.get("damage") or {}
-            tot = sum(x for x in dmg.values() if isinstance(x, (int, float)))
+        attacks = (
+            paths.table_section(a, "damage") for a in v.get("attacks") or () if isinstance(a, dict)
+        )
+        for dmg in (panel_damage(v), *attacks):
+            tot = sum(
+                x
+                for k, x in dmg.items()
+                if k != "total"
+                and k.lower() not in _SKIP_TYPES
+                and isinstance(x, (int, float))
+                and math.isfinite(x)
+                and x > 0
+            )
             if tot <= 0:
                 continue
-            for k in best:
+            for k in ("impact", "puncture", "slash"):
                 x = dmg.get(k) or 0
-                if isinstance(x, (int, float)):
-                    best[k] = max(best[k], x / tot)
-    return best
+                share = x / tot if isinstance(x, (int, float)) and math.isfinite(x) else 0.0
+                best[k] = max(best.get(k, 0.0), share)
+    return best or None
 
 
 def _flies(recs: list[dict]) -> bool:
@@ -169,6 +136,8 @@ def _flies(recs: list[dict]) -> bool:
     """
     for v in recs:
         for a in v.get("attacks") or []:
+            if not isinstance(a, dict):
+                continue
             if (a.get("shot_type") or "").strip().lower() == "projectile":
                 return True
             if a.get("falloff"):
@@ -190,7 +159,7 @@ def derived_for(
     是 wfsim 的推断，DE 规则里没有这条限制，已删除。
     """
     fam = family_entry(family_root)
-    has_data = "projectile" in fam
+    has_data = isinstance(fam.get("projectile"), bool)
     recs = [] if has_data else _family_weapons(members)
     sentinel = (
         bool(fam.get("sentinel"))
@@ -217,11 +186,14 @@ def _phys_shares_for(members: list[str], family_root: str = "") -> Optional[dict
     Zaw 打击部件 / 组合枪枪膛故意没有 phys：紫卡绑定的部件在官方数据里只有占位伤害，组装后的比例
     不能套 25% 规则（我方抽样 Sepfahn、Plague Kripath 三种物理词条都出现过）⇒ 返回 None、标「?」。"""
     recs = _family_weapons(members)
-    if recs:
-        return _physical_shares(recs)
+    if shares := _physical_shares(recs):
+        return shares
     phys = family_entry(family_root).get("phys") if family_root else None
-    if isinstance(phys, dict):
-        return {k: float(phys.get(k) or 0.0) for k in ("impact", "puncture", "slash")}
+    if isinstance(phys, dict) and all(
+        isinstance(phys.get(k), (int, float)) and 0 <= phys[k] <= 1
+        for k in ("impact", "puncture", "slash")
+    ):
+        return phys
     return None
 
 
@@ -243,7 +215,7 @@ def unconfirmed_for(cls: str, family_root: str, members: list[str]) -> set[str]:
     没有伤害数据的）⇒ 照列并标「?」；我方抽样见过的照常确认。抽样没见过的另由 `survey_unseen` 合并。"""
     if _phys_shares_for(members, family_root) is not None:
         return set()
-    seen = set((family_entry(family_root).get("survey") or {}).get("rollable") or [])
+    seen = set(paths.table_section(family_entry(family_root), "survey").get("rollable") or [])
     return {sid for sid in PHYSICAL_STATS if sid not in seen}
 
 
@@ -266,7 +238,7 @@ def excluded_for(
         if s not in PHYSICAL_STATS
     }
     out |= physical_excluded(members, family_root)
-    survey = family_entry(family_root).get("survey") or {}
+    survey = paths.table_section(family_entry(family_root), "survey")
     out.difference_update(survey.get("rollable") or ())
     out.difference_update(_physical_evidence(family_root, positive=positive))
     return out
@@ -274,7 +246,7 @@ def excluded_for(
 
 def survey_unseen(family_root: str) -> tuple[set, dict]:
     """我方 WM 挂单抽样里没见过的词条 ``(id 集合, {"surveyed": 日期, "n": 样本量})``。"""
-    survey = family_entry(family_root).get("survey") or {}
+    survey = paths.table_section(family_entry(family_root), "survey")
     ids = set(survey.get("never") or []) - set(survey.get("rollable") or [])
     return ids, {"surveyed": survey.get("surveyed") or "", "n": survey.get("n") or 0}
 
@@ -289,7 +261,7 @@ def available(
     """该武器**可列**的词条：``(可用 id 列表, 未确认 id 集合)``。
 
     ``positive=True`` 取正面表、``False`` 取负面表。判据三层叠加：
-      ① 职业池有这个词条（DE 导出池 `_pool_ids`，另要求 `_BASE` 该列非 None ——
+      ① 职业池有这个词条（DE 导出池，另要求 `_BASE` 该列非 None ——
          拿不到基值就画不出区间）；
       ② 正负限制允许（`class_pools` 的 ``bonus`` / ``malus``）；
       ③ 不在 `excluded_for` 里。
@@ -310,17 +282,12 @@ def available(
     )
     unc.difference_update(sid for sid, confirmed in evidence.items() if confirmed)
     pool = class_pool(cls)
-    in_pool = _pool_ids(cls)
     out = []
     for sid, base in _BASE.items():
         if base[idx] is None:  # 该职业拿不到基值
             continue
-        if sid not in in_pool:  # 该职业的池子里没有这个词条
-            continue
         lim = pool.get(sid) or {}
-        if positive and lim.get("bonus") is False:
-            continue
-        if not positive and lim.get("malus") is False:
+        if lim.get("bonus" if positive else "malus") is not True:
             continue
         if sid in excl:
             continue

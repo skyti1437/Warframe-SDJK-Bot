@@ -10,10 +10,18 @@ exact 若给出，仅检验首个开括号前、原数值之后的完整基础�
 from __future__ import annotations
 
 import copy
-import math
 import re
 import unicodedata
 from statistics import median
+
+from ..riven_analysis import FOOTER_LABEL
+from .base_worker import pixel_box as _box
+
+
+def _line_height(analysis, rows):
+    return analysis.get("diagnostics", {}).get("line_height") or median(
+        row["box"][3] - row["box"][1] for row in rows.values()
+    )
 
 
 def recover_category_fragments(analysis, raw, exact):
@@ -35,7 +43,7 @@ def recover_category_fragments(analysis, raw, exact):
     }
     if not rows or not result.get("accepted_region") or len(lines) != len(sources):
         return result, []
-    height = median(row["box"][3] - row["box"][1] for row in rows.values())
+    height = _line_height(result, rows)
     proposals, deleted = [], set()
     for index in range(1, len(lines)):
         before = index - 1
@@ -44,13 +52,17 @@ def recover_category_fragments(analysis, raw, exact):
         ):
             continue
         # 已有开括号的路径交给严格括注归并；不能借本分支吞未知说明。
-        if any(c in lines[before] for c in "(（)）") or re.search(r"[+＋\-−%％]", lines[index]):
+        if (
+            any(c in lines[before] for c in "(（)）")
+            or _SIGNED.search(lines[index])
+            or re.search(r"[%％]", lines[index])
+        ):
             continue
         name, span, extraction = _extract(lines[before])
         if not name or extraction != "leading_numeric":
             continue
         combined = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name + lines[index])).casefold()
-        combined = combined.removesuffix(")")
+        combined = combined.removesuffix(")").replace("×", "x")
         matches = set()
         for annotation, sid in CATEGORY_ANNOTATIONS.items():
             variants = {annotation}
@@ -108,7 +120,7 @@ _SIGNED = re.compile(rf"[+＋\-−–—－\ufe63负]\s*{_NUMBER}\s*[%％]?", re
 _VALUE = re.compile(rf"(?:[+＋\-−–—－\ufe63负xX×]\s*{_NUMBER}|{_NUMBER}\s*[xX×])")
 _LEADING_MULTIPLIER = re.compile(rf"^\s*[xX×]\s*{_NUMBER}\s*(.*)$")
 _TRAILING_MULTIPLIER = re.compile(rf"^(.*?)\s*[xX×]\s*{_NUMBER}\s*[)）]\s*$")
-_FOOTER = re.compile(r"^(?:段位|内融|循环次数|容量|极性|确认|取消)")
+_FOOTER = FOOTER_LABEL
 _LETTER = re.compile(r"[A-Za-z\u3400-\u9fff]")
 
 
@@ -129,18 +141,6 @@ def _brackets(text):
             if depth == 0:
                 closing = i
     return depth, first, closing
-
-
-def _box(row):
-    try:
-        points = row["quad"]
-        xs, ys = [float(p[0]) for p in points], [float(p[1]) for p in points]
-        if not xs or not all(math.isfinite(v) for v in xs + ys):
-            return None
-        box = [min(xs), min(ys), max(xs), max(ys)]
-        return box if box[2] > box[0] and box[3] > box[1] else None
-    except (KeyError, TypeError, ValueError, IndexError):
-        return None
 
 
 def _union(boxes):
@@ -207,7 +207,7 @@ def merge_parenthesized_continuations(analysis, raw, exact=None):
             rows[i] = {**row, "box": box}
     if not rows:
         return result, proposals
-    height = median(row["box"][3] - row["box"][1] for row in rows.values())
+    height = _line_height(result, rows)
     lines = result.get("lines", [])
     sources = result.get("line_sources", [])
     if not isinstance(lines, list) or not isinstance(sources, list) or len(lines) != len(sources):

@@ -68,11 +68,11 @@
                  margin-bottom: 12px; max-width: 1080px; padding: 4px 0; }
   .languagebar #panelLocale { inline-size: min(52vw, 16rem); min-width: 0; margin: 0; text-overflow: ellipsis; }
   .languagebar #reload { flex: none; white-space: nowrap; }
-  :is(#languageDialog, #languageInstallDialog) { box-sizing: border-box; width: min(34rem, calc(100% - 24px));
+  :is(#languageDialog, #languageInstallDialog, #commandEnableDialog) { box-sizing: border-box; width: min(34rem, calc(100% - 24px));
                     color: var(--ink); background: var(--panel); border: 1px solid var(--gold-dim); padding: 20px; }
-  :is(#languageDialog, #languageInstallDialog)::backdrop { background: var(--scrim); }
-  :is(#languageDialog, #languageInstallDialog) h2 { font-size: 17px; margin: 0 0 14px; color: var(--gold-bright); }
-  :is(#languageDialog, #languageInstallDialog) :is(h2, p, button) { overflow-wrap: anywhere; }
+  :is(#languageDialog, #languageInstallDialog, #commandEnableDialog)::backdrop { background: var(--scrim); }
+  :is(#languageDialog, #languageInstallDialog, #commandEnableDialog) h2 { font-size: 17px; margin: 0 0 14px; color: var(--gold-bright); }
+  :is(#languageDialog, #languageInstallDialog, #commandEnableDialog) :is(h2, p, button) { overflow-wrap: anywhere; }
   #languageDialog :is(h2, p) > span { display: block; }
   #languageDialog :is(h2, p) > span + span { margin-top: .35em; }
   #languageChoices { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr)); }
@@ -83,8 +83,8 @@
   .language-pack { display: grid; gap: 8px; justify-items: start; padding-block: 10px; }
   .language-pack + .language-pack { border-top: 1px solid var(--line); }
   @media (max-width: 480px) { #languageChoices { grid-template-columns: minmax(0, 1fr); } }
-  :is(#panelLocale, #languageDialog button, #languageInstallDialog button):focus-visible {
-    outline: 2px solid var(--cyan); outline-offset: 3px;
+  :is(#panelLocale, #languageDialog button, #languageInstallDialog button, #commandEnableDialog button):focus-visible {
+    outline: 2px solid var(--astrbot-color-primary, var(--cyan)); outline-offset: 3px;
   }
 
   /* —— 面板：暖金描边 + 四角金饰 —— */
@@ -410,7 +410,7 @@
   .vocr .ocrKv { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 4px 10px; margin: 8px 0; font-size: 13px; }
   .vocr .ocrKv > span:nth-child(odd) { color: var(--ink-faint); }
   .vocr .ocrPath { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
-  .vocr progress { display: block; width: 100%; height: 8px; margin: 4px 0 8px; accent-color: var(--gold); }
+  .vocr progress, #engineInstallState progress { display: block; width: 100%; height: 8px; margin: 4px 0 8px; accent-color: var(--gold); }
   .vocr .vpBar button { white-space: normal; max-width: 100%; text-align: left; }
   .vocr img.ocrPrev { display: block; max-width: min(100%, 360px); max-height: 240px; margin-top: 8px; border: 1px solid var(--line); background: var(--panel); object-fit: contain; }
   .vocr .ocrRes { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--line); background: var(--panel); }
@@ -431,13 +431,17 @@
   .vmode { margin: 4px 0 10px; padding: 10px 12px; border: 1px solid var(--hair); background: var(--panel-alt); overflow-wrap: anywhere; }
   .vmode .rmTop { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 6px; }
   .vmode .rmTop > b { font-size: 14px; color: var(--ink); letter-spacing: .06em; }
-  .vmode .rmCards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; margin: 8px 0; }
-  .vmode .rmCard { padding: 8px 10px; border: 1px solid var(--hair); background: var(--panel); font-size: 13px; }
+  .vmode .rmCards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+  .vmode .rmCard { display: flex; flex-direction: column; padding: 8px 10px; border: 1px solid var(--hair); background: var(--panel); font-size: 13px; }
+  .vmode .rmCard > button { margin-top: auto; align-self: flex-start; max-width: 100%; white-space: normal; text-align: left; }
+  @media (max-width: 680px) {
+    .vmode .rmCards { grid-template-columns: 1fr; }
+  }
   .vmode .rmCard.on { border-color: var(--ok); box-shadow: inset 3px 0 0 var(--ok); }
   .vmode .rmHead { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; }
   .vmode .rmHead .tag { white-space: normal; }
   .vmode .rmGo { display: inline-block; margin-top: 4px; color: var(--gold); font-size: 12px; text-decoration: none; }
-  .vmode details.rmMore { margin-top: 4px; }
+  .vmode details.rmMore { margin: 4px 0; }
   .vmode details.rmMore > summary { cursor: pointer; color: var(--gold-dim); font-size: 12px; }
   .vmode .kv { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 4px 10px; font-size: 13px; margin-top: 6px; }
   .vmode .kv > span:nth-child(odd) { color: var(--ink-faint); }
@@ -741,7 +745,7 @@
     </table></div>
     <div id="fontSample" class="sample"></div>
     <div class="sub">添加字体</div>
-    <div class="row"><button id="fontDl">安装增强字体包（约 33.4 MB）</button>
+    <div class="row"><button id="fontDl" disabled>下载完整字库</button>
       <span class="hint">随包 Regular 覆盖一级通用规范汉字和业务语料。增强包提供完整的简中正文和粗体。</span></div>
     <div class="row"><input type="text" id="fontUrl" placeholder="https://…/字体.ttf（.ttf / .otf / .ttc 直链）" style="flex:1;min-width:220px" />
       <button id="fontImport">从链接导入</button><span class="result" id="r-import"></span></div>
@@ -756,14 +760,14 @@
 
 <!-- ============ 识图 ============ -->
 <section data-view="engine">
-  <div class="pagehead"><h2>伤害引擎</h2><span class="desc">切换伤害计算模式，配置「识卡」的读取渠道</span></div>
+  <div class="pagehead"><h2>伤害引擎</h2><span class="desc" id="engineDescription"></span></div>
   <section class="panel"><i class="c1"></i><i class="c2"></i>
-    <div class="ptitle"><h3>计算模式与服务</h3><span class="ext"></span></div>
+    <div class="ptitle"><h3 id="engineSettingsTitle"></h3><span class="ext"></span></div>
     <div id="engineFields"><div class="hint">读取中…</div></div>
   </section>
   <section class="panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>下载与连接</h3><span class="ext"></span></div>
-    <p class="hint" id="engineDownloadHint">支持 Linux x86_64 / arm64 与 macOS arm64，无需特定 Python 版本。</p>
+    <p class="hint" id="engineDownloadHint"></p>
     <div id="engineInstallState" class="result" aria-live="polite"></div>
     <div class="vpBar">
       <button class="sm" id="engineInstall" disabled>下载并部署</button>
@@ -775,7 +779,7 @@
   </section>
   <details class="panel grp vtask" id="vScan" data-vtask="scan" data-required-commands="scan scandamage" open><i class="c1"></i><i class="c2"></i>
     <summary class="ptitle"><h3>配卡识卡</h3><span class="tag dim commandDisabled" hidden>相关指令已关闭</span><span class="ext"></span></summary>
-    <div class="hint vnote">配卡识卡为实验功能，默认关闭。识别可能较慢，自定义武器名与槽位遮挡会影响结果。可在「指令开关」启用识卡和识卡伤害。</div>
+    <div class="hint vnote" id="engineScanNote"></div>
     <div class="hint vnote">配卡截图左上角的标题可能是玩家自定义的武器名：按原文读取，不根据 MOD 或紫卡名称推测官方武器。</div>
     <div id="vScanStatus" class="vtaskStatus"></div>
     <div class="vsub"><b>模型渠道</b><span class="hint">通过模型 API 读图；只列宿主已加载的渠道，列出来不代表支持识图</span></div>
@@ -783,25 +787,6 @@
     <div class="vsub"><b>固定方案</b><span class="hint">只列覆盖识卡步骤的方案；查看、选择都不会启用</span></div>
     <div id="vScanPresets" class="psCards"></div>
   </details>
-  <section class="panel" id="engineComparison"><i class="c1"></i><i class="c2"></i>
-    <div class="ptitle"><h3>两种模式怎么选</h3><span class="ext"></span></div>
-    <div class="scroll"><table class="cards">
-      <thead><tr><th scope="col">用途</th><th scope="col">内置估算（默认）</th><th scope="col">完整模拟（独立引擎）</th></tr></thead>
-      <tbody>
-        <tr><td>伤害与识卡伤害</td><td>仅用基础公式估算单次命中伤害与 DPS。</td><td>模拟开火、装填和异常，按所选时长计算平均 DPS。识卡的首张结果仍用公式，确认槽位、等级和装备后，详情可使用完整模拟。</td></tr>
-        <tr><td>配卡、词条与紫卡</td><td>默认标准靶的无紫卡配装和全词条对照随包提供，命中即可查看。词条默认显示 3+1−，可切换为 2+1−。</td><td>自定义靶标、随包未收录的场景、实卡锁卡重搜和完整伤害模拟使用独立引擎。</td></tr>
-        <tr><td>本地缓存</td><td>随包结果直接读取。</td><td>实时参考配装、词条推荐和拆卡对照算完后自动存盘。实卡重搜与完整模拟结果使用本地短时缓存。</td></tr>
-      </tbody>
-    </table></div>
-    <details class="hint">
-      <summary>计算口径</summary>
-      <p>默认标准靶为钢铁之路 170 级凶魂百夫长，躯干命中，无超宏、无盾，模拟 30 秒。</p>
-      <p>完整模拟按所选时长计算平均 DPS。内置实战 DPS 假定异常已叠层，不计爬升、掉层、击杀截断或首领伤害衰减。</p>
-      <p>内置估算按火、冰、电、毒的顺序配对元素。游戏内组合还取决于 MOD 槽位与武器自带元素。</p>
-      <p>内置护甲减伤为 90% × √(护甲 / 2700)，上限为 90%。基伤、多重和暴击词条各自在组内相加，派系伤害独立乘算。弱点倍率优先使用目标部位数据。</p>
-      <p>火焰持续刷新时，平均层数等于每秒触发次数乘以输出时长再除以 2。触发间隔超过 6 秒时，每层独立到期。</p>
-    </details>
-  </section>
   <div class="savebar" id="engineSavebar"><span id="engineSaveInfo"></span><span class="grow"></span>
     <button id="engineDiscard">撤销改动</button><button class="primary" id="engineSave">保存引擎设置</button></div>
   <div id="engineSaveResult" class="result" style="margin-top:8px"></div>
@@ -926,9 +911,17 @@
       <thead><tr><th>数据</th><th>来源</th><th>许可</th></tr></thead>
       <tbody id="aboutSources"></tbody>
     </table></div>
-    <p class="hint">内置伤害估算的机制与数值口径曾参考 WFSim（magenie33/wfsim）作交叉核对；独立引擎与随包参考配装/词条矩阵基于 warframe-weapon-loadout-build 构建。</p>
+    <p class="hint" id="engineAbout"></p>
   </section>
 </section>
+<dialog id="commandEnableDialog" aria-labelledby="commandEnableHeading" aria-describedby="commandEnableInfo">
+  <h2 id="commandEnableHeading"></h2>
+  <p id="commandEnableInfo"></p>
+  <div class="row">
+    <button type="button" id="commandEnableConfirm" class="primary"></button>
+    <button type="button" id="commandEnableCancel" autofocus>取消</button>
+  </div>
+</dialog>
 </div>
 </div>
 
@@ -949,10 +942,10 @@
     <button type="button" id="languageInstallCancel" autofocus></button>
   </div>
 </dialog>
-
 <script type="module">
   // 页面接口由 AstrBot 注入在文档末尾；module 脚本在文档解析完成后才执行，届时已就绪
-  const hostBridge = window.AstrBotPluginPage || window.AstrBotPluginView;
+  const hostBridge = [window.AstrBotPluginView, window.AstrBotPluginPage].find(candidate =>
+    ["ready", "apiGet", "apiPost"].every(method => typeof candidate?.[method] === "function"));
   const bridge = hostBridge && {
     ready: (...args) => hostBridge.ready(...args),
     apiGet: async (...args) => panelReply(await hostBridge.apiGet(...args)),
@@ -1724,7 +1717,7 @@
       ["word.configuration_operation_running", "配置操作进行中", "Configuration operation running"],
       ["word.rapidocr_is_unavailable_in_the_backend_engine_list", "后端引擎列表里没有 RapidOCR", "RapidOCR is unavailable in the backend engine list"],
       ["word.download_set_up_optional", "下载并部署（可选）", "Download & set up (optional)"],
-      ["word.downloads_and_verifies_the_pinned_dependencies_and_models_then_creates_a_dedicated_python_environment_on_the_plugin_host_the_backend_checks_for_linux_x86_64_and_cpython_3_12", "在插件所在机器下载冻结清单里的依赖与模型并核对 SHA256，再创建专用 Python 环境；自动部署只支持 Linux x86_64 / CPython 3.12，由后端判断。", "Downloads and verifies the pinned dependencies and models, then creates a dedicated Python environment on the plugin host. The backend checks for Linux x86_64 and CPython 3.12."],
+      ["word.downloads_and_verifies_the_pinned_dependencies_and_models_then_creates_a_dedicated_python_environment_on_the_plugin_host_the_backend_checks_for_linux_x86_64_and_cpython_3_12", "在插件主机上下载依赖和模型，核对 SHA256 并创建专用 Python 环境。", "Downloads dependencies and models on the plugin host, verifies their SHA256 hashes, and creates a dedicated Python environment."],
       ["word.set_up_an_environment_here_or_enter_paths_manually_below_save_paths_check_and_enable_separately", "不会保存路径、不会启用本地 OCR，也不会自动试识别；已有环境也可以跳过这一步，直接在下面手动填写路径。", "Setup leaves paths unsaved and local OCR disabled. It does not run a test read. If you already have an environment, enter its paths below."],
       ["word.reading_setup_status", "读取部署状态…", "Reading setup status…"],
       ["word.setup_progress", "部署进度", "Setup progress"],
@@ -3071,7 +3064,7 @@
     ["error.ocr.install.cancelled", "安装已取消，配置未改变", "Installation cancelled. Settings are unchanged."],
     ["error.ocr.install.failed", "准备失败，请查看安装诊断", "Could not prepare local OCR. Check the installation diagnostics."],
     ["error.ocr.install.invalid_manifest", "冻结清单不可用", "The pinned resource manifest is unavailable."],
-    ["error.ocr.install.unsupported", "自动部署仅支持 Linux x86_64 CPython 3.12，请使用手动环境路径", "Automatic setup requires Linux x86_64 and CPython 3.12. Enter the paths to a manually prepared environment."],
+    ["error.ocr.install.unsupported", "自动部署支持 Linux x86_64 / Windows x86_64（CPython 3.12）", "Automatic setup supports Linux x86_64 and Windows x86_64 with CPython 3.12."],
     ["error.engine.install.prerequisites", "引擎安装需要 git、bash、cargo 和 rustc", "Installing the engine requires git, bash, cargo, and rustc."],
     ["error.engine.install.portable", "完整模拟引擎安装未完成", "Standalone simulation engine installation failed."],
     ["error.engine.install.download", "下载失败", "Engine download failed."],
@@ -3462,6 +3455,67 @@
     ["vision.route.line_recheck", "紫卡分歧复核", "Riven disagreement recheck"],
 ]) catalog.set(id, { zh, en });
   let locale = "zh", dictionaries = {}, options = [];
+  for (const [id, zh, en, tc] of [
+    ["error.panel.invalid_request", "请求参数格式无效", "Invalid request parameters.", "請求參數格式無效"],
+    ["error.field.expected_text", "请输入文本", "Enter text.", "請輸入文字"],
+    ["error.appearance.draft_capacity", "图片草稿已满，请先保存或撤销已有草稿", "Image drafts are full. Save or discard a draft first.", "圖片草稿已滿，請先儲存或捨棄已有的草稿"],
+    ["fonts.download", "下载完整字库", "Download full fonts", "下載完整字庫"],
+    ["fonts.ready", "已安装完整字库", "Full fonts installed", "已安裝完整字庫"],
+    ["fonts.repair", "修复 / 更新完整字库", "Repair / update full fonts", "修復 / 更新完整字庫"],
+    ["error.ocr.install.revision_conflict", "配置已变化，请重新读取", "Settings changed. Refresh the status.", "設定已變更，請重新讀取"],
+    ["ocr.setup", "第 1 步 · 环境准备", "Step 1 · Prepare the environment", "第 1 步 · 準備環境"],
+    ["ocr.setup.description", "在插件主机上下载依赖和模型，核对 SHA256 并创建专用 Python 环境。", "Downloads dependencies and models on the plugin host, verifies their SHA256 hashes, and creates a dedicated Python environment.", "在外掛主機上下載相依套件與模型，核對 SHA256 並建立專用 Python 環境。"],
+    ["ocr.setup.unsupported", "自动部署支持 Linux x86_64 / Windows x86_64（CPython 3.12）。当前平台请展开下方「高级」手动填写环境路径。", "Automatic setup supports Linux x86_64 and Windows x86_64 with CPython 3.12. On this platform, open Advanced below and enter your environment paths.", "自動部署支援 Linux x86_64 / Windows x86_64（CPython 3.12）。目前平台請展開下方「進階」手動填寫環境路徑。"],
+    ["ocr.switch", "第 2 步 · 启停与试识别", "Step 2 · Enable and test OCR", "第 2 步 · 啟停與試辨識"],
+    ["ocr.deploy", "一键下载并部署", "Download and set up", "一鍵下載並部署"],
+    ["ocr.deployed", "已部署（校验通过）", "Deployed and verified", "已部署（驗證通過）"],
+    ["ocr.redeploy", "重新部署", "Redeploy", "重新部署"],
+    ["ocr.advanced", "高级：手动指定已有本地环境（Python / 模型目录）", "Advanced: use an existing Python environment and model directory", "進階：手動指定現有本機環境（Python / 模型目錄）"],
+    ["ocr.save_check", "保存并检查", "Save and check", "儲存並檢查"],
+    ["ocr.turn_on", "启用本地紫卡 OCR", "Enable local Riven OCR", "啟用本機裂罅 OCR"],
+    ["ocr.turn_off", "关闭本地紫卡 OCR", "Disable local Riven OCR", "關閉本機裂罅 OCR"],
+    ["ocr.setup_hint", "在本页部署并校验环境后，即可启用本地紫卡 OCR。", "Set up and verify the environment here, then enable local Riven OCR.", "在本頁部署並驗證環境後，即可啟用本機裂罅 OCR。"],
+    ["ocr.manual_hint", "保存路径会关闭本地 OCR，检查通过后可再次启用。", "Saving paths turns local OCR off. Enable it again after the check passes.", "儲存路徑會關閉本機 OCR，檢查通過後可再次啟用。"],
+    ["ocr.job_accepted", "后台正在部署，完成后会保存路径并检查环境。", "Setup is in progress. The paths will be saved and the environment checked.", "正在背景部署，完成後會儲存路徑並檢查環境。"],
+    ["error.ocr.install.stopped", "部署已取消", "Setup cancelled.", "部署已取消"],
+    ["error.ocr.install.ready", "已保存受管环境，检查通过。", "Managed environment saved and verified.", "已儲存受管環境，檢查通過。"],
+    ["error.ocr.install.check_failed", "环境检查失败，请查看诊断。", "The environment check failed. See the diagnostic.", "環境檢查失敗，請查看診斷。"],
+    ["ocr.try_hint", "选择一张紫卡截图，在本机试读武器名和词条。", "Choose a Riven screenshot to read its weapon name and stats locally.", "選擇一張裂罅截圖，在本機試讀武器名稱與屬性。"],
+    ["ocr.draft_conflict", "其他窗口已保存 {fields}。本页保留了你的输入，请核对后保存。", "Another tab saved {fields}. Your edits are still here. Review them before saving.", "其他視窗已儲存 {fields}。本頁保留了你的輸入，請核對後再儲存。"],
+    ["vision.mode.local_fallback", "本地优先 + 云端兜底", "Local OCR + cloud fallback", "本機優先 + 雲端備援"],
+    ["vision.reason.local_fallback_selected", "先使用本地 OCR，拒收后按已保存的云端偏好读取", "Use local OCR first. If its result is rejected, use the saved cloud mode.", "先使用本機 OCR，結果遭拒後依已儲存的雲端偏好讀取。"],
+    ["vision.reason.fallback_channel_unavailable", "仍先使用本地 OCR，云端兜底渠道暂不可用", "Local OCR runs first. The cloud fallback channel is unavailable.", "仍先使用本機 OCR，雲端備援管道暫時無法使用。"],
+    ["field.riven_local_cloud_fallback.label", "本地紫卡 OCR 拒收时使用云端兜底", "Use cloud fallback when local Riven OCR is rejected", "本機裂罅 OCR 結果遭拒時使用雲端備援"],
+    ["field.riven_local_cloud_fallback.hint", "本地 OCR 已启用时先在本机读取，结果未通过校验才按已保存的云端偏好提交截图。强化预览和本地配置损坏时会停止识别。", "When local OCR is enabled, send the screenshot to the saved cloud mode only if local validation fails. Reading stops for upgrade previews or invalid local configuration.", "啟用本機 OCR 時先在本機讀取，結果未通過驗證才依已儲存的雲端偏好送出截圖。強化預覽或本機設定損毀時停止辨識。"],
+    ["error.riven_mode.local_unavailable", "本地 OCR 不可用，请检查本地配置", "Local OCR is unavailable. Check its configuration.", "本機 OCR 無法使用，請檢查本機設定。"],
+    ["error.riven_mode.save_failed", "切换保存失败，原有读取方式保留", "Could not save the switch. The previous reading mode is still selected.", "無法儲存切換結果，已保留原有讀取方式。"],
+    ["error.riven_mode.rollback_failed", "切换失败且持久配置恢复失败，请检查已保存配置", "Could not switch modes or restore the previous settings. Check the saved settings.", "無法切換或復原先前的設定，請檢查已儲存的設定。"],
+    ["commands.engine_required", "需要独立引擎", "Requires the standalone engine", "需要獨立引擎"],
+    ["commands.engine_optional", "独立引擎（可选）", "Standalone engine (optional)", "獨立引擎（選用）"],
+    ["error.commands.engine_required", "请先安装独立引擎或设置远程引擎地址，再启用相关指令。", "Install the standalone engine or configure a remote engine address before enabling these commands.", "請先安裝獨立引擎或設定遠端引擎位址，再啟用相關指令。"],
+    ["commands.open_engine", "前往伤害引擎", "Go to Damage Engine", "前往傷害引擎"],
+    ["commands.experimental_enable", "启用实验功能", "Enable experimental feature", "啟用實驗功能"],
+    ["commands.experimental_detail", "识卡可能较慢。槽位遮挡或自定义武器名可能影响识别结果。", "Build scans can take time. Hidden slots and custom weapon names can affect recognition.", "識卡可能較慢。欄位遮擋或自訂武器名稱可能影響辨識結果。"],
+    ["commands.confirm_enable", "确认启用", "Enable", "確認啟用"],
+    ["engine.page.description", "部署独立引擎、连接远程服务并设置识卡渠道。", "Deploy the standalone engine, connect to a remote service, and configure build scan providers.", "部署獨立引擎、連線至遠端服務並設定識卡管道。"],
+    ["engine.page.settings", "引擎设置", "Engine Settings", "引擎設定"],
+    ["engine.page.platforms", "支持 Linux x86_64 / arm64、macOS arm64 和 Windows x86_64，无需特定 Python 版本。", "Supports Linux x86_64 / arm64, macOS arm64, and Windows x86_64 without a specific Python version.", "支援 Linux x86_64 / arm64、macOS arm64 與 Windows x86_64，無須特定 Python 版本。"],
+    ["engine.page.host", "当前平台 {platform}", "Host platform {platform}", "目前平台 {platform}"],
+    ["engine.page.port", "本机端口 {port}", "Local port {port}", "本機連接埠 {port}"],
+    ["engine.page.about", "伤害公式曾参考 WFSim（magenie33/wfsim）作交叉核对。独立引擎基于 warframe-weapon-loadout-build 构建。", "Damage formulas were cross-checked against WFSim (magenie33/wfsim). The standalone engine is based on warframe-weapon-loadout-build.", "傷害公式曾參考 WFSim（magenie33/wfsim）交叉核對。獨立引擎基於 warframe-weapon-loadout-build 構建。"],
+    ["engine.page.scan_note", "配卡识卡是实验功能，默认关闭，可在「指令开关」启用。复用识卡结果计算伤害需要独立引擎。", "Build Scan is experimental and off by default. Enable it under Command Switches. Recalculating damage from the scan requires the standalone engine.", "配裝識卡是實驗功能，預設關閉，可在「指令開關」啟用。使用識卡結果計算傷害需要獨立引擎。"],
+    ["engine.settings.remote_url.label", "远程引擎地址", "Remote engine address", "遠端引擎位址"],
+    ["engine.settings.remote_url.hint", "已有兼容服务时，填写 AstrBot 运行环境可访问的自定义地址。使用自定义地址时优先连接远程服务。", "If you have a compatible service, enter a custom address AstrBot can reach. AstrBot uses the remote service first when a custom address is set.", "已有相容服務時，請填寫 AstrBot 執行環境可存取的自訂位址。設定自訂位址後優先連線至遠端服務。"],
+    ["engine.settings.local_port.label", "本机引擎端口", "Local engine port", "本機引擎連接埠"],
+    ["engine.settings.local_port.hint", "填写一个空闲端口（例如 8765），保存后即可下载并部署本机引擎。", "Enter an unused port, such as 8765, and save to download and deploy the local engine.", "填寫未使用的連接埠（例如 8765），儲存後即可下載並部署本機引擎。"],
+    ["engine.settings.remote_token.label", "远程引擎令牌（选填）", "Remote engine token (optional)", "遠端引擎權杖（選填）"],
+    ["engine.settings.remote_token.hint", "服务启用了 Bearer 令牌时填写。", "Enter the Bearer token if your service requires one.", "若服務啟用 Bearer 權杖，請填寫權杖。"],
+    ["engine.settings.scan_detail_mode.label", "识卡伤害详情什么时候算", "When to calculate build scan damage", "何時計算識卡傷害詳情"],
+    ["engine.settings.scan_detail_mode.hint", "首张识卡只显示识别结果与面板核验。开启识卡伤害且引擎就绪后，按所选方式提供独立引擎计算的伤害详情。", "The first card shows the recognized build and verification. When Build Scan Damage is enabled and the engine is ready, this setting controls when the engine calculates damage details.", "首張識卡只顯示辨識結果與面板核驗。啟用識卡傷害且引擎就緒後，依設定提供獨立引擎計算的傷害詳情。"],
+    ["error.engine.port_required", "请先保存本机引擎端口", "Save the local engine port first.", "請先儲存本機引擎連接埠。"],
+    ["engine.state.set_port", "本机引擎未安装。保存本机端口后可下载并部署。", "The local engine is not installed. Save a local port to download and deploy it.", "本機引擎尚未安裝。儲存本機連接埠後即可下載並部署。"],
+    ["engine.state.remote_configured", "已配置远程引擎地址", "Remote engine address configured", "已設定遠端引擎位址"],
+  ]) catalog.set(id, { zh, en, tc });
   const textSource = new WeakMap(), attributeSource = new WeakMap(), bilingual = new WeakMap();
   const localeAttrs = ["title", "placeholder", "aria-label", "alt"];
   const rawSelector = "pre, textarea, [data-raw]";
@@ -4108,11 +4162,12 @@
     // 识图页在就绪后由 visionEnter 读取设置；这里只补设置页（以及就绪前的识图页），避免同时发两次 settings
     if ((view === "settings" || (view === "vision" && !state.ready)) && !state.settings) loadSettings();
     if (view === "vision") visionEnter();
-    if (prev === "engine" && view !== "engine") clearTimeout(enginePoll);
+    if (prev === "engine" && view !== "engine") stopEnginePoll();
     if (view === "engine" && state.ready) engineEnter();
     if (view === "stats") { renderCommandStats(); loadCommandStats(); }
     if (view === "commands") loadCommandSwitches();
     if (view === "appearance" && !TH.meta) loadTheme();
+    if (prev !== view && (prev === "appearance" || view === "appearance")) scheduleFontPoll(true);
     if (view === "about") loadAbout();
     if (view === "maint" && bridge) readLanguagePacks();
     if (alias) requestAnimationFrame(() => $(alias[1])?.scrollIntoView({ block: "start" }));
@@ -4286,15 +4341,41 @@
     $("commandSearchEmpty").hidden = !commandSwitches.config || !!matches;
   }
   function setGroupCommands(group, enabled) {
-    const { disabled } = commandSwitches;
-    for (const command of group.commands) {
-      if (command.locked) continue;
-      if (enabled) disabled.delete(command.key);
-      else disabled.add(command.key);
+    const commands = group.commands.filter(command => !command.locked);
+    updateCommandDraft(commands, enabled);
+  }
+  function showCommandEnableDialog(blocked, apply) {
+    const dialog = $("commandEnableDialog"), confirm = $("commandEnableConfirm");
+    $("commandEnableHeading").replaceChildren(templateText(blocked ? "commands.engine_required" : "commands.experimental_enable", {}));
+    $("commandEnableInfo").replaceChildren(templateText(blocked ? "error.commands.engine_required" : "commands.experimental_detail", {}));
+    confirm.replaceChildren(templateText(blocked ? "commands.open_engine" : "commands.confirm_enable", {}));
+    confirm.onclick = () => {
+      dialog.close();
+      if (blocked) location.hash = "#/engine";
+      else apply();
+    };
+    $("commandEnableCancel").onclick = () => dialog.close();
+    if (!dialog.open) dialog.showModal();
+  }
+  function updateCommandDraft(commands, enabled) {
+    const { config, disabled } = commandSwitches;
+    const apply = () => {
+      for (const { key } of commands) {
+        if (enabled) disabled.delete(key);
+        else disabled.add(key);
+      }
+      showCommandStatus("");
+      showCommandStatus("", "dim", "commandSaveStatus");
+      updateCommandControls();
+    };
+    const enabling = enabled ? commands.filter(({ key }) => disabled.has(key)) : [];
+    const blocked = !config.engine_ready && enabling.some(command => command.requires_engine);
+    if (blocked || enabling.some(command => command.experimental)) {
+      updateCommandControls();
+      showCommandEnableDialog(blocked, apply);
+      return;
     }
-    showCommandStatus("");
-    showCommandStatus("", "dim", "commandSaveStatus");
-    updateCommandControls();
+    apply();
   }
   function renderCommandGroups() {
     const groups = $("commandGroups");
@@ -4313,7 +4394,7 @@
           el("button", { type: "button", class: "sm", "data-enable-group": true, onclick: action(true) }, "本组全开"),
           el("button", { type: "button", class: "sm", "data-disable-group": true, onclick: action(false) }, "本组全关")));
       const rows = group.commands.map((command) => {
-        const { key, name, name_en, aliases, aliases_en, description, description_en, dependencies, locked, experimental } = command;
+        const { key, name, name_en, aliases, aliases_en, description, description_en, dependencies, locked, experimental, requires_engine } = command;
         const catalogs = commandSwitches.config.catalogs;
         const labels = catalogTranslations(catalogs, key, row => row.label);
         const summaries = catalogTranslations(catalogs, key, row => row.summary);
@@ -4323,16 +4404,12 @@
           ...Object.values(aliasesByLang), description, description_en, ...Object.values(summaries),
           group.name, group.name_en, ...localizedGroups, ...dependencies];
         if (experimental) keywords.push("实验性 · 未完善", "Experimental · Incomplete");
+        if (requires_engine) keywords.push(...Object.values(catalog.get("commands.engine_required")));
+        const dependencyTags = dependencies.filter(label => !requires_engine || label !== "独立引擎").map(label =>
+          el("span", { class: "tag s-info" }, label === "独立引擎" ? templateText("commands.engine_optional", {}) : label));
         const labelId = "command-label-" + key;
         const toggle = switchControl({ "data-command": key, "data-locked": locked, "aria-labelledby": labelId,
-          onchange: (event) => {
-            const { disabled } = commandSwitches;
-            if (event.currentTarget.checked) disabled.delete(key);
-            else disabled.add(key);
-            showCommandStatus("");
-            showCommandStatus("", "dim", "commandSaveStatus");
-            updateCommandControls();
-          } });
+          onchange: (event) => updateCommandDraft([command], event.currentTarget.checked) });
         return el("div", { class: "field commandRow", "data-keywords": keywords.join(" ").toLowerCase() },
           el("div", {}, el("div", { class: "commandName" },
             el("strong", { class: "lab", id: labelId }, localText(name, name_en, command.label_key, {}, labels)),
@@ -4341,7 +4418,8 @@
               localText(aliases.join(" / "), aliases_en.join(" / "), null, {}, aliasesByLang)) : null,
             locked ? el("span", { class: "tag locked" }, "核心必留") : null,
             experimental ? el("span", { class: "tag s-warn" }, "实验性 · 未完善") : null,
-            ...dependencies.map((label) => el("span", { class: "tag s-info" }, label))),
+            requires_engine ? el("span", { class: "tag s-info" }, templateText("commands.engine_required", {})) : null,
+            ...dependencyTags),
           el("div", { class: "fh" }, localText(description, description_en, command.summary_key, {}, summaries))), toggle);
       });
       return el("details", { class: "panel grp commandGroup", "data-command-group": group.id || group.name, open: open.get(group.id || group.name) ?? true },
@@ -4351,7 +4429,7 @@
   }
   async function loadCommandSwitches() {
     const s = commandSwitches;
-    if (!bridge || s.busy || commandEditCount()) return;
+    if (!bridge || s.busy) return;
     s.busy = true;
     updateCommandControls();
     showCommandStatus("正在读取指令开关…");
@@ -4361,6 +4439,11 @@
       if (!Array.isArray(config?.groups) || !Array.isArray(config?.disabled)
           || !Array.isArray(config?.default_disabled) || !config.counts) {
         throw new Error(config?.message || "无法读取指令开关");
+      }
+      if (commandEditCount()) {
+        s.config.engine_ready = config.engine_ready;
+        showCommandStatus("");
+        return;
       }
       s.config = config;
       s.disabled = new Set(config.disabled);
@@ -4386,6 +4469,13 @@
     showCommandStatus("正在保存指令开关…", "dim", "commandSaveStatus");
     try {
       const result = await bridge.apiPost("commands_config_save", { revision: s.config.revision, changes });
+      if (result?.code === "commands.engine_required") {
+        s.config.engine_ready = false;
+        for (const key of result.params.commands) s.disabled.add(key);
+        showCommandStatus("", "dim", "commandSaveStatus");
+        showCommandEnableDialog(true);
+        return;
+      }
       if ((result?.status === "conflict" || result?.code === "revision_unavailable")
           && Array.isArray(result.disabled) && result.revision) {
         s.config.disabled = result.disabled;
@@ -4960,7 +5050,6 @@
     default_platform: { pc: "PC", ps: "PlayStation", xb: "Xbox", sw: "Switch" },
     render_mode: { image: "图片卡片", auto: "长内容才转图片", text: "纯文字" },
     wiki_link_source: { en: "英文 wiki（官方，默认）", huiji: "灰机中文 wiki" },
-    damage_engine_mode: { builtin: "内置估算", simulation: "完整模拟" },
     scan_detail_mode: { auto: "自动（有按钮时按需查看）", lazy: "总是按需查看", eager: "总是直接出两页" },
   };
   // 数值下限：低于这些值插件会出错或形同停用（每页 0 条会让分页指令出错，超时 0 秒请求必失败）
@@ -5002,10 +5091,10 @@
   const VISION_KEYS = Object.keys(VISION_EMPTY);
   // 识图页管理的设置键：渠道设置 + 识图行为 + 排查开关。设置页与识图页各自只提交、撤销自己范围内的改动，
   // 共用 state.edits；保存一页后只清掉这一页刚保存的键，另一页未保存的改动原样保留。
-  const VISION_SCOPE = new Set([...VISION_KEYS, "riven_single_ocr", "scan_cooldown", "scan_max_concurrent", "scan_detail_mode", "scan_debug_save"]);
-  const ENGINE_FIELDS = ["damage_engine_mode", "damage_engine_portable_port",
+  const VISION_SCOPE = new Set([...VISION_KEYS, "riven_single_ocr", "riven_local_cloud_fallback", "scan_cooldown", "scan_max_concurrent", "scan_detail_mode", "scan_debug_save"]);
+  const ENGINE_FIELDS = ["damage_engine_portable_port",
     "damage_engine_url", "damage_engine_token", "damage_engine_portable_bundle_sha256"];
-  const ENGINE_SCOPE = new Set([...ENGINE_FIELDS, "vision_provider_id_scan", "vision_provider_id_scan_equipment", "scan_detail_mode", "scan_debug_save"]);
+  const ENGINE_SCOPE = new Set([...ENGINE_FIELDS, "damage_engine_mode", "vision_provider_id_scan", "vision_provider_id_scan_equipment", "scan_detail_mode", "scan_debug_save"]);
   const scopeOf = (k) => ENGINE_SCOPE.has(k) ? "engine" : VISION_SCOPE.has(k) ? "vision" : "settings";
   const scopeEdits = (scope) => Object.fromEntries(Object.entries(state.edits).filter(([k]) => scopeOf(k) === scope));
   // 识图路由小结：按设置值（含未保存改动）与已加载渠道列表推断各识别任务怎么选渠道
@@ -5111,18 +5200,20 @@
   }
   function vRouteRow(r) {
     const m = rivenMode(), purple = ["riven", "line", "line_recheck"].includes(r.route);
-    const inactive = purple && rmUses(m.mode, r.route) === false;
-    const single = m.mode === "single" && r.route === "riven";
+    const inactive = purple && rmUses(m, r.route) === false;
+    const cloud = rmCloudMode(m);
+    const single = cloud === "single" && r.route === "riven";
     // 通用 selector 仍可能解析出旧兼容候选；运行期是否使用它们要按紫卡实际方式判断。
     if (inactive || single) {
-      const [text, cls] = inactive ? [`当前按${RM_NAME[m.mode]}读取，这一路不参与（已保存值保留）`, "hint"] : rmSingleRiven();
+      const [text, cls] = inactive ? [rmModeText("format.inactive_in_0_mode_saved_setting_kept", m.mode), "hint"] : rmSingleRiven();
       return el("div", { class: "vroute", "data-route": r.route },
-        el("span", { class: "vtask" }, visionTaskText(r.route)), el("div", { class: cls }, text));
+        el("span", { class: "vtask" }, visionTaskText(r.route)), el("div", { class: cls }, single ? rmRouteText(m, text) : text));
     }
     const bad = !r.available;
     const lines = [
       el("span", { class: bad ? "s-stale" : "s-ok" },
-        purple && m.mode !== "dual" ? templateText("vision.route.pending", {}) : "",
+        purple && cloud !== "dual" ? templateText("vision.route.pending", {}) : "",
+        purple && cloud === "dual" ? rmRouteText(m, "") : "",
         templateText(bad ? "vision.route.no_provider" : "vision.route.available", {}), " · ", visionSourceText(r.source_mode),
         r.fallback && r.source_mode !== "fallback_riven" ? templateText("vision.route.fallback", {}) : ""),
     ];
@@ -5130,7 +5221,7 @@
       templateText("vision.saved_value", {}), rawText(r.configured_id)));
     if ((r.selected_provider_ids || []).length) {
       const more = (r.provider_ids || []).length - r.selected_provider_ids.length;
-      const label = purple && m.mode !== "dual" ? "vision.route.dual_candidates" : "vision.route.candidates";
+      const label = purple && cloud !== "dual" ? "vision.route.dual_candidates" : "vision.route.candidates";
       lines.push(el("div", {}, templateText(label, {}), rawText(ids(r.selected_provider_ids)),
         more > 0 ? templateText("vision.route.more", {
           count: r.provider_ids.length, selected: r.selected_provider_ids.length,
@@ -5680,14 +5771,21 @@
   // 某一路的已保存值留空、实际来源是兼容主渠道时，单独写明（后端旧兼容规则，非本页能改变）
   const inheritsCompat = (r) => !!r && (r.source_mode === "inherit_compat" || (r.route === "line" && vrRoute("riven")?.source_mode === "inherit_compat" && r.source_mode === "inherit_riven"));
   // 每个任务区的生效状态：渠道取后端零模型解析（vision_routes），提示词取已有方案概览；读不到都写「状态未知」
-  // —— 紫卡读取方式：本地 OCR / 单模型 / 双路模型 ——
+  // —— 紫卡读取方式 ——
   // 实际方式、云端已保存偏好和隔离口径只认同一次只读回包里的统一快照。
   // OCR 管理状态、设置表单和草稿可以分别迟到；它们不参与推算生效方式。
-  const RM_NAME = { local: "本地 OCR", single: "单模型", dual: "双路模型" };
+  const RM_NAME = { local: "word.local_ocr", local_fallback: "vision.mode.local_fallback",
+    single: "word.single_model", dual: "word.dual_models" };
+  const rmText = (zh, en, tc) => localText(zh, en, null, {}, { tc });
+  const rmModeText = (id, mode) => templateText(id, lang => ({ arg0: message(RM_NAME[mode], {}, lang) }));
   const RM_OPEN = {};
   const RM_SWITCH = { pending: null, busy: false, result: null };
   const RM_SWITCH_EFFECT = {
     local: "启用已经准备好的本地 OCR，保留已保存的云端偏好。",
+    local_fallback: () => rmText(
+      "启用已经准备好的本地 OCR，仅在本地结果未通过校验时使用已保存的云端方式。",
+      "Enable the configured local OCR. Use the saved cloud mode only if the local result fails validation.",
+      "啟用已準備就緒的本機 OCR，只在本機結果未通過驗證時使用已儲存的雲端方式。"),
     single: "将已保存的云端偏好设为单模型，关闭本地 OCR（如已启用）。",
     dual: "将已保存的云端偏好设为双路模型，关闭本地 OCR（如已启用）。",
   };
@@ -5734,12 +5832,13 @@
       await Promise.allSettled([loadVisionSaved(), loadSettings({ preserveEdits: true }), ocrLoad()]);
       const current = rivenMode();
       RM_SWITCH.result = error
-        ? { cls: "s-stale", text: `切换请求未获确认：${error}。当前方式以上方回读为准。` }
+        ? { cls: "s-stale", text: templateText("format.switch_unconfirmed_0_see_the_saved_state_above",
+          lang => ({ arg0: legacyText(error, lang) })) }
         : current.mode !== mode
           ? { cls: "s-warn", text: "后端已接受切换，当前回读未确认目标方式，请重新读取。" }
           : current.blocked
-            ? { cls: "s-warn", text: `已保存读取方式「${RM_NAME[mode]}」，当前不可用。` }
-            : { cls: "s-ok", text: `已切换到「${RM_NAME[mode]}」。` };
+            ? { cls: "s-warn", text: rmModeText("format.saved_0_but_it_is_unavailable", mode) }
+            : { cls: "s-ok", text: rmModeText("format.switched_to_0", mode) };
     } finally {
       RM_SWITCH.busy = false;
       renderRivenMode();
@@ -5748,8 +5847,9 @@
   function rmSwitchFeedback() {
     if (RM_SWITCH.busy) return el("div", { role: "status", class: "hint" }, "正在切换并重新读取已保存的状态…");
     const pending = RM_SWITCH.pending;
+    const effect = RM_SWITCH_EFFECT[pending?.mode];
     if (pending) return el("div", { class: "rmCloud" },
-      el("div", {}, `切换到「${RM_NAME[pending.mode]}」？`, RM_SWITCH_EFFECT[pending.mode],
+      el("div", {}, rmModeText("format.switch_to_0", pending.mode), typeof effect === "function" ? effect() : effect,
         "仅使用已经保存的配置，页面草稿仍由你决定是否保存。"),
       el("button", { id: "rmConfirm", type: "button", onclick: () => rmConfirmSwitch(pending) }, "确认切换"),
       el("button", { type: "button", onclick: rmCancelSwitch }, "取消"));
@@ -5761,25 +5861,31 @@
     if (state.vr.err) return { mode: "unknown", why: "生效方式快照读取失败，请点「重新读取」。" };
     const m = state.vr.d?.riven_effective_mode, b = m?.basis;
     if (!m) return { mode: "unknown", why: "后端未提供统一生效方式快照，请更新后端后重新读取。" };
-    const valid = ["local", "single", "dual", "unknown"].includes(m.mode)
+    const valid = ["local", "local_fallback", "single", "dual", "unknown"].includes(m.mode)
       && typeof m.revision === "string" && (/^[a-f0-9]{64}$/.test(m.revision) || m.mode === "unknown" && m.revision === "")
       && b && typeof b.local_manager === "boolean" && ["enabled", "disabled", "invalid", "unavailable", "absent"].includes(b.local_state)
       && (b.local_revision === null || Number.isSafeInteger(b.local_revision) && b.local_revision >= 0)
-      && typeof b.single_ocr === "boolean" && typeof b.isolated === "boolean"
+      && typeof b.single_ocr === "boolean" && typeof b.local_fallback === "boolean" && typeof b.isolated === "boolean"
       && typeof m.blocked === "boolean" && typeof m.reason === "string" && m.reason.length > 0 && m.reason.length <= 160;
     if (!valid) return { mode: "unknown", why: "后端生效方式快照格式不完整，暂不能确认，请重新读取。" };
     return { mode: m.mode, basis: b, revision: m.revision, blocked: m.blocked, why: m.reason,
       reasonKey: "vision.reason." + m.reason_code };
   }
   const rmField = () => (state.settings?.groups || []).some((g) => g.fields.some((f) => f.key === "riven_single_ocr"));
-  // 某条紫卡路线在当前方式下是否参与：local 全不参与；single 只有主读参与；dual 全参与；待确认时不下结论
-  const rmUses = (m, route) => (m === "local" ? false : m === "single" ? route === "riven" : m === "dual" ? true : null);
+  const rmCloudMode = m => m.mode === "local_fallback" ? (m.basis.single_ocr ? "single" : "dual") : m.mode;
+  function rmUses(m, route) {
+    const cloud = rmCloudMode(m);
+    return cloud === "local" ? false : cloud === "single" ? route === "riven" : cloud === "dual" ? true : null;
+  }
+  const rmRouteText = (m, value) => m.mode === "local_fallback" ? el("span", {},
+    rmText("仅本地拒收后使用 · ", "Only after local rejection · ", "僅於本機結果遭拒後使用 · "), value) : value;
   // 单模型只认明确选择的紫卡主读：留空不沿用兼容主渠道，取不到或接口不兼容都停止（后端 available / error 为准）
   function rmSingleRiven() {
     const r = vrRoute("riven");
     if (!r) return ["状态未知（后端没有返回紫卡主读）", "s-stale", false];
     if (!r.configured_id) return ["未指定：单模型会停止（不沿用兼容主渠道，也不自动挑选）", "s-stale", false];
-    if (!r.available) return [`${r.configured_id} · 会停止：${r.error || "没有可用渠道"}`, "s-stale", false];
+    if (!r.available) return [templateText("format.0_stops_because_1", lang => ({ arg0: r.configured_id,
+      arg1: message("vision.reason.channel_unavailable", {}, lang) })), "s-stale", false];
     return [`${ids(r.selected_provider_ids)}（只用这一个渠道）`, "", true];
   }
   function rmSet(v) {
@@ -5788,15 +5894,33 @@
   }
   function rmCard(key, m, saved) {
     const on = m.mode === key;
+    const cloud = key === "single" || key === "dual";
     const chip = !m.mode || m.mode === "unknown" ? ["待确认", "s-warn"]
+      : on && m.reasonKey === "vision.reason.fallback_channel_unavailable"
+        ? [rmText("兜底渠道不可用", "Fallback channel unavailable", "備援管道無法使用"), "s-warn"]
       : on && m.blocked ? ["已选择，但会停止", "s-stale"] : on ? ["正在生效", "s-ok"]
+      : cloud && m.mode === "local_fallback" && saved === (key === "single")
+        ? [rmText("已保存为兜底", "Saved as fallback", "已儲存為備援"), "s-info"]
       : key === "local" ? [m.basis.local_state === "disabled" || m.basis.local_state === "absent" ? "未启用" : "未生效", "s-info"]
-      : m.mode === "local" && saved === (key === "single") ? ["已保存，本地 OCR 优先，未生效", "s-warn"] : ["未选择", "s-info"];
+      : cloud && m.mode === "local" && saved === (key === "single") ? ["已保存，本地 OCR 优先，未生效", "s-warn"] : ["未选择", "s-info"];
     const T = {
       local: ["在插件所在机器上用本地 OCR 引擎读武器名和词条，截图不交给模型渠道；紫卡分析的行情与资料查询仍会联网。",
-        "不想把紫卡截图发给模型服务商，或不想占用模型额度；需要自己准备外部引擎与模型。",
-        "在下方「本地紫卡 OCR」保存并通过检查；可在这里确认切换，也可在下方确认启用。引擎、依赖和模型由管理员准备。",
+        templateText("ocr.try_hint", {}),
+        templateText("ocr.setup_hint", {}),
         "紫卡渠道和紫卡提示词都不参与；识别不完整时提示原因，不改用模型。行情、资料和读取聊天图片仍按插件设置联网。"],
+      local_fallback: [
+        rmText("先用本地 OCR 读卡。仅在本地结果未通过校验时，才按已保存的云端偏好提交截图。",
+          "Read the card with local OCR first. Send the screenshot to the saved cloud mode only if local validation fails.",
+          "先用本機 OCR 讀卡。只在本機結果未通過驗證時，才依已儲存的雲端偏好送出截圖。"),
+        rmText("平时在本机读卡，希望未通过校验时自动重读。", "Read cards locally and retry in the cloud when local validation fails.",
+          "平時在本機讀卡，希望未通過驗證時自動重讀。"),
+        rmText("本地 OCR 已通过检查，并且已保存的单模型或双路模型有可用渠道。",
+          "Local OCR must pass its checks, and the saved single- or dual-model mode must have an available channel.",
+          "本機 OCR 已通過檢查，且已儲存的單一模型或雙管道模型有可用管道。"),
+        rmText("本地通过校验后直接使用结果。检测到强化预览或本地配置损坏时停止识别。",
+          "Use the local result when validation passes. Stop reading if an upgrade preview or invalid local configuration is detected.",
+          "本機結果通過驗證後直接使用。偵測到強化預覽或本機設定損毀時停止辨識。"),
+      ],
       single: ["只用「紫卡主读渠道」一个渠道：先读原图；核对未通过时同一渠道再读增强图，仍有疑问再按位置复读，最多三份读取视图，首读通过就停止。",
         "有一个擅长读文字、兼容图片对话接口的模型渠道，想少配几个渠道。",
         "本地 OCR 未启用；在「紫卡主读渠道」明确选择兼容图片对话接口的渠道（不会自动挑选，也不借用识卡或其它渠道）。",
@@ -5812,28 +5936,36 @@
         el("span", {}, "生效时"), el("span", {}, T[3])));
     det.addEventListener("toggle", () => { RM_OPEN[key] = det.open; });
     return el("div", { class: "rmCard" + (on ? " on" : ""), "data-mode": key },
-      el("div", { class: "rmHead" }, el("b", {}, RM_NAME[key]), el("span", { class: "tag " + chip[1] }, chip[0])),
+      el("div", { class: "rmHead" }, el("b", {}, templateText(RM_NAME[key], {})), el("span", { class: "tag " + chip[1] }, chip[0])),
       el("div", { class: "hint" }, T[0]),
-      key === "local" ? el("a", { href: "#vOcr", class: "rmGo", onclick: (e) => { e.preventDefault(); $("vOcr")?.scrollIntoView({ block: "start" }); } }, "前往本地紫卡 OCR 设置 ›") : null,
+      key === "local" || key === "local_fallback" ? el("a", { href: "#vOcr", class: "rmGo", onclick: (e) => { e.preventDefault(); $("vOcr")?.scrollIntoView({ block: "start" }); } }, "前往本地紫卡 OCR 设置 ›") : null,
       det,
       el("button", { type: "button", disabled: on || !rmCanSwitch(key, m.revision),
-        onclick: () => rmPrepareSwitch(key, m.revision) }, on ? "当前方式" : `切换到${RM_NAME[key]}`));
+        onclick: () => rmPrepareSwitch(key, m.revision) }, on ? "当前方式" : rmModeText("format.switch_to_0_2", key)));
   }
   // 当前方式下实际用到的渠道与设置（全部来自后端回读；不参与的项注明，已保存值保留）
   function rmEffective(m) {
     const kept = (k) => { const v = state.orig[k]; return v ? `已保存值保留：${v}` : "留空"; };
+    const cloud = rmCloudMode(m);
+    const fallback = m.mode === "local_fallback" ? [
+      ["读取", m.blocked && m.reasonKey !== "vision.reason.fallback_channel_unavailable"
+        ? "本地 OCR 已被选中，但当前会停止识别"
+        : rmText("优先在本机读取，校验通过即采用", "Use local OCR first and keep its result if validated", "優先在本機讀取，驗證通過即採用"),
+        m.blocked ? "s-warn" : ""],
+      [rmText("云端兜底", "Cloud fallback", "雲端備援"), rmRouteText(m, templateText(RM_NAME[cloud], {})), "hint"],
+    ] : [];
     if (m.mode === "local") return [["读取", m.blocked ? "本地 OCR 已被选中，但当前会停止识别" : "本地 OCR 引擎，截图不交给模型渠道", m.blocked ? "s-stale" : ""],
       ["紫卡主读 / 窄读 / 分歧复读", "不参与（已保存值保留）", "hint"], ["紫卡提示词", "不参与", "hint"]];
-    if (m.mode === "single") {
+    if (cloud === "single") {
       const [rt, rc] = rmSingleRiven();
-      return [["读取渠道", rt, rc],
+      return [...fallback, ["读取渠道", rt, rc],
         ["词条窄读", `不参与（${kept("vision_provider_id_line")}）`, "hint"],
         ["分歧复读", `不参与（${kept("vision_provider_id_line_recheck")}）`, "hint"],
         ["紫卡提示词", "不参与：首读与增强图不带文本提示词，位置复读用内置提示词", "hint"]];
     }
-    if (m.mode === "dual") {
+    if (cloud === "dual") {
       const rc = vrRoute("line_recheck");
-      return [["主读", ...vrChan(vrRoute("riven"))], ["词条窄读", ...vrChan(vrRoute("line"))],
+      return [...fallback, ["主读", ...vrChan(vrRoute("riven"))], ["词条窄读", ...vrChan(vrRoute("line"))],
         ["分歧复读", ...(rc && rc.source_mode === "disabled" ? ["未开启（留空即关闭）", "hint"] : vrChan(rc))],
         ["紫卡提示词", rmPrompt(), ""]];
     }
@@ -5861,31 +5993,39 @@
       el("div", { class: "rmTop" }, el("b", {}, "读取方式"),
         el("span", { class: "hint" }, "当前实际生效："),
         el("span", { class: "tag " + (!m.mode ? "s-info" : m.mode === "unknown" || m.blocked ? "s-warn" : "s-ok"), id: "vModeNow" },
-          !m.mode ? "读取中…" : m.mode === "unknown" ? "待确认" : RM_NAME[m.mode]),
+          !m.mode ? "读取中…" : m.mode === "unknown" ? "待确认" : templateText(RM_NAME[m.mode], {})),
         at ? el("span", { class: "hint" }, at) : null),
       m.why ? el("div", { class: m.mode === "unknown" || m.blocked ? "s-warn" : "hint", id: "vModeWhy" }, templateText(catalog.has(m.reasonKey) ? m.reasonKey : "vision.reason.unavailable", {}, m.why)) : null,
-      el("div", { class: "rmCards" }, rmCard("local", m, saved), rmCard("single", m, saved), rmCard("dual", m, saved)),
+      el("div", { class: "rmCards" }, ...Object.keys(RM_NAME).map(key => rmCard(key, m, saved))),
       rmSwitchFeedback(),
       has ? el("div", { class: "rmCloud" },
-        el("span", { class: "hint" }, "本地 OCR 未启用时使用："), radio(true, "单模型"), radio(false, "双路模型"),
+        el("span", { class: "hint" }, rmText("本地 OCR 关闭或需要云端兜底时使用：",
+          "Use when local OCR is off or cloud fallback is needed:", "本機 OCR 關閉或需要雲端備援時使用：")),
+        radio(true, "单模型"), radio(false, "双路模型"),
         el("div", { class: "hint", id: "vModeSaved" },
-          `快照中的已保存云端偏好：${saved === undefined ? "待确认" : saved ? "单模型" : "双路模型"}。`,
+          saved === undefined ? "快照中的已保存云端偏好：待确认。"
+            : rmModeText("format.saved_cloud_preference_0", saved ? "single" : "dual"),
           localText("", " "),
           "这里只改云端方式，不会启停本地 OCR，也不会改渠道选择。"),
         staleForm ? el("div", { class: "s-warn", id: "vModeFormStale" }, "设置表单与生效快照不一致，请重新读取设置后再保存；当前表单和未保存草稿已保留，实际方式仍以上方快照为准。") : null,
         draft !== null ? el("div", { class: "s-edit", id: "vModeDraft" },
           templateText("vision.draft.cloud", lang => ({ mode: message(draft ? "vision.mode.single" : "vision.mode.dual", {}, lang) })),
-          m.mode === "local" ? templateText("vision.draft.local_priority", {}) : "") : null)
+          m.mode === "local" || m.mode === "local_fallback" ? templateText("vision.draft.local_priority", {}) : "") : null)
         : el("div", { class: "hint" }, "设置表单尚未提供云端方式开关；请重新读取或更新后端，当前实际方式以上方快照为准。"),
       eff.length ? el("div", { class: "kv rmEff", id: "vModeEff" }, ...eff.flatMap(([k, v, c]) => [el("span", {}, k), el("span", { class: c }, v)])) : null);
     // 详细自定义里紫卡任务的提示词作用域
     const note = $("vAdvMode");
     if (note) {
-      const riven = curGroup() === "riven";
-      note.textContent = !riven ? "" : m.mode === "single" || m.mode === "local"
-        ? `当前紫卡实际按「${RM_NAME[m.mode]}」读取：这里的紫卡提示词只在双路模式下使用，保存或启用都不会作用于当前方式。`
-        : m.mode === "unknown" ? "紫卡读取方式待确认：这里的紫卡提示词只在双路模式下使用。" : "";
-      note.hidden = !note.textContent;
+      const cloud = rmCloudMode(m);
+      const text = curGroup() !== "riven" ? "" : m.mode === "local_fallback" && cloud === "dual"
+        ? rmText("紫卡提示词仅在本地拒收并启动双路兜底时使用。",
+          "Riven prompts apply only when local rejection triggers dual-model fallback.",
+          "裂罅提示詞僅在本機結果遭拒並啟動雙管道備援時使用。")
+        : cloud === "single" || cloud === "local"
+          ? rmModeText("format.current_mode_is_0_these_custom_prompts_only_apply_in_dual_model_mode", m.mode)
+          : m.mode === "unknown" ? "紫卡读取方式待确认：这里的紫卡提示词只在双路模式下使用。" : "";
+      note.replaceChildren(text);
+      note.hidden = !text;
     }
   }
 
@@ -5893,7 +6033,8 @@
     if (!m.mode) return ["读取中…", "s-info"];
     if (!m.basis) return ["状态待确认", "s-warn"];
     const status = { enabled: "已启用", disabled: "未启用", absent: "未配置本地管理器", invalid: "本地配置异常", unavailable: "本地状态不可用" }[m.basis.local_state];
-    if (m.mode === "local" && m.blocked) return [`${status}，当前会停止`, "s-warn"];
+    if (["local", "local_fallback"].includes(m.mode) && m.blocked && m.reasonKey !== "vision.reason.fallback_channel_unavailable")
+      return [`${status}，当前会停止`, "s-warn"];
     return [status, ["invalid", "unavailable"].includes(m.basis.local_state) ? "s-warn" : m.basis.local_state === "enabled" ? "s-ok" : "s-info"];
   }
   function renderTaskStatus(group) {
@@ -5911,19 +6052,26 @@
     const routes = group === "riven" ? [["主读渠道", vrRoute("riven")], ["词条窄读", vrRoute("line")]] : [["主读与定位", vrRoute("scan")], ["装备文字", vrRoute("scan_equipment")]];
     // 紫卡按当前实际读取方式标注：不参与的路线与提示词写明「不参与」，不拿已保存的值冒充生效
     const rm = group === "riven" ? rivenMode() : null;
+    const cloud = rm && rmCloudMode(rm);
     if (rm) renderRivenMode();
-    const chan = (k, r) => (rm && rmUses(rm.mode, r?.route ?? (k === "主读渠道" ? "riven" : "line")) === false
-      ? [`不参与（当前按${RM_NAME[rm.mode]}读取）`, "hint"] : rm?.mode === "single" && k === "主读渠道" ? rmSingleRiven().slice(0, 2) : vrChan(r));
-    if (rm && (rm.mode === "single" || rm.mode === "local")) prompt = [`不参与（当前按${RM_NAME[rm.mode]}读取）`, "s-info"];
+    const chan = (k, r) => {
+      if (rm && rmUses(rm, r?.route ?? (k === "主读渠道" ? "riven" : "line")) === false)
+        return [rmModeText("format.inactive_in_0_mode", rm.mode), "hint"];
+      const [value, cls] = cloud === "single" && k === "主读渠道" ? rmSingleRiven() : vrChan(r);
+      return [rm ? rmRouteText(rm, value) : value, cls];
+    };
+    if (cloud === "single" || cloud === "local")
+      prompt = [rmModeText("format.inactive_in_0_mode", rm.mode), "s-info"];
+    else if (rm?.mode === "local_fallback") prompt[0] = rmRouteText(rm, prompt[0]);
     // 本地 OCR 只属于紫卡：识卡区不出现它的状态行或占位
     const rows = [...(rm ? [["读取方式", !rm.mode ? ["读取中…", "s-info"] : rm.mode === "unknown" ? ["待确认", "s-warn"] : [
       el("span", {}, templateText("vision.mode." + rm.mode, {}),
-        rm.blocked ? templateText("vision.mode.blocked", {}) : ""),
+        rm.blocked && rm.reasonKey !== "vision.reason.fallback_channel_unavailable" ? templateText("vision.mode.blocked", {}) : ""),
       rm.blocked ? "s-warn" : "s-ok"], true]] : []),
       ...routes.map(([k, r]) => [k, chan(k, r)]), ["提示词", prompt, true], ...(rm ? [["本地 OCR", rmLocalSummary(rm), true]] : [])];
     const notes = [];
-    const modePending = rm && !["local", "single", "dual"].includes(rm.mode);
-    const inh = routes.filter(([, r]) => inheritsCompat(r) && !(rm && (rm.mode === "single" || rmUses(rm.mode, r.route) === false)));
+    const modePending = rm && !Object.hasOwn(RM_NAME, rm.mode);
+    const inh = routes.filter(([, r]) => inheritsCompat(r) && !(rm && (cloud === "single" || rmUses(rm, r.route) === false)));
     if (inh.length) {
       notes.push(el("div", { class: "a-warn" }, templateText(
         modePending ? "vision.routes.inherited_pending" : "vision.routes.inherited", lang => ({
@@ -5931,21 +6079,30 @@
             : message("vision.route." + route.route, {}, lang) || label).join(lang === "en" ? ", " : "、"),
         }))));
     }
-    const stop = routes.filter(([, r]) => r?.source_mode === "unconfigured" && !(rm && rmUses(rm.mode, r.route) === false)).map(([k]) => k);
+    const stop = routes.filter(([, r]) => r?.source_mode === "unconfigured" && !(rm && (cloud === "single" || rmUses(rm, r.route) === false))).map(([k]) => k);
     if (stop.length) notes.push(el("div", { class: "a-bad" },
       modePending ? `读取方式待确认：${stop.join("、")}的模型配置留空且已严格独立；若使用这一路将无法读取，不借用兼容主渠道或另一类的渠道。`
         : rm ? `${stop.join("、")}留空：已严格独立，这一路无法读取、不借用兼容主渠道或另一类的渠道。请在上面选择专用渠道并保存。`
         : `${stop.join("、")}留空：已严格独立，这一任务会停止、不借用兼容主渠道或另一类的渠道。请在上面选择专用渠道并保存。`));
-    if (rm?.mode === "single" && !vrRoute("riven")?.configured_id)
-      notes.push(el("div", { class: "a-bad" }, "单模型需要在「紫卡主读渠道」明确选择一个渠道；留空时紫卡识别会停止，不会沿用兼容主渠道或自动挑选。"));
-    const rmOff = rm && rm.mode !== "dual";  // 紫卡提示词只在双路模式下使用（待确认时也不宣称正在生效）
+    if (cloud === "single" && !vrRoute("riven")?.configured_id)
+      notes.push(el("div", { class: "a-bad" }, rm.mode === "local_fallback"
+        ? rmText("单模型兜底需要明确选择紫卡主读渠道。", "Single-model fallback requires a dedicated primary Riven channel.",
+          "單一模型備援需要明確選擇裂罅主讀管道。")
+        : "单模型需要在「紫卡主读渠道」明确选择一个渠道；留空时紫卡识别会停止，不会沿用兼容主渠道或自动挑选。"));
+    const rmOff = rm && cloud !== "dual";  // 紫卡提示词只在双路模式下使用（待确认时也不宣称正在生效）
     if (cust) {
       const live = cust.filter((r) => tasks.includes(r.task) && r.active);
       if (live.length && rmOff) notes.push(el("div", { class: "a-warn", "data-live": group },
-        `已启用的紫卡自定义提示词（${live.map((r) => `${r.provider_id} · ${vpLabel(r.task)}`).join("；")}）只在双路模式下使用；`
-        + (rm.mode === "unknown" ? "当前读取方式待确认。" : `当前按${RM_NAME[rm.mode]}读取，不会用到它们。`)));
+        templateText("format.enabled_riven_prompts_0_only_apply_in_dual_model_mode", lang => ({
+          arg0: live.map(r => `${r.provider_id} · ${legacyText(vpLabel(r.task), lang)}`).join(lang === "en" ? "; " : "；"),
+        })),
+        rm.mode === "unknown" ? "当前读取方式待确认。" : rmModeText("format.0_mode_does_not_use_them", rm.mode)));
       else if (live.length) notes.push(el("div", { class: "a-live", "data-live": group },
-        el("span", {}, `自定义提示词正在生效：${live.map((r) => `${r.provider_id} · ${vpLabel(r.task)}${r.loaded ? "" : "（渠道未加载）"}`).join("；")}。该渠道执行这一步时用自定义，其它情况用内置原版。`),
+        el("span", {}, rm?.mode === "local_fallback"
+          ? rmText("本地拒收后，双路兜底按渠道应用已启用的自定义提示词。",
+            "After local rejection, dual-model fallback uses the enabled custom prompts for each channel.",
+            "本機結果遭拒後，雙管道備援會依管道套用已啟用的自訂提示詞。")
+          : `自定义提示词正在生效：${live.map((r) => `${r.provider_id} · ${vpLabel(r.task)}${r.loaded ? "" : "（渠道未加载）"}`).join("；")}。该渠道执行这一步时用自定义，其它情况用内置原版。`),
         visionAdv ? null : el("span", { class: "hint" }, "关闭详细自定义不会停用它们。"),
         vpBtn("查看与管理", {}, () => { setAdv(true); vpPick(live[0].provider_id, live[0].task); $("vpPanel")?.scrollIntoView({ block: "start" }); })));
       const drafts = cust.filter((r) => tasks.includes(r.task) && r.has_draft && !r.active).length;
@@ -5997,10 +6154,11 @@
         vr?.at ? localText(`解析于 ${fmtTime(vr.at, true)}。`, ` Resolved at ${fmtTime(vr.at, true)}.`) : ""));
     // 各渠道表单下方：每一路的实际解析结果（未保存改动以保存后为准）
     document.querySelectorAll("[data-view=vision] .vEff, [data-view=engine] .vEff").forEach((n) => {
-      const off = ["riven", "line", "line_recheck"].includes(n.dataset.route) && rmUses(rmNow.mode, n.dataset.route) === false;
-      const [t, cls] = off ? [`当前按${RM_NAME[rmNow.mode]}读取，这一项不参与（已保存值保留）`, "hint"]
-        : rmNow.mode === "single" && n.dataset.route === "riven" ? rmSingleRiven() : vrChan(vrRoute(n.dataset.route));
-      n.replaceChildren(localText("已保存设置实际会用：", "Saved settings resolve to: "), t);
+      const purple = ["riven", "line", "line_recheck"].includes(n.dataset.route);
+      const off = purple && rmUses(rmNow, n.dataset.route) === false;
+      const [t, cls] = off ? [rmModeText("format.inactive_in_0_mode_saved_setting_kept_2", rmNow.mode), "hint"]
+        : rmCloudMode(rmNow) === "single" && n.dataset.route === "riven" ? rmSingleRiven() : vrChan(vrRoute(n.dataset.route));
+      n.replaceChildren(localText("已保存设置实际会用：", "Saved settings resolve to: "), purple && !off ? rmRouteText(rmNow, t) : t);
       n.className = "fh vEff " + cls;
     });
   }
@@ -6017,16 +6175,16 @@
     const rows = [["紫卡主读", vrRoute("riven")], ["紫卡词条窄读", vrRoute("line")], ["配卡识卡", vrRoute("scan")]];
     box.replaceChildren(...rows.map(([k, r]) => {
       const purple = k !== "配卡识卡";
-      const inactive = purple && rmUses(m.mode, r?.route ?? (k === "紫卡主读" ? "riven" : "line")) === false;
-      const single = purple && m.mode === "single" && k === "紫卡主读";
-      const text = inactive ? `当前按${RM_NAME[m.mode]}读取，这一路不参与（已保存值保留）`
-        : single ? rmSingleRiven()[0] : purple && m.mode !== "dual" ? "读取方式待确认，暂不判断是否继承兼容主渠道"
+      const inactive = purple && rmUses(m, r?.route ?? (k === "紫卡主读" ? "riven" : "line")) === false;
+      const cloud = rmCloudMode(m), single = purple && cloud === "single" && k === "紫卡主读";
+      const text = inactive ? rmModeText("format.inactive_in_0_mode_saved_setting_kept", m.mode)
+        : single ? rmSingleRiven()[0] : purple && cloud !== "dual" ? "读取方式待确认，暂不判断是否继承兼容主渠道"
         : !r ? "状态未知" : el("span", {},
           inheritsCompat(r) ? localText("留空，当前继承兼容主渠道", "Blank, inherits the shared channel")
             : localText("不继承兼容主渠道", "Does not inherit the shared channel"),
           " · ", visionSourceText(r.source_mode));
       return el("div", { class: "vroute" }, el("span", { class: "vtask" }, k),
-        el("span", { class: !inactive && !single && inheritsCompat(r) ? "s-warn" : "" }, text));
+        el("span", { class: !inactive && !single && inheritsCompat(r) ? "s-warn" : "" }, purple && !inactive ? rmRouteText(m, text) : text));
     }));
   }
   // —— 渠道隔离（主动迁移）：后端 vision_migration_status / prepare / apply ——
@@ -6309,14 +6467,10 @@
   $("vSumRefresh").onclick = (e) => busy(e.currentTarget, reloadVision);
 
   // —— 本地紫卡 OCR：默认关闭；状态与配置只认后端，不以浏览器存储代替 ——
-  // 三套请求各自校验、各自计序号，互不顶替：配置（status / save / check / enable）、部署任务（install_status / install）、试识别（try）。
-  // 页面打开、刷新、切页和读取状态只发只读 GET；下载部署与试识别都要点两次确认才 POST，每次确认只发一次，失败不自动重发。
-  // 保存→检查已保存配置→主动确认启用；部署成功只提供「填入推荐路径」写进未保存草稿，不自动保存、检查、启用或试识别。
-  // 后端返回的路径、消息和识别原文一律按纯文本显示。
   const OCR_API = { status: "riven_ocr_status", check: "riven_ocr_check", save: "riven_ocr_save", enable: "riven_ocr_enable",
     instStatus: "riven_ocr_install_status", install: "riven_ocr_install", try: "riven_ocr_try" };
   const OCR = { st: null, err: "", loaded: false, seq: 0, form: { engine: "", python: "", model_dir: "" }, dirty: false,
-    busy: "", msg: null, check: null, arm: "", armCtx: "", armT: 0 };
+    savedForm: null, busy: "", msg: null, check: null, arm: "", armCtx: "", armT: 0 };
   function ocrStatus(d) {
     if (!d || d.ok !== true || d.implemented !== true) throw new Error(d?.message || "后端没有返回可用的本地 OCR 状态");
     const text = (v) => typeof v === "string", boolOrNull = (v) => v === null || typeof v === "boolean";
@@ -6343,7 +6497,19 @@
     if (OCR.st && d.revision < OCR.st.revision) throw new Error("后端返回了较旧的 OCR 修订号，未采用；请刷新状态");
     const before = ocrContext();
     OCR.st = d; OCR.err = "";
-    if (!OCR.dirty) OCR.form = { engine: d.engine, python: d.python, model_dir: d.model_dir };
+    const saved = { engine: d.engine, python: d.python, model_dir: d.model_dir };
+    const conflicts = [];
+    for (const key of Object.keys(saved)) {
+      if (!OCR.dirty || OCR.form[key] === OCR.savedForm?.[key]) OCR.form[key] = saved[key];
+      else if (OCR.savedForm && saved[key] !== OCR.savedForm[key] && saved[key] !== OCR.form[key]) {
+        conflicts.push(key + " = " + saved[key]);
+      }
+    }
+    OCR.savedForm = saved;
+    OCR.dirty = Object.keys(saved).some(key => OCR.form[key] !== saved[key]);
+    if (conflicts.length) OCR.msg = {
+      cls: "s-warn", text: templateText("ocr.draft_conflict", { fields: conflicts.join(", ") }),
+    };
     if (before !== ocrContext()) ocrRevoke();
   }
   async function ocrLoad() {
@@ -6383,7 +6549,7 @@
     try {
       const d = await bridge.apiPost(OCR_API[kind], body);
       if (!d || d.ok !== true) throw new Error(d?.message || `${label}没有成功`);
-      if (kind === "check") {
+      if (kind === "check" || (kind === "save" && body.check === true)) {
         if (typeof d.check_ok !== "boolean" || !Array.isArray(d.findings) || !d.findings.every((x) => typeof x === "string"))
           throw new Error("检查响应不完整，无法确认检查结果；请刷新状态");
       } else {
@@ -6408,9 +6574,9 @@
     ["unsupported", ["当前平台不支持自动部署", "s-warn"]]]);
   const OI_REASON = { job_conflict: "任务编号已变化或无法确认，这次没有开始；请刷新后重新确认。", confirmation_required: "后端没有收到确认标记，没有开始。",
     busy: "已有部署任务在运行，这次没有重复提交（不是安装失败）；页面不会排队或重试，进度见上方。",
-    unsupported: "当前平台自动部署不支持，可手动填写环境路径。",
     invalid_manifest: "冻结资源清单不可用，没有开始。", closed: "插件正在关闭或重载，没有开始；稍后点「刷新部署状态」。" };
   const OI_POLL_MS = 2000, OI_POLL_MAX = 600;  // 仅任务进行中轮询，最长约 20 分钟（后端整项上限 900 秒）
+  const ocrInstUnsupported = s => s?.supported === false || s?.state === "unsupported";
   function ocrInstStatus(d) {
     if (!d || typeof d !== "object") throw new Error("部署状态响应为空或格式无效，未采用");
     if (d.implemented === false || (d.ok === false && d.state === undefined)) throw new Error(d.message || "本地 OCR 部署服务不可用");
@@ -6418,15 +6584,14 @@
     if (!text(d.job_id) || !/^[a-f0-9]{32}$/.test(d.job_id) || !OI_STATE.has(d.state) || typeof d.running !== "boolean" || !Number.isFinite(d.progress) || d.progress < 0 || d.progress > 100
         || !text(d.message) || !text(d.recommended_python) || !text(d.model_dir)
         || (d.accepted !== undefined && typeof d.accepted !== "boolean") || (d.reason !== undefined && !text(d.reason))
-        || (d.synthetic !== undefined && typeof d.synthetic !== "boolean"))
+        || (d.synthetic !== undefined && typeof d.synthetic !== "boolean")
+        || (d.supported !== undefined && typeof d.supported !== "boolean"))
       throw new Error("部署状态响应不完整或含未知状态，未采用；请刷新部署状态");
     return d;
   }
-  const ocrInstContext = () => JSON.stringify([OI.st?.job_id, OI.st?.state, OI.st?.running, OI.err, curView, visionAdv, document.visibilityState]);
   function ocrInstAdopt(d) {
     if (OI.st && OI.st.job_id !== d.job_id) {
       OI.prev = OI.st.state === "idle" ? null : { ...OI.st };
-      if (OCR.arm === "install") ocrRevoke();
       OI.ownJobId = "";
       OI.msg = { cls: "s-warn", text: "当前任务已变化，无法确认本页提交归属；请按任务编号核对。" };
     }
@@ -6448,30 +6613,37 @@
     try {
       const d = ocrInstStatus(await bridge.apiGet(OCR_API.instStatus, {}));
       if (seq !== OI.seq) return;
+      const finished = !d.running && (OI.st?.running || (d.state === "succeeded" && OI.st?.job_id !== d.job_id));
       ocrInstAdopt(d);
+      if (finished) { await ocrLoad(); loadVisionSaved(); }
       if (OI.msg?.accepted && !d.running) OI.msg = null;  // 任务已结束，「已接单」提示让位给最终状态
     } catch (e) {
       if (seq !== OI.seq) return;
       OI.err = e.message || String(e);
     } finally {
-      if (seq === OI.seq) { OI.loaded = true; ocrInstSchedule(); renderOcrInst(); }
+      if (seq === OI.seq) { OI.loaded = true; ocrInstSchedule(); renderOcrInst(); renderOcrBar(); }
     }
   }
-  async function ocrInstall() {
-    if (RM_SWITCH.busy || OI.busy || !OI.st || OI.st.running || OI.err) return;
+  async function ocrInstall(force = false) {
+    if (RM_SWITCH.busy || OCR.busy || !OCR.st || OI.busy || !OI.st || ocrInstUnsupported(OI.st) || OI.st.running || OI.err || (OCR.st.installed_ready && !force)) return;
     clearTimeout(OI.pollT); OI.pollT = 0;
     const seq = ++OI.seq;  // 作废此前发出的状态读取
     const jobId = OI.st.job_id;
-    OI.busy = true; OI.msg = null; renderOcrInst();
+    OI.busy = true; OI.msg = null; renderOcrInst(); renderOcrBar();
     try {
-      const d = ocrInstStatus(await bridge.apiPost(OCR_API.install, { confirmed: true, job_id: jobId }));
+      const d = ocrInstStatus(await bridge.apiPost(OCR_API.install, { confirmed: true, job_id: jobId, revision: OCR.st.revision, force }));
       if (seq !== OI.seq) return;
       if (typeof d.accepted !== "boolean") throw new Error("部署响应缺少 accepted，无法确认后台是否接单");
       if (d.accepted && d.job_id === jobId) throw new Error("部署响应仍是原任务编号，无法确认新任务接单");
       ocrInstAdopt(d); OI.polls = 0; OI.stopped = "";
       if (d.accepted) {
         OI.ownJobId = d.job_id;
-        OI.msg = { cls: "s-info", accepted: true, text: "本页提交已由后台接单。接单不等于成功，结果以上方任务状态为准；本地 OCR 配置没有改动。" };
+        OI.msg = { cls: "s-info", accepted: true, text: templateText("ocr.job_accepted", {}) };
+      } else if (d.reason === "unsupported") {
+        OI.msg = null;
+      } else if (d.reason === "already_installed" || d.reason === "revision_conflict") {
+        OI.msg = { cls: "s-info", text: templateText(d.reason === "already_installed" ? "ocr.deployed" : "error.ocr.revision_conflict", {}) };
+        await ocrLoad();
       } else {
         const why = OI_REASON[d.reason] || `没有开始（${d.reason || "未说明原因"}）。`;
         OI.msg = { cls: d.reason === "busy" ? "s-info" : "s-warn", text: `${why}${d.message ? `后端说明：${d.message}` : ""}` };
@@ -6480,29 +6652,17 @@
       if (seq !== OI.seq) return;
       OI.err = e.message || String(e);
       OI.msg = { cls: "s-stale", text: `✗ 部署请求没有得到可确认的回复：${OI.err}。页面不会自动重试；后台可能已经接单，请点「刷新部署状态」查看。` };
-    } finally { OI.busy = false; OI.loaded = true; ocrInstSchedule(); renderOcrInst(); }
-  }
-  // 推荐路径只进表单草稿：不保存、不检查、不启用、不试识别；撤销旧确认与旧检查显示
-  function ocrFillRecommended() {
-    const s = OI.st;
-    if (!s || s.state !== "succeeded" || !s.recommended_python || !s.model_dir || !OCR.st || OCR.busy) return;
-    if (!OCR.st.engines.some((x) => x.id === "rapidocr")) return;
-    ocrRevoke(); OCR.check = null;
-    const next = { engine: "rapidocr", python: s.recommended_python, model_dir: s.model_dir };
-    const st = OCR.st, same = st.engine === next.engine && st.python === next.python && st.model_dir === next.model_dir;
-    OCR.form = next; OCR.dirty = !same;
-    OCR.msg = same ? { cls: "s-info", text: "推荐路径与已保存配置相同，表单无需改动。" }
-      : { cls: "s-edit", text: "已把推荐路径填进表单草稿，尚未保存。保存会关闭本地 OCR 并清除旧检查；之后检查已保存配置，再确认启用。" };
-    renderOcr();
+    } finally { OI.busy = false; OI.loaded = true; ocrInstSchedule(); renderOcrInst(); renderOcrBar(); }
   }
   function renderOcrInst() {
     const box = $("ocrInst");
     if (!box) return;
     const s = OI.st, run = !!s?.running;
+    const unsupported = ocrInstUnsupported(s);
     const [label, cls] = s ? OI_STATE.get(s.state) : ["", ""];
     const why = !OI.loaded ? "读取中" : !s ? "部署状态不可用" : OI.err ? "本次状态未确认，先刷新部署状态" : OI.busy ? "正在提交"
-      : run ? "部署任务进行中" : s.state === "unsupported" ? "当前平台不支持自动部署" : "";
-    const armed = OCR.arm === "install";
+      : run ? "部署任务进行中" : "";
+    const ready = OCR.st?.installed_ready === true;
     const kv = (k, v, c = "") => [el("span", {}, k), el("span", { class: c }, v)];
     const rows = s ? [
       ...kv("状态", `${label}${run ? "（进行中）" : ""}`, cls),
@@ -6514,32 +6674,25 @@
         ...kv("归属", OI.ownJobId === s.job_id ? "本页提交" : "未确认为本页提交（可能来自其它窗口或之前的操作）")]),
     ] : [];
     const stale = !s && OI.loaded && OI.err && !OI.msg;
-    const done = s?.state === "succeeded";
-    const fillWhy = !done ? "" : !s.recommended_python || !s.model_dir ? "后端没有返回推荐路径" : !OCR.st ? "本地 OCR 配置状态不可用"
-      : OCR.busy ? "配置操作进行中" : !OCR.st.engines.some((x) => x.id === "rapidocr") ? "后端引擎列表里没有 RapidOCR" : "";
     vpPut(box,
-      el("b", {}, "下载并部署（可选）"),
-      el("div", { class: "hint" }, "在插件所在机器下载冻结清单里的依赖与模型并核对 SHA256，再创建专用 Python 环境；自动部署只支持 Linux x86_64 / CPython 3.12，由后端判断。",
-        "不会保存路径、不会启用本地 OCR，也不会自动试识别；已有环境也可以跳过这一步，直接在下面手动填写路径。"),
+      el("b", {}, templateText("ocr.setup", {})),
+      el("div", { class: unsupported ? "s-warn" : "hint" }, templateText(unsupported ? "ocr.setup.unsupported" : "ocr.setup.description", {})),
       !OI.loaded ? el("div", { class: "hint" }, "读取部署状态…") : null,
       stale ? el("div", { class: "s-warn" }, `部署状态读取失败（${OI.err}）。下载部署已暂停，页面不会推断任务状态。`) : null,
-      s ? el("div", { class: "ocrKv", id: "ocrInstKv" }, ...rows) : null,
+      s && !["idle", "unsupported"].includes(s.state) ? el("details", {}, el("summary", {}, "状态"), el("div", { class: "ocrKv", id: "ocrInstKv" }, ...rows)) : null,
       s && run ? el("progress", { max: "100", value: String(s.progress), "aria-label": "部署进度" }) : null,
       s && OI.err ? el("div", { class: "s-warn" }, `以上是之前读到的状态，当前状态未确认（${OI.err}）。`) : null,
-      s?.state === "unsupported" ? el("div", { class: "s-warn" }, "当前平台自动部署不支持，可手动填写环境路径。") : null,
       s && !run && ["queued", "downloading", "creating_venv", "installing"].includes(s.state)
         ? el("div", { class: "s-warn" }, "后台任务已不在运行，但状态停在中途；请刷新部署状态或查看插件日志。") : null,
-      s?.state === "failed" ? el("div", { class: "hint" }, "失败时保留已下载的缓存与诊断，不会自动删除目录、修复或重装；处理后可再次点击并确认。") : null,
-      OI.prev && s && s.job_id !== OI.prev.job_id ? el("div", { class: "hint", id: "ocrInstPrev" }, `上一次部署（${OI.prev.job_id}）：${OI_STATE.get(OI.prev.state)[0]}，${OI.prev.message}`) : null,
-      done ? el("div", { class: "ocrKv", id: "ocrInstRec" }, ...kv("推荐解释器", s.recommended_python || "（未返回）", "ocrPath"), ...kv("模型目录", s.model_dir || "（未返回）", "ocrPath")) : null,
+      s?.state === "failed" ? el("div", { class: "s-stale" }, templateText("error." + s.code, s.params || {}, s.message), s.diagnostic ? rawText(" · " + s.diagnostic) : null) : null,
+      OI.prev && OI.prev.state !== "unsupported" && s && s.job_id !== OI.prev.job_id ? el("div", { class: "hint", id: "ocrInstPrev" }, `上一次部署（${OI.prev.job_id}）：${OI_STATE.get(OI.prev.state)[0]}，${OI.prev.message}`) : null,
       OI.stopped ? el("div", { class: "hint" }, OI.stopped) : null,
       el("div", { class: "vpBar" },
-        el("button", { class: "sm" + (OI.busy ? " busy" : "") + (armed ? " danger arm" : ""), id: "ocrBtn-install",
-          disabled: !!why, title: why || undefined,
-          onclick: () => ocrArm("install", ocrInstall, ocrInstContext, () => !!OI.st && !OI.busy && !OI.st.running && !OI.err, 6000) },
-          armed ? "确认部署 OCR" : "下载并部署本地 OCR"),
-        done ? el("button", { class: "sm", id: "ocrBtn-fill", disabled: !!fillWhy, title: fillWhy || undefined, onclick: ocrFillRecommended },
-          "填入推荐路径（不保存）") : null,
+        el("button", { class: ready ? "sm" : "primary", id: "ocrBtn-install",
+          disabled: unsupported || ready || !!why || !OCR.st || !!OCR.busy, onclick: () => ocrInstall() },
+          templateText(ready ? "ocr.deployed" : "ocr.deploy", {})),
+        ready || OCR.st?.managed || s?.state === "failed" ? el("button", { class: "sm", id: "ocrBtn-reinstall",
+          disabled: unsupported || !!why || !OCR.st || !!OCR.busy, onclick: () => ocrInstall(true) }, templateText("ocr.redeploy", {})) : null,
         el("button", { class: "sm", id: "ocrBtn-instRefresh", disabled: OI.busy, onclick: () => ocrInstLoad() }, "刷新部署状态"),
         why && OI.loaded ? el("span", { class: "hint why" }, `下载部署不可执行：${why}。`) : null),
       el("div", { class: "result", id: "ocrInstMsg", "aria-live": "polite" }, OI.msg ? el("div", { class: OI.msg.cls }, OI.msg.text) : null));
@@ -6551,8 +6704,8 @@
   const OT_STATE = { accepted: ["本地识别完整（accepted）", "s-ok"], partial: ["部分识别，需要核对（partial）", "s-warn"],
     rejected: ["未采信，需要核对（rejected）", "s-stale"] };
   const OT_FAIL = {
-    disabled: "本地 OCR 未启用，或识别期间配置已变化：按「保存→检查→启用」完成配置后再试。",
-    unchecked: "已保存配置还没有检查通过：先检查，再确认启用。",
+    disabled: "未启用",
+    unchecked: "已保存配置还没有检查通过",
     busy: "本地 OCR 正忙（同一时刻只运行一张图）：稍后再点试识别，页面不会自动重试。",
     resources: "插件所在机器的可用内存不足，没有启动识别：释放内存或增加 swap 后再试。",
     timeout: "本地识别超时：可稍后重试，或核对后改用文字输入。",
@@ -6696,7 +6849,7 @@
     if (otNode) return otNode;
     otNode = el("div", { class: "ocrBlock", id: "ocrTry" },
       el("b", {}, "试识别一张紫卡截图"),
-      el("div", { class: "hint" }, "完成「保存→检查→启用」后，可以上传一张紫卡截图，确认后在插件所在机器执行一次本地识别：只读武器名和词条，不调用模型 API，不估价，不发到聊天。"),
+      el("div", { class: "hint" }, templateText("ocr.try_hint", {})),
       el("div", { class: "vcRow" }, el("span", { class: "hint" }, "图片"),
         el("input", { type: "file", id: "ocrFile", accept: "image/png,image/jpeg,image/webp", "aria-label": "选择紫卡截图",
           onchange: (e) => ocrPick(e.target.files[0]) }),
@@ -6720,7 +6873,7 @@
       im.src = OT.url; prev.replaceChildren(im);
     }
     const why = !OCR.loaded ? "读取中" : !st ? "本地 OCR 状态不可用" : OCR.busy ? "配置操作进行中" : OT.busy ? "正在识别"
-      : !st.enabled ? "本地 OCR 未启用：先完成「保存→检查→启用」（页面不会替你启用）"
+      : !st.enabled ? "未启用"
       : st.check_ok !== true ? "已保存配置还没有检查通过" : OCR.dirty ? "有未保存的路径改动：试识别用已保存配置，请先处理草稿"
       : !f ? "先选择一张紫卡截图" : "";
     const armed = OCR.arm === "try";
@@ -6743,22 +6896,22 @@
     const st = OCR.st, live = !!st;
     const why = !OCR.loaded ? "读取中" : !live ? "后端状态不可用，不能检查、保存或启用" : OCR.busy ? "上一项操作还没结束" : "";
     const f = OCR.form, engines = live && Array.isArray(st.engines) ? st.engines : [{ id: "rapidocr", label: "RapidOCR" }];
+    const edit = (key, value) => {
+      ocrRevoke(); f[key] = value;
+      OCR.dirty = Object.keys(f).some(k => f[k] !== OCR.savedForm?.[k]);
+      OCR.check = null; renderOcrBar(); renderOcrTry();
+    };
     const inp = (key, ph) => el("input", { type: "text", id: `ocr-${key}`, value: f[key], placeholder: ph, disabled: !live || !!OCR.busy,
-      "aria-label": key, oninput: (e) => { ocrRevoke(); f[key] = e.target.value; OCR.dirty = true; OCR.check = null; renderOcrBar(); renderOcrTry(); } });
+      "aria-label": key, oninput: (e) => edit(key, e.target.value) });
     const sel = el("select", { id: "ocr-engine", disabled: !live || !!OCR.busy, "aria-label": "本地 OCR 引擎",
-      onchange: (e) => { ocrRevoke(); f.engine = e.target.value; OCR.dirty = true; OCR.check = null; renderOcrBar(); renderOcrTry(); } },
+      onchange: (e) => edit("engine", e.target.value) },
       ...[["", "未选择"], ...engines.map((x) => [x.id, x.label])].map(([v, t]) => { const o = el("option", { value: v }, t); o.selected = v === f.engine; return o; }));
     const head = el("h4", {}, "本地紫卡 OCR",
       el("span", { class: "tag " + (live ? (st.enabled ? "s-ok" : "s-info") : "s-warn"), id: "ocrState" }, live ? (st.enabled ? "已启用" : "未启用") : "状态不可用"),
       OCR.dirty ? el("span", { class: "tag s-edit", id: "ocrDirty" }, "路径有未保存改动") : null,
       live && st.synthetic ? el("span", { class: "tag s-edit", id: "ocrSynth" }, "合成演示数据，非真实后端") : null);
-    const lead = el("div", { class: "hint" },
-      "用插件所在机器上的本地 OCR 引擎读紫卡截图，只读武器名和词条，不经过模型 API；与上面的模型渠道（包括通过 API 调用的 OCR 类模型）是两回事。",
-      "默认关闭。两种准备方式：点「下载并部署」由后端准备专用环境，或手动填写已有环境的路径；两种都要你按「保存→检查→启用」主动选用，页面打开和插件启动都不会下载、识别或自动启用。");
     const stateLine = !OCR.loaded ? el("div", { class: "hint" }, "读取中…")
-      : !live ? el("div", { class: "s-warn", id: "ocrWhy" }, `无法确认本地 OCR 后端状态（${OCR.err}）。操作已暂停，请点上方「重新读取」；页面不会推断是否已启用。`)
-      : el("div", { class: "hint", id: "ocrWhy" }, st.enabled ? "已启用：聊天里的紫卡截图先走本地 OCR；准备不完整或识别失败时提示并停止，不改用模型渠道。"
-        : "未启用：先保存，再检查已保存配置，最后点「启用」并确认。保存和检查都不会自动启用。" + (st.models_found ? "（目录里已有模型文件，仍需你主动保存、检查并启用。）" : ""));
+      : !live ? el("div", { class: "s-warn", id: "ocrWhy" }, `无法确认本地 OCR 后端状态（${OCR.err}）。操作已暂停，请点上方「重新读取」；页面不会推断是否已启用。`) : null;
     const form = el("div", { class: "ocrForm" },
       el("label", { class: "hint", for: "ocr-engine" }, "引擎"), sel,
       el("label", { class: "hint", for: "ocr-python" }, "运行环境（Python 解释器）"),
@@ -6768,12 +6921,15 @@
     const notes = el("ul", {},
       el("li", {}, "路径填 AstrBot 实际运行环境里能看到的绝对路径：容器部署填容器内的挂载路径，不是宿主机路径。"),
       el("li", {}, "环境与模型放在插件数据目录等持久位置，不要放进插件源码目录（插件更新会整体替换）。插件不会搬移或删除你的文件。"),
-      el("li", {}, "未配置、缺文件、版本不符、资源不足、超时或识别不完整时提示并停止，不改用模型渠道或云端；关闭本地 OCR 不改模型渠道配置。"),
       el("li", {}, "部分识别（partial）或未采信（rejected）的结果只供核对，不进入估价。详细说明见 README「本地紫卡 OCR」。"));
     if (st?.closed) notes.prepend(el("li", { class: "s-warn" }, "后端报告本地 OCR 管理器已关闭（插件可能正在重载），稍后重新读取。"));
-    vpPut(box, head, lead, stateLine, el("div", { id: "ocrInst", class: "ocrBlock" }),
-      el("div", { class: "ocrBlock" }, el("b", {}, "引擎与路径"), form, el("div", { id: "ocrBar", class: "vpBar" }), el("div", { id: "ocrMsg", class: "result" })),
-      ocrTryPanel(), notes);
+    const manual = el("details", { class: "ocrBlock", id: "ocrManual", open: !!$("ocrManual")?.open },
+      el("summary", {}, templateText("ocr.advanced", {})), form, notes,
+      el("div", { class: "hint" }, templateText("ocr.manual_hint", {})), el("div", { id: "ocrManualBar", class: "vpBar" }));
+    vpPut(box, head, stateLine, el("div", { id: "ocrInst", class: "ocrBlock" }), manual,
+      el("div", { class: "ocrBlock" }, el("b", {}, templateText("ocr.switch", {})), el("div", { id: "ocrBar", class: "vpBar" }),
+        el("div", { id: "ocrMsg", class: "result", "aria-live": "polite" })),
+      st?.enabled ? ocrTryPanel() : null);
     if (why) box.dataset.blocked = why; else delete box.dataset.blocked;
     renderOcrInst();
     renderOcrBar();
@@ -6799,41 +6955,24 @@
     const st = OCR.st, live = !!st, f = OCR.form;
     const base = !OCR.loaded ? "读取中" : !live ? "本地 OCR 状态不可用" : OCR.busy ? "上一项操作还没结束" : OT.busy ? "试识别进行中" : "";
     const filled = f.engine && f.python.trim() && f.model_dir.trim();
-    const checkWhy = base || (!filled ? "先选引擎并填写两个路径" : OCR.dirty ? "先保存，再检查已保存配置" : "");
-    const saveWhy = base || (!filled ? "先选引擎并填写两个路径" : !OCR.dirty ? "与已保存的一致" : "");
-    const savedOk = live && st.engine && st.python && st.model_dir && !OCR.dirty;
-    const enWhy = base || (st?.enabled ? "已经启用" : !savedOk ? "先保存引擎与路径（有未保存改动时不能启用）" : st.check_ok !== true ? "先检查并通过" : "");
-    const offWhy = base || (!st?.enabled ? "当前没有启用" : "");
-    const btn = (key, label, why, fn, cls = "sm") => el("button", { class: cls + (OCR.busy === key ? " busy" : "") + (OCR.arm === key ? " danger arm" : ""),
-      id: `ocrBtn-${key}`, disabled: !!why || !!OCR.busy, title: why || undefined, onclick: fn }, label);
-    const doSave = async () => {
-      const d = await ocrPost("save", { engine: f.engine, python: f.python, model_dir: f.model_dir, revision: st.revision }, "保存");
-      if (d) { OCR.dirty = false; ocrAdopt(d); OCR.msg = { cls: "s-ok", text: "✓ 已保存引擎与路径，本地 OCR 已关闭、旧检查已清除；请检查已保存配置后再确认启用。" }; }
-      renderOcr();
-    };
-    vpPut(bar,
-      btn("save", OCR.arm === "save" ? "再点一次：保存并关闭本地 OCR" : "保存", saveWhy,
-        () => (st?.enabled ? ocrArm("save", doSave) : doSave())),
-      btn("check", "检查已保存配置", checkWhy, async () => {
-        const d = await ocrPost("check", { engine: f.engine, python: f.python, model_dir: f.model_dir }, "检查");
+    const blocked = !!base || RM_SWITCH.busy || OI.busy || OI.st?.running || st?.closed;
+    vpPut($("ocrManualBar"), el("button", { class: "sm", id: "ocrBtn-save", disabled: !!blocked || !filled,
+      onclick: async () => {
+        const d = await ocrPost("save", { ...f, revision: st.revision, check: true }, "保存");
         if (d) {
           OCR.check = d;
-          OCR.msg = { cls: d.check_ok && d.check_persisted !== false ? "s-ok" : "s-warn", check: d };
-          await ocrLoad();  // 能否启用只看重新读取的后端状态（已保存配置的 check_ok），页面不以检查回包自行放行
+          OCR.msg = { cls: d.check_ok && d.check_persisted ? "s-ok" : "s-warn", check: d };
+          await ocrLoad(); loadVisionSaved();
         }
-        renderOcr();
-      }),
-      btn("enable", OCR.arm === "enable" ? "再点一次：确认启用本地紫卡 OCR" : "启用", enWhy, () => ocrArm("enable", async () => {
-        const d = await ocrPost("enable", { enabled: true, revision: st.revision }, "启用");
-        if (d) { ocrAdopt(d); OCR.msg = { cls: "s-ok", text: "✓ 已启用本地紫卡 OCR：聊天里的紫卡截图会走本地识别，也可以在下方试识别一张。" }; loadVisionSaved(); }
-        renderOcr();
-      }), "sm primary"),
-      btn("disable", OCR.arm === "disable" ? "再点一次：确认关闭" : "关闭", offWhy, () => ocrArm("disable", async () => {
-        const d = await ocrPost("enable", { enabled: false, revision: st.revision }, "关闭");
-        if (d) { ocrAdopt(d); OCR.msg = { cls: "s-info", text: "已关闭本地紫卡 OCR；模型渠道配置没有改动。紫卡改按已保存的云端方式读取（以重新读取的状态为准）。" }; loadVisionSaved(); }
-        renderOcr();
-      })),
-      el("span", { class: "hint why" }, base ? `不可执行：${base}。` : "保存→检查已保存配置→确认启用。保存会关闭本地 OCR 并清除旧检查；检查不加载模型、不识别；都不会自动启用。"));
+      } }, templateText("ocr.save_check", {})));
+    const enabled = !!st?.enabled;
+    const ready = st?.check_ok === true && st.models_found === true && (!st.managed || st.installed_ready) && !OCR.dirty;
+    vpPut(bar, el("button", { class: enabled ? "sm" : "primary", id: enabled ? "ocrBtn-disable" : "ocrBtn-enable",
+      disabled: !!blocked || (!enabled && !ready),
+      onclick: async () => {
+        const d = await ocrPost("enable", { enabled: !enabled, revision: st.revision }, enabled ? "关闭" : "启用");
+        if (d) { ocrAdopt(d); await ocrLoad(); loadVisionSaved(); }
+      } }, templateText(enabled ? "ocr.turn_off" : "ocr.turn_on", {})));
     const m = OCR.msg;
     vpPut($("ocrMsg"), m ? el("div", { class: m.cls }, ...(m.check ? ocrCheckFeedback(m.check) : [m.text])) : null);
   }
@@ -7783,7 +7922,13 @@
     none: ["没有可用字体", "s-stale", "图片卡片会降级为文字；先安装依赖（Pillow）"],
   };
   let fontSnapshot = null;
-  let fontTimer = null, fontRunning = false;  // fontRunning：后台字体任务进行中（页面隐藏时轮询暂停，但任务仍算进行中）
+  let fontTimer = null, fontRunning = false, fontPolling = false;
+  const fontPollVisible = () => curView === "appearance" && document.visibilityState === "visible";
+  function scheduleFontPoll(immediate = false) {
+    clearTimeout(fontTimer);
+    fontTimer = null;
+    if (fontRunning && !fontPolling && fontPollVisible()) fontTimer = setTimeout(pollRes, immediate ? 0 : 1000);
+  }
   function renderDeps(rows) {
     $("deps").replaceChildren(...rows.map((r) => el("tr", {},
       el("td", { class: "nw" }, r.name),
@@ -7813,8 +7958,11 @@
     renderFontLib(f);
     const job = f.job || {};
     const running = job.state === "running";
-    $("fontDl").disabled = running; $("fontImport").disabled = running;
-    $("fontDl").className = ["enhanced", "full"].includes(f.kind) ? "" : "primary";
+    const fontReady = f.enhanced_state === "ready";
+    const labelKey = fontReady ? "fonts.ready" : f.enhanced_state === "repair" ? "fonts.repair" : "fonts.download";
+    $("fontDl").replaceChildren(templateText(labelKey, {}));
+    $("fontDl").disabled = running || fontReady; $("fontImport").disabled = running;
+    $("fontDl").className = fontReady ? "" : "primary";
     $("r-font").style.display = job.state && job.state !== "idle" ? "" : "none";
     if (job.state && job.state !== "idle") {
       const pct = job.total ? Math.min(100, (job.got / job.total) * 100) : 0;
@@ -7829,11 +7977,8 @@
         receiptText(job) || (job.code ? message("error.assets.failure") : ""),
         job.diagnostic ? rawText(" · " + job.diagnostic) : "");
     }
-    // 轮询节奏保持每秒一次（响应慢于 1 秒时允许重叠，以免拉长终态发现延迟）；乱序的旧响应由 fetchRes 按发出顺序丢弃。
-    // 页面隐藏时不轮询，回到页面由 visibilitychange 立即补查
     fontRunning = running;
-    if (running && !fontTimer && document.visibilityState === "visible") fontTimer = setInterval(pollRes, 1000);
-    if (!running && fontTimer) { clearInterval(fontTimer); fontTimer = null; }
+    scheduleFontPoll();
   }
   const ORIGIN = { enhanced: "资产包", bundled: "随包", user: "导入", system: "系统" };
   // 字体库与选择框只在库或当前选择变化时重建（轮询期间不打断正在打开的下拉框）；force 用于选择失败后按服务器状态复原
@@ -8159,9 +8304,12 @@
   // 概览只用到 resources 的依赖与字体种类：字体任务进度变化时不重建概览
   function resOverviewSig(r) { return r ? JSON.stringify([r.deps, r.fonts.kind]) : ""; }
   async function pollRes() {
+    if (fontPolling || !fontRunning || !fontPollVisible()) return;
+    fontPolling = true;
     try {
       if (await fetchRes() === "ok" && resOverviewSig(state.res) !== state.ovResSig) renderOverview();
     } catch (e) { showErr(e, "resources"); }
+    finally { fontPolling = false; scheduleFontPoll(); }
   }
 
   // —— 加载 ——
@@ -8312,10 +8460,47 @@
   $("vSave").onclick = () => saveScope("vision", $("vSaveResult"));
   $("engineSave").onclick = () => saveScope("engine", $("engineSaveResult"));
   $("engineDiscard").onclick = () => discardScope("engine", $("engineSaveResult"));
-  let enginePoll = 0;
+  let enginePoll = 0, engineTaskStatus = null, engineSubmitting = false, engineInstallWasUpgrade = null;
+  let engineRead = 0, engineChecking = false;
+  for (const [id, key] of Object.entries({
+    engineDescription: "description", engineSettingsTitle: "settings",
+    engineDownloadHint: "platforms", engineAbout: "about", engineScanNote: "scan_note",
+  })) $(id).replaceChildren(templateText("engine.page." + key, {}));
+  const engineVisible = () => curView === "engine" && document.visibilityState === "visible";
+  function stopEnginePoll() {
+    clearTimeout(enginePoll);
+    ++engineRead;
+    if (engineChecking) $("engineCheckResult").replaceChildren();
+    engineChecking = false;
+  }
   // 引擎发行状态由面板自带译文，兼容现有冻结语言包。
   function engineReleaseAvailable(version) {
     return localText("可安装 " + version, "Available " + version, null, {}, { tc: "可安裝 " + version });
+  }
+  function engineUpToDate(version) {
+    return version
+      ? localText(`已是最新版本（${version}）`, `Up to date (${version})`, null, {}, { tc: `已是最新版本（${version}）` })
+      : localText("已是最新", "Up to date", null, {}, { tc: "已是最新" });
+  }
+  function engineProgress(d) {
+    const { done, total } = d.install_progress || {};
+    const measured = Number.isFinite(done) && total > 0;
+    const percent = measured ? ` ${Math.floor(100 * done / total)}%` : "…";
+    const files = measured ? ` ${done}/${total}` : "…";
+    const labels = {
+      fetch_release: ["读取发行清单…", "Fetching the release manifest…", "讀取發行清單…"],
+      download_bundle: ["下载运行包" + percent, "Downloading runtime" + percent, "下載執行套件" + percent],
+      unpack: ["校验并解压运行包…", "Verifying and unpacking the runtime…", "驗證並解壓縮執行套件…"],
+      download_inputs: ["同步上游数据" + files, "Syncing upstream data" + files, "同步上游資料" + files],
+      probe: ["启动探针校验…", "Running startup checks…", "執行啟動檢查…"],
+    };
+    const row = labels[d.install_stage];
+    return el("div", {},
+      el("div", { id: "engineInstallPhase" }, row
+        ? localText(row[0], row[1], null, {}, { tc: row[2] })
+        : templateText("engine.state.running", {})),
+      el("progress", { max: measured ? total : undefined, value: measured ? done : undefined,
+        "aria-labelledby": "engineInstallPhase" }));
   }
   function engineReleaseCheckFailed() {
     return localText("发行清单暂不可用，请稍后重试。", "The release manifest is unavailable. Try again later.",
@@ -8334,24 +8519,49 @@
   }
   function engineTask(d) {
     clearTimeout(enginePoll);
+    engineTaskStatus = d;
     const out = $("engineInstallState");
+    const result = $("engineCheckResult");
     const portable = d.backend === "portable";
+    const hasPort = portable && d.port > 0;
     const upgrade = d.upgrade_available;
+    const current = d.installed && !upgrade;
     const install = $("engineInstall");
     const source = $("engineSource");
     if (d.source_url) {
       source.href = d.source_url;
       source.hidden = false;
     }
-    $("engineDownloadHint").replaceChildren(templateText("word.engine_platform_requirements", {}));
     const action = upgrade ? (d.local_bundle ? "import_upgrade" : "upgrade")
       : d.local_bundle ? "import_install" : "install";
     const rustUpgrade = upgrade && d.runtime === "rust-standalone";
-    install.replaceChildren(rustUpgrade && !d.local_bundle
+    if (d.running) {
+      if (engineInstallWasUpgrade === null) result.replaceChildren();
+      engineInstallWasUpgrade ??= Boolean(d.installed);
+    } else if (engineInstallWasUpgrade !== null) {
+      const success = portable && d.installed && d.release && !d.error && !d.install_error?.code;
+      result.className = success ? "result s-ok" : "result";
+      if (success) {
+        const version = d.release;
+        result.replaceChildren(engineInstallWasUpgrade
+          ? localText(`已更新至 ${version}`, `Updated to ${version}`, null, {}, { tc: `已更新至 ${version}` })
+          : localText(`已部署 ${version}`, `Deployed ${version}`, null, {}, { tc: `已部署 ${version}` }));
+      } else result.replaceChildren();
+      engineInstallWasUpgrade = null;
+    }
+    install.classList.toggle("busy", Boolean(d.running));
+    if (d.running) install.setAttribute("aria-busy", "true");
+    else install.removeAttribute("aria-busy");
+    install.replaceChildren(d.running
+      ? engineInstallWasUpgrade
+        ? localText("升级中…", "Updating…", null, {}, { tc: "升級中…" })
+        : localText("部署中…", "Deploying…", null, {}, { tc: "部署中…" })
+      : portable && current ? engineUpToDate() : rustUpgrade && !d.local_bundle
       ? localText("升级引擎", "Upgrade engine", null, {}, { tc: "升級引擎" })
       : templateText("engine.action." + action, {}));
-    const status = d.running ? "running" : !portable ? "choose_port" : upgrade ? "upgrade" : d.started
-      ? "started" : d.installed ? "installed" : d.local_bundle || d.download_supported ? "available" : "unavailable";
+    const canInstall = d.local_bundle || d.download_supported;
+    const status = d.running ? "running" : upgrade ? "upgrade" : d.started ? "started"
+      : d.installed ? "installed" : !canInstall ? "unavailable" : hasPort ? "available" : "set_port";
     out.replaceChildren(d.install_error?.code
       ? engineInstallFeedback(d)
       : d.error ? templateText("error.engine.check_failed", {})
@@ -8361,67 +8571,98 @@
         : templateText("engine.state." + status, {}),
       portable && d.release ? " · " + d.release : "",
       portable && d.available_release ? " · " : "",
-      portable && d.available_release ? engineReleaseAvailable(d.available_release) : "");
+      portable && d.available_release ? (current ? engineUpToDate() : engineReleaseAvailable(d.available_release)) : "",
+      d.platform ? el("div", { class: "hint" }, templateText("engine.page.host", { platform: d.platform }),
+        ...(hasPort ? [" · ", templateText("engine.page.port", { port: d.port })] : [])) : "",
+      d.remote_configured ? el("div", { class: "s-ok" }, templateText("engine.state.remote_configured", {})) : "",
+      d.running ? engineProgress(d) : "");
     out.className = "result " + (d.error ? "s-stale" : d.installed ? "s-ok" : "hint");
-    install.disabled = !portable || d.running || (!upgrade &&
-      (d.installed || !(d.local_bundle || d.download_supported)));
+    install.disabled = !hasPort || d.running || (!upgrade && (d.installed || !canInstall));
     const checkRelease = $("engineCheckRelease");
     checkRelease.replaceChildren(localText("检查引擎更新", "Check for engine updates",
       null, {}, { tc: "檢查引擎更新" }));
-    checkRelease.disabled = !portable || d.running || !d.download_supported;
-    $("engineCheck").disabled = d.running;
-    if (d.running && curView === "engine") enginePoll = setTimeout(engineStatus, 2000);
+    checkRelease.disabled = !hasPort || d.running || !d.download_supported;
+    $("engineCheck").disabled = d.running || !d.engine_ready;
+    if (d.running && !engineSubmitting && engineVisible()) enginePoll = setTimeout(engineStatus, 1000);
   }
   async function engineStatus() {
+    if (engineSubmitting || engineChecking || !engineVisible()) return;
+    clearTimeout(enginePoll);
+    const read = ++engineRead;
     try {
       const d = await bridge.apiGet("damage_engine_status", {});
+      if (read !== engineRead || !engineVisible()) return;
       if (!d.ok) throw new Error(d.message || "伤害引擎状态不可用");
       engineTask(d);
-    } catch (e) { $("engineInstallState").textContent = e.message || String(e); }
+    } catch (e) {
+      if (read !== engineRead || !engineVisible()) return;
+      if (engineInstallWasUpgrade !== null) {
+        clearTimeout(enginePoll);
+        enginePoll = setTimeout(engineStatus, 1000);
+      } else $("engineInstallState").textContent = e.message || String(e);
+    }
   }
   function engineEnter() {
     return Promise.all([loadSettings(), engineStatus(), loadVisionSaved(),
       VP.cat ? vpRefreshOverview() : vpLoadCatalog(), PS.cat ? Promise.resolve() : psLoadCatalog()]);
   }
   $("engineInstall").onclick = async () => {
-    $("engineInstall").disabled = true;
+    const previous = engineTaskStatus;
+    if (!previous || $("engineInstall").disabled) return;
+    stopEnginePoll();
+    engineSubmitting = true;
+    engineTask({ ...previous, running: true });
     try {
       const d = await bridge.apiPost("damage_engine_action", { action: "install", confirmed: true });
       if (!d.ok) throw new Error(d.message || "部署未接单");
+      engineSubmitting = false;
       engineTask(d);
     } catch (e) {
+      engineSubmitting = false;
+      engineInstallWasUpgrade = null;
+      engineTask(previous);
       $("engineInstallState").textContent = e.message || String(e);
-      $("engineInstall").disabled = false;
     }
   };
   $("engineCheckRelease").onclick = (e) => busy(e.currentTarget, async () => {
+    const read = ++engineRead;
+    engineChecking = true;
     const out = $("engineCheckResult");
     out.replaceChildren(templateText("engine.checking", {}));
     try {
       const d = await bridge.apiPost("damage_engine_action", { action: "check_release" });
+      if (read !== engineRead || engineSubmitting || engineTaskStatus?.running) return;
       if (!d.ok) throw new Error();
       engineTask(d);
-      out.className = "result " + (d.release_error ? "s-stale" : "s-ok");
-      out.replaceChildren(d.release_error ? engineReleaseCheckFailed()
+      const failed = d.release_error || !d.available_release;
+      out.className = "result " + (failed ? "s-stale" : "s-ok");
+      out.replaceChildren(failed ? engineReleaseCheckFailed()
+        : d.installed && !d.upgrade_available ? engineUpToDate(d.available_release)
         : engineReleaseAvailable(d.available_release));
     } catch (e) {
-      out.className = "result s-stale";
-      out.replaceChildren(engineReleaseCheckFailed());
-    }
-  });
+      if (read === engineRead && !engineSubmitting && !engineTaskStatus?.running) {
+        out.className = "result s-stale";
+        out.replaceChildren(engineReleaseCheckFailed());
+      }
+    } finally { if (read === engineRead) engineChecking = false; }
+  }, () => Boolean(engineSubmitting || engineTaskStatus?.running));
   $("engineCheck").onclick = (e) => busy(e.currentTarget, async () => {
+    const read = ++engineRead;
+    engineChecking = true;
     const out = $("engineCheckResult");
     out.replaceChildren(templateText("engine.checking", {}));
     try {
       const d = await bridge.apiPost("damage_engine_action", { action: "check" });
+      if (read !== engineRead || engineSubmitting || engineTaskStatus?.running) return;
       if (!d.ok) throw new Error(d.message || "检查失败");
       out.className = "result s-ok";
       out.replaceChildren(templateText("engine.connected", { version: d.version, revision: d.data_revision }));
     } catch (e) {
+      if (read !== engineRead || engineSubmitting || engineTaskStatus?.running) return;
       out.className = "result s-stale";
       out.textContent = e.message || String(e);
-    }
-  });
+    } finally { if (read === engineRead) engineChecking = false; }
+  }, () => Boolean(engineSubmitting || engineTaskStatus?.running));
   $("discard").onclick = () => discardScope("settings", $("saveResult"));
   $("vDiscard").onclick = () => discardScope("vision", $("vSaveResult"));
   $("depsInstall").onclick = (e) => busy(e.currentTarget, async () => {
@@ -8437,9 +8678,10 @@
       if (d.deps) { state.res.deps = d.deps; renderDeps(d.deps); renderOverview(); }
     } catch (err) { out.className = "result s-stale"; out.textContent = "✗ " + (err.message || err); }
   });
+  $("fontDl").replaceChildren(templateText("fonts.download", {}));
   $("fontDl").onclick = (e) => busy(e.currentTarget, async () => {
     const d = await bridge.apiPost("font_download", {}); acceptFonts(d);
-  }, () => fontRunning); // 请求已结束时，后台字体任务仍可能运行；由后续轮询恢复按钮。
+  }, () => fontRunning || fontSnapshot?.enhanced_state === "ready"); // 请求已结束时，后台字体任务仍可能运行；由后续轮询恢复按钮。
   $("bgUp").onclick = (e) => busy(e.currentTarget, () => uploadImg("bg"));
   $("logoUp").onclick = (e) => busy(e.currentTarget, () => uploadImg("logo"));
   for (const kind of ["bg", "logo"]) {
@@ -8463,12 +8705,13 @@
   $("panelAlpha").oninput = () => { TH.cur.panel_alpha = Number($("panelAlpha").value); $("panelAlphaV").textContent = Math.round(TH.cur.panel_alpha * 100) + "%"; schedulePreview(); };
   $("themeDiscard").onclick = async () => {
     if (TH.saving || TH.imageBusy) return;
+    const tokens = Object.values(TH.cur.image_drafts);
     TH.imageBusy = true; updateThemeActions();
     try {
-      await releaseThemeDrafts(Object.values(TH.cur.image_drafts));
       TH.cur = structuredClone(TH.orig);
       $("r-theme").textContent = "";
       renderTheme(); schedulePreview({ immediate: true });
+      await releaseThemeDrafts(tokens);
     } catch (e) {
       $("r-theme").className = "result s-stale"; $("r-theme").textContent = e.message;
     } finally { TH.imageBusy = false; updateThemeActions(); }
@@ -8518,8 +8761,9 @@
     out.className = "result dim"; out.textContent = `上传中…（${(file.size / 1048576).toFixed(1)} MB）`;
     try {
       const d = await bridge.upload("font_upload", file);
+      acceptFonts(d);
       out.className = "result s-ok"; out.textContent = `✓ ${d.saved} 已导入，在上面的字体库里设为当前字体`;
-      $("fontFile").value = ""; acceptFonts(d);
+      if ($("fontFile").files[0] === file) $("fontFile").value = "";
     } catch (err) { out.className = "result s-stale"; out.textContent = "✗ " + (err.message || err); }
   });
   $("vrBtn").onclick = (e) => busy(e.currentTarget, async () => {
@@ -8538,18 +8782,18 @@
   }
   function vlRevoke() { vlTok += 1; vlReset(); }
   document.addEventListener("visibilitychange", () => {
+    scheduleFontPoll(true);
     if (document.visibilityState !== "visible") rmCancelSwitch();
     else if (curView === "vision") renderRivenMode();
     if (document.visibilityState !== "visible") {
       vcStopTimer(); revokeVisionArms(); mgRevoke("页面被隐藏");
       clearTimeout(OI.pollT); OI.pollT = 0;  // 隐藏时停止部署状态轮询
-      if (fontTimer) { clearInterval(fontTimer); fontTimer = null; }  // 隐藏时暂停字体任务轮询
+      stopEnginePoll();
     } else {
       if (curView === "vision" && visionAdv) vcRender();
       if (curView === "vision" && state.ready && OI.loaded) ocrInstLoad();  // 回来后重新读取一次
       if (curView === "stats") { renderCommandStats(); loadCommandStats(); }
-      // 字体任务还在跑：回来立即查一次，并恢复每秒轮询
-      if (fontRunning && !fontTimer) { pollRes(); fontTimer = setInterval(pollRes, 1000); }
+      if (curView === "engine" && state.ready) engineStatus();
     }
   });
   // 诊断按任务分开：每个任务记住自己的路线选择和结果，切换任务不带走另一任务的确认或结果
@@ -8681,19 +8925,24 @@
       }).finally(() => { for (const x of connBtns) if (x !== b) x.disabled = false; });
     };
   });
-  // 自动刷新：页面可见、没有按钮操作进行中、没有字体任务在跑、设置页没有未保存改动时，每 30 秒重拉一次。
+  // 自动刷新每 30 秒执行一次，跳过不可见页、正在操作的页面、正在轮询字体的外观页及未保存的设置。
   // 「进行中」按 busy / armed 的计数判断，不看页面上有没有禁用按钮（禁用也可能只表示「此刻不可用」）
   setInterval(() => {
-    if (document.visibilityState === "visible" && !opCount && !fontRunning && !Object.keys(state.edits).length) load();
+    if (!state.ready) return;
+    if (document.visibilityState === "visible" && !opCount && !(fontRunning && fontPollVisible()) && !Object.keys(state.edits).length) load();
     loadCommandStats();
   }, 30000);
 
   applyLocale();
-  if (!bridge) {
-    route();
-    showErr("没有拿到 AstrBot 页面接口（请从 AstrBot 后台的插件详情页打开本页）");
+  let connected = false;
+  if (bridge) {
+    try { await bridge.ready(); connected = true; }
+    catch (error) { showErr(error, "bridge"); }
+  }
+  if (!connected) {
+    if (!bridge) route();
+    if (!bridge) showErr("没有拿到 AstrBot 页面接口（请从 AstrBot 后台的插件详情页打开本页）");
   } else {
-    await bridge.ready();
     $("reload").disabled = false;
     await loadPanelLocale();
     readLanguagePacks();

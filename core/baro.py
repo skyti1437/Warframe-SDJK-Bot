@@ -180,7 +180,8 @@ def load() -> dict:
     if _DB is None:
         try:
             # ★ 2026-10-16：运行目录优先（社区快照刷新后写在那里），没有再读包内种子 DATA_FILE
-            _DB = json.loads(paths.read_path(DATA_FILE.name).read_text(encoding="utf-8"))
+            data = json.loads(paths.read_path(DATA_FILE.name).read_text(encoding="utf-8"))
+            _DB = data if isinstance(data, dict) else {}
         except Exception:  # noqa: BLE001
             _DB = {}
     return _DB
@@ -194,7 +195,8 @@ def reset() -> None:
 
 def visits() -> list[str]:
     """历次到访日期（升序）。"""
-    return list(load().get("visits") or [])
+    dates = load().get("visits")
+    return list(dates) if isinstance(dates, list) and all(isinstance(d, str) for d in dates) else []
 
 
 def last_visit() -> Optional[str]:
@@ -207,9 +209,16 @@ def snapshot_date() -> str:
     return str(load().get("fetched") or "")
 
 
-def _period(history: Optional[dict] = None) -> timedelta:
+def _period(history: Optional[dict] = None) -> Optional[timedelta]:
     history = load() if history is None else history
-    return timedelta(days=int(history.get("period_days") or 14))
+    days = history.get("period_days", 14)
+    if type(days) not in (int, str):
+        return None
+    try:
+        period = timedelta(days=int(days))
+    except (ValueError, OverflowError):
+        return None
+    return period if period > timedelta(0) else None
 
 
 def _last_dt(history: dict) -> Optional[datetime]:
@@ -239,13 +248,14 @@ def missed_visits(
     """
     history = load() if history is None else history
     d = _last_dt(history)
-    if d is None:
+    period = _period(history) if d is not None else None
+    if period is None:
         return None
     now = now or datetime.now(timezone.utc)
     now = now - timedelta(hours=grace_hours)
     if now <= d:
         return 0
-    return int((now - d) // _period(history))
+    return (now - d) // period
 
 
 def next_visit_est(now: Optional[datetime] = None, activation: str = "") -> Optional[str]:
@@ -264,14 +274,17 @@ def next_visit_est(now: Optional[datetime] = None, activation: str = "") -> Opti
                 act = act.replace(tzinfo=timezone.utc)
             if act + timedelta(hours=48) > now:
                 return local_datetime(act).strftime("%Y-%m-%d")
-        except ValueError:
+        except (ValueError, AttributeError, OverflowError):
             pass
     history = load()
     d = _last_dt(history)
     missed = missed_visits(now, history=history)
     if d is None or missed is None:
         return None
-    nxt = d + _period(history) * (missed + 1)
+    try:
+        nxt = d + _period(history) * (missed + 1)
+    except OverflowError:
+        return None
     return nxt.strftime("%Y-%m-%d")
 
 
@@ -302,18 +315,27 @@ def predict(
     计入每件物品的静默次数 —— 快照里不可能有这些到访的上架记录，视为都没上。
     """
     db = load()
-    vs = db.get("visits") or []
-    items = db.get("items") or {}
-    if not vs or not items:
+    vs = visits()
+    items = db.get("items")
+    if not vs or not isinstance(items, dict):
         return []
     if extra_silent is None:
         extra_silent = missed_visits() or 0
     now_i = len(vs) - 1 + max(0, int(extra_silent))
     out: list[dict] = []
     for name, rec in items.items():
-        if (rec.get("t") or "") in _SKIP_TYPES:
+        if (
+            not isinstance(rec, dict)
+            or not isinstance(rec.get("t"), str)
+            or rec["t"] in _SKIP_TYPES
+        ):
             continue
-        vidx = sorted(set(rec.get("v") or []))
+        indexes = rec.get("v")
+        if not isinstance(indexes, list) or not all(
+            type(i) is int and 0 <= i < len(vs) for i in indexes
+        ):
+            continue
+        vidx = sorted(set(indexes))
         if len(vidx) < min_seen:
             continue
         last_i = vidx[-1]

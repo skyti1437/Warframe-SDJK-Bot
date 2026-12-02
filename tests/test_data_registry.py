@@ -45,7 +45,6 @@ REQUIRED_KEYS = (
     "risk",
     "game_version",
     "tracked",
-    "optional_seed",
     "oss",
     "check",
     "note",
@@ -103,6 +102,41 @@ check(
 )
 check("登记表键数 ≥ 60 JSON + 资产 + 运行期缓存", len(DR.REGISTRY) >= 64, str(len(DR.REGISTRY)))
 
+retired_seeds = {
+    f"{base}{suffix}.json"
+    for base in ("portable_reference_builds", "portable_trait_matrix")
+    for suffix in ("", "_overguard", "_shield")
+} | {"riven_reroll_comparisons.json"}
+remaining_seeds = {
+    "portable_display_names.json",
+    "riven_weapon_index.json",
+    "weapons_stats.json",
+    "mods_stats.json",
+    "arcanes_stats.json",
+    "enemies.json",
+    "evolutions.json",
+    "incarnon_forms.json",
+    "weapon_attacks.json",
+    "weapon_deployments.json",
+    "stances_stats.json",
+    "de/loadout_tc_names.json",
+}
+with tempfile.TemporaryDirectory() as _runtime:
+    for key in sorted(retired_seeds):
+        check(
+            f"离线表已移出登记和包内回退：{key}",
+            key not in DR.REGISTRY
+            and not (DATA / key).exists()
+            and DR.paths.read_path(key, root=Path(_runtime)) == Path(_runtime) / key,
+        )
+    for key in sorted(remaining_seeds):
+        check(
+            f"显示或基础数据仍登记且可从包内读取：{key}",
+            key in DR.REGISTRY
+            and (DATA / key).is_file()
+            and DR.paths.read_path(key, root=Path(_runtime)) == DATA / key,
+        )
+
 # 公开包不含私有工具或私有数据，缺少这些文件时按公开包规则校验。
 IN_OSS = not (ROOT / "dist" / "sync_opensource.py").exists()
 
@@ -111,8 +145,6 @@ for key, meta in DR.REGISTRY.items():
     if "*" in key or not meta.get("tracked", True):
         continue
     if not (DATA / key).exists():
-        if meta.get("optional_seed"):
-            continue
         if not meta.get("oss", True) and IN_OSS:
             print(f"[SKIP] {key} 开源包不随附（oss=False）")
             continue
@@ -177,8 +209,6 @@ for key, meta in DR.REGISTRY.items():
         bad_enums.append(f"{key}.risk={meta.get('risk')}")
     if not isinstance(meta.get("tracked"), bool):
         bad_enums.append(f"{key}.tracked")
-    if not isinstance(meta.get("optional_seed"), bool):
-        bad_enums.append(f"{key}.optional_seed")
     if not isinstance(meta.get("readers"), list):
         bad_enums.append(f"{key}.readers")
     producer = meta.get("producer")
@@ -296,39 +326,64 @@ check(
     str(DR.integrity_problems(rows)),
 )
 
-_portable_seeds = ("portable_reference_builds.json", "portable_trait_matrix.json")
-_optional_registry = {key: DR.REGISTRY[key] for key in _portable_seeds}
-with tempfile.TemporaryDirectory() as _directory, _patch.object(DR, "REGISTRY", _optional_registry):
-    _seeds = Path(_directory)
-    _absent_rows = DR.evaluate(_seeds, NOW)
-    check(
-        "两张参考表暂缺时允许通过完整性检查",
-        all(row["status"] == "not_bundled" for row in _absent_rows)
-        and not DR.integrity_problems(_absent_rows),
-    )
-    for _key in _portable_seeds:
-        _write(_seeds, _key, {"engineFingerprint": "535ed49f5a51149d"})
-    _present_rows = DR.evaluate(_seeds, NOW)
-    check(
-        "参考表生成后随包登记且可读取引擎指纹",
-        all(
-            row["status"] == "no_ttl" and row["source_rev"] == "535ed49f5a51149d"
-            for row in _present_rows
+with tempfile.TemporaryDirectory() as directory:
+    seed = Path(directory) / "seed"
+    run = Path(directory) / "run"
+    for subdir in ("icons/polarity", "fonts/nested"):
+        (seed / subdir).mkdir(parents=True)
+    for key, asset in (("icons/**", "icons/polarity/icon.png"), ("fonts/*", "fonts/subset.otf")):
+        (seed / asset).with_name("._" + Path(asset).name).write_bytes(b"metadata")
+        check(
+            f"{key} 只有目录和元数据时应报缺文件",
+            DR._eval_one(key, DR.REGISTRY[key], seed, NOW)["status"] == "missing",
         )
-        and not DR.integrity_problems(_present_rows),
-    )
-    if not IN_OSS:
-        from dist import package_release as _package
+        (seed / asset).write_bytes(b"asset")
+        check(
+            f"{key} 含匹配文件时通过",
+            DR._eval_one(key, DR.REGISTRY[key], seed, NOW)["status"] == "no_ttl",
+        )
 
-        with (
-            _patch.object(DR.paths, "PKG_DATA", _seeds),
-            _patch.object(_package, "_OSS_MODE", True),
-        ):
-            _package.assert_registry_integrity()
-            check(
-                "开源 stage 会复制两张参考表",
-                all(not _package._should_skip(Path("core/data") / key) for key in _portable_seeds),
-            )
+    key = "mods_stats.json"
+    (seed / key).mkdir()
+    check(
+        "同名目录不能充当种子文件",
+        DR._eval_one(key, DR.REGISTRY[key], seed, NOW)["status"] == "missing",
+    )
+    (seed / key).rmdir()
+    candidates = ["de/._extra/table.json", "._extra.json", "extra.json"]
+    check(
+        "登记核对保留常规未登记表并排除各层元数据",
+        DR._iter_candidates(seed, candidates) == ["extra.json"],
+    )
+    _write(seed, key, {})
+    row = _row(DR.ledger(run, seed), key)
+    check(
+        "无副本时损坏的静态种子列入待处理",
+        row["verdict"] == "seed_invalid" and DR.ledger_problems([row]) == [row],
+    )
+    key = "de/wiki_disp.json"
+    _write(seed, key, {"snapshot": "seed"})
+    _write(run, key, {"snapshot": "copy"})
+    original = run / key
+    stamp = original.stat()
+    check("运行副本初次解析成功", _row(DR.ledger(run, seed), key)["run"]["valid"])
+    replacement = original.with_suffix(".new")
+    replacement.write_bytes(b"!" * stamp.st_size)
+    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    replacement.replace(original)
+    row = _row(DR.ledger(run, seed), key)
+    check(
+        "同大小同时间的原子替换重新判定实际回退",
+        row["active"] == "seed" and row["reason_code"] == "run_json_fallback",
+    )
+    original.unlink()
+    original.mkdir()
+    with _patch.object(DR.paths, "_RUN", run), _patch.object(DR.paths, "PKG_DATA", seed):
+        row = _row(DR.ledger(run, seed), key)
+        check(
+            "副本是目录时账本与实际选择的种子一致",
+            row["active"] == "seed" and DR.paths.read_path(key) == seed / key,
+        )
 
 # —— 非 git 目录回退 rglob（含 _cache 排除）——
 d2 = _tmpdir()
@@ -635,6 +690,18 @@ check(
 # ------------------------------------------------------------------ ⑧ 有效数据账本（ledger，只读）
 d6, d7 = _tmpdir(), _tmpdir()  # d6 = 随包种子目录，d7 = 运行目录
 _tmp += [d6, d7]
+index_name = "search_rows.tsv.gz"
+with tempfile.TemporaryDirectory() as folder:
+    run = Path(folder)
+    (run / index_name).write_bytes(b"ignored")
+    row = _row(DR.ledger(run, DATA), index_name)
+    check("检索索引只采用通过源表校验的随包投影", row["active"] == "seed" and row["seed"]["valid"])
+    broken = run / "package"
+    broken.mkdir()
+    (broken / index_name).write_bytes(b"broken")
+    row = _row(DR.ledger(run, broken), index_name)
+    check("损坏的检索投影在账本中可见", row["verdict"] == "seed_invalid")
+
 _keys = [k for k in DR.REGISTRY if "*" not in k]
 _disp_seed = {"snapshot": "2026-02-01T00:00:00+00:00", "disp": {f"k{i}": i for i in range(450)}}
 _write(d6, "de/wiki_disp.json", _disp_seed)
@@ -1191,6 +1258,20 @@ for _target_bad in (_source, _dseed / "core/data/rotations.json"):
             check("fetch拒绝源码种子写回", _exc.code == 2)
         else:
             check("fetch拒绝源码种子写回", False)
+
+with _patch.object(_fv, "ROTATION_FILE", _source):
+    for _cache in ({}, {"tenet": [], "coda": None}):
+        _fv.apply(_cache, _parsed, revs={"tenet": _clock.isoformat()})
+        assert _cache["tenet"]["epoch"] == json.loads(_source.read_bytes())["tenet"]["epoch"]
+        assert _cache["tenet"]["items"] == _parsed["tenet"]
+    for _stamp in ("bad", "2026-11-25"):
+        _cache = {}
+        try:
+            _fv.apply(_cache, _parsed, revs={"tenet": _stamp})
+        except SystemExit:
+            assert not _cache
+        else:
+            raise AssertionError("无有效修订时刻不能发布效价")
 
 for _p in _tmp:
     shutil.rmtree(_p, ignore_errors=True)

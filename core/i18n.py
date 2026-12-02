@@ -8,7 +8,8 @@ import re
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from itertools import count
 from threading import Lock
 from types import MappingProxyType
@@ -20,6 +21,7 @@ LANGS = ("zh", "en")
 DEFAULT_LANG = "zh"
 REGION = "intl"
 TC_ALIASES = frozenset({"tc", "zh-tw", "zh-hant", "繁中", "繁體中文"})
+TC_NATIVE_NAME = "繁體中文"
 TC_LANGUAGE_COMMAND = "語言"
 TC_DEFAULT_COMMAND = "預設"
 TC_PRIME_PREFIX = "聖裝"
@@ -521,6 +523,64 @@ def locale_registry(views, catalog=()):
     return LocaleRegistry((*_BUILTINS, *(view.spec for view in views)), views, catalog)
 
 
+@lru_cache(maxsize=1)
+def _riven_tc_view():
+    from .paths import PKG_DATA, load_json
+
+    data = load_json(PKG_DATA / "de/riven_tc_ui.json", required=True)
+    return LocaleView(
+        LocaleSpec(
+            "tc",
+            "tc",
+            "zh-TW",
+            TC_NATIVE_NAME,
+            tuple(sorted(TC_ALIASES)),
+            ("tc",),
+            wm="zh-hant",
+            community="zh",
+            formatting=_LEGACY_TC_FORMATTING,
+            font_profile="fonts-tc",
+            font_fallback="text",
+        ),
+        "riven-tc",
+        data["version"],
+        MappingProxyType({}),
+        MappingProxyType(data["messages"]),
+        MappingProxyType({}),
+        frozenset(),
+        term_values=MappingProxyType(data["terms"]),
+        protocol=2,
+    )
+
+
+def riven_tc_registry(locales):
+    """仅为单次紫卡分析提供缺包时的繁中显示上下文。"""
+    if "tc" in locales.views:
+        return locales
+    return locale_registry((*locales.views.values(), _riven_tc_view()))
+
+
+@lru_cache(maxsize=1)
+def _loadout_tc_view():
+    from .loadout_names import catalog
+
+    base = _riven_tc_view()
+    names = catalog()
+    return replace(
+        base,
+        pack_id="loadout-tc",
+        messages=MappingProxyType({**base.messages, **names.get("messages", {})}),
+        term_values=MappingProxyType({**base.term_values, **names.get("terms", {})}),
+    )
+
+
+def loadout_tc_registry(locales):
+    """仅为本次配卡识别和复算提供随包繁中显示。"""
+    if "tc" in locales.views:
+        return locales
+    return locale_registry((*locales.views.values(), _loadout_tc_view()))
+
+
 class LocaleProvider:
     """从同一插件的受信活动包创建一个请求快照。"""
 
@@ -784,4 +844,8 @@ def saved_lang(value: object) -> str | None:
     """离线或未挂载时保留旧存档偏好。"""
     if not isinstance(value, str):
         return None
-    return normalize_lang(value) or (value if _CODE.fullmatch(value) else None)
+    return (
+        normalize_lang(value)
+        or registry().pending_locale(value)
+        or (value if _CODE.fullmatch(value) else None)
+    )

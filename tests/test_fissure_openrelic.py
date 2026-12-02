@@ -435,6 +435,7 @@ async def availability_filters():
             ("开核桃", {"Lith", "Omnia", "Requiem"}),
             ("开核桃 古纪", {"Lith", "Omnia"}),
             ("开核桃 古纪 A1", {"Lith", "Omnia"}),
+            ("开核桃 ＬｉｔｈＡ１ 遺物", {"Lith", "Omnia"}),
             ("开核桃 全能", {"Omnia"}),
             ("relicrun Omnia", {"Omnia"}),
             ("开核桃 全能 未入库", {"Omnia"}),
@@ -450,6 +451,8 @@ async def availability_filters():
                 len(rows) == len(nodes) and set(rows) == nodes,
                 str(rows),
             )
+            if command.endswith("未入库"):
+                check("开核桃标题按显示语言回显存库筛选", "未入库" in reply.title)
 
 
 async def s1_partial_varzia_stock():

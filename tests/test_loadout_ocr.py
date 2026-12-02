@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import damage_reference as reference  # noqa: E402
 from core import damage_calc as dc  # noqa: E402
 from core import loadout_ocr as lo  # noqa: E402
 
@@ -122,6 +123,17 @@ check("剥 markdown 围栏", lo.parse_vision_json('```json\n{"a": 1}\n```') == {
 check(
     "剥思考段（glm-4.1v-thinking-flash 会先吐 <think>）",
     lo.parse_vision_json('<think>这里可能有 {花括号}</think>\n{"b": 2}') == {"b": 2},
+)
+check(
+    "未配对的思考标签保留后续识别结果", lo.parse_vision_json('<think><think>{"x": 2}') == {"x": 2}
+)
+check(
+    "多个思考段只保留正文",
+    lo.parse_vision_json('<think>a</think><THINK>b</THINK>{"c": 3}') == {"c": 3},
+)
+check(
+    "超预算的模型输出在清理或解码前拒绝",
+    not lo.parse_vision_json(" " * lo.MAX_VISION_TEXT + '{"c": 3}'),
 )
 check("剥前后废话", lo.parse_vision_json('好的：\n{"c": 3}\n以上') == {"c": 3})
 check("容忍尾随逗号", lo.parse_vision_json('{"d": [1, 2,],}') == {"d": [1, 2]})
@@ -286,7 +298,7 @@ check(
     and close(_spec["crit_chance"], 120.0)
     and _spec["singles"].get("heat") == 90.0,
 )
-_res = dc.calculate(_spec, _an["weapon"])
+_res = reference.calculate(_spec, _an["weapon"])
 check(
     "识别结果可直接跑伤害计算",
     _res.get("ok") is True and _res["health"] > 0,
@@ -454,7 +466,7 @@ check(
     close(_sp_inc["crit_chance_heavy"], _an_inc["totals"]["crit_chance"]),
     str(_sp_inc["crit_chance_heavy"]),
 )
-_ri = dc.calculate(_manual_spec(_an_inc), _an_inc["weapon"])
+_ri = reference.calculate(_manual_spec(_an_inc), _an_inc["weapon"])
 if _ri:
     check(
         "默认三靶灵化参考伤害：暴击率 75.6%、单发约 183.29",
@@ -598,8 +610,8 @@ _ocr_galv = {
 }
 _an_galv = lo.analyze(_ocr_galv)
 check(
-    "镀层卡 → 条件堆叠可带入提示",
-    any("满镀层" in n for n in _an_galv.get("notes") or []),
+    "镀层卡 → 标明面板以外的条件效果",
+    any("条件效果" in n and "镀层 分裂膛室" in n for n in _an_galv.get("notes") or []),
     str(_an_galv.get("notes")),
 )
 
@@ -729,13 +741,12 @@ check("极性不合 +25% 数学锚点（(4+5)×1.25=11.25→11）", _r11 == 5, _
 def _detail_lines(an):
     spec = _manual_spec(an)
     assert spec is not None
-    res = dc_mod.calculate(spec, an["weapon"])
+    res = reference.calculate(spec, an["weapon"])
     assert res.get("ok"), res
-    return dc_mod.card_lines(an["weapon"], spec, res, [])
+    return reference.card_lines(an["weapon"], spec, res, [])
 
 
 # 脚本式用例：这两个导入故意放在用到处（上方已跑完前置断言）
-import core.damage_calc as dc_mod  # noqa: E402
 
 _detail = _detail_lines(_an_inc)
 check("第二页：详情行数 > 15（完整详情卡）", len(_detail) > 15, str(len(_detail)))
@@ -747,7 +758,7 @@ check(
 # 显式固定原来的 G 系合成靶可复算旧公式基线。
 _formula_spec = _manual_spec(_an_inc, 100, "Grineer")
 _formula_spec.update(steel_path=False, fire_seconds=12.0)
-_formula_hit = dc_mod.calculate(_formula_spec, _an_inc["weapon"])["health"]
+_formula_hit = reference.calculate(_formula_spec, _an_inc["weapon"])["health"]
 check("识卡配装旧公式基线为对血 462", round(_formula_hit) == 462, str(_formula_hit))
 _ref_h = f"· 对血　{_ri.get('health', -1):.0f}（无暴击）"
 check(
@@ -1339,8 +1350,8 @@ _lex1 = lo.analyze(
     }
 )
 check("库基础路径：乏能迅敏 totals.fire_rate = 90", close(_lex1["totals"].get("fire_rate"), 90.0))
-_lex0_manual = dc_mod.calculate(_manual_spec(_lex0), _lex0["weapon"])
-_lex1_manual = dc_mod.calculate(_manual_spec(_lex1), _lex1["weapon"])
+_lex0_manual = reference.calculate(_manual_spec(_lex0), _lex0["weapon"])
+_lex1_manual = reference.calculate(_manual_spec(_lex1), _lex1["weapon"])
 check(
     "库基础路径：参考射速 = 基础 ×1.9",
     close(_lex1_manual["fire_rate"], _lex0_manual["fire_rate"] * 1.9, 1e-9),
@@ -1378,7 +1389,7 @@ def _lat_with(**panel):
     o = copy.deepcopy(_ocr_lat)
     o["panel"].update(panel)
     an = _calc_fixture(o, [10, 5, 10, 5, 5, 10, 10, 5, 3])
-    return an, dc_mod.calculate(_manual_spec(an), an["weapon"])
+    return an, reference.calculate(_manual_spec(an), an["weapon"])
 
 
 _lat_fr = {}
@@ -1460,7 +1471,7 @@ check(
     _lat_bad["panel_base"][:30],
 )
 _lat_card2 = "\n".join(
-    dc_mod.card_lines(_lat_bad["weapon"], _manual_spec(_lat_bad), _lat_bad_r, [])
+    reference.card_lines(_lat_bad["weapon"], _manual_spec(_lat_bad), _lat_bad_r, [])
 )
 check("面板反推的基础不再标「含多段合并」", "含多段合并" not in _lat_card2)
 check(
@@ -1511,10 +1522,10 @@ check(
     and close(_melee_spec["base_dmg"], 120),
     str(_melee_analysis.get("panel_base")),
 )
-_ocr_melee_result = dc.calculate(_melee_spec, _melee_analysis["weapon"])
+_ocr_melee_result = reference.calculate(_melee_spec, _melee_analysis["weapon"])
 _melee_plain = copy.deepcopy(_melee_spec)
 _melee_plain["form"] = "base"
-_melee_plain_result = dc.calculate(_melee_plain, _melee_analysis["weapon"])
+_melee_plain_result = reference.calculate(_melee_plain, _melee_analysis["weapon"])
 check(
     "近战识卡真实复算不自动叠加灵化100%且保持原面板",
     _ocr_melee_result["ok"]
@@ -1534,7 +1545,7 @@ _ocr_native["panel"] = {
 }
 _native_analysis = _calc_fixture(_ocr_native, [5])
 _native_ocr_spec = _manual_spec(_native_analysis)
-_native_ocr_result = dc.calculate(_native_ocr_spec, _native_analysis["weapon"])
+_native_ocr_result = reference.calculate(_native_ocr_spec, _native_analysis["weapon"])
 check(
     "Ruvox 识卡面板继续反推并keep，不自动激活原生灵化转换或降速",
     _native_ocr_spec["form"] == "keep"
@@ -1652,7 +1663,7 @@ check(
 )
 check(
     "条件加成说明不直接封禁",
-    _an_lat["quality"]["snapshot_safe"] and any("条件堆叠" in n for n in _an_lat["notes"]),
+    _an_lat["quality"]["snapshot_safe"] and any("条件效果" in n for n in _an_lat["notes"]),
 )
 check(
     "数值吻合不称图像全通过",
@@ -1854,11 +1865,11 @@ check("坐标OCR左右列单位保留", _coord_panel["panel"]["crit_damage"] == 
 check(
     "坐标OCR缺标签不猜穿刺总计",
     "total" not in _coord_panel["panel"]
-    and not any(r[0] == "穿刺" for r in _coord_panel["panel"]["damage_rows"]),
+    and not any(r[0] == "puncture" for r in _coord_panel["panel"]["damage_rows"]),
 )
 _coord_lat = lo.parse_coordinate_ocr(_csv_3_panel)
 check("坐标OCR暴击倍率别名", _coord_lat["panel"]["crit_damage"] == "2.8倍>6.6倍")
-check("坐标OCR千分位仍在第六字段", _coord_lat["panel"]["total"] == ["总计", "90>1,488.3"])
+check("坐标OCR千分位仍在第六字段", _coord_lat["panel"]["total"] == ["total", "90>1,488.3"])
 
 # 同一张升级图同时显示两种射击模式。保留完整观察，计算使用主射档。
 _coord_two_modes = """210,56,30,220,90,升级/幻离子 PRIME [30]
@@ -3279,8 +3290,7 @@ def _upgrade_slot_contract():
         and an["mods"][0]["rank"] == 0
         and an["arcanes"][0]["rank"] is None
         and any(r["code"] == "slot_rank_unknown" for r in an["quality"]["reasons"])
-        and lo.to_damage_spec(an) is None
-        and lo.to_damage_spec(an, simulation=True) is None,
+        and lo.to_damage_spec(an) is None,
     )
     main["arcanes"][0].update(
         _geometry={"x": 830, "y": 600},
@@ -3457,9 +3467,9 @@ def _multi_section_coordinate_panel():
         "伯斯顿 Prime 的副射、灵化、范围行不覆盖主射",
         scan["weapon"] == "伯斯顿 Prime"
         and panel["crit_chance"] == "18% > 120%"
-        and panel["total"] == ["总计", "46 > 1,364.2"]
+        and panel["total"] == ["total", "46 > 1,364.2"]
         and panel["damage_rows"]
-        == [["冲击", "13.8 > 70"], ["切割", "18.4 > 93.3"], ["总计", "46 > 1,364.2"]]
+        == [["impact", "13.8 > 70"], ["slash", "18.4 > 93.3"], ["total", "46 > 1,364.2"]]
         and not lo._panel_structure_reasons(panel),
         str(panel),
     )
@@ -3606,6 +3616,190 @@ def _test_decorated_panel_labels():
 _test_pixel_and_name_index_reuse()
 _test_bilingual_panel()
 _test_decorated_panel_labels()
+
+
+def _test_loadout_catalog():
+    names = lo.loadout_names
+    with lo.i18n.use_registry(lo.i18n.BUILTIN_REGISTRY):
+        for kind in ("weapons", "mods", "arcanes"):
+            for name, tc, zh in names.catalog()[kind]:
+                tc = tc or names.by_id(kind, name)["tc"]
+                assert names.record(kind, tc)["name"] == name
+                assert names.record(kind, zh or name)["name"] == name
+                if kind == "mods":
+                    rec, method = lo.match_mod(tc)
+                    assert rec["name"].casefold() == name.casefold() and method == "精确"
+        for raw, canonical in (
+            ("斐獵", "Felarx"),
+            ("攀吻西諾斯", "Proboscis Cernos"),
+            ("孢索肢囊・勾瘩", "Coda Bassocyst"),
+            ("信條　弧電離子槍", "Tenet Arca Plasmor"),
+            ("赤毒·沙皇", "Kuva Zarr"),
+            ("亡魂 斯特朗", "Strun Wraith"),
+            ("破壞者·狙擊特昂", "Snipetron Vandal"),
+            ("稜鏡・葛拉卡達", "Prisma Grakata"),
+        ):
+            assert dc.find_weapon_exact(raw)["name"] == dc.find_weapon(raw)[0]["name"] == canonical
+        assert dc.find_weapon_exact("魔典")["uniqueName"].endswith("/TnGrimoire")
+        for raw, canonical in (
+            ("顯赫刀劍", "Exalted Blade"),
+            ("攙孢", "Sporelacer"),
+            ("Excalibur", "Excalibur"),
+        ):
+            an = lo.analyze({"weapon": raw, "mods": [""]})
+            assert an["provenance"]["weapon_match"]["canonical"] == canonical
+            assert an["equipment_identity"]["uniqueName"] and not lo.to_damage_spec(an)
+        for family, row in dc._load_evo_data()[0].items():
+            for tier, choices in row.get("tiers", {}).items():
+                for index, option in enumerate(choices, 1):
+                    record = names.by_id("evolutions", option["name"])
+                    for language in ("name", "tc", "zh"):
+                        assert dc.evolution_choice({"name": family}, record[language]) == (
+                            f"{tier}-{index}",
+                            option,
+                        )
+        for alias in ("最後齊發", "Final Fusillade", "终结齐发"):
+            assert dc.evolution_code(dc.find_weapon_exact("Torid"), alias) == "2-1"
+        assert dc.evolution_choice(dc.find_weapon_exact("Braton"), "動能阻撓") is None
+        assert lo._exact_arcane("Exodia Brave")["max_rank"] == 3
+
+
+def _test_mixed_loadout_read():
+    header = "100,45,160,20,0,升級／斐獵【30】"
+    pairs = [
+        ("暴擊機率", "20％"),
+        ("Critical Multiplier", "2.0x"),
+        ("狀態觸發機率／發射物", "13%"),
+        ("總傷害", "150"),
+        ("火焰", "50"),
+        ("Heat", "50"),
+        ("衝擊", "100"),
+        ("穿透", "2"),
+        ("準確度", "90"),
+        ("噪音", "無聲"),
+        ("震地", "20"),
+        ("連擊持續時間", "5"),
+        ("重擊", "100"),
+    ]
+    raw = [header, "90,100,60,18,0,容量", "230,100,50,18,0,0/60"]
+    raw.extend(
+        f"120,{180 + 30 * i},180,18,0,{label} {value}" for i, (label, value) in enumerate(pairs)
+    )
+    raw += [
+        "510,350,110,20,0,激昂膛室",
+        "760,350,100,20,0,Primary Merciless",
+        "130,615,100,18,0,應感形態",
+        "120,665,110,18,0,總計 300",
+        "650,730,100,18,0,進化 II：動能阻撓",
+        "700,800,100,18,0,搜尋…",
+        "500,880,100,18,0,暗影 聚精會神",
+    ]
+    image_read = lo.parse_coordinate_ocr("\n".join(raw))
+    assert [row["name"] for row in image_read["mods"]] == ["激昂膛室"]
+    assert image_read["arcanes"][0]["name"] == "Primary Merciless"
+    an = lo.analyze(image_read)
+    panel = an["panel"]
+    for key in (
+        "crit_chance",
+        "crit_damage",
+        "status_chance",
+        "total",
+        "punch_through",
+        "accuracy",
+        "noise",
+        "slam_damage",
+        "combo_duration",
+        "heavy_attack",
+    ):
+        assert key in panel
+    assert panel["noise"] == "silent" and lo._panel_total(panel) == 150
+    assert lo._scan_panel_observation(panel)["damage_types"] == {"impact": 100, "heat": 50}
+    assert panel["_sections"][0]["section"] == "incarnon"
+    assert an["evolutions"][0]["id"] == "felarx_kinetic_baffle"
+    assert not lo._panel_conflict_reasons(panel)
+    sections = {"總傷害": 100, "_sections": [{"section": "incarnon", "panel": {"暴擊倍率": "3x"}}]}
+    mixed = lo.analyze({"weapon": "斐獵", "panel": sections})
+    assert (
+        mixed["quality"]["panel_safe"]
+        and lo._scan_panel_observation(mixed["panel"])["_sections"][0]["crit_damage"] == 3
+    )
+    sections["_sections"][0]["panel"]["Critical Multiplier"] = "4x"
+    assert not lo.analyze({"weapon": "斐獵", "panel": sections})["quality"]["panel_safe"]
+    for data in (
+        {"火焰": "40", "damage_rows": [["Heat", "50"]]},
+        {"暴擊倍率": "2x", "Critical Damage": "3x"},
+    ):
+        mixed = lo.analyze({"weapon": "斐獵", "panel": data})
+        assert "panel_conflict" in {r["code"] for r in mixed["quality"]["reasons"]}
+    assert lo._panel_total({"damage_rows": [["衝擊", 20], ["穿刺", 20]]}) is None
+    assert lo._panel_total({"damage_rows": [["總計", 100, 0]]}) == 0
+    assert lo._scan_panel_observation(lo.panel_from_rows([["多重射擊", 0]]))["multishot"] == 0
+    data = {
+        "暴擊機率": {"left": "12%", "right": "24%"},
+        "rows": [
+            {"label": "暴擊倍率", "left": "2x"},
+            {"label": "穿刺", "left": "25"},
+            {"label": "衝擊", "right": "10"},
+        ],
+    }
+    split = lo.analyze({"weapon": "斐獵", "panel": data})
+    assert split["quality"]["panel_safe"] and split["panel"]["crit_chance"] == 24
+    seen = lo._scan_panel_observation(split["panel"])
+    assert "crit_damage" not in seen and seen["damage_types"] == {"impact": 10}
+    invalid = lo.analyze({"weapon": "斐獵", "panel": {"暴擊倍率": "20%"}})
+    unit = next(r for r in invalid["quality"]["reasons"] if r["code"] == "panel_structure")
+    with lo.i18n.use_lang("en"):
+        assert "unit" in lo._quality_message(unit) and "critical multiplier" in lo._quality_message(
+            unit
+        )
+
+
+def _test_slot_identity_and_partial_rank():
+    tile = {
+        "id": "mod-1-1",
+        "label": "T1",
+        "kind": "regular",
+        "box": [0, 0, 1, 1],
+        "rank_observation": {"count": 2, "maxed": False},
+        "capacity_badge": {"color": "绿"},
+    }
+    mod = dc.find_mod_exact("激昂膛室")
+    drain = (mod["base_drain"] + 2 + 1) // 2
+    row = {"tile": "T1", "state": "installed", "name": "激昂膛室", "drain": drain}
+    primary = {"mods": [{"name": "Galvanized Chamber", "drain": drain}]}
+    (slot,) = lo.verify_upgrade_slots(primary, {"slots": [row]}, [tile], None)
+    assert slot["mod_name"] == "Galvanized Chamber" and slot["rank"] == 2
+    (conflict,) = lo.verify_upgrade_slots(
+        primary, {"slots": [row]}, [{**tile, "rank_observation": {"maxed": True, "count": 2}}], None
+    )
+    assert conflict["rank"] is None
+    for prefix, tail, canonical in (
+        ("暗影", "聚精會神", "Umbral Intensify"),
+        ("融合", "儲能池", "Fused Reservoir"),
+        ("執政官", "生命力", "Archon Vitality"),
+        ("鍍層", "分裂膛室", "Galvanized Chamber"),
+        ("阿瑪爾", "的痛苦", "Amar's Anguish"),
+        ("並合", "膛線", "Amalgam Serration"),
+        ("熱病打擊", "Prime", "Primed Fever Strike"),
+    ):
+        boxes = lo.coordinate_ocr_boxes(f"500,400,145,40,0,{prefix}\n500,445,140,40,0,{tail}")
+        merged = lo._join_mod_name_boxes(boxes, within_slot=True)
+        assert len(merged) == 1 and lo.match_mod(merged[0]["text"])[0]["name"] == canonical
+    for raw, known in (("步槍裂罅 MOD", True), ("斐獵Visi-satidex", False)):
+        an = lo.analyze({"weapon": "斐獵", "mods": [{"name": raw, "drain": 12}]})
+        assert an["mods"][0]["riven"] and an["mods"][0]["found"] == known
+        assert lo.to_damage_spec(an) is None
+    assert lo._pips_count_at((0, 0), [{"counts": [8]}]) == 8
+    assert lo._pips_count_at((0, 0), [{"counts": [9]}]) is None
+    normalized = lo.normalize_scan_structure(
+        {"mods": [{"name": "主要無情"}], "arcanes": [{"name": "Primary Merciless"}]}
+    )
+    assert not normalized["mods"] and len(normalized["arcanes"]) == 1
+
+
+_test_loadout_catalog()
+_test_mixed_loadout_read()
+_test_slot_identity_and_partial_rank()
 
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")

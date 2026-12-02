@@ -214,7 +214,15 @@ if PKG.is_file():
     check(
         "★ normalize_eol 不碰 stage 自己的 .git/", '".git" in f.relative_to(STAGE).parts' in ne_body
     )
-    check("normalize_eol 有二进制兜底（按内容判 NUL）", 'b"\\x00" in raw' in ne_body)
+    with tempfile.TemporaryDirectory() as folder, patch.object(S.pr, "STAGE", Path(folder)):
+        binary, ordinary = Path(folder) / "table.txt", Path(folder) / "note.txt"
+        binary.write_bytes(b"a\r\n\0b")
+        ordinary.write_bytes(b"a\r\nb")
+        S.pr.normalize_eol()
+        check(
+            "normalize_eol 保留含 NUL 的二进制并归一一般文本",
+            binary.read_bytes() == b"a\r\n\0b" and ordinary.read_bytes() == b"a\nb",
+        )
 else:
     print("[SKIP] dist/package_release.py 不在当前副本内")
 
@@ -370,6 +378,21 @@ with tempfile.TemporaryDirectory() as tmp:
         "一次读取 stage，投影按固定候选 SHA 重算",
         read_stage.call_count == 1 and project.call_args.args == (ROOT, S.candidate_sha(ROOT)),
     )
+    tainted = {**projection, "core/example.py": b"# invalid utf8 \xff"}
+    with (
+        patch.object(S, "repo_dirty_lines", return_value=[]),
+        patch.object(S, "expected_stage", return_value=tainted),
+    ):
+        allowed, reasons = S.local_gates(tainted, d, "abc")
+        check(
+            "逐字节一致的投影仍需通过文本门禁",
+            not allowed and any("UTF-8" in line for line in reasons),
+        )
+    fake = _FakeAPI()
+    with patch.object(
+        S, "_resolve_msg", return_value="更新资料\n\n" + "Reviewed-by: " + "Co" + "dex"
+    ):
+        check("提交尾注命中清理门禁时没有写请求", _run_main(fake, d) != 0 and not fake.writes)
 
 # 6d. 同样的更新，但**不带 --yes**（默认 dry-run）→ 0 写请求
 with tempfile.TemporaryDirectory() as tmp:
@@ -417,6 +440,30 @@ MAIN_TXT = (
 check(
     "main.py @register 第 4 参（跨行）取版本", S.version_of_file("main.py", MAIN_TXT) == (1, 0, 8)
 )
+check(
+    "注册描述中的数字不替代第四个版本参数",
+    S.version_of_file("main.py", MAIN_TXT.replace("世界状态", "兼容 2.3.4 " + "说明" * 260))
+    == (1, 0, 8),
+)
+damaged_version = b"version: v1.0.8\n# \xff"
+check(
+    "本地版本文件编码损坏时报告读不出",
+    S.read_versions({"metadata.yaml": damaged_version})["metadata.yaml"] is None,
+)
+with patch.object(
+    S, "api", return_value=(200, {"content": base64.b64encode(damaged_version).decode()})
+):
+    check(
+        "远端版本文件使用相同的严格解码",
+        not S.read_remote_versions({"metadata.yaml": "metadata"})[0],
+    )
+with patch.object(
+    S, "api", return_value=(200, {"content": base64.b64encode(b"name: example").decode()})
+):
+    check(
+        "已有版本文件但内容缺失时不能按首次同步放行",
+        not S.remote_gate((1, 0, 8), {"metadata.yaml": "metadata"})[0],
+    )
 check(
     "CHANGELOG 首条小节取版本",
     S.version_of_file("CHANGELOG.md", "# 更新日志\n\n说明…\n\n## v1.0.8\n- x\n\n## v1.0.7\n- y\n")
@@ -515,9 +562,67 @@ check("远端没有版本落点（首次同步）→ 放行且注明跳过", ok 
 if PKG.is_file() and (ROOT / ".git").exists():
     import package_release as P  # noqa: E402
 
+    with tempfile.TemporaryDirectory() as folder:
+        import subprocess
+
+        repo = Path(folder)
+
+        def git_output(*args, data=b""):
+            return subprocess.check_output(["git", "-C", str(repo), *args], input=data).strip()
+
+        git_output("init", "-q", "--template=")
+        digest = git_output("hash-object", "-w", "--stdin", data=b"content")
+        odd = "资料\tA\nB.txt"
+        entry = b" blob " + digest + b"\t" + odd.encode() + b"\0"
+        tree = git_output("mktree", "-z", data=b"100644" + entry).decode()
+        check("Git 树保留制表符与换行文件名", S.head_tree(repo, tree) == {odd: digest.decode()})
+        tree = git_output("mktree", "-z", data=b"120000" + entry).decode()
+        try:
+            S.head_tree(repo, tree)
+        except RuntimeError:
+            refused = True
+        else:
+            refused = False
+        check("候选 Git 树的链接无法充当普通文件", refused)
+
+    records = {
+        "main.py": b"pass\n",
+        "_conf_schema.json": b"{}",
+        "dist/OPENSOURCE_README.md": b"README\n",
+        "core/__init__.py": b'__version__ = "1.2.3"\n',
+        "core/parser.py": b"COMMAND_ALIASES: dict = {}\n",
+        "core/table.md": b"one\r\ntwo\r\n",
+        "logo.png": b"x\x00\r\ny",
+    }
+    tree = {name: S.blob_sha(data) for name, data in records.items()}
+    with (
+        patch.object(S, "head_tree", return_value=tree),
+        patch.object(
+            S, "_head_blobs", return_value={tree[name]: data for name, data in records.items()}
+        ),
+    ):
+        projected = S.expected_stage(ROOT, "candidate")
+        check(
+            "候选投影和打包共享换行规则并保留二进制",
+            projected["core/table.md"] == b"one\ntwo\n"
+            and projected["logo.png"] == records["logo.png"],
+        )
+
     try:
         commit = S.candidate_sha(ROOT)
+        private_mode = P._OSS_MODE
         exp = S.expected_stage(ROOT, commit)
+        check("重算公开投影保留原打包模式", P._OSS_MODE == private_mode)
+        import ast
+
+        registration = next(
+            node
+            for node in ast.walk(ast.parse(exp["main.py"]))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "register"
+        )
+        check("候选提交的多行注册声明使用公开作者", registration.args[1].value == P.OSS_AUTHOR)
         package_sha = S.head_tree(ROOT, commit)["dist/package_release.py"]
         package_source = S._head_blobs(ROOT, [package_sha])[package_sha].decode("utf-8")
         baseline = re.search(r"^EXPECTED_OSS_STAGE_FILES = (\d+)$", package_source, re.M)
@@ -588,6 +693,10 @@ if MK.is_file():
     )
     os.environ["SOURCE_DATE_EPOCH"] = "not-a-number"
     check("  非法值回落默认（不抛异常）", M._zip_datetime() == base, str(M._zip_datetime()))
+    os.environ["SOURCE_DATE_EPOCH"] = str(10**90)
+    check(
+        "超过 ZIP 上限的时间取最后一个可表示时刻", M._zip_datetime() == (2107, 12, 31, 23, 59, 58)
+    )
     del os.environ["SOURCE_DATE_EPOCH"]
     msrc = MK.read_text(encoding="utf-8")
     check(
@@ -597,6 +706,72 @@ if MK.is_file():
     check("  权限位固定（不受 umask 影响）", "external_attr" in msrc)
 
     import package_release as P  # noqa: E402
+
+    retired = {
+        f"core/data/{base}{suffix}.json"
+        for base in ("portable_reference_builds", "portable_trait_matrix")
+        for suffix in ("", "_overguard", "_shield")
+    } | {"core/data/riven_reroll_comparisons.json"}
+    retained = {
+        f"core/data/{name}.json"
+        for name in (
+            "portable_display_names",
+            "riven_weapon_index",
+            "weapons_stats",
+            "mods_stats",
+            "arcanes_stats",
+            "enemies",
+            "evolutions",
+            "incarnon_forms",
+            "weapon_attacks",
+            "weapon_deployments",
+            "stances_stats",
+            "de/loadout_tc_names",
+        )
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        stage = root / "stage"
+        with (
+            patch.object(P, "STAGE", stage),
+            patch.object(P, "_OSS_MODE", True),
+            redirect_stdout(io.StringIO()),
+        ):
+            P.copy_clean()
+            P.strip_private_integrations()
+            P.apply_opensource_facade()
+            P.normalize_eol()
+        projection = S.stage_files(stage)
+        market = M.market_files(projection)
+        check(
+            "开源投影已移除七张离线表并保留显示、武器和配装基础数据",
+            not retired & projection.keys() and retained <= projection.keys(),
+            str(sorted((retired & projection.keys()) | (retained - projection.keys()))),
+        )
+        check(
+            "当前工作树的 stage、市场实数均等于各自的发布基线",
+            len(projection) == P.EXPECTED_OSS_STAGE_FILES == M.EXPECTED_STAGE_FILES
+            and len(market) == M.EXPECTED_MARKET_ENTRIES,
+            f"stage {len(projection)} / 市场 {len(market)}",
+        )
+        archive_path = root / "market.zip"
+        with redirect_stdout(io.StringIO()):
+            M.make_github_archive(projection, archive_path)
+        with ZipFile(archive_path) as archive:
+            entries = {
+                item.filename.split("/", 1)[1]: item
+                for item in archive.infolist()
+                if not item.is_dir()
+            }
+            check(
+                "市场 ZIP 不含七张离线表，显示和配装基础数据与工作树逐字节一致",
+                not retired & entries.keys()
+                and retained <= entries.keys()
+                and all(
+                    archive.read(entries[name]) == (ROOT / name).read_bytes() for name in retained
+                ),
+                str(sorted((retired & entries.keys()) | (retained - entries.keys()))),
+            )
 
     archive_keep = {
         "main.py": b"print(1)\n",
@@ -630,6 +805,25 @@ if MK.is_file():
         "build_stances.py": b"",
     }
     archive_input = {**archive_keep, **archive_drop}
+    for name in (
+        "core/._names.json",
+        "core/._cache/table.json",
+        "core/./table.json",
+        "core//table.json",
+        "D:/table.json",
+    ):
+        try:
+            M.market_files({**archive_input, name: b"{}"})
+        except ValueError:
+            blocked = True
+        else:
+            blocked = False
+        check(f"市场投影拒绝不应发布的成员 {name}", blocked)
+    check(
+        "含空格的合法目录保留",
+        M.market_files({**archive_input, "core/资料 A/test.json": b"{}"})["core/资料 A/test.json"]
+        == b"{}",
+    )
     with tempfile.TemporaryDirectory() as temp:
         archive_path = Path(temp) / "first.zip"
         M.make_github_archive(archive_input, archive_path)
@@ -743,6 +937,8 @@ if MK.is_file():
         public_repo = Path(temp) / "public"
         public_repo.mkdir()
         required_runtime = {
+            "core/loadout_names.py",
+            "core/data/de/loadout_tc_names.json",
             "core/data/fonts/NotoSansCJKsc-Subset-Regular.otf",
             "core/data/fonts/OFL.txt",
             "core/data/wiki_effect_zh.json",
@@ -824,14 +1020,14 @@ if MK.is_file():
             rows = [f"{name}\t{raw}\t{compressed}" for name, raw, compressed in ranking[:20]]
             printed = [line for line in output.splitlines() if "\t" in line][1:]
             check(
-                f"公开真实 ZIP 中 170 个运行文件逐字节正常，Top 20、{M.EXPECTED_STAGE_FILES} 文件和实际字节准确",
-                len(entries) == 170
+                f"公开真实 ZIP 中 {M.EXPECTED_MARKET_ENTRIES} 个运行文件逐字节正常，Top 20、{M.EXPECTED_STAGE_FILES} 文件和实际字节准确",
+                len(entries) == M.EXPECTED_MARKET_ENTRIES
                 and runtime == M.market_files(public_files)
                 and required_runtime <= runtime.keys()
                 and not {"tests/test_asset_packs.py", "tests/test_multilang_core.py"}
                 & runtime.keys()
                 and printed == rows
-                and f"{public_sha} | stage {M.EXPECTED_STAGE_FILES} | 市场 170 | ZIP {public_zip.stat().st_size} B"
+                and f"{public_sha} | stage {M.EXPECTED_STAGE_FILES} | 市场 {M.EXPECTED_MARKET_ENTRIES} | ZIP {public_zip.stat().st_size} B"
                 in output
                 and public_zip.stat().st_size <= 16_000_000,
                 output,
@@ -957,6 +1153,22 @@ if MK.is_file():
                     M.main() != 0 and hashlib.sha256(flat.read_bytes()).digest() == old_hash,
                 )
                 renamed.rename(stage_main)
+                outside = Path(temp) / "outside.py"
+                stage_main.rename(outside)
+                stage_main.symlink_to(outside)
+                check(
+                    "平铺包拒绝链接且保留原归档",
+                    M.main() != 0 and hashlib.sha256(flat.read_bytes()).digest() == old_hash,
+                )
+                stage_main.unlink()
+                outside.rename(stage_main)
+                approved_main = stage_main.read_bytes()
+                stage_main.write_bytes(approved_main + b"# \xff")
+                check(
+                    "平铺包拒绝损坏文本且保留原归档",
+                    M.main() != 0 and hashlib.sha256(flat.read_bytes()).digest() == old_hash,
+                )
+                stage_main.write_bytes(approved_main)
                 write_entry = ZipFile.writestr
 
                 def fail_midway(archive, entry, data):
@@ -1043,6 +1255,110 @@ _SPEC = _ilu.spec_from_file_location("package_release", ROOT / "dist" / "package
 _PR = _ilu.module_from_spec(_SPEC) if _SPEC and _SPEC.loader else None
 if _PR is not None:
     _SPEC.loader.exec_module(_PR)  # 只加载模块，不跑 main()
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        root, stage = base / "source", base / "stage"
+        (root / "core").mkdir(parents=True)
+        (root / "core/._extra").mkdir()
+        for name in ("table.json", "._table.json", "._extra/file.json"):
+            (root / "core" / name).write_bytes(b"{}")
+        with (
+            patch.object(_PR, "ROOT", root),
+            patch.object(_PR, "STAGE", stage),
+            patch.object(_PR, "_OSS_MODE", True),
+        ):
+            _PR.copy_clean()
+            check(
+                "公开 stage 排除各层 AppleDouble 并保留正本",
+                set(S.stage_files(stage)) == {"core/table.json"},
+            )
+            target = base / "other.json"
+            target.write_bytes(b"{}")
+            (root / "core/linked.json").symlink_to(target)
+            try:
+                _PR.copy_clean()
+            except RuntimeError as exc:
+                refused = "符号链接" in str(exc)
+            else:
+                refused = False
+            check(
+                "源树中的链接在替换 stage 前拒绝",
+                refused and not (stage / "core/linked.json").exists(),
+            )
+        (stage / "core/link").symlink_to(target)
+        try:
+            S.stage_files(stage)
+        except (RuntimeError, ValueError, OSError):
+            refused = True
+        else:
+            refused = False
+        check("同步快照不读取链接目标", refused)
+    with tempfile.TemporaryDirectory() as folder:
+        stage = Path(folder)
+        for raw in (b"valid prefix\xff", "配置".encode("utf-16-le") + b"\0\0"):
+            (stage / "sample.md").write_bytes(raw)
+            check("不可按 UTF-8 文本审查的成员拒绝发布", bool(_PR.scan_sensitive(stage)))
+        (stage / "sample.md").write_text("资料 & 配置", encoding="utf-8")
+        check("UTF-8 正常时允许同一路径", not _PR.scan_sensitive(stage))
+        (stage / "sample.js").write_text("// " + _PR.SENSITIVE_TERMS[0], encoding="utf-8")
+        check("可解码的脚本资源同样检查公开文本", bool(_PR.scan_sensitive(stage)))
+        check("脚本资源损坏编码也拒绝", bool(_PR.public_file_problems("sample.js", b"\xff")))
+        home_path = "/".join(("", "Users", "test-account", "sample"))
+        check(
+            "清理本机目录且保留普通网址",
+            bool(_PR.public_text_problems("guide.md", home_path))
+            and not _PR.public_text_problems("guide.md", "https://example.org/users/sample"),
+        )
+
+    with tempfile.TemporaryDirectory() as folder:
+        base = Path(folder)
+        stage, output = base / "stage", base / "package.zip"
+        cache = stage / ".git/hooks/__pycache__/hook.pyc"
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(b"hook")
+        _mk(stage, ["main.py"], b"pass\n")
+        _mk(stage, ["core/__pycache__/item.pyc"], b"cache")
+        with patch.object(_PR, "STAGE", stage), patch.object(_PR, "OUT", output):
+            _PR.compile_check()
+            check(
+                "编译检查保留 Git 钩子缓存并清理运行缓存",
+                cache.is_file() and not (stage / "core/__pycache__").exists(),
+            )
+            with (
+                patch.object(_PR, "_OSS_MODE", True),
+                patch.object(_PR, "EXPECTED_OSS_STAGE_FILES", 1),
+            ):
+                _PR.make_zip()
+                with ZipFile(output) as archived:
+                    check("安装归档只含运行文件", archived.namelist() == ["stage/main.py"])
+                approved = output.read_bytes()
+                (stage / "main.py").write_bytes(b"\xff")
+                try:
+                    _PR.make_zip()
+                except SystemExit:
+                    refused = True
+                else:
+                    refused = False
+                check(
+                    "安装归档回读拒绝损坏文本且保留旧包",
+                    refused and output.read_bytes() == approved,
+                )
+        source, external = base / "source", base / "external"
+        source.mkdir()
+        (external / "stage").mkdir(parents=True)
+        _mk(external / "stage", ["previous"], b"ok")
+        (source / "dist").symlink_to(external, target_is_directory=True)
+        with patch.object(_PR, "ROOT", source), patch.object(_PR, "STAGE", source / "dist/stage"):
+            try:
+                _PR.copy_clean()
+            except SystemExit:
+                refused = True
+            else:
+                refused = False
+            check(
+                "开源目录的上级为链接时保留原目标",
+                refused and (external / "stage/previous").is_file(),
+            )
     _NOW = _dt(2026, 9, 29, 12, 0, tzinfo=_tz.utc)
     _SEED = {
         "tenet": {

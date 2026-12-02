@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -82,37 +83,50 @@ UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 )
+MIN_FONT_BYTES = 1024 * 1024
+MAX_FONT_BYTES = 64 * 1024 * 1024
+
+
+def _valid_font(path: Path) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    if not MIN_FONT_BYTES <= path.stat().st_size <= MAX_FONT_BYTES:
+        return False
+    with path.open("rb") as stream:
+        return stream.read(4) == b"ttcf"
 
 
 def _download(url: str, dst: Path) -> bool:
     """下载到临时文件再改名（中断不会留半个字库）。"""
-    tmp = dst.with_suffix(dst.suffix + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, timeout=300) as r, open(tmp, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0)
-            got = 0
-            while True:
-                chunk = r.read(256 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-                got += len(chunk)
-                if total:
-                    pct = got * 100 // total
-                    print(
-                        f"\r    {pct:3d}%  {got / 1048576:.1f}/{total / 1048576:.1f} MB",
-                        end="",
-                        flush=True,
-                    )
-        print()
-        if tmp.stat().st_size < 1024 * 1024:
-            raise ValueError(f"文件过小（{tmp.stat().st_size} 字节），疑似不是字库")
-        tmp.replace(dst)
+        with tempfile.TemporaryDirectory(prefix=".font-", dir=dst.parent) as stage:
+            tmp = Path(stage) / dst.name
+            with urllib.request.urlopen(req, timeout=300) as r, tmp.open("xb") as f:
+                declared = r.headers.get("Content-Length")
+                total = int(declared) if declared is not None else None
+                if total is not None and not MIN_FONT_BYTES <= total <= MAX_FONT_BYTES:
+                    raise ValueError("字库声明大小超出范围")
+                got = 0
+                while chunk := r.read(min(256 * 1024, MAX_FONT_BYTES - got + 1)):
+                    got += len(chunk)
+                    if got > MAX_FONT_BYTES or (total is not None and got > total):
+                        raise ValueError("字库响应大小超出范围")
+                    f.write(chunk)
+                    if total:
+                        pct = got * 100 // total
+                        print(
+                            f"\r    {pct:3d}%  {got / 1048576:.1f}/{total / 1048576:.1f} MB",
+                            end="",
+                            flush=True,
+                        )
+            print()
+            if (total is not None and got != total) or not _valid_font(tmp):
+                raise ValueError("字库响应不完整或格式无效")
+            tmp.replace(dst)
         return True
     except Exception as exc:  # noqa: BLE001
         print(f"\n    ✗ {type(exc).__name__}: {str(exc)[:80]}")
-        tmp.unlink(missing_ok=True)
         return False
 
 
@@ -157,7 +171,7 @@ def main() -> int:
     ok = 0
     for name, urls in SOURCES.items():
         dst = FONT_DIR / name
-        if dst.exists() and dst.stat().st_size > 1024 * 1024:
+        if _valid_font(dst):
             print(f"[跳过] {name}（已存在 {dst.stat().st_size / 1048576:.1f} MB）")
             ok += 1
             continue

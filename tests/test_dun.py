@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
@@ -626,10 +627,127 @@ async def subscription_limit_and_cancel_candidate():
                 )
 
 
+async def cancel_ambiguous_event_and_bounty_filter():
+    from core import i18n
+    from core.push import bounty_rule_hit, decoded_rule
+
+    with tempfile.TemporaryDirectory() as tmp:
+        obj = _make_plugin(Path(tmp))
+        umo = "group://test"
+        await obj.groups.set_switch(umo, "push", True)
+        for cmd in ("蹲 仲裁 生存", "subscribe fissures survival"):
+            await _run_one(obj, cmd, role="member")
+        before = {s.sid for s in obj.subs.all()}
+        choice = await _run_one(obj, "蹲 取消 生存", role="member")
+        assert {s.sid for s in obj.subs.all()} == before
+        assert all(f"蹲 取消 {ev} 生存" in _txt(choice) for ev in ("裂隙", "仲裁"))
+        await _run_one(obj, "蹲 取消 仲裁 生存", role="member")
+        assert [s.event for s in obj.subs.all()] == ["裂隙"]
+        with i18n.use_lang("en"):
+            reply = await _run_one(obj, "subscribe bounties zariman exterminate")
+            sub = obj.subs.all()[-1]
+            assert bounty_rule_hit(decoded_rule(sub), "ZarimanSyndicate", "", "ZarimanExterminate")
+            assert (
+                i18n.format_ui(
+                    "subscription.filter_unsupported",
+                    event="Bounties",
+                    rule="Zariman + Exterminate",
+                )
+                not in reply.lines
+            )
+            assert not any("does not support" in s.lower() for s in reply.lines)
+        print("[PASS] 跨事件同名筛选先列候选，赏金订阅回执与实际匹配一致")
+
+
+async def isolated_group_checks():
+    def group_event(user, *, group="squad", instance="bot", session=None, raw=None, role="member"):
+        session = session or f"{user}_{group}"
+        event = _StubEvent(f"{instance}:GroupMessage:{session}", role=role)
+        event.message_obj = types.SimpleNamespace(session_id=raw or group)
+        event.get_platform_name = lambda: "aiocqhttp"
+        event.get_platform_id = lambda: instance
+        event.get_group_id = lambda: group
+        event.get_sender_id = lambda: user
+        return event
+
+    with tempfile.TemporaryDirectory() as directory:
+        bot = _make_plugin(Path(directory))
+        admin = group_event("admin", role="admin")
+        member = group_event("member")
+        peer = group_event("peer")
+        scope = plugin.group_scope(admin)
+        await bot._handle_admin(admin, ".开启 推送")
+        await bot._h_dun(parse("蹲 裂隙"), member, "pc")
+        stored = SubscriptionStore(bot.subs.path).for_umo(scope)
+        check(
+            "隔离群共享推送开关，重载订阅保留原投递 UMO",
+            len(stored) == 1
+            and stored[0].umo == member.unified_msg_origin
+            and stored[0].created_by == "member",
+        )
+        await bot._h_dun(parse("蹲 取消"), peer, "pc")
+        check("隔离群成员不能取消他人订阅", len(bot.subs.all()) == 1)
+        await bot._h_dun(parse("蹲 取消"), admin, "pc")
+        check("隔离群管理员可取消本群订阅", not bot.subs.all())
+        await bot._h_dun(parse("蹲 裂隙"), member, "pc")
+        await bot._h_dun(parse("蹲 裂隙"), peer, "pc")
+        calls = []
+
+        async def send(target, text, at=None):
+            calls.append((target, at))
+
+        daemon = plugin.PushDaemon(None, bot.subs, send, plugin.logger, groups=bot.groups)
+        await daemon._deliver(scope, "裂隙", "rotation", "裂隙更新", bot.subs.all(), time.time())
+        check(
+            "合并隔离群订阅后仅向真实事件 UMO 投递一次",
+            calls == [(member.unified_msg_origin, ["member", "peer"])] and not bot.subs.all(),
+        )
+        from core.store import Subscription
+
+        archived = Subscription(
+            umo=member.unified_msg_origin, platform="pc", event="裂隙", created_by="member"
+        )
+        await bot.subs.add(archived)
+        await bot._h_dun(parse("蹲 取消 裂隙"), member, "pc")
+        check("共享群键与旧隔离订阅并存时原发起人可精确取消", not bot.subs.all())
+        old = group_event("old", group="legacy")
+        await bot.groups.set_switch(old.unified_msg_origin, "push", True)
+        check(
+            "可核对群归属的旧设置优先于空白群档",
+            plugin.group_scope(old, bot.groups) == old.unified_msg_origin,
+        )
+        old.get_platform_name = lambda: "dingtalk"
+        old.unified_msg_origin = "bot:GroupMessage:old"
+        await bot.groups.set_switch(old.unified_msg_origin, "push", True)
+        check(
+            "仅含发送者的旧隔离键不能跨群授权",
+            plugin.group_scope(old, bot.groups) == "bot:GroupMessage:legacy",
+        )
+        check(
+            "实例、群和原生话题各自隔离",
+            len(
+                {
+                    scope,
+                    plugin.group_scope(group_event("member", group="other")),
+                    plugin.group_scope(group_event("member", instance="other")),
+                    plugin.group_scope(group_event("member", session="squad#5", raw="squad#5")),
+                }
+            )
+            == 4,
+        )
+        check(
+            "私聊沿用原 UMO",
+            plugin.group_scope(_StubEvent("bot:FriendMessage:member"))
+            == "bot:FriendMessage:member",
+        )
+
+
 if __name__ == "__main__":
+    asyncio.run(isolated_group_checks())
     asyncio.run(main())
     asyncio.run(hit_count_checks())
     asyncio.run(combined_cancel())
+    asyncio.run(cancel_ambiguous_event_and_bounty_filter())
     asyncio.run(subscription_limit_and_cancel_candidate())
     print()
     if FAILED:

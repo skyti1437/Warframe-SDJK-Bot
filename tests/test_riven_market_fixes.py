@@ -1552,6 +1552,8 @@ async def _wr_price_checks():
             ("<=500p", {"499", "500"}, "≤500p", 500),
             ("500p+", {"500", "1000", "1001"}, "≥500p", None),
             ("500~1000p", {"500", "1000"}, "500–1000p", 1000),
+            ("５００Ｐ～１０００Ｐ", {"500", "1000"}, "500–1000p", 1000),
+            ("500p - 1000p", {"500", "1000"}, "500–1000p", 1000),
             ("1000p 绝路 >=500p", {"500", "1000"}, "500–1000p", 1000),
         ):
             query = tokens if "绝路" in tokens else f"绝路 {tokens}"
@@ -1562,6 +1564,45 @@ async def _wr_price_checks():
                 and any(label in line for line in reply.lines)
                 and host.client.wm_riven_auctions.await_args.kwargs["max_price"] == upper,
             )
+        auctions.extend(
+            [
+                {**_cheap, "id": "unknown", "buyout_price": None},
+                {**_cheap, "id": "broken", "buyout_price": "?", "starting_price": 1},
+                {**_cheap, "id": "broken-stat", "item": {"attributes": [None]}},
+                {**_cheap, "id": "string", "buyout_price": "500", "created": 42},
+            ]
+        )
+        for route in ("wr", "rm"):
+            handler = getattr(host, "_h_" + route)
+            reply = await handler(parse(f"{route} Rubico <=500p"), None, "pc")
+            check(
+                f"{route} 异常挂单隔离且合法字符串价格可参与筛选",
+                {row["id"] for row in format_card.call_args.args[1]} == {"499", "500", "string"}
+                and "500p" in "".join(reply.lines),
+            )
+        auctions.append(
+            {
+                **_cheap,
+                "id": "seller",
+                "buyout_price": 500,
+                "owner": {"status": "ingame", "ingame_name": "KnownSeller"},
+            }
+        )
+        contact = await host._h_wr(parse("wr Rubico <=500p -r"), None, "pc")
+        check(
+            "首条拍卖缺卖家名时仅生成可联系挂单的密语",
+            len(contact.whisper) == 1
+            and "/w KnownSeller " in contact.whisper[0]
+            and "500 platinum" in contact.whisper[0],
+        )
+        host.client.resolve_riven_weapon.reset_mock()
+        host.client.wm_riven_auctions.reset_mock()
+        negative = parse("wr 绝路 -10p -2")
+        await host._h_wr(negative, None, "pc")
+        check(
+            "带负号的白金金额被拒绝，页码照常解析",
+            negative.page == 2 and host.client.wm_riven_auctions.await_count == 0,
+        )
         host.client.resolve_riven_weapon.reset_mock()
         host.client.wm_riven_auctions.reset_mock()
         reply = await host._h_wr(parse("wr 1000-500p 绝路"), None, "pc")
@@ -1574,6 +1615,23 @@ async def _wr_price_checks():
 
 
 asyncio.run(_wr_price_checks())
+
+
+def missing_rerolls():
+    from core.commands.market import MarketCommands
+    from core.parser import parse_wr
+
+    for value, expected in ((0, True), ("0", True), (None, False), ("?", False), (-1, False)):
+        auction = {"item": {"re_rolls": value}}
+        q = parse_wr(["绝路", "0洗"])
+        check(
+            f"洗数 {value!r} 的精确与放宽筛选一致",
+            MarketCommands._auction_match(auction, q, set()) is expected
+            and MarketCommands._rolls_ok(auction, q) is expected,
+        )
+
+
+missing_rerolls()
 
 
 # ---------------------------------------------------------------------------

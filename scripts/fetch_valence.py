@@ -200,6 +200,12 @@ def apply(data: dict, parsed: dict, dry: bool = False, revs: dict | None = None)
                 f"✗ {section} 数值有变化，但拿不到源页修订时刻 —— 拒绝写入（会写出「数值新、时刻旧」）。"
                 "\n  在本地 Mac 跑（wiki api.php 可直连），或用 --since 手动指定该页那次改数值的修订时刻"
             )
+        try:
+            stamp = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError):
+            stamp = None
+        if stamp is None or stamp.tzinfo is None:
+            raise SystemExit(f"✗ {section} 源页修订时刻无效，须包含日期、时间和时区")
         return ts
 
     seed = json.loads(ROTATION_FILE.read_text(encoding="utf-8"))
@@ -233,10 +239,13 @@ def apply(data: dict, parsed: dict, dry: bool = False, revs: dict | None = None)
         )
         return updated, since
 
-    coda = data.get("coda", {})
-    batches = list(coda.get("batches") or [])
+    coda = data.get("coda")
+    coda = coda if isinstance(coda, dict) else {}
     skeletons = seed["coda"]["batches"]
-    sinces = list(coda.get("batch_values_since") or [])
+    cached_batches = coda.get("batches")
+    batches = list(cached_batches) if isinstance(cached_batches, list) else []
+    cached_since = coda.get("batch_values_since")
+    sinces = list(cached_since) if isinstance(cached_since, list) else []
     valid_batches = set()
     for idx, rows in sorted(parsed["coda"].items()):
         if not 1 <= idx <= len(skeletons):
@@ -258,7 +267,8 @@ def apply(data: dict, parsed: dict, dry: bool = False, revs: dict | None = None)
             sinces.extend([None] * (len(skeletons) - len(sinces)))
             sinces[idx - 1] = since
 
-    tenet = data.get("tenet", {})
+    tenet = data.get("tenet")
+    tenet = tenet if isinstance(tenet, dict) else {}
     group = None
     if parsed["tenet"]:
         group = validated_group(
@@ -284,7 +294,12 @@ def apply(data: dict, parsed: dict, dry: bool = False, revs: dict | None = None)
             data["coda"] = coda
         if group is not None:
             items, since = group
-            data["tenet"] = {**tenet, "items": items, "valence_snapshot": now.isoformat()}
+            data["tenet"] = {
+                **seed["tenet"],
+                **tenet,
+                "items": items,
+                "valence_snapshot": now.isoformat(),
+            }
             if since:
                 data["tenet"]["valence_values_since"] = since
 

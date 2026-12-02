@@ -31,7 +31,6 @@ except ImportError:  # 离线脚本把 core/ 当顶层路径导入时
 
 L = i18n.L
 
-_DROPS_FILE = Path(__file__).resolve().parent / "data" / "drops.json"
 _EFFECT_ZH_FILE = Path(__file__).resolve().parent / "data" / "wiki_effect_zh.json"
 
 # 效果行：「效果（满级 5）：+40% Status Chance per Combo Multiplier」
@@ -243,6 +242,10 @@ def use_view(view):
 def decode_view(chinese: bytes, english: bytes, version: str = "") -> WikiView:
     table = parse_table(json.loads(chinese))
     localized = json.loads(english)
+
+    def translations(value):
+        return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+
     if (
         not isinstance(localized, dict)
         or not table[0]
@@ -255,9 +258,11 @@ def decode_view(chinese: bytes, english: bytes, version: str = "") -> WikiView:
             for row in table[0]
         )
         or localized.get("schema") != 1
-        or localized.get("source_sha256", {}).get("wiki_intro.json")
-        != hashlib.sha256(chinese).hexdigest()
-        or any(not isinstance(localized.get(k), dict) for k in ("cards", "lines", "titles"))
+        or not isinstance(localized.get("source_sha256"), dict)
+        or localized["source_sha256"].get("wiki_intro.json") != hashlib.sha256(chinese).hexdigest()
+        or not isinstance(localized.get("cards"), dict)
+        or not all(translations(card) for card in localized["cards"].values())
+        or not all(translations(localized.get(k)) for k in ("lines", "titles"))
     ):
         raise ValueError("Wiki 中英文结构或正文摘要不一致")
     return WikiView(table, localized, version)
@@ -291,7 +296,14 @@ def parse_table(data) -> tuple[list, dict, dict]:
     if isinstance(data.get("_meta"), dict) and data["_meta"].get("schema") == 3:
         pvp = data.get("pvp") or []
         views = data.get("views") or {}
-        if not isinstance(pvp, list) or not isinstance(views, dict):
+        if (
+            not isinstance(pvp, list)
+            or not isinstance(views, dict)
+            or not all(
+                type(ref) is int or (isinstance(ref, list) and all(type(i) is int for i in ref))
+                for ref in keys.values()
+            )
+        ):
             return [], {}, {}
         return _EntryRows(entries, [], (i for i in pvp if isinstance(i, int)), views), keys, uses
     ids = data.get("id_entries") or {}
@@ -305,7 +317,10 @@ def parse_table(data) -> tuple[list, dict, dict]:
         indices = []
         for asset_id in value if isinstance(value, list) else []:
             if isinstance(asset_id, str):
-                indices.extend(ids.get(asset_id, []))
+                refs = ids.get(asset_id, [])
+                if not isinstance(refs, list):
+                    return [], {}, {}
+                indices.extend(refs)
             elif isinstance(asset_id, int):
                 indices.append(asset_id)
         resolved[key] = list(dict.fromkeys(i for i in indices if isinstance(i, int)))
@@ -361,7 +376,7 @@ def available() -> bool:
 # 简介数据里的「标签：值」行 → 行文法的 KV 行（◆ 标签：值）；叙述性正文（无标签）原样保留。
 _KV_LINE_RE = re.compile(
     r"^(?:(类型)(?:[：:]\s*|\s*)|(定位|获取|效果（[^）]{1,12}）|效果|建造材料|说明|简介|数据|特性|属性"
-    r"|总伤害|可交易|商店|自带极性|用途|技能|被动|状态)(?:[：:]\s*|\s+))(\S.*)$"
+    r"|总伤害|可交易|商店|自带极性|用途|技能|被动|状态)(?:[：:]\s*|\s+))(.*)$"
 )
 
 
@@ -370,7 +385,8 @@ def _kvify(line: str) -> str:
     m = _KV_LINE_RE.match(line)
     if not m:
         return line
-    return f"◆ {m.group(1) or m.group(2)}：{m.group(3).strip()}"
+    value = m.group(3).strip()
+    return f"◆ {m.group(1) or m.group(2)}：{value}" if value else ""
 
 
 # ---- 显示层兜底（2026-10-17 用户截图「宝拉」）：上游对 Zaw 部件给的伤害数组是巨型负数（±2.8e22）、
@@ -461,7 +477,7 @@ def _sanitize(lines: list[str]) -> list[str]:
     return out
 
 
-_MAX_RANK_RE = re.compile(r"满级\s*(\d+)")
+_MAX_RANK_RE = re.compile(r"满级\s*(\d{1,2})(?!\d)")
 
 
 def _prefer_full_rank(rows: list) -> dict:
@@ -490,7 +506,7 @@ def _prefer_full_rank(rows: list) -> dict:
     return max(peers, key=rank)
 
 
-_ACQ_TAIL_RE = re.compile(r"…?（共\s*(\d+)\s*处）\s*$")
+_ACQ_TAIL_RE = re.compile(r"（共\s*(\d+)\s*处）\s*$")
 _ACQ_PCT_RE = re.compile(r"\s*(\d+(?:\.\d+)?%)\s*$")
 
 
@@ -523,7 +539,7 @@ def _acquire_rows(line: str) -> list[str]:
         return [line]
     body = line[len("◆ 获取：") :].strip()
     m = _ACQ_TAIL_RE.search(body)
-    total = int(m.group(1)) if m else 0
+    total = int(m[1]) if m and len(m[1]) <= 9 else 0
     if m:
         body = body[: m.start()]
     cut = body.rstrip().endswith("…")
@@ -588,6 +604,8 @@ def intro(*names: str) -> Optional[tuple[str, list[str]]]:
             continue
         chosen = _prefer_full_rank(rows)
         lines = _intro_lines(chosen["lines"], title=chosen["title"])
+        if not lines:
+            continue
         if chosen.get("variant") == "pvp":
             lines.append("◆ 版本：" + ("PvP variant" if i18n.is_en() else "PvP 变体"))
         if len(rows) > 1:
@@ -658,7 +676,8 @@ def _intro_lines(raw_lines: list[str], *, title=None) -> list[str]:
         row
         for x in _sanitize([str(x) for x in raw_lines])
         if show(x)
-        for row in _acquire_rows(_kvify(_localize(_intro_effect(x))))
+        if (line := _kvify(_localize(_intro_effect(x))))
+        for row in _acquire_rows(line)
     ]
 
 
@@ -672,23 +691,20 @@ def exact_title(name: str) -> Optional[str]:
     return rows[0]["title"] if rows else None
 
 
-@cached_index
-def _drops() -> tuple[dict, dict, dict, dict]:
+@_paths.table_index("drops.json")
+def _drops(d) -> tuple[dict, dict, dict, dict]:
     """drops.json 的 (items, 归一化英文名 → 原键, places, zh2en)。
 
     原表经 ``paths.load_json`` 与 core/drops.py、core/search.py 共享（只读，不得就地修改）。
     """
-    d = _paths.load_json(_DROPS_FILE)
-    if not isinstance(d, dict):
-        return {}, {}, {}, {}
-    items = d.get("items") or {}
+    items = _paths.table_section(d, "items")
     idx: dict[str, str] = {}
     for k in items:
         idx.setdefault(_norm(k), k)
-    return items, idx, (d.get("places") or {}), (d.get("zh2en") or {})
+    return items, idx, _paths.table_section(d, "places"), _paths.table_section(d, "zh2en")
 
 
-def _drops_card(*names: str, limit: int = 5) -> Optional[tuple[str, list[str]]]:
+def _drops_card(*names: str, limit: int = 5, format_place=None) -> Optional[tuple[str, list[str]]]:
     """知识库没收录时的兜底卡：掉落表里有来源就给「掉落来源」。
 
     材料 / MOD / 遗物部件这类「在哪刷」是刚需（知识库 06 只收特殊资源，
@@ -708,29 +724,37 @@ def _drops_card(*names: str, limit: int = 5) -> Optional[tuple[str, list[str]]]:
             break
     if not key:
         return None
-    srcs = items.get(key) or []
-    if not srcs:
+    sources = items.get(key)
+    if not isinstance(sources, list):
         return None
 
-    def _rank(row) -> tuple:
-        place = places.get(str(row[0])) or places.get(row[0]) or ""
-        # 遗物来源（「Lith T1 Relic (Exceptional)」这类）对「在哪刷」没用，
-        # 排到任务节点后面，再按几率降序
+    rows = []
+    for row in sources:
+        if not isinstance(row, (list, tuple)) or not row or not isinstance(row[0], (str, int)):
+            continue
+        place = str(places.get(str(row[0])) or places.get(row[0]) or "?").replace("　", " ")
+        chance = row[2] if len(row) > 2 else None
+        try:
+            value = float(chance)
+        except (TypeError, ValueError, OverflowError):
+            value = -1
+        if not 0 <= value <= 100:
+            chance, value = None, -1
+        # 先列任务节点，再按几率降序。缺失几率的来源仍可展示。
         relic = ("relic" in place.lower()) or ("遗物" in place)
-        # 掉率可能缺失（drops.json 里少数条目 chance 为 None）：排最后，不让整张卡崩掉
-        return (relic, -float(row[2]) if row[2] is not None else 1.0)
+        rows.append((relic, -value, place, chance))
+    if not rows:
+        return None
 
-    rows = sorted(srcs, key=_rank)[:limit]
+    rows.sort(key=lambda row: row[:2])
     title = (names[0] or key).strip() or key
     lines = [
-        ui("wiki.drop_sources_head", count=len(srcs)),
+        ui("wiki.drop_sources_head", count=len(rows)),
         ui("wiki.source_chance_columns"),
     ]
-    for row in rows:
-        pid, _rarity, chance = row[0], row[1], row[2]
-        place = str(places.get(str(pid)) or places.get(pid) or "?").replace("　", " ")
+    for _, _, place, chance in rows[:limit]:
         if i18n.is_en():
-            place = official_place_en(place)
+            place = (format_place or official_place_en)(place)
         lines.append(
             f"· {place}　{chance}%"
             if chance is not None
@@ -782,16 +806,17 @@ def relic_rewards(name: str) -> Optional[dict]:
 
 
 def _relic_title_en(key: str) -> str:
+    return " ".join((*_relic_parts(key), "Relic"))
+
+
+def _relic_parts(key: str) -> tuple[str, str]:
     era, code = key.split()
-    return f"{era.title()} {code.title() if code == 'eterna' else code.upper()} Relic"
-
-
-_RARITY_EN = {"常见": "Common", "罕见": "Uncommon", "稀有": "Rare"}
+    return era.title(), code.title() if code == "eterna" else code.upper()
 
 
 def _relic_card(*names: str, limit: int = 3) -> Optional[tuple[str, list[str]]]:
     """遗物卡：三档奖励（前纪 V11 遗物这类 —— 知识库/掉落表都没有条目）。"""
-    from .formatters import relic_en_key, relic_reward_name
+    from .formatters import _rarity_display, relic_asset_name, relic_en_key, relic_reward_name
 
     index = _relic_names()
     hit = next((index[key] for n in names if (key := drops.relic_lookup_key(n)) in index), "")
@@ -802,7 +827,7 @@ def _relic_card(*names: str, limit: int = 3) -> Optional[tuple[str, list[str]]]:
     for tag in ("常见", "罕见", "稀有"):
         items = [str(x) for x in (rar.get(tag) or [])]
         if items:
-            rarity_disp = _RARITY_EN.get(tag, tag) if i18n.is_en() else tag
+            rarity_disp = _rarity_display(tag)
             item_list = (
                 [relic_reward_name(x) for x in items[:limit]] if i18n.is_en() else items[:limit]
             )
@@ -812,13 +837,13 @@ def _relic_card(*names: str, limit: int = 3) -> Optional[tuple[str, list[str]]]:
     lines.insert(0, ui("wiki.relic_rewards_head"))
     title = next((n for n in names if (n or "").strip()), hit).strip() or hit
     if i18n.is_en() and (english := relic_en_key(hit)):
-        title = _relic_title_en(english)
+        title = relic_asset_name(*_relic_parts(english))
     return title, lines
 
 
 def _relic_part_card(*names: str, limit: int = 8) -> Optional[tuple[str, list[str]]]:
     """部件卡：这个部件出自哪些遗物（relic_inverse 反查）。"""
-    from .formatters import relic_en_key, relic_reward_name
+    from .formatters import _rarity_display, relic_cn, relic_reward_name
 
     _idx, inv = _relics()
     if not inv:
@@ -852,12 +877,7 @@ def _relic_part_card(*names: str, limit: int = 8) -> Optional[tuple[str, list[st
         ui("wiki.relic_rarity_columns"),
     ]
     lines += [
-        f"· {relic_en_key(r['relic']).title() if i18n.is_en() else r['relic']}　"
-        + (
-            _RARITY_EN.get(str(r.get("rarity")), str(r.get("rarity")))
-            if i18n.is_en()
-            else str(r.get("rarity"))
-        )
+        f"· {relic_cn(r['relic']) if i18n.is_en() else r['relic']}　{_rarity_display(r['rarity'])}"
         for r in rows[:limit]
     ]
     if " Prime" in hit:
@@ -1237,7 +1257,9 @@ def _translate_condition(text):
 
 def _conditional_effects(effects, *, separate=False):
     values = []
-    for raw in effects.get("conditional", ()):
+    for raw in effects.get("conditional") or ():
+        if not isinstance(raw, str):
+            continue
         raw = raw.replace("\\n", "\n")
         lines = raw.splitlines()
         text = " ".join(raw.split())
@@ -1328,28 +1350,34 @@ def structured_english_name(name):
     return _exact_english_labels().get(name, "")
 
 
+def _weapon_lines(row, stat_label):
+    lines = []
+    group = row.get("type")
+    parts = [
+        stat_label(x) for x in (row.get("category"), group) if isinstance(x, str) and x.strip()
+    ]
+    if parts:
+        lines.append(ui("wiki.field_category", value=" · ".join(parts)))
+    mastery = row.get("masteryReq", row.get("mastery_rank", row.get("mastery")))
+    if isinstance(mastery, (int, float)):
+        lines.append(ui("wiki.field_mastery", value=mastery))
+    attack = next((a for a in row.get("attacks") or () if isinstance(a, dict) and a), {})
+    crit, mult, status, speed = (
+        attack.get(k) for k in ("crit_chance", "crit_mult", "status_chance", "speed")
+    )
+    if isinstance(crit, (int, float)) and isinstance(mult, (int, float)):
+        lines.append(ui("wiki.field_crit", value=f"{crit:g}% ×{mult:g}"))
+    if isinstance(status, (int, float)):
+        lines.append(ui("wiki.field_status", value=f"{status:g}%"))
+    if isinstance(speed, (int, float)) and group != "Melee":
+        lines.append(ui("wiki.field_fire_rate", value=speed))
+    return lines
+
+
 def _stats_card(row, kind):
     name = row["name"] if i18n.is_en() else (row.get("zh") or row["name"])
     if kind == "weapon":
-        category = row.get("category")
-        group = row.get("type")
-        attack = next(iter(row.get("attacks") or []), {})
-        lines = [
-            _field("类别", "Category", " · ".join(_stat_label(x) for x in (category, group) if x))
-        ]
-        mastery = row.get("masteryReq", row.get("mastery_rank", row.get("mastery")))
-        if isinstance(mastery, (int, float)):
-            lines.append(_field("精通段位", "Mastery Rank", mastery))
-        crit, mult, status, speed = (
-            attack.get(k) for k in ("crit_chance", "crit_mult", "status_chance", "speed")
-        )
-        if crit is not None and mult is not None:
-            lines.append(_field("基础暴击", "Base Critical", f"{crit:g}% ×{mult:g}"))
-        if status is not None:
-            lines.append(_field("触发几率", "Status Chance", f"{status:g}%"))
-        if speed is not None and group not in ("Melee",):
-            lines.append(_field("射速", "Fire Rate", speed))
-        return name, lines
+        return name, _weapon_lines(row, _stat_label)
     rank = row.get("max_rank")
     lines = []
     if kind == "mod":
@@ -1382,7 +1410,12 @@ def _stats_card(row, kind):
         [*_constant_effects(effects), *_conditional_effects(effects, separate=True)]
     )
     if values:
-        lines.append(_field(f"效果（满级 {rank}）", f"Effect (Max Rank {rank})", "｜".join(values)))
+        field = (
+            ("效果", "Effect")
+            if rank is None
+            else (f"效果（满级 {rank}）", f"Effect (Max Rank {rank})")
+        )
+        lines.append(_field(*field, "｜".join(values)))
     return name, lines
 
 
@@ -1490,10 +1523,15 @@ def structured_card(*names):
             if desc and not re.search(r"\|[A-Z_]+\|", desc):
                 lines.append(_field("简介", "Description", " ".join(desc.split())))
             return title, lines
+    return loot_card(*names)
+
+
+def loot_card(*names, format_place=None):
+    """从同一遗物、奖励或掉落物身份生成来源卡。"""
     if relic := _relic_card(*names):
         return relic
     part = _relic_part_card(*names, limit=3)
-    sources = _drops_card(*names, limit=3)
+    sources = _drops_card(*names, limit=3, format_place=format_place)
     if part and sources:
         return part[0], [*part[1], *sources[1]]
     return part or sources

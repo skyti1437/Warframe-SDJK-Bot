@@ -26,6 +26,8 @@ import itertools
 import json
 import math
 import re
+import unicodedata
+from functools import lru_cache
 from collections import Counter
 from contextlib import ExitStack
 from threading import Lock
@@ -33,7 +35,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import damage_calc as dc
-from . import i18n
+from . import i18n, loadout_names, matching
 from .game_terms import language_term
 from .ui_messages import ui
 from . import paths
@@ -89,7 +91,7 @@ VISION_PROMPT = "Read all the text in the image. Return each text line as cx,cy,
 # ---------------------------------------------------------------------------
 def _norm(s) -> str:
     """匹配用归一化：去空白 / 连字符 / 间隔号，转小写。"""
-    return re.sub(r"[\s·・\-_'’]+", "", str(s or "")).lower()
+    return matching.normalize(str(s or ""))
 
 
 def to_int(x) -> Optional[int]:
@@ -98,7 +100,7 @@ def to_int(x) -> Optional[int]:
         return None
     if isinstance(x, (int, float)):
         return int(x)
-    m = re.search(r"\d+", str(x or ""))
+    m = re.search(r"\d+", str(x if x is not None else ""))
     return int(m.group()) if m else None
 
 
@@ -108,7 +110,7 @@ def to_float(x) -> Optional[float]:
         return None
     if isinstance(x, (int, float)):
         return float(x)
-    m = re.search(r"-?\d+(?:,\d{3})*(?:\.\d+)?", str(x or ""))
+    m = re.search(r"-?\d+(?:,\d{3})*(?:\.\d+)?", str(x if x is not None else ""))
     return float(m.group().replace(",", "")) if m else None
 
 
@@ -123,8 +125,8 @@ def to_pair(x) -> tuple[Optional[float], Optional[float]]:
     if isinstance(x, (list, tuple)):
         text = " ".join(str(v) for v in x)
     else:
-        text = str(x or "")
-    text = text.replace(",", "")
+        text = str(x if x is not None else "")
+    text = unicodedata.normalize("NFKC", text).replace(",", "")
     nums = re.findall(r"\d+(?:\.\d+)?", text)
     if len(nums) >= 2:
         return float(nums[0]), float(nums[1])
@@ -175,31 +177,78 @@ _SCALAR_LABELS = {
     "reload": "reload",
     "reloadtime": "reload",
 }
-_DAMAGE_LABELS = {**PHYS_ZH, **ELEM_ALL_ZH, "total": "总计", "totaldamage": "总计"}
-_DAMAGE_LABELS.update(
-    {
-        value: value
-        for value in (*_DAMAGE_LABELS.values(), *_TOTAL_LABELS, "火焰", "冰冻", "电击", "毒素")
-    }
+_DAMAGE_TYPES = frozenset(dc.TYPE_ZH)
+_UPGRADE_TITLE = re.compile(r"^[+＋\s]*(?:升\s*[级級]|upgrades?)\s*[/／:：]\s*", re.I)
+_PANEL_LABEL_NOISE = re.compile(r"[\s♦◇◆]+")
+
+
+_PANEL_NUMBER = re.compile(
+    r"(?:[-−–—]\s*(?:>|→|▶|▸|\*|\u2217)\s*)?"
+    r"[+−-]?\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:%|倍|[x×]|公尺|米|秒|[ms]))?"
+    r"(?:(?:\s*(?:>|→|▶|▸|\*|\u2217)\s*|\s+)[+−-]?\d+(?:,\d{3})*(?:\.\d+)?"
+    r"(?:\s*(?:%|倍|[x×]|公尺|米|秒|[ms]))?)*"
 )
-_PANEL_LABEL_FIELDS = {
-    **_SCALAR_LABELS,
-    **dict.fromkeys(_TOTAL_LABELS | {"total", "totaldamage"}, "total"),
-}
-_UPGRADE_TITLE = re.compile(r"^[+＋\s]*(?:升级|upgrades?)\s*[/／:：]\s*", re.I)
-_PANEL_LABEL_NOISE = re.compile(r"[\s\u2666\u25c7\u25c6]+")
+
+
+def _label_key(text):
+    text = unicodedata.normalize("NFKC", str(text or "")).strip().lstrip("*•- ")
+    return _PANEL_LABEL_NOISE.sub("", text.partition("(")[0]).rstrip(":").casefold()
+
+
+@lru_cache(maxsize=1)
+def _panel_index():
+    fields = {**_SCALAR_LABELS, **dict.fromkeys(_TOTAL_LABELS | {"totaldamage"}, "total")}
+    for field, labels in loadout_names.catalog().get("panel", {}).items():
+        for label in labels:
+            fields[_label_key(label)] = field
+    fields.update({word: key for key, word in dc.TYPE_ZH.items()})
+    fields.update({k: k for k in (*fields.values(), *_DAMAGE_TYPES, "total")})
+    return fields
+
+
+@lru_cache(maxsize=1)
+def _noise_values():
+    return {
+        _label_key(label): value
+        for label, value in loadout_names.catalog().get("noise", {}).items()
+    }
 
 
 def _panel_field(label) -> str:
-    label = _PANEL_LABEL_NOISE.sub("", str(label or "").lstrip("*•- "))
-    label = re.split(r"[（(]", label, 1)[0]
-    if label in _PANEL_LABEL_FIELDS.values():
-        return label
-    return _PANEL_LABEL_FIELDS.get(label.casefold(), _DAMAGE_LABELS.get(label.casefold(), label))
+    key = _label_key(label)
+    return _panel_index().get(key, key)
+
+
+def _panel_cell(text):
+    field, match = unicodedata.normalize("NFKC", text), None
+    words = re.split(r"[:：]\s*|\s+", field.strip(), maxsplit=1)
+    if (
+        len(words) == 2
+        and _panel_field(words[0]) == "noise"
+        and _label_key(words[1]) in _noise_values()
+    ):
+        field, match = words
+    value_start = re.search(r"[+−-]?\d", field)
+    if value_start and _PANEL_NUMBER.fullmatch(field[value_start.start() :]):
+        match = field[value_start.start() :]
+        field = field[: value_start.start()]
+    field = field.strip().rstrip(":：").strip()
+    key = _label_key(field)
+    if key in _panel_index():
+        return _panel_index()[key], field, match
+    return None
 
 
 def _panel_columns(value) -> dict[str, float]:
     """单读数为终值；显式左右占位只比较有值的一侧。"""
+    if (
+        isinstance(value, (list, tuple))
+        and len(value) > 1
+        and _label_key(value[0]) in _panel_index()
+    ):
+        value = value[1:]
+    if isinstance(value, (list, tuple)) and len(value) == 1 and isinstance(value[0], dict):
+        value = value[0]
     if isinstance(value, dict):
         if "left" in value or "right" in value:
             return {
@@ -208,9 +257,6 @@ def _panel_columns(value) -> dict[str, float]:
                 if (number := to_float(value.get(side))) is not None
             }
         value = list(value.values())
-    if isinstance(value, (list, tuple)) and len(value) > 1:
-        if _panel_field(value[0]) in set(_PANEL_LABEL_FIELDS.values()) | set(_TOTAL_LABELS):
-            value = value[1:]
     if isinstance(value, (list, tuple)) and len(value) == 2:
         if any(v is None or str(v).lower() == "null" for v in value):
             return {
@@ -247,7 +293,7 @@ def _panel_values(panel: dict):
             continue
         for row in rows:
             if isinstance(row, (list, tuple)) and len(row) >= 2:
-                yield _panel_field(row[0]), row[1:]
+                yield _panel_field(row[0]), row[1] if len(row) == 2 else row[1:]
 
 
 def _panel_conflict_reasons(panel: dict) -> list[dict[str, str]]:
@@ -286,6 +332,10 @@ def _unique_damage_rows(rows: list) -> list:
     return result
 
 
+def _known_title(name):
+    return bool(loadout_names.record("weapons", name) or dc.find_weapon_exact(name))
+
+
 def clean_weapon_name(s) -> str:
     """把标题栏里的武器名清干净。
 
@@ -298,15 +348,15 @@ def clean_weapon_name(s) -> str:
     残留在名字尾部 → 精确匹配失败（`find_weapon("暮斩 3")` 查不到，
     而 `find_weapon("暮斩")` 是好的 → 证明问题只在清洗环节）。
     """
-    t = str(s or "").strip()
+    t = unicodedata.normalize("NFKC", str(s or "")).strip()
     t = _UPGRADE_TITLE.sub("", t)
     t = t.replace("／", "/").replace("＼", "\\")  # 全角分隔符
     if "/" in t:  # 「升级 / 武器名」的固定格式
         t = t.split("/")[-1]
-    t = re.sub(r"^[+＋\-—=\s]*升\s*级\s*[:：]?\s*", "", t)  # 「升级:武器名」
+    t = re.sub(r"^[+＋\-—=\s]*升\s*[级級]\s*[:：]?\s*", "", t)  # 「升级:武器名」
     # 段位/等级方括号：半角、全角、中文书名号式括号都要认
     t = re.sub(r"[（(\[【〔]\s*\d+\s*[)）\]】〕]", "", t)
-    t = re.sub(r"等级\s*\d+\s*$", "", t)  # 「等级 30」后缀（新版 UI）
+    t = re.sub(r"(?:等[级級]|[Rr]ank)\s*\d+\s*$", "", t)  # 「等级 30」后缀（新版 UI）
     t = re.sub(r"^[+＋\-—=\s]+", "", t)
     # ★ 尾部孤立的 1~2 位数字 = 标题栏的**极化次数**（不是武器名的一部分）。
     #   要求前面有空白或分隔符，避免切坏「MK1-布莱顿」这类本就带数字的名字。
@@ -507,7 +557,7 @@ def coordinate_ocr_boxes(text: str) -> list[dict]:
         if not boxes:
             return []
     for box in boxes:
-        normalized = re.sub(r"^(主要|次要|近战)\s*[:：·・.\uff0e]\s*", r"\1·", box["text"])
+        normalized = re.sub(r"^(主要|次要|近[战戰])\s*[:：·・.\uff0e]\s*", r"\1·", box["text"])
         if normalized != box["text"]:
             box["observed_text"] = box["text"]
             box["text"] = normalized
@@ -529,7 +579,7 @@ def _join_mod_name_boxes(boxes: list[dict], *, within_slot: bool = False) -> lis
             gap = dx - (name["w"] + suffix["w"]) / 2
             # 横向阈值用文字框宽度，因为归一化坐标的横纵比例不同。
             same_row = (
-                prime
+                (prime or within_slot)
                 and dx > 0
                 and abs(dy) <= height * 0.4
                 and (-min(name["w"], suffix["w"]) * 0.35 <= gap <= suffix["w"] * 0.4)
@@ -541,7 +591,7 @@ def _join_mod_name_boxes(boxes: list[dict], *, within_slot: bool = False) -> lis
             if not (same_row or wrapped):
                 continue
             combined = name["text"] + " " + ("Prime" if prime else suffix["text"])
-            if dc.find_mod_exact(combined):
+            if dc.find_mod_exact(combined) or loadout_names.record("mods", combined):
                 pairs.append((name, suffix, combined, same_row))
     uses = Counter(id(box) for first, second, _, _ in pairs for box in (first, second))
     joined, consumed = {}, set()
@@ -563,10 +613,18 @@ def _join_mod_name_boxes(boxes: list[dict], *, within_slot: bool = False) -> lis
 
 
 _PANEL_SECTIONS = {
-    "primary_fire": ("主要", "主要射击", "主射", "primary", "primaryfire"),
-    "secondary_fire": ("次要", "次要射击", "副射", "secondary", "secondaryfire", "alternatefire"),
-    "incarnon": ("灵化", "灵化形态", "incarnon", "incarnonform"),
-    "radial": ("范围攻击", "radialattack", "areaattack"),
+    "primary_fire": ("主要", "主要射击", "主要射擊", "主射", "primary", "primaryfire"),
+    "secondary_fire": (
+        "次要",
+        "次要射击",
+        "次要射擊",
+        "副射",
+        "secondary",
+        "secondaryfire",
+        "alternatefire",
+    ),
+    "incarnon": ("灵化", "灵化形态", "應感", "應感形態", "應感型態", "incarnon", "incarnonform"),
+    "radial": ("范围攻击", "範圍攻擊", "radialattack", "areaattack"),
 }
 _PANEL_SECTION_LABELS = {
     label: section for section, labels in _PANEL_SECTIONS.items() for label in labels
@@ -590,12 +648,6 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
         # 小于半个字高，不能借上下相邻面板行的数字。
         return abs(a["y"] - b["y"]) <= min(14, min(a["h"], b["h"]) * 0.34)
 
-    number = re.compile(
-        r"(?:[-−–—]\s*(?:>|→|▶|▸|\*|\u2217)\s*)?"
-        r"[+−-]?\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:%|倍|[x×]|米|秒))?"
-        r"(?:(?:\s*(?:>|→|▶|▸|\*|\u2217)\s*|\s+)[+−-]?\d+(?:,\d{3})*(?:\.\d+)?"
-        r"(?:\s*(?:%|倍|[x×]|米|秒))?)*"
-    )
     result = {"weapon": None, "capacity": None, "mods": [], "panel": {}, "arcanes": []}
     sources = {"panel_rows": [], "mod_rows": [], "inventory_boundary": None}
     titles = [b for b in boxes if b["y"] < 200 and _UPGRADE_TITLE.match(b["text"])]
@@ -603,7 +655,7 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
         title = titles[0]
         weapon = clean_weapon_name(title["text"])
         title_suffixes = set()
-        if not dc.find_weapon_exact(weapon) or "[" not in title["text"]:
+        if not _known_title(weapon) or "[" not in title["text"]:
             # OCR 有时把升级标签、武器名、Prime 分开。只拼标题同行、紧邻的文字。
             heading = [title]
             right = title["x"] + title["w"] / 2
@@ -615,7 +667,7 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
                 heading.append(box)
                 right = max(right, box["x"] + box["w"] / 2)
                 candidate = clean_weapon_name(" ".join(b["text"] for b in heading))
-                if dc.find_weapon_exact(candidate):
+                if _known_title(candidate):
                     weapon = candidate
                     title_suffixes = {id(b) for b in heading if b["text"].casefold() == "prime"}
         result["weapon"] = weapon or None
@@ -645,20 +697,12 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
     configs = [
         b["x"] - b["w"] / 2
         for b in boxes
-        if re.fullmatch(r"(?:配置|config)\s*[A-Z\uff21-\uff3a]", b["text"], re.I)
+        if re.fullmatch(r"(?:配置|設定|config)\s*[A-Z\uff21-\uff3a]", b["text"], re.I)
     ]
     panel_labels = {}
     for box in boxes:
-        field, match = box["text"], None
-        # 在同一框内识别“标签 数值”，分框的数字仍须通过下面的同行和边界检查。
-        value_start = re.search(r"[+−-]?\d", field)
-        if value_start and number.fullmatch(field[value_start.start() :]):
-            match = field[value_start.start() :]
-            field = field[: value_start.start()]
-        field = field.strip().rstrip(":：").strip()
-        key = _PANEL_LABEL_NOISE.sub("", re.split(r"[（(]", field, 1)[0]).casefold()
-        if key in _SCALAR_LABELS or key in _DAMAGE_LABELS:
-            panel_labels[id(box)] = (key, field, match)
+        if row := _panel_cell(box["text"]):
+            panel_labels[id(box)] = row
     if panel_end is None and configs and panel_labels:
         panel_end = min(configs)
 
@@ -689,7 +733,10 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
                 if v["x"] > b["x"] + b["w"] / 2
                 and same_line(b, v)
                 and (panel_end is None or v["x"] < panel_end)
-                and number.fullmatch(v["text"])
+                and (
+                    _PANEL_NUMBER.fullmatch(unicodedata.normalize("NFKC", v["text"]))
+                    or (name == "noise" and _label_key(v["text"]) in _noise_values())
+                )
             ],
             key=lambda v: v["x"],
         )
@@ -703,20 +750,13 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
         # 数值对保留送模原文；统一比较分隔符供已有的左右列解析器读取。
         parsed_value = ">".join(re.sub(r"\s*[*∗]\s*", ">", text) for text in texts)
         panel.setdefault("_ocr_rows", []).append([field_label.strip(), parsed_value])
-        if name in _SCALAR_LABELS:
-            panel[_SCALAR_LABELS[name]] = parsed_value
-        else:
-            name = _DAMAGE_LABELS[name]
-            row = [name, parsed_value]
-            panel.setdefault("damage_rows", []).append(row)
-            if name in _TOTAL_LABELS:
-                panel["total"] = row[:]
+        _store_panel_row(panel, name, [parsed_value])
 
     boundaries = [
         b
         for b in boxes
-        if label(b).casefold() in {"所有", "all"}
-        or re.fullmatch(r"(?:搜寻|搜索|search)[.…。]*", label(b), re.I)
+        if label(b).casefold() in {"所有", "全部", "all"}
+        or re.fullmatch(r"(?:搜寻|搜索|搜尋|尋找|search)[.…。]*", label(b), re.I)
     ]
     boundary = min((b["y"] for b in boundaries), default=None)
     sources["inventory_boundary"] = boundary
@@ -727,14 +767,19 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
         if b["y"] >= 200
         and (boundary is None or b["y"] < boundary)
         and (panel_end is None or b["x"] > panel_end)
-        and label(b).casefold() not in {"伤害", "damage"}
+        and label(b).casefold() not in {"伤害", "傷害", "damage"}
     ]
     cards = []
     equipment_boxes = [
         b for b in _join_mod_name_boxes(equipment_boxes) if b["text"].casefold() != "prime"
     ]
     for b in equipment_boxes:
+        if _arcane_text(b["text"]):
+            continue
         rec, how = match_mod(b["text"])
+        if not rec and is_riven_name(b["text"]):
+            cards.append((b, None))
+            continue
         # 完整名字可识别，不因截图裁掉仓库栏而丢弃整张已读卡；
         # 无底部边界时保留候选身份，不能据此宣称布局完整。
         if not rec or (
@@ -748,7 +793,7 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
             continue
         if not re.search(r"[A-Za-z\u4e00-\u9fff]", b["text"]) or len(b["text"]) > 40:
             continue
-        if re.fullmatch(r"(?:主要|次要|近战)[·・].+", b["text"]):
+        if _arcane_text(b["text"]):
             continue
         if any(same_line(b, other) for other, _ in cards):
             cards.append((b, None))
@@ -846,7 +891,7 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
         result["mods"].append(item)
         sources["mod_rows"].append(dict(name=b["text"], x=b["x"], y=b["y"], drain=drain))
     for b in boxes:
-        if re.fullmatch(r"(?:主要|次要|近战)[·・].+", b["text"]):
+        if _arcane_text(b["text"]):
             if boundary is None or b["y"] < boundary:
                 result["arcanes"].append(
                     {
@@ -855,6 +900,12 @@ def parse_coordinate_ocr(text: str) -> Optional[dict]:
                         "_geometry_source": "coordinate_ocr",
                     }
                 )
+    # 只有带进化栏标签的文字才表示所选项；单独出现的候选名称不能证明已装备。
+    for box in boxes:
+        if match := re.fullmatch(
+            r"(?:進化|进化|Evolution)(?:\s+[IVX0-9]+)?\s*[:：]\s*(.+)", box["text"], re.I
+        ):
+            result.setdefault("evolutions", []).append(match[1].strip())
     # 坐标来源保留区域锚点和未定槽位；卡名网格不能证明空槽/特殊槽完整。
     sources["equipment_region"] = {"left": panel_end, "bottom": boundary}
     sources["coordinate_space"] = "normalized_1000"
@@ -1025,25 +1076,87 @@ def observe_arcane_ranks(ocr: dict, image_url: str, *, slot_box=None, evidence_c
     return ocr
 
 
+def _store_panel_row(panel, field, values):
+    if field == "noise" and len(values) == 1:
+        panel[field] = _noise_values().get(_label_key(values[0]), values[0])
+    elif field in _DAMAGE_TYPES or field == "total":
+        row = [field, *values]
+        panel.setdefault("damage_rows", []).append(row)
+        if field == "total":
+            panel["total"] = row.copy()
+    else:
+        panel[field] = values[0] if len(values) == 1 else list(values)
+
+
 def panel_from_rows(rows: list) -> dict:
-    """将明确标注的行归入面板字段；不猜缺失标签，也不借相邻行。"""
+    """以英文指标 ID 保存读数；原文和列次序同时保留供复核。"""
     panel = {}
     for row in rows:
         if not isinstance(row, (list, tuple)) or len(row) < 2:
             continue
-        label = str(row[0]).strip()
-        name = re.sub(r"\s+", "", re.split(r"[（(]", label, 1)[0]).casefold()
-        value = row[1] if len(row) == 2 else list(row[1:])
-        if name in _SCALAR_LABELS or name in _DAMAGE_LABELS:
+        if (field := _panel_index().get(_label_key(row[0]))) is not None:
             panel.setdefault("_ocr_rows", []).append(list(row))
-        if name in _SCALAR_LABELS:
-            panel[_SCALAR_LABELS[name]] = value
-        elif name in _DAMAGE_LABELS:
-            normalized = [_DAMAGE_LABELS[name], *row[1:]]
-            panel.setdefault("damage_rows", []).append(normalized)
-            if normalized[0] in _TOTAL_LABELS:
-                panel["total"] = normalized.copy()
+            _store_panel_row(panel, field, row[1:])
     return panel
+
+
+def _canonical_panel(panel):
+    """兼容直接给本地化字段名、既有英文协议和逐行结构的读图结果。"""
+    if isinstance(panel, list):
+        panel = {"rows": panel}
+    if not isinstance(panel, dict):
+        return panel
+    result = {key: value for key, value in panel.items() if key.startswith("_")}
+    if isinstance(result.get("_sections"), list):
+        result["_sections"] = [
+            {**section, "panel": _canonical_panel(section["panel"])}
+            if isinstance(section, dict) and isinstance(section.get("panel"), dict)
+            else section
+            for section in result["_sections"]
+        ]
+    result["_ocr_rows"] = list(result.get("_ocr_rows") or ())
+    for key, value in panel.items():
+        if key.startswith("_"):
+            continue
+        if key == "rows" and isinstance(value, list):
+            rows = []
+            for row in value:
+                if isinstance(row, dict) and row.get("label"):
+                    if "left" in row or "right" in row:
+                        left, right = row.get("left"), row.get("right")
+                        cell = (
+                            f"{left}>{right}"
+                            if left is not None and right is not None
+                            else {"left": left, "right": right}
+                        )
+                        rows.append([row["label"], cell])
+                    elif row.get("value") is not None:
+                        rows.append([row["label"], row["value"]])
+                elif isinstance(row, (list, tuple)) and len(row) >= 2:
+                    rows.append(row)
+            for row in rows:
+                if (field := _panel_index().get(_label_key(row[0]))) is not None:
+                    result["_ocr_rows"].append(list(row))
+                    _store_panel_row(result, field, row[1:])
+        elif key == "damage_rows" and isinstance(value, list):
+            result.setdefault(key, []).extend(
+                [_panel_field(row[0]), *row[1:]] if isinstance(row, (list, tuple)) and row else row
+                for row in value
+            )
+        elif field := _panel_index().get(_label_key(key)):
+            if field != key or field in result:
+                result["_ocr_rows"].append([key, value])
+                if field in result:
+                    result["_ocr_rows"].append([field, result[field]])
+            if field in _DAMAGE_TYPES or field == "noise":
+                _store_panel_row(result, field, [value])
+            else:
+                result[field] = value
+        else:
+            result[key] = value
+    if not result["_ocr_rows"]:
+        del result["_ocr_rows"]
+    return result
 
 
 def parse_focus_text(text: str, part: str) -> Optional[dict]:
@@ -1052,11 +1165,14 @@ def parse_focus_text(text: str, part: str) -> Optional[dict]:
     if coordinate and coordinate.get(part):
         return coordinate
     if part == "arcanes":
+        structured = parse_vision_json(text)
+        if structured.get("arcanes"):
+            return normalize_scan_structure({"arcanes": structured["arcanes"]})
         arcanes = []
         for line in str(text or "").splitlines():
             line = re.sub(r"^\s*[-*•]\s*", "", line).strip()
-            line = re.sub(r"^(主要|次要|近战)\s*[:：·・.\uff0e]\s*", r"\1·", line)
-            if re.fullmatch(r"(?:主要|次要|近战)[·・][^\s:：|｜]+", line):
+            line = re.sub(r"^(主要|次要|近[战戰])\s*[:：·・.\uff0e]\s*", r"\1·", line)
+            if _arcane_text(line):
                 arcanes.append({"name": line})
         return {"arcanes": arcanes} if arcanes else None
     parsed = parse_vision_json(text) or {}
@@ -1066,7 +1182,7 @@ def parse_focus_text(text: str, part: str) -> Optional[dict]:
         mods, arcanes = [], []
         for line in str(text or "").splitlines():
             line = re.sub(r"^\s*[-*•]\s*", "", line).strip()
-            if re.fullmatch(r"(?:主要|次要|近战)[·・].+", line):
+            if _arcane_text(line):
                 arcanes.append({"name": line})
                 continue
             match = re.fullmatch(r"(.+?)\s*[|｜]\s*(\^?\d{1,2}|[?？]|null)", line)
@@ -1097,6 +1213,14 @@ def parse_focus_text(text: str, part: str) -> Optional[dict]:
             match = re.fullmatch(r"\s*([^:：|｜\d]+?)\s*(?:[:：|｜]|\s)\s*([+−-]?\d.*)", line)
             if match:
                 rows.append([match[1].strip(), match[2].strip()])
+            else:
+                words = re.split(r"[:：|｜]\s*|\s+", line, maxsplit=1)
+                if (
+                    len(words) == 2
+                    and _panel_field(words[0]) == "noise"
+                    and _label_key(words[1]) in _noise_values()
+                ):
+                    rows.append(words)
     panel = panel_from_rows(rows)
     return {"panel": panel} if panel else None
 
@@ -1211,14 +1335,16 @@ def normalize_scan_structure(observed: dict) -> dict:
     mods = []
     for index, mod in enumerate(result.get("mods") or []):
         name = str(mod.get("name") or "").strip() if isinstance(mod, dict) else ""
-        if (
-            re.fullmatch(r"(?:主要|次要|近战)\s*[:：·・.\uff0e]\s*[^\s:：·・.\uff0e]+", name)
-            and not match_mod(name)[0]
-        ):
-            canonical = re.sub(r"\s*[:：·・.\uff0e]\s*", "·", name)
+        if _arcane_text(name) and not dc.find_mod_exact(name):
+            canonical = re.sub(r"^((?:主要|次要|近[战戰]))\s*[:：·・.．]\s*", r"\1·", name)
+            record = _exact_arcane(canonical)
             if not any(
                 isinstance(a, dict)
-                and re.sub(r"\s*[:：·・.\uff0e]\s*", "·", str(a.get("name") or "")) == canonical
+                and (
+                    _norm(a.get("name")) == _norm(canonical)
+                    or record
+                    and record == _exact_arcane(a.get("name"))
+                )
                 for a in arcanes
             ):
                 arcane = {"name": canonical}
@@ -1274,7 +1400,7 @@ def normalize_scan_structure(observed: dict) -> dict:
                 )
                 continue
             arcane["name"] = re.sub(
-                r"^(主要|次要|近战)\s*[:：·・.\uff0e]\s*",
+                r"^(主要|次要|近[战戰])\s*[:：·・.\uff0e]\s*",
                 r"\1·",
                 str(arcane.get("name") or "").strip(),
             )
@@ -1285,15 +1411,9 @@ def normalize_scan_structure(observed: dict) -> dict:
         panel if isinstance(panel, list) else panel.get("rows") if isinstance(panel, dict) else None
     )
     if isinstance(raw_rows, list):
-        rows = []
-        for row in raw_rows:
-            if not isinstance(row, dict) or not row.get("label"):
-                continue
-            values = [str(row[key]) for key in ("left", "right") if row.get(key) is not None]
-            if values:
-                rows.append([row["label"], ">".join(values)])
-        result["panel"] = panel_from_rows(rows)
         result["_structured_panel_rows"] = copy.deepcopy(raw_rows)
+    if panel is not None:
+        result["panel"] = _canonical_panel(panel)
     return result
 
 
@@ -1350,30 +1470,31 @@ def merge_equipment_read(primary: dict, focused: dict) -> dict:
         "merged": mods is not None,
         "shared_identity_preserved": bool(old) and set(old) <= {key(m) for m in (mods or [])},
     }
-    if focused.get("weapon") and not dc.find_weapon_exact(clean_weapon_name(primary.get("weapon"))):
+    if focused.get("weapon") and not _known_title(clean_weapon_name(primary.get("weapon"))):
         candidate["weapon"] = focused["weapon"]
     if focused.get("arcanes"):
         arcanes = copy.deepcopy(focused["arcanes"])
+
+        def same_anchor(first, second):
+            left, right = _exact_arcane(first), _exact_arcane(second)
+            if left and right:
+                return left["name"] == right["name"]
+            return (
+                bool(first and second)
+                and re.split(r"[·・]", first)[0] == re.split(r"[·・]", second)[0]
+            )
+
         for arcane in arcanes:
-            category = re.split(r"[·・]", str(arcane.get("name") or ""))[0]
+            observed = _exact_arcane(arcane.get("name"))
             anchors = [
                 a
                 for a in primary.get("arcanes") or []
-                if re.split(r"[·・]", str(a.get("name") or ""))[0] == category
-                and a.get("_geometry_source") == "coordinate_ocr"
+                if a.get("_geometry_source") == "coordinate_ocr"
+                and same_anchor(a.get("name"), arcane.get("name"))
             ]
             if len(anchors) == 1:
                 anchor = anchors[0]
-                official_names = {
-                    _norm(rec.get(field))
-                    for rec in dc.arcanes_payload().values()
-                    for field in ("name", "zh")
-                    if rec.get(field)
-                }
-                if (
-                    _norm(anchor.get("name")) in official_names
-                    and _norm(arcane.get("name")) not in official_names
-                ):
+                if _exact_arcane(anchor.get("name")) and not observed:
                     arcane["_name_selection"] = {
                         "reason": "keep_exact_catalog_observation",
                         "discarded_observation": arcane.get("name"),
@@ -1457,8 +1578,23 @@ def merge_tile_read(primary: dict, observed: dict, tiles: list) -> dict:
     return result
 
 
+_ARCANE_PREFIX = re.compile(r"^(?:主要|次要|近[战戰])\s*[:：·・.．]\s*[^\s|｜:：·・.．]+$")
+
+
+def _arcane_text(text):
+    return _exact_arcane(text) is not None or bool(_ARCANE_PREFIX.fullmatch(text))
+
+
+def _exact_arcane(name):
+    if not name:
+        return None
+    return dc.find_arcane(name, exact=True) or loadout_names.record("arcanes", name)
+
+
 def _arcane_connector_label(name) -> bool:
-    return bool(re.fullmatch(r"需要(?:(?:近战|主要|次要)武器)?赋能槽(?:连接器)?", _norm(name)))
+    return bool(
+        re.fullmatch(r"需要(?:(?:近[战戰]|主要|次要)武器)?[赋賦]能槽(?:[连連]接器)?", _norm(name))
+    )
 
 
 def _inside_slot(entry: dict, slot: dict) -> bool:
@@ -1519,38 +1655,25 @@ def merge_coordinate_tile_read(primary: dict, boxes: list[dict], tiles: list[dic
 
 
 def _slot_arcane(checked: dict, texts: list[dict], primary: dict, image_url: str) -> None:
-    aliases = {
-        _norm(rec[field]): rec
-        for rec in dc.arcanes_payload().values()
-        for field in ("name", "zh")
-        if rec.get(field)
-    }
-    if i18n.uses_tc_pack():
-        for box in texts:
-            if rec := dc.find_arcane(box["text"], exact=True):
-                aliases[_norm(box["text"])] = rec
-        for arcane in primary.get("arcanes") or ():
-            if rec := dc.find_arcane(arcane.get("name") or "", exact=True):
-                aliases[_norm(arcane.get("name"))] = rec
-    named = [b for b in texts if _norm(b["text"]) in aliases]
+    named = [b for b in texts if _exact_arcane(b["text"])]
     checked["raw_ocr"] = tuple(b["text"] for b in named)
     if not named:
         checked["observed_occupied"] = any(
             _inside_slot(a, checked) for a in primary.get("arcanes") or []
-        ) or any(re.match(r"^(?:主要|次要|近战)·", b["text"]) for b in texts)
+        ) or any(_arcane_text(b["text"]) for b in texts)
         if checked.get("visual_mark") == "padlock" or any(
             _arcane_connector_label(b["text"]) for b in texts
         ):
             if not any(_inside_slot(a, checked) for a in primary.get("arcanes") or []):
                 checked.update(state="locked", reason="arcane_lock_observed")
         return
-    records = {aliases[_norm(b["text"])]["name"] for b in named}
+    records = {_exact_arcane(b["text"])["name"] for b in named}
     checked["name_candidates"] = tuple(sorted(records))
     checked["observed_occupied"] = True
     if len(records) != 1 or checked.get("visual_mark"):
         checked["reason"] = "arcane_name_unconfirmed"
         return
-    rec = aliases[_norm(named[0]["text"])]
+    rec = _exact_arcane(named[0]["text"])
     checked.update(
         state="installed",
         name=rec.get("zh") or rec["name"],
@@ -1560,7 +1683,7 @@ def _slot_arcane(checked: dict, texts: list[dict], primary: dict, image_url: str
     original = [
         a
         for a in primary.get("arcanes") or []
-        if aliases.get(_norm(a.get("name"))) is rec and _inside_slot(a, checked)
+        if _exact_arcane(a.get("name")) == rec and _inside_slot(a, checked)
     ]
     # 优先使用整图文字框。有裁图而无整图位置时，按实际裁剪比例映回原图。
     if not original:
@@ -1743,8 +1866,10 @@ def _coherent_slot_rank(rec: dict, drain: int, color, rank_pixels: dict) -> dict
     fields = {"drain": drain, "color": color, "rank_candidates": possible}
     count = rank_pixels.get("count")
     max_rank = rec.get("max_rank")
-    if rank_pixels.get("maxed") and max_rank in possible:
-        return {**fields, "rank": max_rank, "reason": "full_rank_line_and_capacity"}
+    if rank_pixels.get("maxed"):
+        if max_rank in possible:
+            return {**fields, "rank": max_rank, "reason": "full_rank_line_and_capacity"}
+        return {**fields, "reason": "rank_unconfirmed"}
     if type(count) is int and count > 0 and count in possible:
         return {**fields, "rank": count, "reason": "same_slot_pips_and_capacity"}
     if possible == [0] and color and count == 0 and not rank_pixels.get("maxed"):
@@ -1787,8 +1912,8 @@ def verify_upgrade_slots(
     for source in (primary, equipment or {}):
         for entry in source.get("mods") or []:
             if isinstance(entry, dict):
-                rec, _ = match_mod(str(entry.get("name") or ""))
-                if rec:
+                rec, how = match_mod(str(entry.get("name") or ""))
+                if rec and how == "精确":
                     entries_by_name.setdefault(rec["name"], []).append(entry)
     primary_arcanes = primary.get("arcanes") or []
     arcanes = primary_arcanes + ((equipment or {}).get("arcanes") or [])
@@ -1856,16 +1981,11 @@ def verify_upgrade_slots(
         checked["name"] = name
         checked["raw_ocr"] = (name,)
         if kind == "arcane":
-            arcane = dc.find_arcane(name)
+            arcane = _exact_arcane(name)
             if not arcane or row.get("drain") is not None:
                 checked["reason"] = "arcane_name_unconfirmed"
                 continue
-            aliases = {_norm(arcane.get("zh")), _norm(arcane["name"])} - {""}
-            if i18n.uses_tc_pack():
-                aliases.add(_norm(dc._zh_or_name(arcane)))
-            if _norm(name) not in aliases or not any(
-                _norm(entry.get("name")) in aliases for entry in arcanes
-            ):
+            if not any(_exact_arcane(entry.get("name")) == arcane for entry in arcanes):
                 checked["reason"] = "arcane_name_unconfirmed"
                 continue
             checked.update(
@@ -1875,7 +1995,7 @@ def verify_upgrade_slots(
                 reason="arcane_rank_unconfirmed",
             )
             for entry in primary_arcanes:
-                if _norm(entry.get("name")) not in aliases:
+                if _exact_arcane(entry.get("name")) != arcane:
                     continue
                 geometry = entry.get("_geometry") or {}
                 rank_evidence = entry.get("_rank_evidence") or {}
@@ -1902,14 +2022,7 @@ def verify_upgrade_slots(
         if (rec.get("compat") == "Stance") != (kind == "stance"):
             checked["reason"] = "wrong_slot_kind"
             continue
-        aliases = {_norm(rec.get("zh")), _norm(rec["name"])} - {""}
-        if i18n.uses_tc_pack():
-            aliases.add(_norm(dc._zh_or_name(rec)))
-        matches = [
-            entry
-            for entry in entries_by_name.get(rec["name"], [])
-            if _norm(entry.get("name")) in aliases
-        ]
+        matches = entries_by_name.get(rec["name"], [])
         if not matches:
             checked["reason"] = "mod_name_unconfirmed"
             continue
@@ -2004,15 +2117,11 @@ def _verify_scan_coverage(ocr: dict, weapon: Optional[dict]) -> tuple[bool, list
     # 该模型只支持一个武器赋能槽。不把同类未知赋能或多个观察丢掉。
     arcane = by_id["arcane"]
     if arcane["state"] == "installed":
-        arcane_rec = dc.find_arcane(arcane["name"])
+        arcane_rec = dc.find_arcane(arcane.get("name_en") or arcane["name"], exact=True)
         if not arcane_rec or arcane_rec.get("type") != f"{category} Arcane":
             return False, state
-    arcane_names = {
-        _norm(arcane.get("name")),
-        _norm((dc.find_arcane(arcane.get("name", "")) or {}).get("name")),
-    }
     if any(
-        arcane["state"] != "installed" or _norm(a.get("name")) not in arcane_names
+        arcane["state"] != "installed" or _exact_arcane(a.get("name")) != arcane_rec
         for a in ocr.get("arcanes") or []
         if isinstance(a, dict) and a.get("name")
     ):
@@ -2052,7 +2161,7 @@ def _adopt_upgrade_slots(ocr: dict, slots: list[dict]) -> dict:
         if slot["kind"] == "arcane":
             result["arcanes"].append(
                 {
-                    "name": slot["name"],
+                    "name": slot.get("name_en") or slot["name"],
                     "rank": slot["rank"],
                     "_rank_evidence": slot.get("rank_evidence"),
                 }
@@ -2060,7 +2169,7 @@ def _adopt_upgrade_slots(ocr: dict, slots: list[dict]) -> dict:
             continue
         result["mods"].append(
             {
-                "name": slot["name"],
+                "name": slot["mod_name"],
                 "drain": slot["drain"],
                 "color": slot["color"],
                 "_color_source": "slot_badge_pixels",
@@ -2068,6 +2177,33 @@ def _adopt_upgrade_slots(ocr: dict, slots: list[dict]) -> dict:
             }
         )
     return result
+
+
+MAX_VISION_TEXT = 128 * 1024
+_THINK_TAG = re.compile(r"<(/?)think(?:ing)?>", re.I)
+
+
+def _vision_json_text(text: str) -> str:
+    if not isinstance(text, str) or len(text) > MAX_VISION_TEXT:
+        return ""
+    parts, last, opening = [], 0, None
+    for tag in _THINK_TAG.finditer(text):
+        if not tag[1] and opening is None:
+            parts.append(text[last : tag.start()])
+            opening = tag.end()
+        elif tag[1]:
+            if opening is None:
+                parts.append(text[last : tag.start()])
+            opening = None
+        last = tag.end()
+    if opening is not None:
+        parts.append(_THINK_TAG.sub("", text[opening:]))
+    else:
+        parts.append(text[last:])
+    clean = "".join(parts)
+    _, start, fenced = clean.partition("```")
+    body, end, _ = fenced.partition("```")
+    return (body.removeprefix("json") if start and end else clean).strip()
 
 
 def parse_vision_json(text: str, *, preserve_numbers: bool = False) -> dict:
@@ -2087,12 +2223,9 @@ def parse_vision_json(text: str, *, preserve_numbers: bool = False) -> dict:
             result["_ocr_duplicate_fields"] = repeated
         return result
 
-    s = str(text or "").strip()
-    s = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>", "", s, flags=re.S | re.I)
-    s = re.sub(r"</?think(?:ing)?>", "", s, flags=re.I)
-    m = re.search(r"```(?:json)?\s*(.+?)```", s, flags=re.S)
-    if m:
-        s = m.group(1).strip()
+    s = _vision_json_text(text)
+    if not s:
+        return {}
     i, j = s.find("{"), s.rfind("}")
     if i >= 0 and j > i:
         s = s[i : j + 1]
@@ -2159,10 +2292,17 @@ def match_mod(query: str) -> tuple[Optional[dict], str]:
     if not q:
         return None, ""
     norm_map = mods_payload()["index"]
+    if ids := loadout_names.candidates("mods", query):
+        if len(ids) != 1:
+            return None, ""
+        rec = norm_map.get(_norm(ids[0])) or loadout_names.observed_mod(ids[0])
+        return rec, "精确"
     if q in norm_map:
         return norm_map[q], "精确"
     if resolved := dc._tc_equipment(query, norm_map):
         return resolved, "精确"
+    if is_riven_name(query):
+        return None, ""
     hits = {id(v): v for k, v in norm_map.items() if q in k}
     if len(hits) == 1:
         return next(iter(hits.values())), "子串"
@@ -2192,9 +2332,9 @@ def match_mod(query: str) -> tuple[Optional[dict], str]:
 def _color_hint(color) -> Optional[str]:
     """容量数字颜色 → 分支提示：matched / mismatch / normal / None。"""
     c = str(color or "").strip().lower()
-    if c in ("绿", "green", "matched"):
+    if c in ("绿", "綠", "green", "matched"):
         return "matched"
-    if c in ("红", "red", "mismatch"):
+    if c in ("红", "紅", "red", "mismatch"):
         return "mismatch"
     if c in ("白", "white", "normal"):
         return "normal"
@@ -2366,46 +2506,48 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
     sc_m = 1 + float(totals.get("status_chance") or 0.0) / 100.0
     bd_m = 1 + float(totals.get("base_dmg") or 0.0) / 100.0
 
+    # 某一乘区被减至零时，截图终值不能唯一反推出基础值。
+    if min(cc_m, cm_m, sc_m, bd_m) <= 0 or any(
+        value <= -100 for value in (totals.get("physical") or {}).values()
+    ):
+        return None, ""
+
     cc_p = to_float(panel.get("crit_chance"))
     cm_p = to_float(panel.get("crit_damage"))
     sc_p = to_float(panel.get("status_chance"))
 
     # 各类型基础值：行值是「a>b」时左边就是基础；单值则要除掉 MOD。
     # 两遍处理：先 IPS 三系，再元素行 —— 元素行的反推需要 IPS 基础总量
-    rev = {}
-    for _k, _zh in {**PHYS_ZH, **ELEM_ALL_ZH}.items():
-        rev.setdefault(str(_zh), _k)
     physical_rows: dict[str, float] = {}
     elem_rows: list[tuple[str, float]] = []
     unmatched: list[tuple[str, float]] = []  # 行名认不出但有数值的行（★不许静默丢）
     tc = i18n.uses_tc_pack()
-    locale = None if tc else "zh"
+    locale = i18n.current_lang()
 
     def type_name(kind):
-        return dc._ty(kind) if tc else (PHYS_ZH | ELEM_ALL_ZH).get(kind, kind)
+        return dc._ty(kind)
 
     notes: list[str] = []  # 反推过程的非致命事件，随 note 上卡面
     for row in panel.get("damage_rows") or []:
         if not isinstance(row, (list, tuple)) or len(row) < 2:
             continue
         label = str(row[0]).lstrip("*").strip()
-        key = next((k for zh, k in rev.items() if label.startswith(zh)), None)
-        if not key:
-            if label in _TOTAL_LABELS:
+        key = _panel_field(label)
+        if key not in _DAMAGE_TYPES:
+            if key == "total":
                 continue  # 总计行由 _panel_total 专门读取，不是「认不出的行」
-            _l0, _r0 = to_pair(row[1])
-            _v0 = float(_r0 or _l0 or 0.0)
+            _v0 = _panel_columns(row[1:]).get("right", 0.0)
             if _v0 > 0:
                 unmatched.append((label or "（空行名）", _v0))
             continue
-        left, right = to_pair(row[1])
-        if not left:
+        final = _panel_columns(row[1:]).get("right")
+        if final is None:
             continue
         if key in ("impact", "puncture", "slash"):
             # 右列含 MOD 和进化，左列的基础显示可能已截断。
-            physical_rows[key] = float(right or left)
+            physical_rows[key] = final
         elif key not in ("true", "void"):
-            elem_rows.append((key, float(left)))
+            elem_rows.append((key, final))
     lib_dmg = weapon.get("damage") or {}
     lib_total = float(lib_dmg.get("total") or 0.0) or sum(
         float(lib_dmg.get(k) or 0.0) for k in ("impact", "puncture", "slash")
@@ -2549,6 +2691,8 @@ def _panel_base_weapon(weapon: dict, panel: dict, totals: dict) -> tuple[Optiona
                 )
                 continue
             pct = float(composed.get(key) or 0.0) / 100.0
+            if pct <= -1:
+                return None, ""
             e0 = (row_v / bd_m - pct * ips_total) / (1 + pct)
             # 幻影自带元素防线：游戏面板行值与「纯 MOD 解释值」有未建模的
             # 小偏差（实测拉特昂 Prime 面板各行有 ~+6.7% 的显示系数），
@@ -2872,12 +3016,15 @@ def is_riven_name(name) -> bool:
     t = str(name or "").strip()
     if not t:
         return False
-    if any(k in t for k in ("裂罅", "紫卡", "Riven", "riven")):
+    if "裂罅" in t or "紫卡" in t or re.search(r"\briven\b", t, re.I):
         return True
     parts = t.split()
-    if len(parts) < 2:
-        return False
-    return bool(_RIVEN_SUFFIX_RE.fullmatch(parts[-1]))
+    if len(parts) >= 2 and _RIVEN_SUFFIX_RE.fullmatch(parts[-1]):
+        return True
+    suffix = _RIVEN_SUFFIX_RE.search(t)
+    return bool(
+        suffix and suffix.end() == len(t) and loadout_names.record("weapons", t[: suffix.start()])
+    )
 
 
 def _pips_count_at(pos, pips_rows: Optional[list]) -> Optional[int]:
@@ -2894,7 +3041,9 @@ def _pips_count_at(pos, pips_rows: Optional[list]) -> Optional[int]:
     counts = eq[r_i].get("counts") or []
     if not (0 <= c_i < len(counts)):
         return None
-    return counts[c_i]
+    count = counts[c_i]
+    maximum = loadout_names.catalog().get("riven_max_rank")
+    return count if type(count) is int and maximum is not None and 0 <= count <= maximum else None
 
 
 def _panel_structure_reasons(panel) -> list[dict[str, str]]:
@@ -2905,8 +3054,17 @@ def _panel_structure_reasons(panel) -> list[dict[str, str]]:
     if not isinstance(panel, dict):
         return [{"code": "panel_structure", "message": "面板不是字段对象"}]
     reasons.extend(_panel_conflict_reasons(panel))
+    for section in panel.get("_sections") or ():
+        if isinstance(section, dict) and section.get("section") in {
+            "primary_fire",
+            "secondary_fire",
+            "incarnon",
+        }:
+            reasons.extend(_panel_structure_reasons(section.get("panel")))
 
-    def inspect(value, label: str, forbidden: str) -> None:
+    def inspect(value, field: str, forbidden: str) -> None:
+        if isinstance(value, (list, tuple)) and len(value) == 2 and _panel_field(value[0]) == field:
+            value = value[1]
         if isinstance(value, dict):
             parts = list(value.values())
         elif isinstance(value, (list, tuple)):
@@ -2919,23 +3077,26 @@ def _panel_structure_reasons(panel) -> list[dict[str, str]]:
         readings = re.findall(r"-?\d+(?:,\d{3})*(?:\.\d+)?", text)
         wrong_unit = bool(re.search(forbidden, text))
         if nested or len(readings) > 2 or wrong_unit:
-            detail = "量纲不符" if wrong_unit else "包含多个属性或嵌套结构"
-            reasons.append({"code": "panel_structure", "message": f"{label}字段{detail}"})
+            reasons.append(
+                {
+                    "code": "panel_structure",
+                    "field": field,
+                    "detail": "unit" if wrong_unit else "shape",
+                }
+            )
 
     multiplier = r"倍|(?:[xX×]\s*\d)|(?:\d\s*[xX×])"
     scalar_units = {
-        "total": ("总伤害", rf"%|％|{multiplier}"),
-        "crit_chance": ("暴击几率", multiplier),
-        "status_chance": ("触发几率", multiplier),
-        "crit_damage": ("暴击伤害", r"%|％"),
-        "attack_speed": ("攻击速度", rf"%|％|{multiplier}"),
+        "total": rf"%|％|{multiplier}",
+        "crit_chance": multiplier,
+        "status_chance": multiplier,
+        "crit_damage": r"%|％",
+        "attack_speed": rf"%|％|{multiplier}",
     }
-    damage_labels = tuple({**PHYS_ZH, **ELEM_ALL_ZH}.values())
     for field, value in _panel_values(panel):
         if field in scalar_units:
-            label, forbidden = scalar_units[field]
-            inspect(value, label, forbidden)
-        elif field.startswith(damage_labels):
+            inspect(value, field, scalar_units[field])
+        elif field in _DAMAGE_TYPES:
             inspect(value, field, rf"%|％|{multiplier}")
     return reasons
 
@@ -3290,9 +3451,7 @@ def _mod_totals(mods: list[dict]) -> dict:
     return totals
 
 
-def analyze(
-    ocr: dict, pips_rows: Optional[list] = None, *, calculate_reference: bool = True
-) -> dict:
+def analyze(ocr: dict, pips_rows: Optional[list] = None) -> dict:
     """把视觉识别结果转成结构化分析（不依赖 AstrBot，可离线测试）。
 
     `pips_rows`（可选）= `core.pips.detect_pips()` 的结果，即**豆子**（卡片底部
@@ -3308,7 +3467,10 @@ def analyze(
     # 先冻结入口证据；后续归一化、匹配及反推不能覆盖模型/OCR 所给的字段。
     provenance = {
         "input": copy.deepcopy(
-            {key: ocr.get(key) for key in ("weapon", "capacity", "mods", "panel", "arcanes")}
+            {
+                key: ocr.get(key)
+                for key in ("weapon", "capacity", "mods", "panel", "arcanes", "evolutions")
+            }
         ),
         "recognition": copy.deepcopy(ocr.get("_recognition")) or {"source": "provided_ocr"},
         "weapon_match": {},
@@ -3317,6 +3479,7 @@ def analyze(
     }
     weapon_query = clean_weapon_name(ocr.get("weapon"))
     weapon, alts = dc.find_weapon(weapon_query) if weapon_query else (None, [])
+    identity = loadout_names.record("weapons", weapon_query) if not weapon else None
     verified_layout, physical_slots = _verify_scan_coverage(ocr, weapon)
     installed_slots = {
         slot["mod_name"]: slot
@@ -3330,6 +3493,7 @@ def analyze(
         "ok": False,
         "weapon": None,
         "weapon_query": "",
+        "equipment_identity": identity,
         "alts": [],
         "raw_mods": ocr.get("mods") or [],
         "arcanes": [
@@ -3352,8 +3516,37 @@ def analyze(
         },
     }
 
+    for item in out["arcanes"]:
+        if record := _exact_arcane(item["name"]):
+            item["raw"] = item["name"]
+            item["name"] = record["name"]
+
+    selected = ocr.get("evolutions") or []
+    if not isinstance(selected, list):
+        selected = [selected]
+    out["evolutions"] = []
+    evolution_conflict = False
+    tiers = {}
+    for entry in selected:
+        raw = entry.get("name") if isinstance(entry, dict) else entry
+        choice = dc.evolution_choice(weapon, raw)
+        if not choice:
+            evolution_conflict = True
+            continue
+        code, option = choice
+        if code in tiers.values():
+            continue
+        tier = code.partition("-")[0]
+        if tier in tiers:
+            evolution_conflict = True
+        tiers[tier] = code
+        out["evolutions"].append(
+            {"raw": raw, "id": option["id"], "name": option["name"], "code": code}
+        )
+
     # 必须先看原始字段；归一化会截掉多余读数和量纲，不能再用归一结果验结构。
-    panel_reasons = _panel_structure_reasons(ocr.get("panel"))
+    canonical_panel = _canonical_panel(ocr.get("panel"))
+    panel_reasons = _panel_structure_reasons(canonical_panel)
     layout = analyze_layout(ocr, pips_rows)
     layout["physical_slots"] = physical_slots
     if verified_layout:
@@ -3402,7 +3595,7 @@ def analyze(
     # ---- 伤害行归一：三段式 [标签, 基础, 最终] → [标签, "基础>最终"] ----
     # 模型常把「9 ▸ 25.4」读成 ["冲击", "9", "25.4"] 三个元素，旧解析只吃
     # row[1]（基础）会把最终值丢掉，总伤校验也随之失真
-    _panel = out["panel"]
+    _panel = out["panel"] = canonical_panel if isinstance(canonical_panel, dict) else {}
     _fixed = []
     for _r in _panel.get("damage_rows") or []:
         if (
@@ -3424,9 +3617,9 @@ def analyze(
     # ⇒ 把基础值当终值：反推基础被多除一次 MOD、射速还会被打上「取自面板」而跳过
     # 射速 MOD（2026-10-09 修，拉特昂 Prime 截图实测口径）。单值保持原样。
     for _k in _PANEL_SCALARS:
-        _l, _r = to_pair(_panel.get(_k))
-        if _l is not None and _r is not None:
-            _panel[_k] = _r
+        raw = _panel.get(_k)
+        if isinstance(raw, (dict, list, tuple)) or to_pair(raw)[1] is not None:
+            _panel[_k] = _panel_columns(raw).get("right")
     _tot = _panel.get("total")
     if isinstance(_tot, (list, tuple)) and len(_tot) >= 3 and to_float(_tot[2]) is not None:
         _panel["total"] = [str(_tot[0]), f"{_tot[1]}>{_tot[2]}"]
@@ -3439,22 +3632,24 @@ def analyze(
         if weapon:
             query = out["weapon_query"]
             if dc._norm(query) in dc._name_index() or (
-                i18n.uses_tc_pack() and dc.find_weapon_exact(query) is weapon
+                loadout_names.candidates("weapons", query, variants=False)
+                or dc.find_weapon_exact(query) is weapon
+                and not loadout_names.candidates("weapons", query)
             ):
                 method = "exact"
-            elif any(f in dc._name_index() for f in dc.matching.expand_variants(query)):
+            elif dc.find_weapon_exact(query) is weapon or dc.find_weapon_alias(query) is weapon:
                 method = "variant_equivalent"
             else:
                 method = "substring"
         provenance["weapon_match"] = {
             "raw": copy.deepcopy(ocr.get("weapon")),
             "query": out["weapon_query"],
-            "canonical": weapon.get("name") if weapon else None,
-            "entity_id": weapon.get("uniqueName") if weapon else None,
+            "canonical": (weapon or identity or {}).get("name"),
+            "entity_id": (weapon or identity or {}).get("uniqueName"),
             "candidates": [row.get("uniqueName") or row.get("name") for row in alts],
-            "method": method,
+            "method": "exact" if identity else method,
         }
-        if weapon is None:
+        if weapon is None and not identity:
             out["errors"].append(f"武器库里没找到「{out['weapon_query']}」")
     else:
         out["errors"].append("没读到武器名")
@@ -3543,8 +3738,11 @@ def analyze(
                     "base_drain": rec.get("base_drain"),
                     "polarity": rec.get("polarity"),
                     "calculable": bool(rec.get("calculable")),
+                    "name_only": bool(rec.get("name_only")),
                 }
             )
+            if re.search(r"\briven mod$", rec["name"], re.I):
+                item["riven"] = True
             # 模型颜色只是观察，不能单独把容量多解缩成一个等级；
             # 只有实际数字像素颜色才约束容量分支，与豆子读数共同定级。
             _pixel_color = raw.get("color") or raw.get("drain_color")
@@ -3588,7 +3786,7 @@ def analyze(
                         and rec.get("base_drain") is not None
                         and rec["base_drain"] >= 0
                         and drain is not None
-                        and _observed_count not in _color_candidates
+                        and (_observed_count not in _color_candidates or _full_rank is not None)
                     )
             _pr, _psrc = _pips_rank(
                 None
@@ -3735,7 +3933,7 @@ def analyze(
                 "若截图确实如此请人工核对（加成可能重复计了）"
             )
 
-    # ---- 镀层类条件堆叠：默认不计入，但告诉用户可以显式带入 ----
+    # 说明静态面板之外的条件效果。
     _COND_ZH = {
         "condition_overload": "每异常种类直伤",
         "multishot": "多重",
@@ -3764,16 +3962,26 @@ def analyze(
             )
     if hints:
         out["notes"].append(
-            "💡 条件堆叠默认未计入，伤害指令加「满镀层」或「镀层N」带入："
-            + "、".join(hints[:4])
-            + ("…" if len(hints) > 4 else "")
+            _CONDITIONAL_EFFECT_PREFIX + "、".join(hints[:4]) + ("…" if len(hints) > 4 else "")
         )
 
     # 不完整的配卡和结构矛盾的面板不能成为可信伤害快照。
     quality = out["quality"]
     reasons = quality["reasons"]
+    if verified_layout and weapon:
+        records = [rec for m in out["mods"] if (rec := dc.find_mod_exact(m.get("name")))]
+        rejected = []
+        dc._eligible_mods(records, weapon, rejected, validate=True)
+        reasons.extend({"code": "incompatible_mod", "message": note} for note in rejected)
     for code, message, present in (
-        ("weapon_missing", "武器未确认", not out["weapon"]),
+        ("weapon_missing", "武器未确认", not out["weapon"] and not identity),
+        ("equipment_stats_missing", "", identity is not None),
+        ("evolution_unconfirmed", "", evolution_conflict),
+        (
+            "mod_stats_missing",
+            "",
+            any(m.get("name_only") and not m.get("riven") for m in out["mods"]),
+        ),
         (
             "weapon_name_unconfirmed",
             "武器名只匹配到片段，型号未确认",
@@ -3881,6 +4089,9 @@ def analyze(
         )
     if verified_layout and quality["snapshot_safe"]:
         _confirm_bundled_panel(out, _spec_p, cond_crit=_cond_crit)
+        if out["evolutions"] and not out.get("matched_panel_form"):
+            quality["calculation_allowed"] = False
+            quality["reasons"].append({"code": "evolution_unconfirmed", "message": ""})
     if verified_layout and any(not check["ok"] for check in out["checks"]):
         quality["calculation_allowed"] = False
         quality["reasons"].append(
@@ -3894,7 +4105,7 @@ def analyze(
         if (out.get("weapon") or {}).get("_panel_derived")
         else "database_comparison"
     )
-    if out.get("builtin_scan_context"):
+    if out.get("matched_panel_form"):
         basis = "verified_loadout_and_catalog_evolutions"
     provenance["checks"]["basis"] = basis
     provenance["panel_normalized"] = copy.deepcopy(out["panel"])
@@ -3907,20 +4118,13 @@ def analyze(
     for check in out["checks"]:
         check["basis"] = basis
         check["image_accuracy_verified"] = False
-    if out.get("weapon") and (out["panel"].get("damage_rows") and not _panel_total(out["panel"])):
+    if out.get("weapon") and (
+        out["panel"].get("damage_rows") and _panel_total(out["panel"]) is None
+    ):
         out["notes"].append("⚠ 面板总伤没读到，伤害行无法交叉验证 —— 数字可能有误，请自行核对")
 
-    out["ok"] = bool(out.get("weapon")) and (bool(out["mods"]) or verified_layout)
+    out["ok"] = bool(out.get("weapon") or identity) and (bool(out["mods"]) or verified_layout)
 
-    # 识别完整时顺手跑一版参考伤害（默认 G系 100 级·身体），卡面直接给出，
-    # 省得用户再去手打一遍「伤害」指令
-    if calculate_reference and out["ok"] and quality["calculation_allowed"]:
-        try:
-            _res = calculate_bundled_scan(to_damage_spec(out), out["weapon"])
-            if _res.get("ok"):
-                out["ref"] = _res
-        except Exception:  # noqa: BLE001 - 参考值算不出来不影响识别结果
-            pass
     return out
 
 
@@ -3984,7 +4188,7 @@ def splice_damage_rows(ocr: dict, rows: list) -> dict:
     panel = out.setdefault("panel", {})
     panel["damage_rows"] = [list(r) for r in rows]
     for r in rows:
-        if str(r[0]).lstrip("*").strip() in _TOTAL_LABELS:
+        if _panel_field(r[0]) == "total":
             panel["total"] = [str(r[0]), str(r[1])]
             break
     return out
@@ -3999,20 +4203,17 @@ def _panel_total(panel: dict) -> Optional[float]:
     rows = [
         r for r in (panel.get("damage_rows") or []) if isinstance(r, (list, tuple)) and len(r) >= 2
     ]
-    finals: list[float] = []
-    for r in rows:
-        if str(r[0]).lstrip("*").strip() in _TOTAL_LABELS:
-            _, v = to_pair(r[1])
-            if v or to_pair(r[1])[0]:
-                return v or to_pair(r[1])[0]
-        left, right = to_pair(r[1])
-        v = right or left
-        if v:
-            finals.append(float(v))
-    _, tot = to_pair(panel.get("total"))
-    if tot or to_pair(panel.get("total"))[0]:
-        return tot or to_pair(panel.get("total"))[0]
-    if len(finals) >= 2:
+    finals = []
+    for row in rows:
+        field = _panel_field(row[0])
+        number = _panel_columns(row[1:]).get("right")
+        if field == "total" and number is not None:
+            return number
+        if field in _DAMAGE_TYPES and number is not None and number > 0:
+            finals.append(number)
+    if (total := _panel_columns(panel.get("total")).get("right")) is not None:
+        return total
+    if len(finals) >= 3:
         rest = sum(finals)
         for v in finals:
             if v < rest and abs(rest - v - v) / max(rest, 1.0) < 0.03:
@@ -4102,7 +4303,7 @@ def _panel_checks(
         add("多重射击", observed_ms, ms, tol=0, abs_tol=0.050001)
 
     tot_v = _panel_total(panel)
-    if tot_v:
+    if tot_v is not None:
         # 总伤由反推行自洽推出，偏差来自「行读漏/读串」与游戏侧未建模的
         # 显示系数（拉特昂 ~+6.7%）→ 容差 10%；漏行/读串由下面的
         # 行和一致性检查（纯 OCR 自检、容差 2%）负责兜住
@@ -4114,9 +4315,6 @@ def _panel_checks(
         # 系数影响（拉特昂面板各行有 ~+6.7% 的未建模系数）
         rows = panel.get("damage_rows") or []
         if len(rows) >= 2 and tot_v:
-            rev = {}
-            for _k, _zh in {**PHYS_ZH, **ELEM_ALL_ZH}.items():
-                rev.setdefault(str(_zh), _k)
             vals_rows: list[float] = []
             physical_rows: dict[str, float] = {}
             for row in rows:
@@ -4125,12 +4323,10 @@ def _panel_checks(
                 label = str(row[0]).lstrip("*").strip()
                 # 只统计真正的伤害类型行 —— 模型偶尔把暴击/触发等属性行
                 # 也塞进 damage_rows，混进来会把行和撑爆
-                kind = next((key for zh, key in rev.items() if label.startswith(zh)), None)
-                if kind is None:
+                kind = _panel_field(label)
+                if kind not in _DAMAGE_TYPES:
                     continue
-                vals = [x for x in row[1:] if x is not None and str(x).strip()]
-                _l, _r = to_pair(vals[-1] if vals else None)
-                v = _r if _r else _l
+                v = _panel_columns(row[1:]).get("right")
                 if v:
                     vals_rows.append(v)
                     if kind in PHYS_ZH:
@@ -4306,7 +4502,7 @@ def _effect_text(eff: dict, *, melee: bool = False) -> str:
 
 
 def to_damage_spec(
-    an: dict, level: int = dc.DEFAULT_LEVEL, faction: str | None = None, *, simulation: bool = False
+    an: dict, level: int = dc.DEFAULT_LEVEL, faction: str | None = None
 ) -> Optional[dict]:
     """从已核对槽位建立单份配装。模拟可复跑已知槽位，同时保留原图差异。"""
     quality = an.get("quality")
@@ -4315,7 +4511,7 @@ def to_damage_spec(
         return None
     if isinstance(quality, dict) and quality.get("calculation_allowed") is not True:
         reasons = {r["code"] for r in quality.get("reasons", [])}
-        if not simulation or not quality.get("layout_complete") or not slots:
+        if not quality.get("layout_complete") or not slots:
             return None
         if reasons - {"confirmed_slots_panel_disagreement"}:
             return None
@@ -4334,8 +4530,10 @@ def to_damage_spec(
         for slot in slots
     ]
     if (quality or {}).get("layout_complete"):
-        if context := an.get("builtin_scan_context"):
-            spec["builtin_scan_context"] = context
+        if selected := [
+            entry["code"] for entry in an.get("evolutions", ()) if entry["code"] != "1-1"
+        ]:
+            spec["scan_evolutions"] = selected
         spec["scan_panel"] = _scan_panel_observation(an.get("panel") or {})
         if capacity := re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", an.get("capacity") or ""):
             limit = int(capacity[2])
@@ -4348,18 +4546,16 @@ def to_damage_spec(
         if item.get("compat") == "Stance":
             spec["stance"] = mod
     for item in an["arcanes"]:
-        arcane = dc.find_arcane(item["name"])
-        rank = item["rank"]
-        if rank is None:
-            continue
+        arcane = dc.find_arcane(item["name"], exact=True)
+        rank = item.get("rank")
+        if not arcane or type(rank) is not int or not 0 <= rank <= arcane["max_rank"]:
+            return None
         levels = arcane.get("levels") or []
         effects = (levels[rank] or {}) if rank < len(levels) else {}
         text = " ".join(" ".join(line.split()) for line in effects.get("conditional") or [])
         spec["arcanes"].append({**arcane, "rank": rank, "effects": effects, "text": text})
     if spec["arcanes"]:
         spec["notes"].append(ui("scan.to_damage_spec.verified_passive_arcane_stats_such_as"))
-    if isinstance(quality, dict) and not quality.get("calculation_allowed"):
-        spec["builtin_calculation_allowed"] = False
     if any(
         r["code"] == "confirmed_slots_panel_disagreement"
         for r in (quality or {}).get("reasons", [])
@@ -4406,14 +4602,12 @@ def _scan_panel_observation(panel):
         )
         if (value := _panel_columns(panel.get(key)).get("right")) is not None
     }
-    labels = {label: key for key, label in dc.TYPE_ZH.items()}
     rows = {}
     for row in panel.get("damage_rows") or ():
         if not isinstance(row, (tuple, list)) or len(row) < 2:
             continue
-        label = _panel_field(row[0])
-        kind = labels.get(label)
-        if kind and (value := _panel_columns(row[1:]).get("right")) is not None:
+        kind = _panel_field(row[0])
+        if kind in _DAMAGE_TYPES and (value := _panel_columns(row[1:]).get("right")) is not None:
             rows[kind] = value
     if rows:
         observed["damage_types"] = rows
@@ -4478,7 +4672,10 @@ def _confirm_bundled_panel(an, spec, *, cond_crit):
     ]
     matches = []
     observed_form = {"primary_fire": "base", "incarnon": "incarnon"}.get(panel.get("_section"))
+    selected = {entry["code"] for entry in an.get("evolutions", ()) if entry["code"] != "1-1"}
     for mode, route in candidates:
+        if not selected.issubset(route):
+            continue
         if observed_form and mode != observed_form:
             continue
         trial = {**spec, "form": mode, "evo_keys": route, "notes": [], "conditional": []}
@@ -4524,12 +4721,8 @@ def _confirm_bundled_panel(an, spec, *, cond_crit):
     if form == "base" and len(matches) == 1 and not route:
         return
     common = sorted(set.intersection(*(set(entry[1]) for entry in matches)))
-    an["builtin_scan_context"] = {
-        "form": form,
-        "routes": [entry[1] for entry in matches],
-        "matched_codes": common,
-    }
-    an["builtin_panel_weapon"] = modeled
+    an["matched_panel_form"] = form
+    an["matched_panel_weapon"] = modeled
     an["calc_panel"] = calc
     an["checks"] = classified
     mode = (
@@ -4537,74 +4730,6 @@ def _confirm_bundled_panel(an, spec, *, cond_crit):
     )
     proven = " · " + ", ".join(common) if common else ""
     an["panel_base"] = ui("scan.confirm_bundled_panel.matched_screenshot", mode=mode, proven=proven)
-
-
-def _bundled_scan_dps(result):
-    if not result.get("ok"):
-        return None
-    if segment := result.get("dps_seg"):
-        value = segment.get("sustained_crit")
-        if value is not None:
-            return value
-    hit = (
-        result["head_mult"] * result["head_crit_exp"]
-        if result.get("headshot")
-        else result["crit_exp"]
-    )
-    if result.get("dps_sustained") is not None:
-        return result["dps_sustained"] * hit
-    if (steady := result.get("steady")) and steady.get("dps_total") is not None:
-        return steady["dps_total"]
-    return result["dps"] * hit
-
-
-def calculate_bundled_scan(spec, weapon):
-    """在截图允许的进化候选中比较同目标输出，只用随包可建模的效果。"""
-    context = spec.get("builtin_scan_context")
-    if not context:
-        return dc.calculate(spec, weapon)
-    form = spec.get("form")
-    if form in {None, "keep"}:
-        form = context["form"]
-    if spec.get("evo_keys"):
-        return dc.calculate({**spec, "form": form}, weapon)
-    best = None
-    ties = 0
-    for route in context["routes"]:
-        variant = {
-            **spec,
-            "form": form,
-            "evo_keys": route,
-            "_scan_inferred_evolutions": True,
-        }
-        result = dc.calculate(variant, weapon)
-        score = _bundled_scan_dps(result)
-        if score is None or not math.isfinite(score):
-            return {
-                "ok": False,
-                "error": ui(
-                    "scan.calculate_bundled_scan.bundled_model_could_compare_these_evolutions"
-                ),
-            }
-        if best is None or score > best[0] and not math.isclose(score, best[0], rel_tol=1e-9):
-            best = score, route, result
-            ties = 1
-        elif math.isclose(score, best[0], rel_tol=1e-9):
-            ties += 1
-    _, route, result = best
-    result["_scan_evo_keys"] = route
-    result["_scan_fire_mode"] = form
-    chosen = ", ".join(code for code in route if code not in context["matched_codes"])
-    if chosen:
-        result["notes"].append(
-            ui("scan.calculate_bundled_scan.same_panel_evolutions_tied_in_bundled", chosen=chosen)
-            if ties > 1
-            else ui(
-                "scan.calculate_bundled_scan.same_panel_evolutions_selected_by_highest",
-                chosen=chosen,
-            )
-        )
-    return result
 
 
 def _mapped_damage_spec(
@@ -4657,70 +4782,6 @@ def _mapped_damage_spec(
         # 弓/弩由 calculate 翻倍（面板终值分支不进这里，不会重复翻倍）
         spec["fire_rate_mod_pct"] = spec["fire_rate_pct"]
     return spec
-
-
-def mod_dps_comparison(an: dict, spec: dict) -> tuple[str, float, dict[int, float]] | None:
-    """在识卡默认目标上逐张留空，整套与拆卡统一使用同一种 DPS。"""
-    if (
-        not an["mods"]
-        or not spec.get("loadout_slots")
-        or spec.get("builtin_calculation_allowed") is False
-    ):
-        return None
-    weapon = an["weapon"]
-    mods = an["mods"]
-    full = an.get("ref") or calculate_bundled_scan(spec, weapon)
-    if not full.get("ok"):
-        return None
-    original = _mapped_damage_spec(an)
-    variants = {}
-    for index, item in enumerate(mods):
-        if item.get("rank") is None or not item.get("effect") or item.get("compat") == "Stance":
-            continue
-        remaining = mods[:index] + mods[index + 1 :]
-        reduced = _mapped_damage_spec({**an, "mods": remaining, "totals": _mod_totals(remaining)})
-        if reduced == original:
-            continue  # 内置估算未覆盖该效果时，不报作 0%。
-        reduced["stance"] = spec["stance"]
-        if "_scan_evo_keys" in full:
-            reduced.update(
-                form=full["_scan_fire_mode"],
-                evo_keys=full["_scan_evo_keys"],
-                _scan_inferred_evolutions=True,
-            )
-        result = dc.calculate(reduced, weapon)
-        if result.get("ok"):
-            variants[index] = result
-    if not variants:
-        return None
-
-    def practical(result):
-        return (result.get("steady") or {}).get("dps_total")
-
-    def sustained(result):
-        if segment := result.get("dps_seg"):
-            return segment["sustained_crit"]
-        value = result["dps_sustained"]
-        return None if value is None else value * result["crit_exp"]
-
-    def burst(result):
-        if segment := result.get("dps_seg"):
-            return segment["crit"]
-        return result["dps"] * result["crit_exp"]
-
-    measures = (("practical", practical), ("sustained", sustained), ("burst", burst))
-    if spec.get("_scan_magazine_pct") or spec.get("_scan_reload_pct"):
-        # 稳态异常模型假定持续命中，拆弹匣或装填卡须比较含该循环的持续 DPS。
-        measures = (measures[1], measures[0], measures[2])
-    for name, measure in measures:
-        overall = measure(full)
-        without = {index: measure(result) for index, result in variants.items()}
-        if all(
-            value is not None and math.isfinite(value) and value >= 0
-            for value in (overall, *without.values())
-        ):
-            return name, overall, without
-    return None
 
 
 # —— 识卡卡面的英文取名与行文（中文表 PHYS_ZH / ELEM_ALL_ZH / CATEGORY_ZH 不动，出卡处按语言取）——
@@ -4862,9 +4923,14 @@ _NOTE_EN_PATTERNS = (
 )
 
 
+_CONDITIONAL_EFFECT_PREFIX = "💡 面板核验只计常驻加成。条件效果："
+
+
 def _note_en(text: str) -> str:
     """识卡结果里由分析阶段生成的中文说明的英文版；认不出的原样返回。"""
     text = str(text)
+    if text.startswith(_CONDITIONAL_EFFECT_PREFIX):
+        return ui("scan.panel.conditional_effects")
     if text in _NOTE_EN_FIXED:
         return _NOTE_EN_FIXED[text]
     for pat, fn in _NOTE_EN_PATTERNS:
@@ -4889,7 +4955,7 @@ def _en_ty(key: str) -> str:
     return _ELEM_EN.get(key, key)
 
 
-def _rank_text_en(item: dict, *, compact: bool = False) -> str:
+def _rank_text_en(item: dict) -> str:
     """_rank_text 的英文版：「容量 → 等级」。"""
     drain = item.get("drain")
     rank, max_rank = item.get("rank"), item.get("max_rank")
@@ -4903,8 +4969,7 @@ def _rank_text_en(item: dict, *, compact: bool = False) -> str:
         return head
     if max_rank:
         text = f"{head}→{rank}/{int(max_rank)}"
-        if not compact:
-            text += " Max" if rank >= int(max_rank) else " ★Not max"
+        text += " Max" if rank >= int(max_rank) else " ★Not max"
     else:
         text = f"{head}→Rank {rank}"
     return f"{text}?" if amb else text
@@ -5027,11 +5092,11 @@ def _mod_display_name(item):
     return dc._zh_or_name(item)
 
 
-def _card_rank_text(item, *, compact):
+def _card_rank_text(item):
     if not i18n.uses_tc_pack():
         if i18n.current_lang() == "zh":
             return _rank_text(item)
-        return _rank_text_en(item, compact=compact)
+        return _rank_text_en(item)
     drain = item.get("drain")
     rank, maximum = item.get("rank"), item.get("max_rank")
     head = ui(
@@ -5139,34 +5204,102 @@ _PANEL_FIELDS_EN_TC = {
     "accuracy": ("accuracy", "精準度"),
     "reload": ("reload time", "裝填時間"),
 }
-_PANEL_FIELDS_ZH = {value: key for key, value in _PANEL_LABEL_FIELDS.items()} | {"total": "总伤害"}
+_PANEL_FIELDS_ZH = {
+    value: key for key, value in reversed(_SCALAR_LABELS.items()) if not key.isascii()
+} | {"total": "总伤害"}
 
 
 def _conflict_field(field):
+    if field in _DAMAGE_TYPES:
+        return _panel_type_name(field, dc.TYPE_ZH[field])
+    if field not in _PANEL_FIELDS_EN_TC:
+        names = loadout_names.catalog().get("panel_names", {}).get(field, {})
+        if label := names.get(i18n.locale_spec().id):
+            return label
     localized = _PANEL_FIELDS_EN_TC.get(field)
-    locale = i18n.locale_spec().id
-    if label := {"zh": _PANEL_FIELDS_ZH.get(field, field)}.get(locale):
+    if label := {"zh": _PANEL_FIELDS_ZH.get(field, field)}.get(i18n.locale_spec().id):
         return label
     if localized:
         return localized[i18n.uses_tc_pack()]
-    if kind := next(
-        (
-            key
-            for key, label in _DAMAGE_LABELS.items()
-            if label == field and key in PHYS_ZH | ELEM_ALL_ZH
-        ),
-        None,
-    ):
-        return _panel_type_name(kind, field)
     if i18n.uses_tc_pack() or not re.search(r"[\u3400-\u9fff]", field):
         return field
     return "an unrecognized stat"
 
 
+def loadout_text_lines(text):
+    """按最长完整词条读取聊天文字，与截图共用装备、进化和面板身份。"""
+    text = unicodedata.normalize("NFKC", text)
+    words = re.sub(r"[;:|、]|(?<!\d),|,(?!\d)", " ", text).split()
+    if len(words) > dc.MAX_ARG_TOKENS:
+        return [ui("scan.text.too_long", count=dc.MAX_ARG_TOKENS)]
+    entries = []
+    while words:
+        for size in range(min(dc._SALVAGE_MAX_SPAN, len(words)), 0, -1):
+            phrase = " ".join(words[:size])
+            if cell := _panel_cell(phrase):
+                field, _, value = cell
+                entries.append(("panel", field, value or ""))
+                break
+            found = next(
+                (
+                    (kind, row)
+                    for kind in ("weapons", "mods", "arcanes", "evolutions")
+                    if (row := loadout_names.record(kind, phrase))
+                ),
+                None,
+            )
+            if found:
+                entries.append((*found, ""))
+                break
+            if loadout_names.candidates("evolutions", phrase):
+                entries.append(("evolutions", {"name": phrase}, ""))
+                break
+        else:
+            size = 1
+            entries.append(("raw", words[0], ""))
+        del words[:size]
+    weapons = {row["name"] for kind, row, _ in entries if kind == "weapons"}
+    weapon = {"name": next(iter(weapons))} if len(weapons) == 1 else None
+    lines = []
+    for kind, row, value in entries:
+        if kind == "panel":
+            if row == "noise" and (noise := _noise_values().get(_label_key(value))):
+                value = loadout_names.catalog()["noise_names"][noise].get(
+                    i18n.locale_spec().id, noise
+                )
+            lines.append((_conflict_field(row) + " " + value).strip())
+        elif kind == "raw":
+            lines.append(ui("scan.observation.raw", text=_display_ocr([row])))
+        elif kind == "evolutions" and (weapon or not loadout_names.by_id(kind, row["name"])):
+            choice = dc.evolution_choice(weapon, row["name"])
+            if choice:
+                record = loadout_names.by_id(kind, choice[1]["name"])
+                lines.append(
+                    ui("scan.evolution.selected", options=choice[0] + " " + dc._zh_or_name(record))
+                )
+            else:
+                lines.append(ui("scan.quality.evolution_unconfirmed"))
+        else:
+            lines.append(dc._zh_or_name(row))
+    panel = panel_from_rows(
+        [[key, value] for kind, key, value in entries if kind == "panel" and value]
+    )
+    lines.extend(
+        dict.fromkeys(_quality_message(reason) for reason in _panel_structure_reasons(panel))
+    )
+    return lines
+
+
 def _quality_message(reason):
     code = reason["code"]
+    if code == "incompatible_mod":
+        return reason["message"]
+    if code == "panel_structure" and reason.get("detail"):
+        return ui("scan.panel_invalid." + reason["detail"], field=_conflict_field(reason["field"]))
     if code == "panel_conflict":
         return ui("scan.panel_conflict.field", field=_conflict_field(reason["field"]))
+    if code in {"equipment_stats_missing", "mod_stats_missing", "evolution_unconfirmed"}:
+        return ui("scan.quality." + code)
     if i18n.uses_tc_pack():
         return ui(_QUALITY_MESSAGES.get(code, "scan.quality.panel_structure"))
     original = reason["message"]
@@ -5175,6 +5308,8 @@ def _quality_message(reason):
 
 def _display_note(note):
     if i18n.uses_tc_pack():
+        if note.startswith(_CONDITIONAL_EFFECT_PREFIX):
+            return ui("scan.panel.conditional_effects")
         return ui(_NOTE_MESSAGES.get(note, "scan.quality.review"))
     return note if i18n.current_lang() == "zh" else _note_en(note)
 
@@ -5206,16 +5341,14 @@ _CHECK_STATS = {
 def card_lines(
     an: dict,
     *,
-    simulation: bool = False,
     simulation_ready: bool = False,
-    comparison: tuple[str, float, dict[int, float]] | None = None,
 ) -> list[str]:
     """识别结果卡面。
 
     行文法（2026-10-11 卡片改版）：卡首 KV（武器 / 识别 / 折算加成 / 参考）→ 武器面板 →
     卡片表（名称｜容量与等级｜效果）→ 面板校验表 → ⚠ 警示与注脚（≤3 行）。
     """
-    from .formatters import dps_removal_label, limit_notes
+    from .formatters import limit_notes
 
     locale = i18n.current_lang()
     mod_names = _mod_summary_names(an)
@@ -5224,7 +5357,7 @@ def card_lines(
     melee = (w or {}).get("category") == "Melee"
     panel_rows: list[str] = []
     if w:
-        displayed = an.get("builtin_panel_weapon") or w
+        displayed = an.get("matched_panel_weapon") or w
         dmg = displayed.get("damage") or {}
         parts = ui("common.list_separator").join(
             ui(
@@ -5251,6 +5384,8 @@ def card_lines(
         )
         if an.get("panel_base"):
             panel_rows.append(ui("scan.card_lines.panel", panel_base=an["panel_base"]))
+    elif identity := an.get("equipment_identity"):
+        lines.append(ui("scan.equipment.name", name=dc._zh_or_name(identity)))
     else:
         lines.append(
             ui(
@@ -5258,6 +5393,14 @@ def card_lines(
                 value_1=an.get("weapon_query") or ui("scan.observation.unread"),
             )
         )
+
+    if evolutions := an.get("evolutions"):
+        names = []
+        for entry in evolutions:
+            name = entry["name"]
+            record = loadout_names.by_id("evolutions", name) or {"name": name}
+            names.append(f"{entry['code']} {dc._zh_or_name(record)}")
+        lines.append(ui("scan.evolution.selected", options=ui("common.list_separator").join(names)))
 
     weapon_match = (an.get("provenance") or {}).get("weapon_match") or {}
     if weapon_match.get("method") == "substring":
@@ -5350,18 +5493,21 @@ def card_lines(
             lines.append(f"· {label}　{status}")
 
     slotted_arcane = next(
-        (s.get("name") for s in slot_rows if s["kind"] == "arcane" and s["state"] == "installed"),
+        (
+            s.get("name_en") or s.get("name")
+            for s in slot_rows
+            if s["kind"] == "arcane" and s["state"] == "installed"
+        ),
         None,
     )
     for arcane in an.get("arcanes") or []:
         name = str(arcane.get("name") or "").replace("\n", " ")[:60]
-        if slotted_arcane and _norm(name) == _norm(slotted_arcane):
+        record = _exact_arcane(name)
+        if slotted_arcane and record and record["name"] == slotted_arcane:
             continue
         evidence = arcane.get("_rank_evidence") or {}
         rank = evidence.get("rank") if evidence.get("source") == "arcane_diamond_pixels" else None
-        if i18n.uses_tc_pack():
-            record = dc.find_arcane(name, exact=True)
-            name = dc._zh_or_name(record) if record else ui("scan.observation.raw", text=name)
+        name = dc._zh_or_name(record) if record else ui("scan.observation.raw", text=name)
         _ok_rank = isinstance(rank, int) and 0 <= rank <= 5
         level = (
             ui("market.orders.rank_value", rank=rank)
@@ -5449,72 +5595,6 @@ def card_lines(
             )
         )
 
-    ref = an.get("ref") if not simulation and quality.get("snapshot_safe", True) else None
-    if ref:
-        # FACTION_ZH 的值形如「Grineer（G系）」，嵌进括号里会套娃，先去括号
-        fac_zh = re.sub(r"（.*?）", "", dc.FACTION_ZH.get(ref["faction"], ref["faction"]))
-        hit = ui("scan.card_lines.per_hit") if melee else ui("scan.card_lines.per_shot")
-        lines.append(
-            ui(
-                "scan.card_lines.reference_lv_body_no_armor_strip",
-                fac_zh=dc.faction_label(ref["faction"])
-                if i18n.uses_tc_pack()
-                else (fac_zh if i18n.current_lang() == "zh" else ref["faction"]),
-                level=ref["level"],
-                hit=hit,
-                health=f"{ref['health']:.0f}",
-                crit_exp=f"{ref['crit_exp']:.2f}",
-                value_6=f"{ref['health'] * ref['crit_exp']:.0f}",
-            )
-        )
-        hv = ref.get("heavy")
-        if hv:
-            extra = ""
-            if hv.get("crit_cc") is not None:
-                extra = ui("scan.card_lines.heavy_crit", crit=f"{hv['crit_cc'] * 100:.0f}")
-            if hv.get("initial_combo"):
-                # 初始连击是下限，不与连击数相加（wiki Melee；damage_calc 同口径）
-                extra += ui("scan.card_lines.heavy_combo_floor", combo=hv["initial_combo"])
-            lines.append(
-                ui(
-                    "scan.card_lines.heavy_attack_hit_combo_crit",
-                    combo_hits=hv["combo_hits"],
-                    extra=extra,
-                    health=f"{hv['health']:.0f}",
-                    health_crit=f"{hv['health_crit']:.0f}",
-                )
-            )
-        tw = ref.get("throw")
-        if tw:
-            lines.append(
-                ui(
-                    "scan.card_lines.throw_consecutive_stacks_crit",
-                    stacks=tw["stacks"],
-                    max_stacks=tw["max_stacks"],
-                    mult=f"{tw['mult']:.1f}",
-                    health=f"{tw['health']:.0f}",
-                    health_crit=f"{tw['health_crit']:.0f}",
-                )
-            )
-        _modes = ref.get("modes") or []
-        if _modes:
-            # 识卡卡面只给摘要：完整各段走「伤害」指令，免得这一页太长
-            _top3 = ui("common.list_separator").join(
-                ui(
-                    "scan.card_lines.value_4",
-                    name=(dc._seg_name(m["name"]) if i18n.uses_tc_pack() else m["name"]),
-                    total=f"{m['total']:g}",
-                )
-                for m in _modes[:3]
-            )
-            lines.append(
-                ui(
-                    "scan.card_lines.more_separate_segments_use_damage_command",
-                    value_1=len(_modes),
-                    top3=_top3,
-                )
-            )
-
     if panel_rows:
         lines.append(ui("scan.card_lines.weapon_panel"))
         lines += panel_rows
@@ -5524,17 +5604,8 @@ def card_lines(
     if an.get("mods"):
         heading = ui("scan.card_lines.mods", value_1=len(an["mods"]))
         headers = ui("scan.card_lines.mod_capacity_rank_effect")
-        if comparison:
-            name, full, without = comparison
-            label = {
-                "practical": ui("scan.card_lines.full_build_practical_dps"),
-                "sustained": ui("scan.card_lines.full_build_sustained_dps"),
-                "burst": ui("scan.card_lines.full_build_burst_dps"),
-            }[name]
-            heading += f" · {label} {full:,.1f}"
-            headers += ui("scan.card_lines.dps_without")
         lines.extend((heading, headers))
-    for index, item in enumerate(an.get("mods") or []):
+    for item in an.get("mods") or []:
         if not item.get("found"):
             if item.get("riven"):
                 # 紫卡是**合法但无法核算**的卡（词缀随机）—— 单独一行说清楚，
@@ -5573,9 +5644,7 @@ def card_lines(
         # （英文模式名称列本身就是英文名，不需要对照）
         if locale == "zh" and en_name and en_name != name:
             en_pairs.append(f"{name} {en_name}")
-        rank = _card_rank_text(item, compact=comparison is not None)
-        if comparison:
-            eff = (eff or "—") + "　" + dps_removal_label(full, without.get(index), decimals=1)
+        rank = _card_rank_text(item)
         lines.append(f"· {name}　{rank}　{eff}".rstrip("　"))
         if item.get("note"):  # 备注（姿态卡 / 槽位极性匹配…）作为从属行缩进在该卡之下
             if shown := _display_note(item["note"]):
@@ -5603,22 +5672,6 @@ def card_lines(
             _lab = _check_label(c["label"])
             _note = _check_note(c["note"])
             lines.append(f"· {_lab}　{float(c['panel']):g}　{float(c['calc']):.0f}　{_note}")
-    if comparison:
-        comp_ref = an.get("ref") or {}
-        comp_default = dc.default_target()
-        comp_fac = comp_ref.get("faction") or comp_default["faction"]
-        comp_lv = comp_ref.get("level") or comp_default["level"]
-        comp_enemy = comp_ref.get("enemy") or comp_default["enemy"]
-        target_parts = [dc.faction_label(comp_fac)]
-        if isinstance(comp_enemy, dict) and comp_enemy.get("name"):
-            target_parts.append(dc._zh_or_name(comp_enemy))
-        target_parts.append(ui("bounty.level_single", level=comp_lv))
-        lines.append(
-            ui(
-                "scan.card_lines.built_in_estimate_target",
-                target=" ".join(p for p in target_parts if p),
-            )
-        )
     if en_pairs:
         lines.append("※ 英文名对照：" + "、".join(en_pairs))
     if bad:

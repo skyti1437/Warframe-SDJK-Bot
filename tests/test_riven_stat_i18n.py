@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -674,6 +675,36 @@ with F.i18n.use_lang("en"):
         and _typed.force_image
         and _typed.unknown_modifiers == ["-unknown"],
     )
+
+_tc_labels = {sid: P.RIVEN_STAT_TC[sid] for sid in RA._BASE}
+check("DE 44.1.4 的 51 个基值词条都有独立官繁整名", len(_tc_labels) == 51)
+for _sid, _label in _tc_labels.items():
+    check(f"官繁整名 {_label} → {_sid}", V._stat_id_exact(_label, {}) == _sid)
+
+_de_sources = ROOT / "kb_src/asset-packs/locale-tc"
+_de_en, _de_tc = (_de_sources / f"client-{lang}-44.1.4.json" for lang in ("en", "tc"))
+if _de_en.exists() and _de_tc.exists():
+    _english, _traditional = (json.loads(path.read_text()) for path in (_de_en, _de_tc))
+    for _sid in RA._BASE:
+        _key = F._RIVEN_STAT_TC_KEYS[_sid][0]
+        _label = re.sub(r"\|\w+\|%?", "", _traditional[_key]).strip()
+        check(
+            f"DE 同键词条 {_sid} 的真实原文整名可回读",
+            bool(_english[_key]) and V._stat_id_exact(_label, {}) == _sid,
+            repr((_key, _label)),
+        )
+
+for _form in ("重擊 x 2", "重擊×2", "重擊時x2", "重擊時×2"):
+    check(
+        f"官繁括注 {_form} 严格绑定暴击率",
+        V._stat_id_exact(f"暴擊機率（{_form})", {}) == "crit_chance"
+        and V._stat_id_exact(f"暴擊傷害（{_form})", {}) is None,
+    )
+check(
+    "官繁弓類括注严格绑定射速",
+    V._stat_id_exact("射速（弓類武器效果加倍）", {}) == "fire_rate"
+    and V._stat_id_exact("攻擊速度（弓類武器效果加倍）", {}) is None,
+)
 
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")

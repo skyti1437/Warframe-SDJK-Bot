@@ -36,6 +36,9 @@ def _install_astrbot_stub() -> None:
         pass
 
     class _Logger:
+        def debug(self, *a, **k):
+            pass
+
         def info(self, *a, **k):
             pass
 
@@ -235,6 +238,7 @@ check("非图片 base64 拒收且不抛", not OK(base64.b64encode(b"not an image
 async def _bounded_image_checks():
     import asyncio
     import tempfile
+    from unittest import TestCase
     from unittest.mock import patch
 
     import httpx
@@ -281,12 +285,7 @@ async def _bounded_image_checks():
             return httpx.Response(200, headers={"content-encoding": "gzip"}, stream=Stream([png]))
         return httpx.Response(200, stream=Stream([png]))
 
-    real_client = httpx.AsyncClient
-
-    def client(**kwargs):
-        return real_client(transport=httpx.MockTransport(handle), **kwargs)
-
-    with patch("httpx.AsyncClient", client):
+    with patch("core.api_client.public_url_transport", return_value=httpx.MockTransport(handle)):
         result = await host._read_scan_image("https://example.test/normal")
         check("远程正常图保持原始字节", base64.b64decode(result) == png)
         for path in ("declared", "lie", "large", "compressed"):
@@ -307,7 +306,8 @@ async def _bounded_image_checks():
             "累计第二块越界即停止第三块", rejected and streams[-1].reads == 2 and streams[-1].closed
         )
         host.MAX_SCAN_IMAGE_BYTES = 128
-        result = await host._read_scan_image("https://example.test/redirect")
+        with TestCase().assertNoLogs("httpx", level="INFO"):
+            result = await host._read_scan_image("https://example.test/redirect?marker=sample")
         check("重定向后仍通过限量路径", base64.b64decode(result) == png)
         headers = requests[-1].headers
         check(
@@ -322,6 +322,7 @@ async def _bounded_image_checks():
         except asyncio.TimeoutError:
             rejected = True
         check("滴流总超时且关闭响应", rejected and streams[-1].closed)
+        del host.SCAN_IMAGE_TIMEOUT
 
     check(
         "严格14MiB编码边界对应原始字节",
@@ -340,23 +341,27 @@ async def _bounded_image_checks():
         "base64://" + payload[:20] + "\n" + payload[20:],
     ):
         check("本地base64来源兼容 " + ref[:12], await host._read_scan_image(ref) == payload)
-    for ref, expected in (
-        ("file://C:/test%20image.png", "C:/test image.png"),
-        ("file:///C:/test%20image.png", "C:/test image.png"),
-        ("file://localhost/C:/test%20image.png", "C:/test image.png"),
+    from core import api_client
+
+    with patch.object(api_client, "resolve_public_url", return_value=("不允许访问该地址", ())):
+        try:
+            await host._read_scan_image("https://blocked.test/image.png")
+        except api_client.PublicURLRejected:
+            pass
+        else:
+            raise AssertionError("受限目标必须在连接前拒绝")
+    from pathlib import PureWindowsPath
+    from core.commands.vision import _file_reference_path
+
+    for uri in (
+        "file://C:/test%20image.png",
+        "file:///C:/test%20image.png",
+        "file://localhost/C:/test%20image.png",
     ):
-        opened = []
-
-        def record_open(path, _flags):
-            opened.append(path)
-            raise OSError("只验证解析，不读取Windows磁盘")
-
-        with patch("os.open", record_open):
-            try:
-                await host._read_scan_image(ref)
-            except OSError:
-                pass
-        check("Windows本地drive URI兼容 " + ref, opened == [expected])
+        check(
+            "Windows 附件 URI 保留驱动器与文件名",
+            PureWindowsPath(_file_reference_path(uri)) == PureWindowsPath("C:/test image.png"),
+        )
     with patch("os.open", side_effect=AssertionError("UNC不能读取")):
         rejected = False
         try:
@@ -365,10 +370,33 @@ async def _bounded_image_checks():
             rejected = True
         check("远程UNC file URI仍拒收", rejected)
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "test%20 image.png"
+        host._scan_attachment_dir = Path(tmp).resolve() / "attachments"
+        host._scan_attachment_dir.mkdir()
+        path = host._scan_attachment_dir / "test%20 image.png"
         path.write_bytes(png)
         for ref in (str(path), path.as_uri()):
             check("本地文件限量兼容 " + ref[:8], await host._read_scan_image(ref) == payload)
+        outside = Path(tmp).resolve() / "unrelated.png"
+        outside.write_bytes(png)
+        link = host._scan_attachment_dir / "linked.png"
+        link.symlink_to(outside)
+        parent_link = host._scan_attachment_dir / "linked-dir"
+        parent_link.symlink_to(outside.parent, target_is_directory=True)
+        for denied in (
+            outside,
+            link,
+            parent_link / outside.name,
+            path.parent / ".." / outside.name,
+        ):
+            for ref in (str(denied), denied.as_uri()):
+                try:
+                    await host._read_scan_image(ref)
+                except (ValueError, OSError):
+                    pass
+                else:
+                    raise AssertionError("目录外的图片不应读入")
+        link.unlink()
+        parent_link.unlink()
         path.write_bytes(b"x" * 129)
         rejected = False
         try:
@@ -378,14 +406,14 @@ async def _bounded_image_checks():
         check("本地超限拒收", rejected)
         rejected = False
         try:
-            await host._read_scan_image(tmp)
+            await host._read_scan_image(str(host._scan_attachment_dir))
         except ValueError:
             rejected = True
         check("本地目录拒收", rejected)
         import os
 
         if hasattr(os, "mkfifo"):
-            fifo = Path(tmp) / "pipe"
+            fifo = host._scan_attachment_dir / "pipe"
             os.mkfifo(fifo)
             rejected = False
             try:
@@ -395,7 +423,26 @@ async def _bounded_image_checks():
             check("FIFO拒收且不等待写入方", rejected)
             fifo.unlink()
 
-        check("读取未生成持久化缓存", list(Path(tmp).iterdir()) == [path])
+        check("读取未生成持久化缓存", list(host._scan_attachment_dir.iterdir()) == [path])
+
+    from core import paths
+    import stat
+
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.object(paths, "run_dir", return_value=Path(tmp)),
+    ):
+        for _ in range(4):
+            host._dump_scan_debug("data:image/png;base64," + payload)
+        debug = Path(tmp) / "scan_debug"
+        kept = list(debug.glob("*.jpg"))
+        check(
+            "故障截图保留三张，已发布文件仅所有者可读写",
+            len(kept) == 3 and all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in kept),
+        )
+        with patch("PIL.Image.Image.save", side_effect=OSError()):
+            host._dump_scan_debug("data:image/png;base64," + payload)
+        check("故障截图写入失败保留旧图并清理临时文件", set(debug.iterdir()) == set(kept))
 
     class Image:
         def __init__(self, ref):
@@ -431,6 +478,16 @@ async def _bounded_image_checks():
         good = data_url(16, 16, fmt)
         event.message_obj.message = [Image(good)]
         assert await host._image_data_urls(event) == [good]
+
+    from unittest.mock import AsyncMock
+
+    event.message_obj.message = [Image("bad")] * 12
+    with patch.object(host, "_read_scan_image", new=AsyncMock(side_effect=ValueError)) as read:
+        try:
+            await host._image_data_urls(event)
+        except ValueError:
+            pass
+        check("一条消息只尝试前六张候选图片", read.await_count == 6)
 
     # 原图 320×3000 合规，按 4x 放大将达到 1280×12000。只构造 1-bit 原图。
     strip = _b64_png(320, 3000)

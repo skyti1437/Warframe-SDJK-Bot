@@ -16,7 +16,8 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from .logging_compat import logger
+from .logging_compat import logger, suppress_httpx_request_log
+from .paths import atomic_write_text
 
 
 class QQMaterialError(RuntimeError):
@@ -174,10 +175,7 @@ class QQMaterialStore:
     def _save(self):
         if self._ledger_disabled:
             return
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"items": list(self._records.values())}))
-        temporary.replace(self._path)
+        atomic_write_text(self._path, json.dumps({"items": list(self._records.values())}))
 
     async def get(self, account: str, api: Any, path: str) -> QQMaterialLease:
         if self._ledger_disabled:
@@ -412,7 +410,8 @@ class QQMaterialStore:
             async with httpx.AsyncClient(
                 timeout=20, follow_redirects=False, trust_env=False
             ) as client:
-                response = await client.put(url, content=data, headers={"Content-Type": mime})
+                with suppress_httpx_request_log():
+                    response = await client.put(url, content=data, headers={"Content-Type": mime})
             if response.status_code not in (200, 201, 204):
                 raise QQMaterialError("COS上传失败")
             etag = response.headers.get("etag", "").strip('"').lower()

@@ -193,6 +193,7 @@ def _check_acrithis_locale(locale_name):
         ("October 25, 2026", False, "not-updated"),
         ("2026-10-26", True, "refreshed"),
         ("2026-10-25", False, "not-updated"),
+        ("2026-11-02", False, "not-updated"),
         ("October 32, 2026", True, "failed"),
         ("February 29, 2026", True, "failed"),
         ("not a date", True, "failed"),

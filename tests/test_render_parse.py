@@ -1138,6 +1138,31 @@ if R.Image is not None:
             )
 
 
+def finite_chart_samples():
+    import json
+    from core import render
+
+    raw = [10, "NaN", float("inf"), 10**400, True, 0, 20]
+    machine = "§CHART" + json.dumps({"values": raw})
+    chart = render.parse_chart(machine)
+    assert chart["values"] == [10, None, None, None, None, None, 20]
+    assert "§CHART" not in render.text_card("趋势", [machine])
+    assert render.parse_chart('§CHART{"values":[10,"NaN"]}') is None
+    from core import formatters
+    from core.display_time import use_zone
+
+    with use_zone("UTC+08:00"):
+        rows = [
+            {"t": t, "median": p}
+            for t, p in ((10, 7), ("9999-12-31T23:59:59Z", 8), ("2026-12-02T01:00:00Z", 9))
+        ]
+        points = render.parse_chart(formatters._chart_line("趋势", rows, hourly=True))
+        assert points["values"] == [7, 8, 9]
+        assert points["labels"] == ["", "", "12-02 09时"]
+
+
+finite_chart_samples()
+
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")
     sys.exit(1)

@@ -16,12 +16,17 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import io
 import os
 import re
+import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
+from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -258,6 +263,155 @@ check(
     "@register 的插件名 == metadata.yaml.name", reg_name == meta_name, f"{reg_name} vs {meta_name}"
 )
 check("市场展示名放 display_name（不占用 name）", "display_name:" in meta)
+
+from scripts import fetch_font, smoke_all  # noqa: E402
+
+
+def font_response(content: bytes, length: int | None = None):
+    response = io.BytesIO(content)
+    response.headers = {} if length is None else {"Content-Length": str(length)}
+    return response
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    fonts = Path(tmp)
+    dst = fonts / "font.ttc"
+    sentinel = fonts / "example.txt"
+    sentinel.write_bytes(b"example")
+    (fonts / "font.ttc.part").symlink_to(sentinel)
+    url = "https://example.invalid/font.ttc"
+    valid = b"ttcf" + b"font"
+    with patch.multiple(fetch_font, MIN_FONT_BYTES=4, MAX_FONT_BYTES=16):
+        with patch.object(urllib.request, "urlopen", return_value=font_response(valid, 8)):
+            check("字库下载以独占临时目录写入", fetch_font._download(url, dst))
+        check("字库下载保留既有链接指向的文件", sentinel.read_bytes() == b"example")
+        for label, response in (
+            ("声明超过上限", font_response(b"", 17)),
+            ("实际响应超过上限", font_response(b"ttcf" + b"x" * 13)),
+            ("响应短于声明", font_response(valid, 12)),
+            ("格式错误", font_response(b"html")),
+        ):
+            with patch.object(urllib.request, "urlopen", return_value=response):
+                check(f"字库下载拒绝{label}", not fetch_font._download(url, dst))
+            check(f"{label}后保留已有字库", dst.read_bytes() == valid)
+        check("字库下载清理临时目录", not list(fonts.glob(".font-*")))
+
+
+def panel_open(request, timeout):
+    if request.get_header("Authorization"):
+        return nullcontext(Mock(status=200))
+    raise urllib.error.HTTPError(request.full_url, 401, "", {}, io.BytesIO())
+
+
+opener = Mock()
+opener.open.side_effect = panel_open
+with (
+    patch.object(smoke_all, "FAIL_PARSE", []),
+    patch.object(smoke_all, "_panel_token", return_value="example"),
+    patch.object(urllib.request, "build_opener", return_value=opener) as build,
+):
+    smoke_all.phase_panel()
+    proxy, redirect = build.call_args.args
+    check("面板冒烟关闭环境代理", proxy.proxies == {})
+    check(
+        "面板冒烟拒绝重定向",
+        redirect.redirect_request(None, None, 302, "", {}, "https://example.invalid/") is None,
+    )
+    check("面板鉴权与匿名检查各运行三次", opener.open.call_count == 6 and not smoke_all.FAIL_PARSE)
+
+if (ROOT / "scripts/ops/fix_plugin_deps.py").is_file():
+    from scripts.ops import fix_plugin_deps
+
+    parse_name = fix_plugin_deps.distribution_name
+    check("依赖脚本提取并规范化普通发行包名", parse_name("My.Package_name") == "my-package-name")
+    check(
+        "依赖脚本接受版本、额外依赖和标记声明",
+        parse_name('demo[extra] ~= 1.2, <2; python_version >= "3.10"') == "demo",
+    )
+    check(
+        "依赖脚本拒绝选项、路径、来源引用及自由文本",
+        all(
+            parse_name(line) is None
+            for line in (
+                "--requirement deps.txt",
+                "./example",
+                "demo @ https://example.invalid",
+                "demo extra",
+            )
+        ),
+    )
+    with tempfile.TemporaryDirectory() as temp:
+        ops_data = Path(temp) / "test's data"
+        for plugin, requirements in (
+            ("enabled", "My.Package_name>=1.0\ndemo[extra]\n./not-a-package\n"),
+            ("disabled", "other\n"),
+        ):
+            directory = ops_data / "plugins" / plugin
+            directory.mkdir(parents=True)
+            (directory / "requirements.txt").write_text(requirements, encoding="utf-8")
+        disabled = Mock(returncode=0, stdout='["data.plugins.disabled.main"]')
+        missing = Mock(returncode=0, stdout='["demo", "my-package-name"]')
+        installed = Mock(returncode=0)
+        with patch.dict(os.environ, ASTRBOT_DATA=str(ops_data), ASTRBOT_CONTAINER="example"):
+            with patch.object(subprocess, "run", side_effect=[disabled, missing]) as run:
+                check("依赖脚本默认只读", fix_plugin_deps.main([]) == 0 and run.call_count == 2)
+                read_command, check_command = [call.args[0] for call in run.call_args_list]
+                check(
+                    "数据库路径作为 Python 独立参数传入",
+                    read_command[-1] == str(ops_data / "data_v4.db")
+                    and read_command[-2] == fix_plugin_deps.READ_DISABLED,
+                )
+                check(
+                    "只检测启用插件中的合法发行包名",
+                    check_command[-3:] == [fix_plugin_deps.FIND_MISSING, "demo", "my-package-name"],
+                )
+            unavailable = Mock(returncode=1, stdout="[]")
+            with patch.object(subprocess, "run", return_value=unavailable) as run:
+                check(
+                    "禁用清单不可读时 --apply 提前中止且不调用 Docker",
+                    fix_plugin_deps.main(["--apply"]) == 1
+                    and run.call_count == 1
+                    and run.call_args.args[0][2:5] == ["python3", "-I", "-c"],
+                )
+            invalid = Mock(returncode=0, stdout="{}")
+            with patch.object(subprocess, "run", return_value=invalid) as run:
+                check(
+                    "禁用清单结构无效时只读检查提前中止",
+                    fix_plugin_deps.main([]) == 1 and run.call_count == 1,
+                )
+            with patch.object(subprocess, "run", side_effect=[missing, installed]) as run:
+                check(
+                    "依赖脚本只在授权参数下后台安装",
+                    fix_plugin_deps.main(["--all", "--apply"]) == 0,
+                )
+                command = run.call_args.args[0]
+                check(
+                    "后台安装使用固定 Python 入口和独立包名参数",
+                    command[:9]
+                    == [
+                        "sudo",
+                        "-n",
+                        "docker",
+                        "exec",
+                        "-d",
+                        "example",
+                        "python",
+                        "-c",
+                        fix_plugin_deps.INSTALL,
+                    ]
+                    and command[-2:] == ["demo", "my-package-name"],
+                )
+                first = run.call_args_list[0].args[0]
+                check(
+                    "全量模式直接检查 Docker 并包含禁用插件",
+                    first[2:4] == ["docker", "exec"] and first[-1] == "other",
+                )
+            foreign = Mock(returncode=0, stdout='["unknown"]')
+            with patch.object(subprocess, "run", return_value=foreign) as run:
+                check(
+                    "容器检测返回未知包时取消安装",
+                    fix_plugin_deps.main(["--all", "--apply"]) == 1 and run.call_count == 1,
+                )
 
 print()
 if FAILED:

@@ -14,9 +14,10 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import matching
-from .api_client import community_static_urls, private_url_reason
+from .api_client import community_static_urls, public_url_transport
 from .formatters import _stat_name
 from .i18n import is_en, uses_tc_pack
+from .logging_compat import private_httpx_stream, redact_httpcore_trace
 from .ui_messages import ui
 from .parser import RIVEN_STAT_ZH
 
@@ -86,7 +87,10 @@ def _field(value):
 def _parse(body: bytes) -> tuple[SaleRow, ...]:
     data = body.decode("utf-8-sig").strip()
     if data.startswith(("[", "{")):
-        payload = json.loads(data)
+        try:
+            payload = json.loads(data)
+        except RecursionError:
+            raise ValueError("出售词条表的 JSON 嵌套层级过深") from None
         rows = payload.get("weapons") if isinstance(payload, dict) else payload
         if not isinstance(rows, list):
             raise ValueError("JSON 缺少 weapons 行列表")
@@ -107,7 +111,7 @@ def _parse(body: bytes) -> tuple[SaleRow, ...]:
         if not all(mapped[key] for key in ("weapon", "positive", "negative")):
             raise ValueError("CSV 缺少武器、正词条或负词条列")
         rows = [{key: row.get(col) for key, col in mapped.items()} for row in reader]
-    parsed = tuple(
+    records = (
         SaleRow(
             *(
                 _field(row.get(key))
@@ -115,20 +119,36 @@ def _parse(body: bytes) -> tuple[SaleRow, ...]:
             )
         )
         for row in rows
-        if isinstance(row, dict) and _field(row.get("weapon"))
+        if isinstance(row, dict)
     )
-    if not any(row.positive or row.negative for row in parsed):
+    parsed = tuple(row for row in records if row.weapon and (row.positive or row.negative))
+    if not parsed:
         raise ValueError("出售词条表没有可用记录")
     return parsed
 
 
-async def _download(url: str, proxy: str | None = None) -> tuple[SaleRow, ...]:
+async def _download(
+    url: str, proxy: str | None = None, *, public_only=False
+) -> tuple[SaleRow, ...]:
     # 地址来自后台配置。禁止跨地址跳转，聊天输入仅在取得的表中匹配。
+    route = (
+        {"transport": public_url_transport(proxy or "", dns_timeout=2)}
+        if public_only
+        else {"proxy": proxy}
+    )
     async with httpx.AsyncClient(
-        timeout=3, trust_env=False, follow_redirects=False, proxy=proxy
+        timeout=3, trust_env=False, follow_redirects=False, **route
     ) as client:
-        async with client.stream("GET", url) as response:
+        async with private_httpx_stream(
+            client,
+            "GET",
+            url,
+            headers={"Accept-Encoding": "identity"},
+            extensions={"trace": redact_httpcore_trace},
+        ) as response:
             response.raise_for_status()
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise ValueError("出售词条表使用了未协商的压缩编码")
             data = bytearray()
             async for chunk in response.aiter_bytes():
                 if len(data) + len(chunk) > _MAX_BYTES:
@@ -143,14 +163,14 @@ def _choose(rows, weapon, tab):
         for row in rows
         if not row.category or not tab or matching.normalize(row.category) == tab
     ]
-    zh = weapon.get("zh")
-    weapon = weapon["name"]
-    exact = {matching.normalize(name) for name in (weapon, zh) if name}
+    exact = {matching.normalize(weapon[key]) for key in ("name", "zh", "en") if weapon.get(key)}
     hits = [row for row in rows if matching.normalize(row.weapon) in exact]
     if hits:
         return hits[0] if len(hits) == 1 else None
-    family = matching.family_key(weapon)
-    hits = [row for row in rows if family and matching.family_key(row.weapon) == family]
+    index = matching.family_index_snapshot()
+    name = next((weapon[key] for key in ("en", "name") if weapon.get(key)), "")
+    family = matching.family_key(name, index)
+    hits = [row for row in rows if family and matching.family_key(row.weapon, index) == family]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -177,7 +197,15 @@ class RivenSaleSource:
             if entry is None or time.monotonic() >= entry.expires:
                 try:
                     rows, reached = await self._refresh(url, label, proxy, allow_private)
-                except (httpx.HTTPError, ValueError, csv.Error, ImportError, asyncio.TimeoutError):
+                except (
+                    httpx.HTTPError,
+                    httpx.InvalidURL,
+                    ValueError,
+                    csv.Error,
+                    ImportError,
+                    OSError,
+                    asyncio.TimeoutError,
+                ):
                     rows = entry.rows if entry else None
                     entry = _Cache(
                         rows,
@@ -194,9 +222,9 @@ class RivenSaleSource:
         if entry.rows is None:
             return SaleResult(label, "unavailable")
         row = _choose(entry.rows, weapon, tab)
-        return SaleResult(
-            entry.source, ("stale" if entry.stale else "ok") if row else "missing", row
-        )
+        if not row:
+            return SaleResult(entry.source, "unavailable" if entry.stale else "missing")
+        return SaleResult(entry.source, "stale" if entry.stale else "ok", row)
 
     async def _refresh(self, url, label, proxy, allow_private):
         if url == DEFAULT_URL:
@@ -204,13 +232,19 @@ class RivenSaleSource:
                 try:
                     rows = await asyncio.wait_for(_download(mirror, proxy), timeout=2)
                     return rows, mirror
-                except (httpx.HTTPError, ValueError, csv.Error, asyncio.TimeoutError):
+                except (
+                    httpx.HTTPError,
+                    httpx.InvalidURL,
+                    ValueError,
+                    csv.Error,
+                    OSError,
+                    asyncio.TimeoutError,
+                ):
                     continue
             raise ValueError("社区出售参考快照不可用")
-        if not allow_private:
-            if await asyncio.wait_for(private_url_reason(url), timeout=2):
-                raise ValueError("出售参考网址指向私网")
-        return await asyncio.wait_for(_download(url, proxy), timeout=4), label
+        return await asyncio.wait_for(
+            _download(url, proxy, public_only=not allow_private), timeout=4
+        ), label
 
 
 _STAT = {
@@ -280,12 +314,13 @@ def lines(result: SaleResult) -> list[str]:
         if not value:
             return ui("riven.sale.not_listed")
         if uses_tc_pack():
+            labels = {"ELEMENT": ui("riven.build.panel_elemental"), "OR": ui("riven.splice.or")}
             return re.sub(
-                r"[A-Za-z]+",
+                r"\b[A-Za-z]+\b",
                 lambda match: (
                     _stat_name(sid)
                     if (sid := _STAT.get(match[0].upper()))
-                    else ui("riven.sale.unknown_trait")
+                    else labels.get(match[0].upper(), ui("riven.sale.unknown_trait"))
                 ),
                 value,
             )

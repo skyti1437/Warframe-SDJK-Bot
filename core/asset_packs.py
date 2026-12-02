@@ -24,7 +24,7 @@ from urllib.parse import urljoin, urlsplit
 
 
 from . import __version__, paths
-from .logging_compat import logger
+from .logging_compat import logger, redact_httpcore_trace
 
 if TYPE_CHECKING:
     import asyncio
@@ -602,6 +602,14 @@ def _hash(stream: BinaryIO) -> str:
     return digest.hexdigest()
 
 
+async def _file_work(function, /, *args, **kwargs):
+    """取消时等待线程交还文件句柄，再退出目录上下文或释放安装锁。"""
+    import asyncio
+    from .store import finish_write
+
+    return await finish_write(asyncio.to_thread(function, *args, **kwargs))
+
+
 def _create_file(folder, name, mode, **kwargs):
     return open(
         name,
@@ -762,21 +770,8 @@ def _private_mirror_transport():
     return _PrivateMirrorTransport()
 
 
-class _RedactedProxyAuth(tuple):
-    def __repr__(self):
-        return "<redacted>"
-
-
 def _asset_download_transport(transport):
     import httpx
-
-    async def trace(event, info):
-        # HTTPcore 在 trace 回调后才记录参数；握手仍会解包同一份 started 参数。
-        if event.endswith(".started"):
-            if isinstance(auth := info.get("auth"), tuple):
-                info["auth"] = _RedactedProxyAuth(auth)
-        else:
-            info.clear()
 
     class Transport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request):
@@ -786,7 +781,7 @@ def _asset_download_transport(transport):
                 request.url.copy_with(query=query or None),
                 headers=request.headers,
                 stream=request.stream,
-                extensions={**request.extensions, "trace": trace},
+                extensions={**request.extensions, "trace": redact_httpcore_trace},
             )
             response = await transport.handle_async_request(wire)
             response.extensions.pop("reason_phrase", None)
@@ -908,16 +903,17 @@ class AssetPackManager:
     def _check_locale_activation(self, desc, candidate):
         from .i18n import locale_registry
 
-        views = [
-            view
-            for pack_id in self.descriptor_ids("locale")
-            if pack_id != desc.pack_id and (view := self.locale_snapshot(pack_id)) is not None
-        ]
-        try:
-            locale_registry((*views, candidate), self.locale_catalog())
-        except ValueError as exc:
-            logger.warning("Locale pack %s %s rejected: %s", desc.pack_id, desc.version, exc)
-            raise AssetPackError("locale_conflict") from None
+        with self._snapshot_lock:
+            views = [
+                view
+                for pack_id in self.descriptor_ids("locale")
+                if pack_id != desc.pack_id and (view := self.locale_snapshot(pack_id)) is not None
+            ]
+            try:
+                locale_registry((*views, candidate), self.locale_catalog())
+            except ValueError as exc:
+                logger.warning("Locale pack %s %s rejected: %s", desc.pack_id, desc.version, exc)
+                raise AssetPackError("locale_conflict") from None
 
     def _descriptor(self, pack_id: str, version: str | None = None) -> Descriptor:
         if not isinstance(pack_id, str) or not ID.fullmatch(pack_id):
@@ -1168,9 +1164,17 @@ class AssetPackManager:
                 return
 
     async def _receive(self, out: BinaryIO, chunks, desc: Descriptor) -> int:
-        out.seek(0)
-        out.truncate()
+        def reset():
+            out.seek(0)
+            out.truncate()
+
+        def write(chunk):
+            digest.update(chunk)
+            out.write(chunk)
+
+        await _file_work(reset)
         size, digest = 0, hashlib.sha256()
+        pending = bytearray()
         async for chunk in chunks:
             self._check_open()
             if not isinstance(chunk, bytes):
@@ -1178,11 +1182,21 @@ class AssetPackManager:
             size += len(chunk)
             if size > desc.archive_max_bytes:
                 raise AssetPackError("archive_too_large")
-            digest.update(chunk)
-            out.write(chunk)
+            if len(chunk) < BLOCK:
+                pending.extend(chunk)
+                if len(pending) < BLOCK:
+                    continue
+                chunk = bytes(pending)
+                pending.clear()
+            elif pending:
+                await _file_work(write, pending)
+                pending.clear()
+            await _file_work(write, chunk)
+        if pending:
+            await _file_work(write, pending)
         if digest.hexdigest() != desc.archive_sha256:
             raise AssetPackError("archive_sha_mismatch")
-        out.seek(0)
+        await _file_work(out.seek, 0)
         return size
 
     async def _download(self, out: BinaryIO, desc: Descriptor, job):
@@ -1308,8 +1322,6 @@ class AssetPackManager:
                     pass
 
     async def _prepare(self, desc, directories, *, stream, validate_only, installed, job):
-        import asyncio
-
         folder = directories[-1]
         with self._stage(folder, desc) as (name, work, payload):
             # 接收、摘要校验和解压使用同一个已打开的归档句柄。
@@ -1327,25 +1339,10 @@ class AssetPackManager:
                     )
                     return extracted, candidate
 
-                worker = asyncio.create_task(asyncio.to_thread(unpack))
-                try:
-                    extracted, candidate = await asyncio.shield(worker)
-                except asyncio.CancelledError:
-                    # 等解压退出后再关闭它持有的目录与归档句柄。
-                    while not worker.done():
-                        try:
-                            await asyncio.shield(worker)
-                        except asyncio.CancelledError:
-                            continue
-                        except Exception:  # noqa: BLE001 - 关闭时由取消状态表示结果
-                            break
-                    if not worker.cancelled():
-                        worker.exception()
-                    raise
-            await asyncio.to_thread(self._check_target, desc)
+                extracted, candidate = await _file_work(unpack)
+            await _file_work(self._check_target, desc)
             if candidate is not None:
-                with self._snapshot_lock:
-                    self._check_locale_activation(desc, candidate)
+                await _file_work(self._check_locale_activation, desc, candidate)
             received = {
                 "pack_id": desc.pack_id,
                 "version": desc.version,
@@ -1357,8 +1354,9 @@ class AssetPackManager:
             }
             if not validate_only and not installed:
                 self._check_pack_identity(desc.pack_id, directories)
-                _atomic_json(payload, RECEIPT, received)
-                self._receipt(payload, desc, verify=True)
+                await _file_work(_atomic_json, payload, RECEIPT, received)
+                await _file_work(self._receipt, payload, desc, verify=True)
+                self._check_open()
                 self._check_pack_identity(desc.pack_id, directories)
                 try:
                     if not _same_entry(folder, name, work) or not _same_entry(
@@ -1372,10 +1370,8 @@ class AssetPackManager:
                 os.rename("payload", desc.version, src_dir_fd=work, dst_dir_fd=folder)
             return received, candidate
 
-    async def _activate(self, directories, desc, pointer, candidate=None):
-        import asyncio
-
-        await asyncio.to_thread(self._check_target, desc)
+    def _activate(self, directories, desc, pointer, candidate=None):
+        self._check_target(desc)
         folder = directories[-1]
 
         def check():
@@ -1403,9 +1399,7 @@ class AssetPackManager:
         self._check_pack_identity(pack_id, directories)
 
     async def _apply(self, desc: Descriptor, *, stream=None, validate_only=False, job=None) -> dict:
-        import asyncio
-
-        await asyncio.to_thread(self._check_target, desc)
+        await _file_work(self._check_target, desc)
         with self._open_pack_dir(desc.pack_id, create=True) as directories:
             folder = directories[-1]
             if validate_only:
@@ -1418,7 +1412,7 @@ class AssetPackManager:
                 return {"state": "skipped", "active_version": pointer["current"]}
             receipt = candidate = None
             try:
-                receipt = self._installed(folder, desc, verify=True)
+                receipt = await _file_work(self._installed, folder, desc, verify=True)
             except AssetPackError as exc:
                 if exc.code != "not_installed":
                     raise
@@ -1435,9 +1429,11 @@ class AssetPackManager:
                 if receipt is None:
                     receipt = received
             if pointer["current"] != desc.version:
-                await self._activate(directories, desc, pointer, candidate)
+                await _file_work(self._activate, directories, desc, pointer, candidate)
                 try:
-                    self._cleanup(directories, desc.pack_id, {desc.version, pointer["current"]})
+                    await _file_work(
+                        self._cleanup, directories, desc.pack_id, {desc.version, pointer["current"]}
+                    )
                 except (OSError, AssetPackError) as exc:
                     self._cleanup_errors[desc.pack_id] = (
                         "unmanaged_entries"
@@ -1637,9 +1633,8 @@ class AssetPackManager:
                     if not version:
                         raise AssetPackError("no_previous_version")
                     desc = self._descriptor(pack_id, version)
-                    self._check_target(desc)
-                    self._installed(folder, desc, verify=True)
-                    await self._activate(directories, desc, pointer)
+                    await _file_work(self._installed, folder, desc, verify=True)
+                    await _file_work(self._activate, directories, desc, pointer)
                     return {"active_version": version}
             except FileNotFoundError:
                 raise AssetPackError("no_previous_version") from None
@@ -1659,33 +1654,7 @@ class AssetPackManager:
         ):
             self._check_open()
             try:
-                with self._open_pack_dir(pack_id) as directories, self._snapshot_lock:
-                    folder = directories[-1]
-                    pointer = self._pointer(folder)
-                    versions = _entries(folder) - {"active.json"}
-                    for version in sorted(versions):
-                        if not VERSION.fullmatch(version):
-                            raise AssetPackError("unmanaged_entries")
-                        try:
-                            self._installed(folder, self._descriptor(pack_id, version), verify=True)
-                        except AssetPackError:
-                            raise AssetPackError("unmanaged_entries") from None
-                    if pointer["current"]:
-                        with _open_at(folder, "active.json") as active:
-                            expected = os.fstat(active.fileno())
-                        self._check_pointer(pack_id, directories, pointer)
-                        name = f".cleanup-{uuid.uuid4().hex}"
-                        os.mkdir(name, mode=0o700, dir_fd=folder)
-                        with _open_dir(name, folder) as holding:
-                            try:
-                                _remove_verified_file(folder, "active.json", expected, holding)
-                            finally:
-                                if not _entries(holding):
-                                    _remove_empty(folder, name, holding)
-                    self._snapshot_cache.pop(pack_id, None)
-                    self._snapshot_errors.pop(pack_id, None)
-                    self._cleanup(directories, pack_id, set())
-                    _remove_empty(directories[-2], pack_id, folder)
+                await _file_work(self._uninstall_files, pack_id)
             except FileNotFoundError:
                 pass
             except OSError:
@@ -1694,6 +1663,36 @@ class AssetPackManager:
             self._cleanup_errors.pop(pack_id, None)
             self._failures = {key: val for key, val in self._failures.items() if key[0] != pack_id}
             return {"active_version": None}
+
+    def _uninstall_files(self, pack_id):
+        with self._open_pack_dir(pack_id) as directories, self._snapshot_lock:
+            folder = directories[-1]
+            pointer = self._pointer(folder)
+            versions = _entries(folder) - {"active.json"}
+            for version in sorted(versions):
+                if not VERSION.fullmatch(version):
+                    raise AssetPackError("unmanaged_entries")
+                try:
+                    self._installed(folder, self._descriptor(pack_id, version), verify=True)
+                except AssetPackError:
+                    raise AssetPackError("unmanaged_entries") from None
+            self._check_open()
+            if pointer["current"]:
+                with _open_at(folder, "active.json") as active:
+                    expected = os.fstat(active.fileno())
+                self._check_pointer(pack_id, directories, pointer)
+                name = f".cleanup-{uuid.uuid4().hex}"
+                os.mkdir(name, mode=0o700, dir_fd=folder)
+                with _open_dir(name, folder) as holding:
+                    try:
+                        _remove_verified_file(folder, "active.json", expected, holding)
+                    finally:
+                        if not _entries(holding):
+                            _remove_empty(folder, name, holding)
+            self._snapshot_cache.pop(pack_id, None)
+            self._snapshot_errors.pop(pack_id, None)
+            self._cleanup(directories, pack_id, set())
+            _remove_empty(directories[-2], pack_id, folder)
 
     def _snapshot_identity(self, pack_id):
         self._check_open()
@@ -1871,3 +1870,7 @@ class AssetPackManager:
         await asyncio.gather(
             *(asyncio.shield(task) for task in self._tasks()), return_exceptions=True
         )
+        # 面板直接等待的卸载和回滚也可能正在使用目录句柄。
+        for lock in tuple(self._locks.values()):
+            async with lock:
+                pass

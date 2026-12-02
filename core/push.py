@@ -51,7 +51,14 @@ from .formatters import (
     utc_today,
     weekly_reset_info,
 )
-from .parser import MISSION_CN, TIER_CN, FissureFilter, contains_fissure_tier, parse_fissure_filter
+from .parser import (
+    MISSION_CN,
+    TIER_CN,
+    FissureFilter,
+    contains_fissure_tier,
+    locale_filter,
+    parse_fissure_filter,
+)
 from . import arbi, display_time
 from .store import Subscription, SubscriptionStore, finish_write, write_json_atomic
 from .ui_messages import ui
@@ -208,13 +215,8 @@ _FATAL_SEND_RE = re.compile(
 )
 
 
-def _brief_reason(err: BaseException, umo: str = "", limit: int = 120) -> str:
-    """发送异常的简短文本（落盘进暂停记录用）。
-
-    暂停原因会显示在运维面板上，仅取异常文本并遮盖其中的会话号。
-    """
-    text = mask_in_text(err, umo).strip().replace("\n", " ").replace("\r", " ")
-    return (text or err.__class__.__name__)[:limit]
+def _delivery_failure_reason(err: BaseException) -> str:
+    return "delivery_timeout" if isinstance(err, TimeoutError) else "delivery_failed"
 
 
 # 每种事件类型在 PushDaemon._last[platform] 里占用的基线键（按「平台 × 事件类型」独立管理）
@@ -346,6 +348,10 @@ _BOUNTY_TASK_IDS = {
     for key, zh in _BOUNTY_TYPE_HINTS
     for alias in (zh, key, _BOUNTY_TYPE_EN.get(key, key))
 }
+_BOUNTY_POOL_TAGS = {pool: tag for pool, tag, _ in ORACLE_REGIONS}
+_BOUNTY_TASK_IDS.update(
+    mobile_defense="MobDef", void_cascade="Cascade", void_flood="Flood", assassination="Assassinate"
+)
 
 
 _BOUNTY_TASK_PHRASES = re.compile(
@@ -365,17 +371,20 @@ def parse_bounty_rule(rule: str) -> dict:
     tags, tasks, challenges, qualifiers, words = set(), set(), set(), set(), []
     for tok in _BOUNTY_TASK_PHRASES.findall(re.sub(r"[,，]", " ", rule or "")):
         low = " ".join(tok.casefold().split())
-        if tag := _BOUNTY_REGION_IDS.get(low):
+        if tag := _BOUNTY_REGION_IDS.get(low) or _BOUNTY_POOL_TAGS.get(
+            locale_filter("bounty", "region", tok)
+        ):
             tags.add(tag)
         elif low.startswith("/lotus/types/challenges/"):
             challenges.add(low)
-        elif task := _BOUNTY_TASK_IDS.get(low):
-            tasks.add(task)
         elif low in {"efficient", "高效"}:
             qualifiers.add("efficient")
-        elif low.startswith("高效") and (task := _BOUNTY_TASK_IDS.get(low[2:])):
+        elif task := _BOUNTY_TASK_IDS.get(low.removeprefix("高效")) or _BOUNTY_TASK_IDS.get(
+            arbi.mission_id(low.removeprefix("高效"))
+        ):
             tasks.add(task)
-            qualifiers.add("efficient")
+            if low.startswith("高效"):
+                qualifiers.add("efficient")
         else:
             words.append(tok)
     return {
@@ -714,12 +723,14 @@ def compatible_rule(event_id, spec, raw):
     return ",".join(filter(None, [ratings, *spec["tasks"], *spec["unknown"]]))
 
 
-def build_cancel_selector(umo, heads, *, event_aliases=None):
+def build_cancel_selector(umo, heads, *, event_aliases=None, scopes=None):
     """同一规则解析分别提供精确匹配和部分匹配。"""
     event, words = subscription_event(heads, event_aliases=event_aliases)
 
+    scopes = {umo} if scopes is None else scopes
+
     def in_scope(sub):
-        return sub.umo == umo and (not event or sub.event_id == event_code(event))
+        return sub.scope in scopes and (not event or sub.event_id == event_code(event))
 
     def exact(sub):
         if not in_scope(sub):
@@ -900,11 +911,13 @@ class PushDaemon:
             self._owner.current = self
         if previous is not None:
             previous.retire()
-        bind_writer = getattr(store, "bind_writer", None)
-        if bind_writer is not None:
-            bind_writer(
-                self._replace_owned, reload=previous is not None and previous.store is not store
-            )
+        for saved, attr in ((store, "store"), (groups, "groups")):
+            bind_writer = getattr(saved, "bind_writer", None)
+            if bind_writer is not None:
+                bind_writer(
+                    self._replace_owned,
+                    reload=previous is not None and getattr(previous, attr) is not saved,
+                )
         self._load_state()
         if previous is not None:
             # 分片回执可能已更新内存游标，旧代的检查点写入却尚未完成。
@@ -1023,7 +1036,7 @@ class PushDaemon:
             except asyncio.CancelledError:
                 pass
             except Exception as exc:  # noqa: BLE001
-                self.log.warning("[warframe] 推送守护停止时异常：%s", exc)
+                self.log.warning("[warframe] 推送守护停止时异常：%s", type(exc).__name__)
             finally:
                 _LIVE_DAEMONS.discard(task)
                 self._task = None
@@ -1050,7 +1063,7 @@ class PushDaemon:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - 守护协程不允许退出
-                    self.log.error("[warframe] 推送轮询异常：%s", exc)
+                    self.log.error("[warframe] 推送轮询异常：%s", type(exc).__name__)
                 await asyncio.sleep(self.next_delay())
         except asyncio.CancelledError:
             self.log.info("[warframe] 推送守护协程被取消（实例 %s）", id(self))
@@ -1101,6 +1114,12 @@ class PushDaemon:
                 self.log.warning("[warframe] 推送附加任务失败：%s", type(exc).__name__)
         await self._expire_sweep(now)
         subs = [s for s in self.store.all() if not s.expired(now)]
+        live_umos = {s.scope for s in subs}
+        self._fail_tick.clear()
+        for table in (self._fail_count, self._pause):
+            for umo in table.keys() - live_umos:
+                del table[umo]
+        self._bad_pause_warned.intersection_update(live_umos)
         self.last_tick_idle = not subs
         if not subs:
             self._filters.clear()
@@ -1227,7 +1246,7 @@ class PushDaemon:
                 prefer = [s for s in cands if s.sid in matched] or cands
             by_umo: dict[str, list[Subscription]] = {}
             for sub in prefer:
-                by_umo.setdefault(sub.umo, []).append(sub)
+                by_umo.setdefault(sub.scope, []).append(sub)
             for umo, recipients in by_umo.items():
                 deliveries.setdefault((umo, kind, key), []).append(
                     (
@@ -1261,7 +1280,7 @@ class PushDaemon:
             if not isinstance(data, dict):
                 raise ValueError("推送快照应为对象")
         except Exception as exc:  # noqa: BLE001
-            self.log.warning("[warframe] 推送快照不可用（%s），本次重新建基线", exc)
+            self.log.warning("[warframe] 推送快照不可用（%s），本次重新建基线", type(exc).__name__)
             return
         receipts = data.get("receipts", [])
         if isinstance(receipts, list):
@@ -1275,7 +1294,9 @@ class PushDaemon:
             if not isinstance(last, dict) or not all(isinstance(v, dict) for v in last.values()):
                 raise ValueError("last 结构不对")
         except (ValueError, OverflowError) as exc:
-            self.log.warning("[warframe] 推送基线快照不可用（%s），本次重新建基线", exc)
+            self.log.warning(
+                "[warframe] 推送基线快照不可用（%s），本次重新建基线", type(exc).__name__
+            )
             return
         age = now - ts
         if 0 <= age <= BASELINE_MAX_AGE:
@@ -1355,7 +1376,7 @@ class PushDaemon:
                 sid
                 for sid in sids
                 if sid in live
-                and live[sid].umo == it["umo"]
+                and live[sid].scope == it["umo"]
                 and live[sid].event_id == event_code(it["kind"])
                 and it["key"] not in live[sid].notified
             ]
@@ -1462,7 +1483,7 @@ class PushDaemon:
         except Exception as exc:  # noqa: BLE001 - 落盘失败不影响推送
             if not self._state_warned:
                 self._state_warned = True
-                self.log.warning("[warframe] 推送状态落盘失败：%s", exc)
+                self.log.warning("[warframe] 推送状态落盘失败：%s", type(exc).__name__)
             if required:
                 raise _CheckpointFailed from exc
 
@@ -1474,7 +1495,7 @@ class PushDaemon:
         try:
             gone = self.store.expired_list(now)
         except Exception as exc:  # noqa: BLE001
-            self.log.warning("[warframe] 扫描过期订阅失败：%s", exc)
+            self.log.warning("[warframe] 扫描过期订阅失败：%s", type(exc).__name__)
             gone = []
         try:
             removed = 0
@@ -1485,10 +1506,10 @@ class PushDaemon:
             self._subs_save_pending = False
         except Exception as exc:  # noqa: BLE001 - 写盘失败：内存已清，下次再落盘
             self._subs_save_pending = True
-            self.log.warning("[warframe] 订阅状态补写失败：%s", exc)
+            self.log.warning("[warframe] 订阅状态补写失败：%s", type(exc).__name__)
         by_umo: dict[str, list[Subscription]] = {}
         for s in gone:
-            by_umo.setdefault(s.umo, []).append(s)
+            by_umo.setdefault(s.scope, []).append(s)
         for umo, items in by_umo.items():
             if not self._group_on(umo):
                 continue  # 暂停中的群不打扰
@@ -1502,12 +1523,14 @@ class PushDaemon:
             text = "\n\n".join(sections)
             at_ids = list(dict.fromkeys(s.created_by for s in items if s.created_by))
             try:
-                await self._send_once(umo, text, at_ids)
+                await self._send_once(umo, text, at_ids, target=items[0].umo)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - 提醒发不出去不重试（订阅本就结束了）
                 self.log.warning(
-                    "[warframe] 到期提醒发送失败（%s）：%s", mask_umo(umo), mask_in_text(exc, umo)
+                    "[warframe] 到期提醒发送失败（%s）：%s",
+                    mask_umo(umo),
+                    _delivery_failure_reason(exc),
                 )
             else:
                 # 记录成功投递，保持与普通推送的日志口径一致。
@@ -1609,7 +1632,7 @@ class PushDaemon:
             await self.groups.set_pause(umo, info)
         except Exception as exc:  # noqa: BLE001 - 下一次失败可重试写入暂停
             self.log.warning(
-                "[warframe] 暂停状态写盘失败（%s）：%s", mask_umo(umo), mask_in_text(exc, umo)
+                "[warframe] 暂停状态写盘失败（%s）：%s", mask_umo(umo), type(exc).__name__
             )
 
     async def _pause_or_purge(self, umo: str, err: BaseException, n_fail: int, now: float) -> None:
@@ -1623,7 +1646,7 @@ class PushDaemon:
                 {
                     "since": now,
                     "next_try": now + PAUSE_RETRY_SECS,
-                    "reason": _brief_reason(err, umo),
+                    "reason": _delivery_failure_reason(err),
                     "fails": n_fail,
                 },
             )
@@ -1648,7 +1671,7 @@ class PushDaemon:
             {
                 "since": since,
                 "next_try": now + PAUSE_RETRY_SECS,
-                "reason": _brief_reason(err, umo),
+                "reason": _delivery_failure_reason(err),
                 "fails": int(prev.get("fails") or 0) + 1,
             },
         )
@@ -1852,7 +1875,7 @@ class PushDaemon:
                     self._discard_pending(record)
                     return "skip"
                 return await self._deliver(umo, kind, key, body, live, now, retry=record)
-        result = await self._send_guarded(umo, remaining, at_ids, now, progress)
+        result = await self._send_guarded(umo, remaining, at_ids, now, progress, target=elig[0].umo)
         if result == "fail":
             if not record.pop("unattempted", False):
                 record["tries"] += 1
@@ -1874,7 +1897,13 @@ class PushDaemon:
             await asyncio.wait(self._receipt_tasks.copy())
 
     async def _send_once(
-        self, umo: str, body: str, at_ids: list, progress: LiteralProgress | None = None
+        self,
+        umo: str,
+        body: str,
+        at_ids: list,
+        progress: LiteralProgress | None = None,
+        *,
+        target: str | None = None,
     ) -> None:
         """每个会话最多一笔在途发送。适配器延迟响应取消也有界返回。"""
         if self._retired or umo in self._owner.sending:
@@ -1883,7 +1912,7 @@ class PushDaemon:
         async def transmit():
             token = literal_progress.set(progress)
             try:
-                if await self.send(umo, body, at=at_ids) is False:
+                if await self.send(target or umo, body, at=at_ids) is False:
                     raise RuntimeError("发送回调明确返回未发送")
                 if progress is not None:
                     await progress.confirm_message(body)
@@ -1923,6 +1952,8 @@ class PushDaemon:
         at_ids: list,
         now: float | None = None,
         progress: LiteralProgress | None = None,
+        *,
+        target: str | None = None,
     ) -> str:
         """真正发送一次；失败记 WARNING 并累计连续失败。
 
@@ -1931,13 +1962,15 @@ class PushDaemon:
         """
         now = time.time() if now is None else now
         try:
-            await self._send_once(umo, body, at_ids, progress)
+            await self._send_once(umo, body, at_ids, progress, target=target)
             return "ok"
         except (_SendBusy, _CheckpointFailed):
             return "defer"
         except Exception as exc:  # noqa: BLE001
             err = exc
-            self.log.warning("[warframe] 推送失败（%s）：%s", mask_umo(umo), mask_in_text(err, umo))
+            self.log.warning(
+                "[warframe] 推送失败（%s）：%s", mask_umo(umo), _delivery_failure_reason(err)
+            )
         if self._retired:
             return "defer"
         # —— 失败累计（每会话每 tick 最多记一次）——
@@ -1954,14 +1987,14 @@ class PushDaemon:
 
     async def _purge_umo(self, umo: str, reason: str) -> None:
         """清理一个不可达会话的全部订阅（留 WARNING，之后不再刷屏）。"""
-        sids = {s.sid for s in self.store.all() if s.umo == umo}
+        sids = {s.sid for s in self.store.all() if s.scope == umo}
         try:
-            n = await self.store.remove(lambda s: s.umo == umo, retain_on_failure=True)
+            n = await self.store.remove(lambda s: s.scope == umo, retain_on_failure=True)
         except Exception as exc:  # noqa: BLE001
             self._subs_save_pending = True
             n = len(sids)
             self.log.warning(
-                "[warframe] 清理 %s 的订阅时写盘失败：%s", mask_umo(umo), mask_in_text(exc, umo)
+                "[warframe] 清理 %s 的订阅时写盘失败：%s", mask_umo(umo), type(exc).__name__
             )
         self._dead |= sids
         self._purged_umos.add(umo)
@@ -1990,7 +2023,9 @@ class PushDaemon:
         except Exception as exc:  # noqa: BLE001
             # 连内存消费都未能执行时，本轮也不能再向这些 SID 派发其他事件。
             self._dead.update(s.sid for s in delivered if receipt["key"] not in s.notified)
-            self.log.warning("[warframe] 已送达的订阅状态写盘失败，下轮补写：%s", exc)
+            self.log.warning(
+                "[warframe] 已送达的订阅状态写盘失败，下轮补写：%s", type(exc).__name__
+            )
         else:
             self._receipts.remove(receipt)
             await self._save_state(None, checkpoint=True)
@@ -2123,10 +2158,13 @@ class PushDaemon:
 
         async def _ev_fissure() -> None:
             fissures = await self.client.fissures(platform)
+            now_ms = int(time.time() * 1000)
             live = {
                 f["id"]: f
                 for f in fissures
-                if f.get("id") and f.get("expiry") and parse_iso(f["expiry"]) is not None
+                if f.get("id")
+                and f.get("expiry")
+                and de_worldstate._in_window(f, now_ms, "activation", "expiry")
             }
             prev_ids = set(last.get("fissure_ids", []))
             # 首次（该类型尚无基线）只建基线、不把存量当新事件
@@ -2548,10 +2586,9 @@ class PushDaemon:
             # ★ A3（2026-10-03）：Palladino 商店**无轮换库存**，事件语义 =
             #   每周限购重置（周一 00:00 UTC）。推算同源 palladino_shop.json
             #   （formatters.weekly_reset_info）。
-            try:
-                _n, _ = weekly_reset_info(palladino_shop() or {})
-            except Exception:  # noqa: BLE001 - 数据缺失降级不报错
-                _n = 0
+            _n, expiry = weekly_reset_info(palladino_shop() or {})
+            if not expiry:
+                return
             key = f"sliver-wk-{_n}"
             if last.get("sliver_reset") is not None and last["sliver_reset"] != key:
                 out.append(
@@ -2638,10 +2675,10 @@ class PushDaemon:
             for _ev, _rk, _icon in _rot_push:
                 if event_code(_ev) not in wanted:
                     continue
-                _rd = _rot_all.get(_rk) or {}
-                if not _rd:
+                _rd = _rot_all.get(_rk) if isinstance(_rot_all, dict) else None
+                _passed, next_reset = rotation_window(_rd, 168 if _rk == "incarnon" else 96)
+                if not next_reset:
                     continue
-                _passed, _ = rotation_window(_rd)
                 _weeks = _rd.get("weeks") or []
                 _batches = _rd.get("batches") or []
                 if _weeks:  # weekly_cycle（灵化）
@@ -2666,6 +2703,7 @@ class PushDaemon:
                 _prev = last.get(f"{_rk}_window")
                 if _prev is not None and _prev != _key:
                     from .commands.rotations import _nm as _rot_nm
+                    from .commands.rotations import weapon_valence
 
                     def _rot_elem(el: str) -> str:
                         if i18n.uses_tc_pack():
@@ -2690,7 +2728,7 @@ class PushDaemon:
                                 element=_rot_elem(it.get("element")),
                                 bonus=it.get("bonus"),
                             )
-                            if it.get("element") and it.get("bonus") is not None
+                            if weapon_valence(it) is not None
                             else ui("push.rot_valence_pending")
                             if _rk in ("tenet", "coda")
                             else ""
@@ -3046,5 +3084,10 @@ class PushDaemon:
             except Exception as exc:  # noqa: BLE001 - 单类型失败不拖累其它类型
                 del out[n_before:]  # 半截产物不要（基线也未推进到失败点之后）
                 self._tick_fail += 1
-                self.log.warning("[warframe] %s %s 快照拉取失败：%s", platform, "/".join(_evs), exc)
+                self.log.warning(
+                    "[warframe] %s %s 快照拉取失败：%s",
+                    platform,
+                    "/".join(_evs),
+                    type(exc).__name__,
+                )
         return out

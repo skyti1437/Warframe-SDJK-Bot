@@ -10,11 +10,12 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import zipfile
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from functools import wraps
 from hashlib import sha256
 from inspect import signature
@@ -54,6 +55,7 @@ from .request_queue import QueueUnavailable, RequestQueue, send_queue_position
 REPO = "https://github.com/skyti1437/warframe-damage-engine"
 RELEASE = "2419c5c76a83aae34428fafc5da2eee21ec16093"
 DEFAULT_URL = "http://127.0.0.1:8788"
+DEFAULT_PORTABLE_PORT = 8765
 PORTABLE_FINGERPRINT = "535ed49f5a51149d"
 PORTABLE_DATA = "2026.08.13.13.24"
 PORTABLE_TAG = f"portable-{PORTABLE_FINGERPRINT}"
@@ -83,6 +85,14 @@ _TARGET_FIELDS = {
     "lich_bonus",
 }
 _BUILD_FIELDS = {"mods", "arcanes", "stance", "notes", "conditional", "arcane_texts"}
+
+
+def _subprocess_kwargs():
+    if sys.platform == "win32":
+        return {
+            "creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
+        }
+    return {"start_new_session": True}
 
 
 class EngineError(ValueError):
@@ -125,7 +135,7 @@ class EngineTimeout(EngineError):
 
 
 class EngineUnreachable(EngineError):
-    """无法连接本机引擎。"""
+    """无法连接独立引擎。"""
 
 
 class ScanReplayUnconfirmed(EngineError):
@@ -414,11 +424,18 @@ def weakpoint_target_option(tokens):
 
 
 @dataclass(frozen=True)
+class _PortableRemote:
+    url: str
+    token: str = dataclass_field(repr=False)
+
+
+@dataclass(frozen=True)
 class _PortableOperation:
     service: EngineService
-    port: int
+    port: int | _PortableRemote
     generation: int
     identity: EngineIdentity
+    health_error: EngineError | None = None
 
     def check(self):
         if self.service.portable_generation != self.generation:
@@ -426,13 +443,27 @@ class _PortableOperation:
                 ui("engine.portable_health.local_standalone_engine_version_does_match")
             )
 
+    def verified_identity(self):
+        if self.health_error is not None:
+            raise self.health_error
+        return self.identity
+
 
 _portable_operation = ContextVar("_portable_operation", default=None)
 
 
 def current_portable_identity():
     operation = _portable_operation.get()
-    return operation.identity if operation is not None else LEGACY_PORTABLE_IDENTITY
+    return operation.verified_identity() if operation is not None else LEGACY_PORTABLE_IDENTITY
+
+
+def _portable_receipt_identity(health):
+    try:
+        return engine_identity(health["engineFingerprint"], health["buildLabel"])
+    except (KeyError, TypeError, ValueError):
+        raise EngineVersionMismatch(
+            ui("engine.portable_health.local_standalone_engine_version_does_match")
+        ) from None
 
 
 def portable_operation(function):
@@ -444,28 +475,35 @@ def portable_operation(function):
         arguments = parameters.bind(*args, **kwargs).arguments
         host = arguments.get("host", arguments.get("self"))
         service = arguments.get("service", getattr(host, "damage_engine", None))
-        port = arguments.get("port", portable_port(getattr(host, "cfg", None)))
+        if "port" in arguments:
+            port = arguments["port"]
+        else:
+            cfg = getattr(host, "cfg", None)
+            port = portable_endpoint(cfg, service) if engine_ready(cfg, service) else 0
         if not port or not isinstance(service, EngineService):
             return await function(*args, **kwargs)
         current = _portable_operation.get()
         if current is not None and current.service is service and current.port == port:
             current.check()
             return await function(*args, **kwargs)
+        remote = isinstance(port, _PortableRemote)
         async with service.lock:
             generation = service.portable_generation
             identity = service.portable_identity
-            managed = service.portable_installed()
-            if not managed and port in service._external_portable_identities:
+            managed = not remote and service.portable_installed()
+            if not managed and not remote and port in service._external_portable_identities:
                 identity = service._external_portable_identities[port]
+        health_error = None
         if not managed:
             try:
                 health = await service.external_portable_health(port)
-                identity = engine_identity(health.get("engineFingerprint"), health["buildLabel"])
-                if service.portable_generation == generation:
+                identity = _portable_receipt_identity(health)
+                if not remote and service.portable_generation == generation:
                     service._external_portable_identities[port] = identity
-            except (ValueError, KeyError):
-                pass  # 保留旧版离线配卡以及不带完整身份的旧服务。
-        operation = _PortableOperation(service, port, generation, identity)
+            except EngineError as exc:
+                if remote:
+                    health_error = exc
+        operation = _PortableOperation(service, port, generation, identity, health_error)
         token = _portable_operation.set(operation)
         try:
             operation.check()
@@ -623,31 +661,71 @@ def replay_scenario(result):
     }
 
 
-def full_enabled(cfg) -> bool:
-    return (cfg or {}).get("damage_engine_mode") == "simulation"
+def install_hint() -> str:
+    return ui("engine.install_hint")
 
 
 def portable_port(cfg) -> int:
-    if not full_enabled(cfg):
-        return 0
     value = (cfg or {}).get("damage_engine_portable_port", 0)
     return value if type(value) is int and 0 < value < 65536 else 0
 
 
+def _portable_remote(cfg):
+    value = (cfg or {}).get("damage_engine_url")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        url = engine_url(value)
+    except EngineError:
+        return None
+    if url == DEFAULT_URL:
+        return None
+    token = cfg.get("damage_engine_token")
+    return _PortableRemote(url, token if isinstance(token, str) else "")
+
+
+def _portable_local_ready(service) -> bool:
+    ready = getattr(service, "portable_ready", None)
+    return bool(ready and ready())
+
+
+def portable_install_port(cfg, service=None) -> int:
+    return portable_port(cfg) or (DEFAULT_PORTABLE_PORT if _portable_local_ready(service) else 0)
+
+
+def portable_endpoint(cfg, service=None):
+    return _portable_remote(cfg) or portable_install_port(cfg, service)
+
+
+def engine_ready(cfg, service=None) -> bool:
+    return bool(_portable_remote(cfg) or _portable_local_ready(service))
+
+
+def portable_endpoint_key(port):
+    if isinstance(port, _PortableRemote):
+        return sha256(json.dumps([port.url, port.token]).encode()).hexdigest()
+    return port
+
+
+def portable_diagnostic(port, detail):
+    text = str(detail or "")
+    if isinstance(port, _PortableRemote) and port.token:
+        text = text.replace(port.token, "…")
+    return " ".join(text.split())[:120]
+
+
 async def portable_request(port, path, body=None, *, timeout=12.0):
-    if type(port) is not int or not 0 < port < 65536:
-        raise EngineError(ui("engine.portable_request.check_standalone_engine_port"))
     operation = _portable_operation.get()
     if operation is not None and operation.port != port:
         operation = None
     if operation is not None:
         operation.check()
+        identity = operation.verified_identity()
     result = await _portable_http(port, path, body, timeout=timeout)
     if operation is not None:
         operation.check()
         if path != "/api/health" and any(
-            result.get(key) not in (None, "", value)
-            for key, value in operation.identity.fields().items()
+            result.get(key) not in (None, "", value) for key, value in identity.fields().items()
         ):
             raise EngineVersionMismatch(
                 ui("engine.portable_health.local_standalone_engine_version_does_match")
@@ -655,14 +733,22 @@ async def portable_request(port, path, body=None, *, timeout=12.0):
     return result
 
 
-async def _portable_http(port, path, body, *, timeout):
+async def portable_response(port, path, body=None, *, timeout=12.0):
+    if isinstance(port, _PortableRemote):
+        url = port.url + path
+        headers = {"Authorization": "Bearer " + port.token} if port.token else {}
+    elif type(port) is int and 0 < port < 65536:
+        url = "http://127.0.0.1:{}{}".format(port, path)
+        headers = {}
+    else:
+        raise EngineError(ui("engine.portable_request.check_standalone_engine_port"))
     try:
         async with httpx.AsyncClient(
             timeout=timeout, follow_redirects=False, trust_env=False
         ) as client:
-            url = f"http://127.0.0.1:{port}{path}"
-            response = await (client.get(url) if body is None else client.post(url, json=body))
-            result = response.json()
+            if body is None:
+                return await client.get(url, headers=headers)
+            return await client.post(url, json=body, headers=headers)
     except (httpx.ConnectError, httpx.ConnectTimeout):
         raise EngineUnreachable(
             ui("riven.build.the_standalone_engine_is_offline_or_unreachable")
@@ -671,14 +757,28 @@ async def _portable_http(port, path, body, *, timeout):
         raise EngineTimeout(
             ui("engine.portable_request.request_timed_out_first_calculation_can")
         ) from None
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        raise EngineError(
+            ui("riven.build.the_standalone_engine_returned_an_invalid_response")
+        ) from None
+
+
+async def _portable_http(port, path, body, *, timeout):
+    response = await portable_response(port, path, body, timeout=timeout)
+    if response.status_code == 401:
+        raise EngineError(
+            ui("engine.request.simulation_service_rejected_token"),
+            detail_code="request_token_rejected",
+        )
+    try:
+        result = response.json()
+    except ValueError:
         raise EngineError(
             ui("riven.build.the_standalone_engine_returned_an_invalid_response")
         ) from None
     if not response.is_success or not isinstance(result, dict):
         error = result.get("error") if isinstance(result, dict) else None
-        detail = error.get("message") if isinstance(error, dict) else ""
-        detail = " ".join(str(detail or "").split())[:120]
+        detail = portable_diagnostic(port, error.get("message") if isinstance(error, dict) else "")
         message = ui("engine.portable_request.loadout_could_be_calculated")
         if detail and not i18n.uses_tc_pack():
             message = f"{message} · {detail}"
@@ -823,7 +923,9 @@ async def _portable_catalog(service, port, *, include_unavailable=False):
             result.get("buildLabel") != current_portable_identity().data_version
             or result.get("schemaVersion") != 3
         ):
-            raise EngineError(ui("engine.fetch.local_standalone_engine_data_version_does"))
+            raise EngineVersionMismatch(
+                ui("engine.fetch.local_standalone_engine_data_version_does")
+            )
         catalog = {row["path"]: row for row in result["weapons"]}
         fields = (
             "path",
@@ -881,7 +983,7 @@ async def _portable_catalog(service, port, *, include_unavailable=False):
         return weapons, enemies, equipment
 
     weapons, enemies, equipment = await service.portable_catalog.get_or_fetch(
-        portable_replay_fingerprint({"port": port}), 600, fetch
+        portable_replay_fingerprint({"port": portable_endpoint_key(port)}), 600, fetch
     )
     if not include_unavailable:
         weapons = {
@@ -1056,7 +1158,7 @@ def _scan_context_candidates(catalog_weapon, spec):
         if tier.get("selectable")
     }
     explicit = {}
-    for code in spec.get("evo_keys") or ():
+    for code in spec.get("evo_keys") or spec.get("scan_evolutions") or ():
         key = f"tier{code.split('-', 1)[0]}"
         if key in explicit or code not in tiers.get(key, ()):
             raise ScanReplayUnconfirmed(
@@ -1169,7 +1271,9 @@ async def _resolve_scan_context(service, port, request, catalog_weapon, spec):
     probe.pop("defenseSnapshot", None)
     if "arcanes" in probe:
         probe["arcanes"] = [{**arc, "stacks": 0} for arc in probe["arcanes"]]
-    key = portable_replay_fingerprint({"scan": [port, probe, panel, modes, alternatives]})
+    key = portable_replay_fingerprint(
+        {"scan": [portable_endpoint_key(port), probe, panel, modes, alternatives]}
+    )
 
     async def fetch():
         matches = []
@@ -1327,10 +1431,6 @@ async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
             scan_capacity=scan_capacity,
             optimized_codes=optimized_codes,
         )
-    except EngineUnreachable as exc:
-        if not service.portable_installed():
-            raise EngineUnreachable(ui("engine.local_runtime_missing")) from exc
-        raise
     except EngineError:
         raise
     except (KeyError, TypeError, ValueError):
@@ -1712,15 +1812,15 @@ def engine_url(value: str) -> str:
             parsed.scheme not in {"http", "https"}
             or not parsed.hostname
             or parsed.username is not None
-            or parsed.query
-            or parsed.fragment
+            or "?" in url
+            or "#" in url
             or port == 0
             or any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in url)
         ):
             raise ValueError
-    except ValueError:
+        return str(httpx.URL(url))
+    except (ValueError, httpx.InvalidURL):
         raise EngineError(ui("engine.engine_url.use_valid_http_or_https_service")) from None
-    return url
 
 
 def _id(name: str) -> str:
@@ -1728,7 +1828,7 @@ def _id(name: str) -> str:
 
 
 def _unsupported():
-    return EngineError(ui("engine.unsupported.these_manual_bonuses_or_fight_options"))
+    return EngineError(ui("engine.unsupported_options"))
 
 
 def check_options(spec: dict, overrides: dict | None, *, portable=False, weapon=None) -> None:
@@ -1926,6 +2026,14 @@ async def _request(cfg: dict, path: str, body: dict | None = None, timeout=12.0)
             ui("engine.request.simulation_service_unavailable"), detail_code="request_unavailable"
         )
     return data
+
+
+def _process_response(raw: bytes) -> dict:
+    envelope = json.loads(raw)
+    response = envelope.get("response") if isinstance(envelope, dict) else None
+    if not isinstance(response, dict):
+        raise ValueError("引擎回执缺少有效的 response 对象")
+    return response
 
 
 def _version(data: dict) -> dict:
@@ -2134,6 +2242,7 @@ class EngineService:
         self.token = None
         self.closed = False
         self._install_error = None
+        self._install_activity: tuple[str, tuple[int, int] | None] | None = None
         self.lock = asyncio.Lock()
         self.simulations = RequestQueue(workers=1, max_waiting=4)
         self.riven_build_cache = TTLCache(maxsize=32)
@@ -2178,31 +2287,43 @@ class EngineService:
             "detail_params": issue.params if issue else {},
             "diagnostic": issue.diagnostic if issue else "",
         }
-        if portable_port(cfg):
+        task = self.task
+        running = task is not None and not task.done()
+        stage, progress = (self._install_activity if running else None) or (None, None)
+        activity = {
+            "running": running,
+            "install_stage": stage,
+            "install_progress": {"done": progress[0], "total": progress[1]} if progress else None,
+        }
+        if cfg is not None:
+            platform = current_platform()
+            installed = self.portable_installed()
             return {
                 "source_url": REPO + "/releases",
-                "installed": self.portable_installed(),
-                "running": self.task is not None and not self.task.done(),
+                "installed": installed,
+                **activity,
                 "started": self.portable_child is not None
                 and self.portable_child.returncode is None,
                 "error": self.error,
                 "install_error": error,
-                "release": self.portable_identity.fingerprint
-                if self.portable_installed()
-                else None,
-                "build": self.portable_identity.data_version if self.portable_installed() else None,
+                "release": self.portable_identity.fingerprint if installed else None,
+                "build": self.portable_identity.data_version if installed else None,
                 "available_release": self._rust_release.tag if self._rust_release else None,
                 "release_error": str(self._release_error) if self._release_error else None,
                 "backend": "portable",
                 "runtime": self.portable_runtime(),
                 "upgrade_available": self.portable_upgrade_available(),
                 "local_bundle": (self.root / "portable-runtime.zip").is_file(),
-                "download_supported": current_platform() in SUPPORTED_RUST_PLATFORMS,
+                "download_supported": platform in SUPPORTED_RUST_PLATFORMS,
+                "platform": platform,
+                "port": portable_install_port(cfg, self),
+                "remote_configured": _portable_remote(cfg) is not None,
+                "engine_ready": engine_ready(cfg, self),
             }
         return {
             "source_url": PORTABLE_SOURCE_URL,
             "installed": self.installed(),
-            "running": self.task is not None and not self.task.done(),
+            **activity,
             "started": self.child is not None and self.child.returncode is None,
             "error": self.error,
             "install_error": error,
@@ -2218,9 +2339,7 @@ class EngineService:
                 timeout=timeout,
                 input_bytes=packet,
             )
-            result = json.loads(raw)["response"]
-            if not isinstance(result, dict):
-                raise ValueError("missing response")
+            result = _process_response(raw)
         except asyncio.TimeoutError:
             raise EngineError(ui("engine.search_request.build_search_timed_out")) from None
         except (ValueError, OSError, KeyError):
@@ -2236,15 +2355,23 @@ class EngineService:
         return result
 
     async def check(self, cfg: dict) -> dict:
-        if port := portable_port(cfg):
+        if isinstance(port := portable_endpoint(cfg, self), _PortableRemote):
+            data = await self.external_portable_health(port)
+            _portable_receipt_identity(data)
+        elif port:
             await self.ensure_portable(port)
             data = await self._portable_health(port, require_fingerprint=self.portable_installed())
-            return {
-                **data,
-                "version": data.get("engineFingerprint")
-                or ui("engine.check.fingerprint_unavailable"),
-                "data_revision": data["buildLabel"],
-            }
+        elif self.installed():
+            return await self._check_legacy(cfg)
+        else:
+            raise EngineError(install_hint(), detail_code="engine_not_ready")
+        return {
+            **data,
+            "version": data.get("engineFingerprint") or ui("engine.check.fingerprint_unavailable"),
+            "data_revision": data["buildLabel"],
+        }
+
+    async def _check_legacy(self, cfg):
         async with self.lock:
             if self.portable_child is not None:
                 await self._discard_child("portable_child")
@@ -2256,7 +2383,7 @@ class EngineService:
         return {"ok": True, **version}
 
     def install(self, cfg: dict) -> dict:
-        if port := portable_port(cfg):
+        if port := portable_install_port(cfg, self):
             if not self.closed and (self.task is None or self.task.done()):
                 self._install_error = None
                 self._installing_port = port
@@ -2307,6 +2434,15 @@ class EngineService:
     def portable_runtime(self) -> str:
         return installed_runtime(self.portable_release)
 
+    def portable_ready(self) -> bool:
+        if self.portable_runtime() != RUST_RUNTIME:
+            return False
+        try:
+            portable_command(self.portable_release)
+        except (OSError, ValueError):
+            return False
+        return True
+
     def portable_upgrade_available(self) -> bool:
         if not self.portable_installed():
             return False
@@ -2314,12 +2450,12 @@ class EngineService:
             return True
         if self.portable_runtime() != RUST_RUNTIME:
             return current_platform() in SUPPORTED_RUST_PLATFORMS
-        return (
+        return not self.portable_ready() or (
             self._rust_release is not None and self._rust_release.identity != self.portable_identity
         )
 
     async def check_portable_release(self, cfg):
-        if portable_port(cfg) and (self.task is None or self.task.done()):
+        if self.task is None or self.task.done():
             self._release_error = None
             try:
                 async with httpx.AsyncClient(
@@ -2334,6 +2470,14 @@ class EngineService:
         return self.status(cfg)
 
     async def _install_portable(self, cfg, port):
+        # 阶段和进度由安装所在的事件循环更新，解包线程不写状态。
+        # 用同一快照发布两者，状态查询不会读到前一阶段的计数。
+        def bundle_progress(done, total):
+            self._install_activity = ("download_bundle", (done, total))
+
+        def inputs_progress(done, total):
+            self._install_activity = ("download_inputs", (done, total))
+
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             selected = self._rust_release
@@ -2341,9 +2485,10 @@ class EngineService:
             if (
                 not bundle.is_file()
                 and selected is not None
-                and self.portable_runtime() == RUST_RUNTIME
+                and self.portable_ready()
                 and self.portable_identity == selected.identity
             ):
+                self._install_activity = ("probe", None)
                 await self.ensure_portable(port)
                 return
             with TemporaryDirectory(prefix="portable-install-", dir=self.root) as scratch:
@@ -2354,6 +2499,7 @@ class EngineService:
                     follow_redirects=True, timeout=httpx.Timeout(20.0, connect=6.0)
                 ) as client:
                     if bundle.is_file():
+                        self._install_activity = ("unpack", None)
                         expected = (
                             str(cfg.get("damage_engine_portable_bundle_sha256") or "")
                             .strip()
@@ -2380,13 +2526,12 @@ class EngineService:
                             identity = LEGACY_PORTABLE_IDENTITY
                             upstream, runtime_digest = UPSTREAM_REVISION, None
                     else:
+                        self._install_activity = ("fetch_release", None)
                         release = selected or await asyncio.wait_for(fetch_rust_release(client), 20)
                         self._rust_release = release
                         self._release_error = None
-                        if (
-                            self.portable_runtime() == RUST_RUNTIME
-                            and self.portable_identity == release.identity
-                        ):
+                        if self.portable_ready() and self.portable_identity == release.identity:
+                            self._install_activity = ("probe", None)
                             await self.ensure_portable(port)
                             return
                         is_rust = True
@@ -2397,8 +2542,14 @@ class EngineService:
                         )
                         bundle = tmp / release.name
                         expected = release.sha256
+                        bundle_progress(0, release.size)
                         received = await download_file(
-                            client, release.url, bundle, release.size, expected
+                            client,
+                            release.url,
+                            bundle,
+                            release.size,
+                            expected,
+                            progress=bundle_progress,
                         )
                         if received != release.size:
                             raise InstallIssue(
@@ -2408,6 +2559,7 @@ class EngineService:
                                 expected=release.size,
                             )
                     # 解包线程先退出，再由临时目录的上下文清理中止的安装。
+                    self._install_activity = ("unpack", None)
                     inputs, remaining = await _finish_compute(
                         asyncio.to_thread(
                             unpack,
@@ -2422,10 +2574,20 @@ class EngineService:
                         )
                     )
                     if inputs:
+                        inputs_progress(0, len(inputs))
                         await asyncio.wait_for(
-                            download_inputs(client, dest, inputs, remaining, revision=upstream), 100
+                            download_inputs(
+                                client,
+                                dest,
+                                inputs,
+                                remaining,
+                                revision=upstream,
+                                progress=inputs_progress,
+                            ),
+                            100,
                         )
 
+                self._install_activity = ("probe", None)
                 raw = await self._run(
                     dest, *portable_command(dest, "--probe"), input_bytes=b"", timeout=25
                 )
@@ -2499,6 +2661,8 @@ class EngineService:
             zipfile.BadZipFile,
         ) as exc:
             self._install_error = ("portable", _installation_issue(exc))
+        finally:
+            self._install_activity = None
 
     async def external_portable_health(self, port):
         value = await _portable_http(port, "/api/health", None, timeout=0.8)
@@ -2528,7 +2692,7 @@ class EngineService:
             or require_fingerprint
             and value.get("engineFingerprint") != expected.fingerprint
         ):
-            raise EngineError(message)
+            raise EngineVersionMismatch(message)
         return value
 
     async def reconfigure_portable(self, port):
@@ -2546,6 +2710,16 @@ class EngineService:
                 await self._discard_child("portable_child")
 
     async def ensure_portable(self, port):
+        if isinstance(port, _PortableRemote):
+            self._check_open()
+            operation = _portable_operation.get()
+            if operation is not None and operation.service is self and operation.port == port:
+                operation.check()
+                operation.verified_identity()
+            else:
+                _portable_receipt_identity(await self.external_portable_health(port))
+                self._check_open()
+            return
         async with self.lock:
             if self.closed:
                 raise EngineError(
@@ -2578,10 +2752,11 @@ class EngineService:
                 else:
                     writer.close()
                     await writer.wait_closed()
-                    raise EngineError(
+                    raise EngineUnreachable(
                         ui("engine.ensure_healthy.managed_engine_failed_startup_check"),
                         detail_code="startup_check_failed",
                     )
+            self._check_open()
             try:
                 command = portable_command(release, "--port", str(port))
             except ValueError as exc:
@@ -2590,14 +2765,14 @@ class EngineService:
                 message = {"zh": str(exc)}.get(i18n.locale_spec().id) or ui(
                     "engine.ensure_portable.invalid_runtime"
                 )
-                raise EngineError(message, detail_code=exc.detail_code) from exc
+                raise EngineUnreachable(message, detail_code=exc.detail_code) from exc
             with (self.root / "install.log").open("ab") as log:
                 proc = await asyncio.create_subprocess_exec(
                     *command,
                     cwd=release,
-                    start_new_session=True,
                     stdout=log,
                     stderr=log,
+                    **_subprocess_kwargs(),
                 )
             self.portable_child_port = port
             return proc
@@ -2639,7 +2814,7 @@ class EngineService:
                     str(dest / f"target/release/{NAME}"),
                     input_bytes=b'{"path":"/healthz","body":{}}\n',
                 )
-                _version(json.loads(raw)["response"])
+                _version(_process_response(raw))
                 if not self.installed():
                     dest.rename(self.release)
             phase = "start"
@@ -2656,13 +2831,13 @@ class EngineService:
             proc = await asyncio.create_subprocess_exec(
                 *args,
                 cwd=cwd,
-                start_new_session=True,
                 stdin=asyncio.subprocess.PIPE
                 if input_bytes is not None
                 else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE if input_bytes is not None else log,
                 stderr=log,
                 env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                **_subprocess_kwargs(),
             )
             try:
                 out, _ = await asyncio.wait_for(proc.communicate(input_bytes), timeout)
@@ -2679,7 +2854,10 @@ class EngineService:
     async def _stop(proc):
         if proc.returncode is None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                if sys.platform == "win32" or not hasattr(os, "killpg"):
+                    proc.kill()
+                else:
+                    os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             await proc.wait()
@@ -2691,10 +2869,7 @@ class EngineService:
         ):
             return
         async with self.lock:
-            if self.closed:
-                raise EngineError(
-                    ui("engine.ensure_running.manager_closing"), detail_code="manager_closing"
-                )
+            self._check_open()
             token = cfg.get("damage_engine_token") or ""
             if self.child is not None and token != self.token:
                 await self._discard_child("child")
@@ -2709,9 +2884,9 @@ class EngineService:
                     "server.py",
                     cwd=self.release,
                     env={**os.environ, "WARFRAME_ENGINE_TOKEN": token},
-                    start_new_session=True,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
+                    **_subprocess_kwargs(),
                 )
                 self.token = token
                 return proc
@@ -2726,6 +2901,12 @@ class EngineService:
         if name == "portable_child":
             self.portable_child_port = 0
 
+    def _check_open(self):
+        if self.closed:
+            raise EngineError(
+                ui("engine.ensure_running.manager_closing"), detail_code="manager_closing"
+            )
+
     async def _ensure_healthy(
         self, name, probe, spawn, *, attempts, interval, startup_timeout=None
     ):
@@ -2734,14 +2915,16 @@ class EngineService:
         health = self._managed_health[name]
 
         async def healthy():
+            self._check_open()
             try:
                 await probe()
             except EngineError:
                 health.failures += 1
-                return False
-            health.last_success = now()
-            health.failures = 0
-            return True
+            else:
+                health.last_success = now()
+                health.failures = 0
+            self._check_open()
+            return health.failures == 0
 
         child = getattr(self, name)
         if child is not None and child.returncode is not None:
@@ -2754,6 +2937,7 @@ class EngineService:
                 if await healthy():
                     return
             await self._discard_child(name)
+        self._check_open()
         if now() < health.restart_after:
             raise EngineError(
                 ui("engine.ensure_healthy.engine_restart_pending_retry_shortly"),
@@ -2763,7 +2947,7 @@ class EngineService:
         try:
             child = await spawn()
         except OSError:
-            raise EngineError(
+            raise EngineUnreachable(
                 ui("engine.ensure_healthy.cannot_start_managed_engine"), detail_code="start_failed"
             ) from None
         setattr(self, name, child)
@@ -2775,7 +2959,7 @@ class EngineService:
                 if await healthy():
                     return
                 await asyncio.sleep(interval)
-            raise EngineError(
+            raise EngineUnreachable(
                 ui("engine.ensure_healthy.managed_engine_failed_startup_check"),
                 detail_code="startup_check_failed",
             )

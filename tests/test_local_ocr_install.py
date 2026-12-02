@@ -3,17 +3,78 @@
 import asyncio
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from pathlib import Path, PureWindowsPath
+from unittest.mock import AsyncMock, Mock, patch
+from urllib.parse import urlsplit
 
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core import local_ocr as ocr, local_ocr_install as install
 from core.local_ocr_install import LocalOCRInstaller, MARKER, _official_url
+
+
+class FrozenPlatformTests(unittest.TestCase):
+    def test_platforms_and_shipped_wheels(self):
+        root = Path(__file__).resolve().parents[1]
+        installer = LocalOCRInstaller(root, root)
+        frozen = json.loads(installer.manifest_path.read_bytes())
+        for system, machine, version, implementation, supported in (
+            ("Windows", "AMD64", (3, 12), "CPython", True),
+            ("Windows", "x86_64", (3, 12), "CPython", True),
+            ("Linux", "x86_64", (3, 12), "CPython", True),
+            ("Darwin", "arm64", (3, 12), "CPython", False),
+            ("Linux", "aarch64", (3, 12), "CPython", False),
+            ("Windows", "ARM64", (3, 12), "CPython", False),
+            ("Windows", "AMD64", (3, 13), "CPython", False),
+            ("Linux", "x86_64", (3, 12), "PyPy", False),
+        ):
+            with (
+                self.subTest(
+                    system=system, machine=machine, version=version, implementation=implementation
+                ),
+                patch.object(install.platform, "system", return_value=system),
+                patch.object(install.platform, "machine", return_value=machine),
+                patch.object(
+                    install.platform, "python_implementation", return_value=implementation
+                ),
+                patch.object(sys, "version_info", version),
+            ):
+                self.assertEqual(installer._supported(), supported)
+                if not supported:
+                    with self.assertRaises(ValueError):
+                        installer._manifest()
+                    continue
+                manifest, files, digest = installer._manifest()
+                windows = system == "Windows"
+                selected = frozen["additional_platforms"]["windows-x86_64"] if windows else frozen
+                wheels = [entry for kind, entry in files if kind == "dependencies"]
+                models = [entry for kind, entry in files if kind == "models"]
+                self.assertEqual(manifest["platform"], selected["platform"])
+                self.assertEqual(wheels, selected["dependencies"])
+                self.assertEqual(len(wheels), 25)
+                self.assertEqual(
+                    sum(entry["filename"].endswith("-none-any.whl") for entry in wheels), 16
+                )
+                for entry in wheels:
+                    filename = entry["filename"]
+                    abi = r"(?:cp312-cp312|cp(?:37|310)-abi3)"
+                    native = "win_amd64" if windows else r"manylinux[\w.]+_x86_64"
+                    self.assertRegex(filename, rf"-(?:py(?:2\.py)?3-none-any|{abi}-{native})\.whl$")
+                    url = urlsplit(entry["url"])
+                    self.assertEqual((url.scheme, url.netloc), ("https", "files.pythonhosted.org"))
+                    self.assertEqual(url.path.rsplit("/", 1)[1], filename)
+                    self.assertRegex(entry["sha256"], r"^[a-f0-9]{64}$")
+                self.assertEqual(models, frozen["models"])
+                self.assertEqual({e["filename"]: e["sha256"] for e in models}, ocr.MODEL_HASHES)
+                # 旧安装器把整份 Linux 清单的 SHA256 写入既有环境的成功标记。
+                legacy = "e885fbe20300ada0bf7cadc6fdc12caf15e0e08b6926c4d3d35f970ed554c933"
+                self.assertEqual(digest == legacy, not windows)
 
 
 class InstallerTests(unittest.IsolatedAsyncioTestCase):
@@ -36,7 +97,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
                     "name": "demo",
                     "version": "1.0",
                     "filename": "demo-1.0-py3-none-any.whl",
-                    "url": "https://files.pythonhosted.org/packages/demo.whl",
+                    "url": "https://files.pythonhosted.org/packages/demo-1.0-py3-none-any.whl",
                 }
             ],
             "models": [
@@ -50,9 +111,16 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
             for entry in self.manifest[kind]:
                 entry["sha256"] = hashlib.sha256(self.payloads[entry["filename"]]).hexdigest()
         self.save_manifest()
-        supported = patch.object(LocalOCRInstaller, "_supported", return_value=True)
-        supported.start()
-        self.addCleanup(supported.stop)
+        for stub in (
+            patch.object(LocalOCRInstaller, "_supported", return_value=True),
+            patch.object(install, "_platform_system", return_value="Linux"),
+            patch.object(install, "WHEEL_COUNT", 1),
+            patch.object(
+                install, "MODEL_HASHES", {"model.onnx": self.manifest["models"][0]["sha256"]}
+            ),
+        ):
+            stub.start()
+            self.addCleanup(stub.stop)
         self.commands = []
 
     async def start_current(self):
@@ -116,7 +184,9 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_busy_keeps_current_id_and_old_id_conflicts(self):
         observed = self.installer.status()["job_id"]
-        with patch.object(self.installer, "_run", side_effect=lambda *args: asyncio.sleep(100)):
+        with patch.object(
+            self.installer, "_run", side_effect=lambda *args, **kwargs: asyncio.sleep(100)
+        ):
             first = await self.installer.start(True, expected_job_id=observed)
             current = first["job_id"]
             busy = await self.installer.start(True, expected_job_id=current)
@@ -145,7 +215,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_run_progress_success_failure_and_cancel_keep_id(self):
         states = []
 
-        async def asset(*args):
+        async def asset(*args, **kwargs):
             states.append(self.installer.status())
 
         async def command(args):
@@ -169,7 +239,9 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
             await self.installer._task
         self.assertEqual(self.installer.status()["state"], "failed")
         self.assertEqual(self.installer.status()["job_id"], failed["job_id"])
-        with patch.object(self.installer, "_asset", side_effect=lambda *args: asyncio.sleep(100)):
+        with patch.object(
+            self.installer, "_asset", side_effect=lambda *args, **kwargs: asyncio.sleep(100)
+        ):
             cancelled = await self.start_current()
             await self.installer.close()
         self.assertEqual(self.installer.status()["state"], "cancelled")
@@ -220,22 +292,72 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
         status = self.installer.status()
         self.assertEqual(status["state"], "succeeded")
         self.assertEqual(
-            status["recommended_python"], str(self.installer.runtime / "bin" / "python")
+            status["recommended_python"], str(install._venv_python(self.installer.runtime))
         )
         self.assertEqual(
             self.commands[0],
             [sys.executable, "-I", "-B", "-m", "venv", str(self.installer.runtime)],
         )
-        install = self.commands[1]
-        self.assertEqual(install[0], status["recommended_python"])
+        pip = self.commands[1]
+        self.assertEqual(pip[0], status["recommended_python"])
         for flag in ("--no-index", "--no-deps", "--only-binary=:all:"):
-            self.assertIn(flag, install)
+            self.assertIn(flag, pip)
         self.assertIn(
-            str(self.installer.wheels / self.manifest["dependencies"][0]["filename"]), install
+            str(self.installer.wheels / self.manifest["dependencies"][0]["filename"]), pip
         )
         self.assertFalse(
             any("enabled" in p.name or "config" in p.name for p in self.base.rglob("*"))
         )
+
+    async def test_windows_runtime_uses_same_interpreter_for_install_check_and_readiness(self):
+        self.manifest["additional_platforms"] = {
+            "windows-x86_64": {
+                "platform": {"system": "Windows", "machine": "AMD64", "python": "3.12"},
+                "dependencies": self.manifest["dependencies"],
+            }
+        }
+        self.save_manifest()
+        with (
+            patch.object(install, "_platform_system", return_value="Windows"),
+            patch.object(install, "os", wraps=os) as win_os,
+        ):
+            win_os.name = "nt"
+            runtime = PureWindowsPath("C:/OCR data/runtime")
+            self.assertEqual(install._venv_python(runtime), runtime / "Scripts" / "python.exe")
+            await self.complete_cached()
+            settings = self.installer.settings()
+            python = str(self.installer.runtime / "Scripts" / "python.exe")
+            self.assertEqual(self.installer.status()["recommended_python"], python)
+            self.assertEqual(settings["python"], python)
+            _, pip, probe = self.commands
+            self.assertEqual((pip[0], probe[0]), (python, python))
+            self.assertEqual(pip[pip.index("--find-links") + 1], str(self.installer.wheels))
+            self.assertTrue(self.installer.readiness(settings)["managed"])
+
+    async def test_windows_subprocess_flags_and_stop_without_posix_signals(self):
+        process = Mock(
+            pid=12345, returncode=None, wait=AsyncMock(side_effect=[asyncio.TimeoutError, 0])
+        )
+        process.stdout.read = AsyncMock(return_value=b"")
+        with (
+            patch.object(ocr, "os", wraps=os) as win_os,
+            patch.object(install, "os", win_os),
+            patch.object(ocr, "signal", object()),
+            patch.object(ocr.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True),
+            patch.object(ocr.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, create=True),
+            patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as spawn,
+        ):
+            win_os.name = "nt"
+            win_os.killpg = Mock(side_effect=AssertionError("Windows 不使用进程组信号"))
+            await self.installer._stop(process)
+            process.terminate.assert_called_once_with()
+            process.kill.assert_called_once_with()
+            process.returncode = 0
+            process.wait = AsyncMock(return_value=0)
+            spawn.return_value = process
+            await self.installer._command(["python.exe", "-m", "pip"])
+            self.assertEqual(spawn.call_args.kwargs["creationflags"], 0x08000200)
+            self.assertNotIn("start_new_session", spawn.call_args.kwargs)
 
     async def test_successful_owned_runtime_reuses_after_version_check(self):
         await self.complete_cached()
@@ -265,7 +387,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_request_cancellation_does_not_cancel_background_install(self):
         started, release, response_sent = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-        async def blocked(*args):
+        async def blocked(*args, **kwargs):
             started.set()
             await release.wait()
 
@@ -317,7 +439,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_busy_and_close_cancel_inflight_job(self):
         entered = asyncio.Event()
 
-        async def blocked(*args):
+        async def blocked(*args, **kwargs):
             entered.set()
             await asyncio.Future()
 
@@ -353,6 +475,30 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out["state"], "failed")
         self.assertFalse(self.installer.root.exists())
 
+    def test_windows_manifest_rejects_wrong_platform_abi_or_missing_wheel(self):
+        wheel = self.manifest["dependencies"][0]
+        windows = {"platform": {"system": "Windows", "machine": "AMD64", "python": "3.12"}}
+        self.manifest["additional_platforms"] = {"windows-x86_64": windows}
+        for tag in (
+            "cp312-cp312-manylinux_2_28_x86_64",
+            "cp312-cp312-win_arm64",
+            "cp311-cp311-win_amd64",
+            None,
+        ):
+            with (
+                self.subTest(tag=tag),
+                patch.object(install, "_platform_system", return_value="Windows"),
+            ):
+                name = f"demo-1.0-{tag}.whl"
+                windows["dependencies"] = (
+                    [{**wheel, "filename": name, "url": "https://files.pythonhosted.org/" + name}]
+                    if tag
+                    else []
+                )
+                self.save_manifest()
+                with self.assertRaises(ValueError):
+                    self.installer._manifest()
+
     async def test_download_only_frozen_url_then_checks_sha(self):
         _, files, _ = self.installer._manifest()
         kind, entry = files[0]
@@ -370,6 +516,37 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
             self.payloads[entry["filename"]],
         )
         self.assertEqual(list(self.installer.wheels.glob("*.part")), [])
+
+    async def test_repair_only_replaces_corrupt_cache_after_verification(self):
+        self.cached()
+        _, files, _ = self.installer._manifest()
+        kind, entry = files[0]
+        target = self.installer.wheels / entry["filename"]
+        target.write_bytes(b"old")
+        for content in (b"wrong", self.payloads[entry["filename"]]):
+            transport = httpx.MockTransport(lambda _: httpx.Response(200, content=content))
+            async with httpx.AsyncClient(transport=transport) as client:
+                if content == b"wrong":
+                    with self.assertRaises(ValueError):
+                        await self.installer._asset(client, kind, entry, repair=True)
+                    self.assertEqual(target.read_bytes(), b"old")
+                else:
+                    await self.installer._asset(client, kind, entry, repair=True)
+                    self.assertEqual(target.read_bytes(), content)
+
+    async def test_force_redeploy_protects_unmanaged_runtime(self):
+        self.cached()
+        self.installer.runtime.mkdir()
+        sentinel = self.installer.runtime / "user.txt"
+        sentinel.write_text("保留")
+        with patch.object(self.installer, "_command", new=AsyncMock()) as command:
+            await self.installer.start(
+                True, expected_job_id=self.installer.status()["job_id"], force=True
+            )
+            await self.installer._task
+        command.assert_not_awaited()
+        self.assertEqual(self.installer.status()["state"], "failed")
+        self.assertEqual(sentinel.read_text(), "保留")
 
     async def test_bad_download_sha_and_cross_origin_redirect_leave_no_target(self):
         _, files, _ = self.installer._manifest()
@@ -621,8 +798,10 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(environment["PIP_NO_INDEX"], "1")
         self.assertEqual(environment["PIP_CONFIG_FILE"], sys.modules["os"].devnull)
         self.assertNotIn("PYTHONPATH", environment)
-        self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+        for key, value in install._subprocess_kwargs().items():
+            self.assertEqual(spawn.call_args.kwargs[key], value)
 
+    @unittest.skipUnless(os.name == "posix", "仅 POSIX 提供进程组信号")
     async def test_process_group_cleanup_kills_descendants_after_parent_exit(self):
         process = AsyncMock()
         process.pid = 12345

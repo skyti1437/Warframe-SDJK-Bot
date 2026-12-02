@@ -361,7 +361,7 @@ class MessagingBridge:
         route = ticket.route
         message = AstrBotMessage()
         message.type = MessageType.GROUP_MESSAGE if route.group else MessageType.FRIEND_MESSAGE
-        message.group_id = route.session if route.group else ""
+        message.group_id = route.target if route.group else ""
         message.session_id = route.session
         message.message_id = str(callback_id)
         message.self_id = route.self_id
@@ -1005,8 +1005,21 @@ class MessagingBridge:
             return False
         from astrbot.api.platform import AstrBotMessage, MessageMember, MessageType
 
-        session = sessions.MessageSesion.from_str(umo) if isinstance(umo, str) else umo
-        adapter = getter(session.platform_name)
+        session = umo
+        if isinstance(umo, str):
+            session_type = getattr(sessions, "MessageSession", None) or getattr(
+                sessions, "MessageSesion", None
+            )
+            if not callable(parse_session := getattr(session_type, "from_str", None)):
+                return False
+            try:
+                session = parse_session(umo)
+            except (TypeError, ValueError):
+                return False
+        instance = getattr(session, "platform_id", None) or getattr(session, "platform_name", None)
+        if not instance:
+            return False
+        adapter = getter(instance)
         if adapter is None or not callable(getattr(adapter, "create_event", None)):
             return False
         platform = adapter.meta().name

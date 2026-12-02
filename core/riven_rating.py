@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from . import damage_calc, damage_engine, formatters, matching, riven_analysis
+from . import damage_calc, damage_engine, formatters, matching, paths, riven_analysis
 from .game_terms import game_label, language_term, tc_name_matches, tc_query_english, term
 from .i18n import is_en, uses_tc_pack
 from .ui_messages import ui
@@ -17,7 +17,6 @@ _TRAIT_MODELED = 1
 _TRAIT_UNCONFIRMED = 2
 _TRAIT_SPLICED = 4
 _TRAIT_INELIGIBLE = 16
-_TRAIT_REPLAY_REQUIRED = 32
 _TRAIT_NEUTRAL = 64
 _TRAIT_WEAKPOINT = 128
 _TRAIT_REOPTIMIZED = 256
@@ -214,14 +213,19 @@ def display_names() -> dict:
     return {}
 
 
-@lru_cache(maxsize=1)
 def _weapon_index() -> dict:
-    return json.loads((_DATA / "riven_weapon_index.json").read_bytes())
+    return paths.load_table("riven_weapon_index.json", root=_DATA, required=True)
 
 
 def physical_evidence(family: str, *, positive: bool) -> dict[str, bool]:
-    evidence = _weapon_index()["range_evidence"].get(family.lower(), {})
-    return evidence.get("positive" if positive else "negative", {})
+    try:
+        table = _weapon_index()
+    except (OSError, ValueError):
+        return {}
+    families = paths.table_section(table, "range_evidence")
+    return paths.table_section(
+        paths.table_section(families, family.lower()), "positive" if positive else "negative"
+    )
 
 
 @lru_cache(maxsize=1)
@@ -238,6 +242,10 @@ def _weapon_names() -> dict:
 
 
 def match_weapon(query: str) -> tuple[dict, ...]:
+    if ids := matching.riven_tc_ids(query):
+        if len(ids) != 1:
+            return ()
+        query = ids[0]
     query = tc_query_english(query)
     names = _weapon_names()
     for key in dict.fromkeys((matching.normalize(query), *matching.expand_variants(query))):
@@ -248,6 +256,10 @@ def match_weapon(query: str) -> tuple[dict, ...]:
 
 
 def match_portable_weapon(query, catalog):
+    if ids := matching.riven_tc_ids(query):
+        if len(ids) != 1:
+            return ()
+        query = ids[0]
     query = tc_query_english(query)
     key = matching.normalize(query)
     if not key:
@@ -309,19 +321,21 @@ def _historical_dispositions():
 def rank_context(weapon):
     name = weapon["name"]
     entries = _historical_dispositions()
-    family = matching.family_key(name)
+    index = matching.family_index_snapshot()
+    family = matching.family_key(name, index)
     history = tuple(
         row["disposition"]
         for variant, row in entries.items()
-        if matching.family_key(variant) == family and row.get("disposition")
+        if matching.family_key(variant, index) == family and row.get("disposition")
     )
     identity = entries.get(name, {})
     stats = damage_calc.find_weapon_exact(name) or {}
+    riven_type = identity.get("riven_type") or ""
+    cls = riven_analysis.weapon_class(
+        riven_type or stats.get("type", ""), identity.get("group") or weapon["category"]
+    )
     return {
-        "cls": riven_analysis.weapon_class(
-            identity.get("riven_type") or stats.get("type", ""),
-            identity.get("group") or weapon["category"],
-        ),
+        "cls": riven_analysis.kitgun_mode_class(name, cls, riven_type),
         "historical_dispositions": history,
         "stat_multipliers": riven_analysis.weapon_stat_multipliers(name),
     }
@@ -338,7 +352,7 @@ def weapon_label(weapon: dict) -> str:
             ref = (damage_calc.find_weapon_exact(name) or {}).get("uniqueName")
         if ref:
             result = term(ref, "name")
-            if result.resolved_locale:
+            if result.resolved_locale == result.requested_locale:
                 return result.text
         matches = tc_name_matches(name)
         names = {
@@ -348,7 +362,8 @@ def weapon_label(weapon: dict) -> str:
         }
         if len(names) == 1:
             return next(iter(names))
-        return ui("term.missing")
+        names = matching.riven_tc_names()
+        return names.get(name) or names.get(name.partition(" (")[0]) or ui("term.missing")
     if "label" in weapon:
         return weapon["label"][is_en()]
     return name if is_en() else weapon.get("zh") or name
@@ -433,9 +448,7 @@ def _contextual_trait(stat, change, *, positive, scene):
     return None
 
 
-def trait_matrix(
-    weapon: dict, complete: dict, *, bundled_roll=None, bundled_variant="default", live=False
-) -> list[str]:
+def trait_matrix(weapon: dict, complete: dict, *, roll=None, variant="default") -> list[str]:
     """同一条词条只列一次，按模式显示固定配装的变化。"""
     from .portable_riven import _is_melee_weapon, _melee_incarnon_tier1_notes
 
@@ -489,10 +502,8 @@ def trait_matrix(
             effect = "⟦n⟧—⟦/n⟧"
             if flag:
                 note = ui("riven.traits.unconfirmed")
-            elif not bundled_roll and stat.startswith("damage_to_"):
+            elif not roll and stat.startswith("damage_to_"):
                 note = ui("riven.traits.faction")
-            elif trait.flags & _TRAIT_REPLAY_REQUIRED:
-                note = ui("riven.traits.recalculation_pending")
             elif contextual := _contextual_trait(stat, change, positive=positive, scene=scene):
                 note, note_color = contextual
             elif change is None or stat == "reload_while_holstered":
@@ -532,7 +543,6 @@ def trait_matrix(
                 and stat in _INCARNON_AMMO_STATS
                 and stat not in _RESERVE_AMMO_STATS
                 and not flag
-                and not trait.flags & _TRAIT_REPLAY_REQUIRED
             ):
                 note, note_color = (
                     (ui("riven.traits.high_risk"), "m")
@@ -549,38 +559,34 @@ def trait_matrix(
         sections[group].append("· " + "　".join(columns))
 
     headings = [ui("riven.traits.trait"), ui("riven.traits.median_roll")]
-    metric = "KPM" if bundled_roll else "DPS"
+    metric = "KPM" if roll else "DPS"
     if multiple:
         headings.extend(f"{label} {metric}" for label in labels.values())
     else:
         headings.extend((ui("riven.traits.change", metric=metric), ui("riven.traits.notes")))
-    if bundled_roll:
-        roll = bundled_roll.replace("-", "−")
-        hint = ui("riven.traits.median_max_rank_rolls_named_element_tags", roll=roll)
-        if bundled_variant == "overguard":
+    if roll:
+        hint = ui(
+            "riven.traits.median_max_rank_rolls_named_element_tags", roll=roll.replace("-", "−")
+        )
+        if variant == "overguard":
             hint += (
                 ui("riven.traits.add_2_1_or_shield")
-                if bundled_roll == "3+1-"
+                if roll == "3+1-"
                 else ui("riven.traits.the_default_is_3_1")
             ) + ui("riven.traits.omit_overguard_for_the_default_target")
-        elif bundled_variant == "shield":
+        elif variant == "shield":
             hint += (
                 ui("riven.traits.add_2_1_or_overguard")
-                if bundled_roll == "3+1-"
+                if roll == "3+1-"
                 else ui("riven.traits.the_default_is_3_1")
             ) + ui("riven.traits.omit_shield_for_the_default_target")
         else:
             hint += (
                 ui("riven.traits.add_2_1_overguard_or_shield")
-                if bundled_roll == "3+1-"
+                if roll == "3+1-"
                 else ui("riven.traits.the_default_is_3_1_add_overguard")
             )
-        lines = [
-            ui("riven.traits.live_reference_builds_all_traits")
-            if live
-            else ui("riven.traits.bundled_reference_builds_all_traits"),
-            hint,
-        ]
+        lines = [ui("riven.traits.live_reference_builds_all_traits"), hint]
         if has_weakpoint:
             lines.append(
                 ui(

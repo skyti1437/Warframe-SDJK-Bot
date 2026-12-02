@@ -5,8 +5,37 @@ import math
 
 from . import base_worker as base
 from .layout_candidate import analyze
+from .weapon_identity import name_matches
 from .prefix_field import propose_prefix_field
 from .continuation import merge_parenthesized_continuations, recover_category_fragments
+
+
+def _visible_quad(row, width, height):
+    points = row.get("quad")
+    if (
+        not isinstance(points, (list, tuple))
+        or len(points) != 4
+        or not all(
+            isinstance(point, (list, tuple))
+            and len(point) == 2
+            and all(type(value) in (int, float) for value in point)
+            for point in points
+        )
+    ):
+        return False
+    bounds = base.pixel_box(row)
+    if not bounds:
+        return False
+    left, top, right, bottom = bounds
+    if right <= 0 or bottom <= 0 or left >= width or top >= height:
+        return False
+    # OCR 按轮廓顺序给四角，允许旋转、倾斜和部分裁边。
+    turns = []
+    for index, (x, y) in enumerate(points):
+        nx, ny = points[(index + 1) % 4]
+        px, py = points[index - 1]
+        turns.append((nx - x) * (py - y) - (ny - y) * (px - x))
+    return all(turn > 0 for turn in turns) or all(turn < 0 for turn in turns)
 
 
 def validate_input(payload):
@@ -17,6 +46,15 @@ def validate_input(payload):
         raise ValueError("raw字段不符合原始OCR白名单")
     if not isinstance(raw["rows"], list) or payload["raw_icons"] != []:
         raise ValueError("原始rows/icons必须为列表")
+    if not all(type(raw[key]) is int and raw[key] > 0 for key in ("width", "height")):
+        raise ValueError("原始图片尺寸无效")
+    for row in raw["rows"]:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            raise ValueError("原始 OCR 行缺少文本")
+        if not row["text"].strip():
+            continue
+        if not _visible_quad(row, raw["width"], raw["height"]):
+            raise ValueError("原始 OCR 文字行缺少有效四边形")
     return payload
 
 
@@ -98,7 +136,13 @@ def recover_sources(raw, analysis, semantics, exact):
 def replay(payload, *, exact, weapon_catalog):
     validate_input(payload)
     raw = copy.deepcopy(payload["raw"])
-    analysis = analyze(raw, exact_name=exact)
+    analysis = analyze(
+        raw,
+        exact_name=exact,
+        weapon_matches=lambda value: (
+            weapon_catalog.get("available") and name_matches(value, weapon_catalog)
+        ),
+    )
     analysis_before_continuation = copy.deepcopy(analysis)
     analysis, continuations = merge_parenthesized_continuations(analysis, raw, exact=exact)
     analysis, fragments = recover_category_fragments(analysis, raw, exact)
@@ -155,6 +199,12 @@ def replay(payload, *, exact, weapon_catalog):
     if parsed_count != len(structured["lines"]):
         state = "partial" if analysis.get("accepted_region") else "rejected"
         reasons.append("解析词条数量与来源词条行数量不一致，保留缺项/重复冲突")
+    # 仅有图标或已定位的类别残片可由第二次观察确认。多字文本不能当成一个锁。
+    recoverable = all(
+        len(item["prefix"].strip().rstrip("\ufe0f")) == 1
+        for item in proposals
+        if item["status"] == "partial"
+    )
     return {
         "status": "ok",
         "raw": raw,
@@ -175,6 +225,10 @@ def replay(payload, *, exact, weapon_catalog):
         "associations": [],
         "line_geometry": geometry,
         "recognition_state": state,
+        "crop_confirmation_allowed": bool(recovered or fragments)
+        and recoverable
+        and not unconfirmed_continuation
+        and parsed_count == len(structured["lines"]),
         "recognition_reasons": reasons,
         "prefix_recovered_lines": recovered,
         "original_structured_before_recovery": original_structured,
@@ -189,25 +243,25 @@ def _signature(result):
     trace = result.get("trace", {})
     return (
         result.get("structured", {}).get("weapon"),
-        tuple(tuple(pair) for pair in trace.get("parser_positive", [])),
-        tuple(tuple(pair) for pair in trace.get("parser_negative", [])),
+        tuple(tuple(row.get("pair") or ()) for row in trace.get("name_evidence", [])),
     )
 
 
 def _confirmable(result):
     """复读只能解除前缀这一类悬而未决的证据，不能跳过字段和布局检查。"""
-    if result.get("status") != "ok":
+    if result.get("status") != "ok" or not (
+        result.get("recognition_state") == "accepted"
+        or (
+            result.get("recognition_state") == "partial"
+            and result.get("crop_confirmation_allowed") is True
+        )
+    ):
         return False
     trace = result.get("trace", {})
     state, _ = base.recognition_state(
         trace, result.get("structured", {}), trace, result.get("line_geometry", []), []
     )
-    if state != "accepted":
-        return False
-    return not any(
-        reason.startswith(("括号说明归并缺少", "解析词条数量"))
-        for reason in result.get("recognition_reasons", [])
-    )
+    return state == "accepted"
 
 
 def confirm_local_reads(primary, secondary):
@@ -219,6 +273,9 @@ def confirm_local_reads(primary, secondary):
         "structured": secondary.get("structured"),
         "state": secondary.get("recognition_state"),
         "reasons": secondary.get("recognition_reasons"),
+        "upgrade_preview_ids": secondary.get("trace", {})
+        .get("diagnostics", {})
+        .get("upgrade_preview_ids", []),
         "primary_complete": _confirmable(primary),
         "secondary_complete": _confirmable(secondary),
         "fields_agree": _signature(primary) == _signature(secondary),

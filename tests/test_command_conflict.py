@@ -483,10 +483,9 @@ async def _check_conflicts(tmp: Path) -> None:
         "仲裁" not in occupied and "赏金" not in occupied,
         str(sorted(occupied)),
     )
-    # 缓存语义：注册表规模不变时返回同一对象
+    # 注册项不变时复用同一结果。
     check("占用集合有缓存（不每消息重扫注册表）", plugin._occupied_command_words() is occupied)
     plugin._OCCUPIED_CACHE = None
-    plugin._OCCUPIED_EPOCH = -1
 
     # ---------- 6) 真源路径：从注册表里读出别人的指令（含 alias） ----------
     restore = _install_fake_registry(
@@ -555,11 +554,18 @@ async def _check_conflicts(tmp: Path) -> None:
             out == [] and ev.stopped is False,
             f"out={out} stopped={ev.stopped}",
         )
+        plugin._occupied_command_words = real_occupied
+        registry[-1] = _FakeHandler("third.party", [_FakeFilter("  "), _FakeFilter("仲裁")])
+        reloaded = plugin._occupied_command_words()
+        check("等量重载更新占用词", "仲裁" in reloaded and "新指令" not in reloaded)
+        event = _Ev("仲裁", raw="/仲裁")
+        check("重载后立即让路给第三方", await _drive(obj2, event) == [] and not event.stopped)
+        check("相同词的裸命令仍由插件响应", bool(await _drive(obj2, _Ev("仲裁", raw="仲裁"))))
     finally:
         restore()
         plugin._occupied_command_words = real_occupied
         plugin._OCCUPIED_CACHE = None
-        plugin._OCCUPIED_EPOCH = -1
+        plugin._OCCUPIED_HANDLERS = ()
 
     await _menu_checks()
 
@@ -609,6 +615,42 @@ class CommandConflictTests(unittest.IsolatedAsyncioTestCase):
                 await self.assert_passes_through(event)
         self.assertEqual(self.bot.called, [])
 
+    async def test_occupied_wake_commands_use_message_whitespace(self):
+        with patch.object(plugin, "_occupied_command_words", return_value={"news", "help"}):
+            for space in ("\t", "\n", "　"):
+                for word in ("HELP", "news"):
+                    text = f"{word}{space}仲裁"
+                    await self.assert_passes_through(_Ev(text, raw="/" + text))
+                woken = _Ev("help" + space + "-w")
+                woken.is_at_or_wake_command = True
+                await self.assert_passes_through(woken)
+            self.assertFalse(self.bot.called)
+            for text, raw, route in (
+                ("news\t-w", "news\t-w", "news"),
+                ("仲裁\n-w", "/仲裁\n-w", "arbitration"),
+            ):
+                self.assertEqual(
+                    await _drive(self.bot, _Ev(text, raw=raw)), [("plain", f"OK:{route}")]
+                )
+
+    async def test_calendar_year_routes_to_progress_handler(self):
+        self.bot.client = types.SimpleNamespace(calendar=AsyncMock(return_value=None))
+        self.bot._routes.update(calendar=self.bot._h_calendar, bounty=AsyncMock())
+        for text, platform in (("1999 日历 -w", "pc"), ("-en 1999 Calendar -ps -w", "ps")):
+            with self.subTest(text=text):
+                parsed = plugin.parse(text)
+                self.assertEqual((parsed.command, parsed.content), ("calendar", []))
+                event = _Ev(text)
+                self.assertTrue(await _drive(self.bot, event))
+                self.assertTrue(event.stopped)
+                self.bot.client.calendar.assert_awaited_with(platform, raise_on_error=True)
+        self.bot._routes["bounty"].assert_not_awaited()
+        for text in ("1999", '1999 "calendar"', "1999 赏金"):
+            self.assertEqual(plugin.parse(text).command, "bounty")
+        self.assertEqual(plugin.parse('wm "1999 Calendar"').content, ["1999 Calendar"])
+        self.assertIsNone(plugin.parse("/other 日历").command)
+        self.assertIsNone(plugin.parse(".别名 添加 mycal 日历").command)
+
     async def test_disabled_commands_pass_through(self):
         self.bot.cfg["disabled_commands"] = ["analysis"]
         umo = _Ev("").unified_msg_origin
@@ -622,6 +664,7 @@ class CommandConflictTests(unittest.IsolatedAsyncioTestCase):
         handler.assert_not_awaited()
 
     async def test_handler_without_reply_passes_through(self):
+        self.bot.cfg["disabled_commands"] = []
         handler = AsyncMock(return_value=None)
         self.bot._routes["loadoutrecommend"] = handler
         event = _Ev("配卡推荐", segs=[_SegText("配卡推荐"), plugin.Image()])
@@ -629,6 +672,7 @@ class CommandConflictTests(unittest.IsolatedAsyncioTestCase):
         handler.assert_awaited_once()
 
     async def test_enabled_image_commands_dispatch_and_stop(self):
+        self.bot.cfg["disabled_commands"] = []
         for text, command in (("配卡推荐", "loadoutrecommend"), ("紫卡分析", "analysis")):
             with self.subTest(text=text):
                 handler = AsyncMock(return_value=plugin.Reply(raw_text="OK"))

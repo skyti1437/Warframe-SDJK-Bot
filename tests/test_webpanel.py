@@ -204,7 +204,7 @@ WEB_SCHEMA_FIELDS = frozenset(
 worldsource de_worldstate_url default_language panel_language panel_language_initialized
 disabled_commands display_timezone default_platform render_mode page_size digest_timezone
 push_interval http_timeout proxy super_admins qq_markdown_cards qq_merge_image_actions
-text_chunk_limit vision_provider_id riven_single_ocr vision_provider_id_riven
+text_chunk_limit vision_provider_id riven_single_ocr riven_local_cloud_fallback vision_provider_id_riven
 vision_provider_id_line vision_provider_id_line_recheck vision_provider_id_scan
 vision_provider_id_scan_equipment allow_private_urls scan_debug_save flaresolverr_enabled
 flaresolverr_urls community_data_url asset_auto_download asset_mirror_base_url
@@ -594,10 +594,8 @@ check(
     and "panelErrors.delete(src)" in _html,
 )
 check(
-    "多列表格窄屏改卡片（含引擎模式对照）",
-    bool(re.search(r'id="engineComparison"[\s\S]*?<table class="cards">', _html))
-    and 'el("table", { class: "cards" }' in _html
-    and "td.dataset.label = heads[i]" in _html,
+    "多列表格窄屏改卡片",
+    'el("table", { class: "cards" }' in _html and "td.dataset.label = heads[i]" in _html,
 )
 _int_min = re.search(r"const INT_MIN = \{(.*?)\};", _html)
 check(
@@ -625,6 +623,7 @@ check(
     and all(
         (k == "display_timezone" and re.fullmatch(r"UTC[+-]\d{2}:\d{2}", o))
         or (k == "default_language" and "item?.native_name || f.option_labels?.[o]" in _html)
+        or (k == "damage_engine_mode" and f'"field.damage_engine_mode.option.{o}"' in _html)
         or re.search(rf"{k}: \{{[^}}]*\b{re.escape(o)}: ", _opt_block.group(1))
         for k, opts in _schema_opts.items()
         for o in opts
@@ -933,7 +932,10 @@ from core.commands.vision import VisionCommands as _VisionCommands  # noqa: E402
 
 class _RouteContext:
     def __init__(self, providers):
+        from types import SimpleNamespace
+
         self.providers = providers
+        self.provider_manager = SimpleNamespace(inst_map=providers)
         self.lookups = []
 
     def get_provider_by_id(self, pid):
@@ -960,6 +962,22 @@ def _route_rows(panel):
     result = _ct(panel, "vision_routes")
     check("任务解析零模型请求标记", result["attempted"] == 0 and not result["sent"])
     return {row["route"]: row for row in result["routes"]}
+
+
+def _empty_vision_inventory():
+    panel = _route_panel()
+    panel.p._VISION_PROVIDER_IDS = _VisionCommands._VISION_PROVIDER_IDS
+    with _patch.object(W.logger, "warning") as warn:
+        assert not _ct(panel, "vision")["ok"]
+        assert not any(row["available"] for row in _route_rows(panel).values())
+        warn.assert_not_called()
+        assert not panel.p.context.lookups
+        assert panel.p._vision_providers() == []
+        assert any("没有可用的视觉渠道" in call.args[0] for call in warn.call_args_list)
+    check("空宿主面板刷新零缺失渠道查询和警告，聊天识图保留渠道诊断", True)
+
+
+_empty_vision_inventory()
 
 
 _route_cfg = {
@@ -1119,12 +1137,52 @@ def _test_riven_mode_switch():
         conf.fail_once = True
         check("一步切换宿主写入后报错仍恢复配置", not request("single")["ok"] and state() == before)
 
+        write = local._write
+
+        def bad_write(data):
+            raise OSError("fixture OCR write failure")
+
+        local._write = bad_write
+        try:
+            check(
+                "本地兜底切换第二次落盘失败恢复两份配置",
+                request("local_fallback").get("code") == "save_failed" and state() == before,
+            )
+        finally:
+            local._write = write
+        reply = request("local_fallback")
+        check(
+            "一步切换本地兜底同时持久化开关，保留双路云偏好",
+            reply["ok"]
+            and _mode_snapshot(panel)["mode"] == "local_fallback"
+            and local._read()["enabled"] is True
+            and json.loads(conf_path.read_text())["riven_local_cloud_fallback"] is True
+            and conf["riven_single_ocr"] is False,
+        )
         reply = request("single")
         check(
-            "一步切换双路到单模型即时生效并持久化",
+            "一步切换本地兜底到单模型即时生效并持久化",
             reply["ok"]
             and _mode_snapshot(panel)["mode"] == "single"
-            and json.loads(conf_path.read_text())["riven_single_ocr"] is True,
+            and not local._read()["enabled"]
+            and json.loads(conf_path.read_text())["riven_single_ocr"] is True
+            and conf["riven_local_cloud_fallback"] is False,
+        )
+        before = state()
+        provider = panel.p.context.providers["snapshot-riven"]
+        panel.p.context.providers["snapshot-riven"] = _Prov("snapshot-riven")
+        check(
+            "本地兜底校验保存的单模型接口，即使双路可用也不代替单模型",
+            request("local_fallback").get("code") == "route_unavailable" and state() == before,
+        )
+        panel.p.context.providers["snapshot-riven"] = provider
+        reply = request("local_fallback")
+        check(
+            "一步切换本地兜底保留单模型云偏好",
+            reply["ok"]
+            and _mode_snapshot(panel)["mode"] == "local_fallback"
+            and conf["riven_single_ocr"] is True
+            and conf["riven_local_cloud_fallback"] is True,
         )
         writes = conf.writes
         reply = request("local")
@@ -1133,7 +1191,8 @@ def _test_riven_mode_switch():
             reply["ok"]
             and _mode_snapshot(panel)["mode"] == "local"
             and local._read()["enabled"]
-            and conf.writes == writes
+            and conf.writes == writes + 1
+            and conf["riven_local_cloud_fallback"] is False
             and conf["riven_single_ocr"] is True,
         )
         before = state()
@@ -1151,11 +1210,6 @@ def _test_riven_mode_switch():
             "snapshot-riven"
         )
         conf.save_config()
-        write = local._write
-
-        def bad_write(data):
-            raise OSError("fixture OCR write failure")
-
         local._write = bad_write
         try:
             check(
@@ -1165,9 +1219,8 @@ def _test_riven_mode_switch():
         finally:
             local._write = write
 
-        local._busy = True
-        check("一步切换拒绝忙碌本地 OCR", not request("dual")["ok"] and state() == before)
-        local._busy = False
+        with _patch.object(type(local), "_busy", True):
+            check("一步切换拒绝忙碌本地 OCR", not request("dual")["ok"] and state() == before)
         conf["vision_provider_id_riven"] = "next-riven"
         conf.save_config()
         changed = state()
@@ -1176,6 +1229,15 @@ def _test_riven_mode_switch():
             request("dual").get("code") == "revision_conflict" and state() == changed,
         )
         conf["vision_provider_id_riven"] = "snapshot-riven"
+        conf.save_config()
+        conf["riven_local_cloud_fallback"] = True
+        conf.save_config()
+        changed = state()
+        check(
+            "一步切换拒绝已保存与运行兜底配置不一致",
+            request("dual").get("code") == "revision_conflict" and state() == changed,
+        )
+        conf["riven_local_cloud_fallback"] = False
         conf.save_config()
         saved_providers = dict(panel.p.context.providers)
         panel.p.context.providers.clear()
@@ -1192,10 +1254,62 @@ def _test_riven_mode_switch():
         local._write({**local._read(), "check_ok": False})
         before = state()
         check("一步切换拒绝未通过本地配置检查", not request("local")["ok"] and state() == before)
+        check(
+            "一步切换本地兜底也要求本地检查通过",
+            request("local_fallback").get("code") == "local_unavailable" and state() == before,
+        )
         check("一步切换全程零模型调用", all(p.calls == 0 for p in saved_providers.values()))
 
 
 _test_riven_mode_switch()
+
+_fallback_local = _SnapshotLocal({"ok": True, "enabled": True, "revision": 2})
+_fallback_panel = _snapshot_panel(False, _fallback_local, riven_local_cloud_fallback=True)
+_fallback_dual = _ct(_fallback_panel, "vision_routes")
+_fallback_panel.p.cfg["riven_single_ocr"] = True
+_fallback_single = _ct(_fallback_panel, "vision_routes")
+_fallback_panel.p.cfg["vision_provider_id_riven"] = "next-riven"
+_fallback_route = _mode_snapshot(_fallback_panel)
+_fallback_local.value["models_found"] = False
+_fallback_blocked = _mode_snapshot(_fallback_panel)
+_fallback_local.value.update(models_found=True, ok=False)
+_fallback_broken = _mode_snapshot(_fallback_panel)
+_fallback_local.value["ok"] = True
+_fallback_panel.p.context.providers.clear()
+_fallback_missing = _mode_snapshot(_fallback_panel)
+check(
+    "本地兜底快照标注云端路径、阻塞原因及修订",
+    all(
+        result["riven_read_mode"] == snap["mode"] == "local_fallback"
+        and not snap["blocked"]
+        and snap["reason_code"] == "local_fallback_selected"
+        and snap["basis"]["local_fallback"] is True
+        and all(
+            row.get("runtime_active", True) == (not single or row["route"] == "riven")
+            for row in result["routes"]
+            if row["route"] in {"riven", "line", "line_recheck"}
+        )
+        for single, result in ((False, _fallback_dual), (True, _fallback_single))
+        for snap in (result["riven_effective_mode"],)
+    )
+    and len(
+        {
+            _fallback_dual["riven_effective_mode"]["revision"],
+            _fallback_single["riven_effective_mode"]["revision"],
+            _fallback_route["revision"],
+        }
+    )
+    == 3
+    and _fallback_blocked["mode"] == "local_fallback"
+    and _fallback_blocked["blocked"]
+    and _fallback_blocked["reason_code"] == "local_unavailable"
+    and _fallback_broken["mode"] == "local"
+    and _fallback_broken["blocked"]
+    and _fallback_broken["reason_code"] == "local_config_invalid"
+    and _fallback_missing["mode"] == "local_fallback"
+    and _fallback_missing["blocked"]
+    and _fallback_missing["reason_code"] == "fallback_channel_unavailable",
+)
 
 
 for _flag, _local, _expected in (
@@ -1756,14 +1870,14 @@ check(
 _engine_task = html.split("function engineTask(d) {", 1)[1].split(
     "async function engineStatus()", 1
 )[0]
-_engine_hint = "支持 Linux x86_64 / arm64 与 macOS arm64，无需特定 Python 版本。"
 check(
-    "伤害引擎静态提示和双语状态提示覆盖 Rust 三端",
-    f'id="engineDownloadHint">{_engine_hint}</p>' in html
-    and 'templateText("word.engine_platform_requirements", {})' in _engine_task
-    and f'["word.engine_platform_requirements", "{_engine_hint}", '
-    '"Supports Linux x86_64 / arm64 and macOS arm64 without a Python 3.12 requirement."]'
-    in html,
+    "伤害引擎显示支持的四个平台、主机平台、远程状态和本机端口提示",
+    'engineDownloadHint: "platforms"' in html
+    and '"engine.page.platforms", "支持 Linux x86_64 / arm64、macOS arm64 和 Windows x86_64' in html
+    and all(
+        key in _engine_task
+        for key in ('"engine.page.host"', '"engine.state.remote_configured"', '"set_port"')
+    ),
 )
 check(
     "伤害引擎显示双语升级入口，已装且不可升级时禁用入口",
@@ -1782,7 +1896,20 @@ check(
 )
 check("页面目录名不含 ops（开源打包会按 ops 段排除）", "ops" not in Path("pages/sdjk").parts)
 i18n = json.loads((ROOT / ".astrbot-plugin/i18n/zh-CN.json").read_text(encoding="utf-8"))
-check("i18n 标题键 = 页面目录名", "title" in i18n["pages"]["sdjk"])
+check(
+    "新旧宿主均可读取本地化面板标题",
+    i18n["views"]["sdjk"]["title"] == i18n["pages"]["sdjk"]["title"] == "SDJKBOT 运维面板",
+)
+host_schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
+check("宿主表单遮罩引擎令牌", host_schema["damage_engine_token"].get("secret") is True)
+for key in ("worldsource", "render_mode", "scan_detail_mode", "damage_engine_mode"):
+    field = host_schema[key]
+    check(
+        f"宿主选项名称与说明逐项匹配 {key}",
+        len(field["options"]) == len(field["labels"]) == len(field["subtitles"])
+        and all(field["labels"] + field["subtitles"]),
+    )
+
 main_src = (ROOT / "main.py").read_text(encoding="utf-8")
 check("main.py 注册面板", "WebPanel(self, PLUGIN_NAME)" in main_src)
 
@@ -1848,7 +1975,9 @@ with _patch.dict(sys.modules, {"astrbot": _pkg, "astrbot.core": _core}):
 check(
     "pip_installer 失败给出说明、不抛",
     r.get("ok") is False
-    and "RuntimeError: 隔离安装失败" in r.get("detail", "")
+    and r.get("diagnostic") == "RuntimeError"
+    and "RuntimeError" in r.get("detail", "")
+    and "隔离安装失败" not in str(r)
     and _calls == [{"requirements_path": str(W.REQUIREMENTS)}] * 2,
     str(r) + str(_calls),
 )
@@ -1894,6 +2023,8 @@ if _sub is not None:
             install = AsyncMock(return_value={"active_version": "1.0.0"})
             pf.p.asset_packs = type("PackManager", (), {})()
             pf.p.asset_packs.install_pack = install
+            pf.p.asset_packs.status = lambda: {"packs": []}
+            pf._body = AsyncMock(return_value={})
             r0 = await pf.font_download()
             r1 = await pf.font_download()
             await pf._font_task
@@ -2205,8 +2336,8 @@ asyncio.run(_font_import_close_during_validation())
 # ---- 10. 设置 / 订阅操作（2026-10-16 维护者定：面板要能调整，不能比配置页还少）----
 _schema = W.load_schema()
 check(
-    "46 个 schema 字段登记完整",
-    len(WEB_SCHEMA_FIELDS) == 46 and set(_schema) == WEB_SCHEMA_FIELDS,
+    "47 个 schema 字段登记完整",
+    len(WEB_SCHEMA_FIELDS) == 47 and set(_schema) == WEB_SCHEMA_FIELDS,
     f"缺少={sorted(WEB_SCHEMA_FIELDS - _schema.keys())} 新增={sorted(_schema.keys() - WEB_SCHEMA_FIELDS)}",
 )
 check("schema 读得到 17 项以上", len(_schema) >= 17, str(len(_schema)))
@@ -3029,10 +3160,13 @@ async def _settings_private_policy_checks():
         panel, client, conf, requests = await setup(old)
         try:
             if old:
+                private_key = (
+                    "community:synthetic.json|" + client.community_base + "/synthetic.json|private"
+                )
                 await client._community_json(urls)
                 check(
                     "内网开关：合法旧快照已进入缓存",
-                    await client.cache.get("community:synthetic.json") is not None,
+                    await client.cache.get(private_key) is not None,
                 )
                 requests.clear()
             result = await post(panel, {"allow_private_urls": new})
@@ -3052,7 +3186,7 @@ async def _settings_private_policy_checks():
             if not new:
                 check(
                     "关闭内网后：已有缓存仍不能绕过地址禁止",
-                    await client.cache.get("community:synthetic.json") is not None
+                    await client.cache.get(private_key) is not None
                     and payload is None
                     and requests == [],
                 )
@@ -3179,7 +3313,7 @@ pg.p.groups.d["aiocqhttp:GroupMessage:111222333"] = {
     "push_pause": {
         "since": 1760000000.0,
         "next_try": 1760021600.0,
-        "reason": "timeout",
+        "reason": "private-delivery-marker",
         "fails": 5,
     },
 }
@@ -3193,7 +3327,8 @@ row_b = next(x for x in ov2["sessions"] if x["umo"].endswith("99"))
 check(
     "★ subscriptions() 每个会话带 paused（since / next_try / reason / fails）",
     isinstance(row_a["paused"], dict)
-    and row_a["paused"]["reason"] == "timeout"
+    and row_a["paused"]["reason_code"] == "delivery_failed"
+    and "private-delivery-marker" not in str(row_a["paused"])
     and row_a["paused"]["fails"] == 5
     and row_a["paused"]["since"] == 1760000000.0,
     str(row_a),
@@ -6524,9 +6659,9 @@ check(
     and "innerHTML" not in _vp,
 )
 check(
-    "自动刷新按按钮操作计数判断忙碌（不扫描禁用按钮：禁用也可能只表示此刻不可用）；字体任务进行中、设置有未保存改动时暂停",
+    "自动刷新避开按钮操作、可见的字体轮询与未保存设置",
     _js.count("opCount += 1") == _js.count("opCount -= 1") == 4
-    and "!opCount && !fontRunning && !Object.keys(state.edits).length" in _js
+    and "!opCount && !(fontRunning && fontPollVisible()) && !Object.keys(state.edits).length" in _js
     and "button:disabled" not in _js,
 )
 
@@ -6996,39 +7131,26 @@ check(
     and "ocrAdopt(d);" in _ocr,
 )
 check(
-    "本地 OCR 确认绑定已保存配置及修订号，编辑、写入、显隐切换均撤销；保存后再检查启用",
-    "OCR.st?.revision, OCR.st?.engine, OCR.st?.python, OCR.st?.model_dir" in _ocr
-    and "OCR.armCtx !== now" in _ocr
-    and "oninput: (e) => { ocrRevoke();" in _ocr
-    and "onchange: (e) => { ocrRevoke();" in _ocr
-    and 'OCR.dirty ? "先保存，再检查已保存配置"' in _ocr
-    and "保存→检查已保存配置→确认启用" in _ocr
-    and "vlRevoke(); ocrRevoke(); renderOcrBar();" in _js
-    and "当前插件版本没有接入本地 OCR" not in _ocr,
+    "本地 OCR 高级路径默认折叠，保存与检查使用同一修订，一步切换启停",
+    'el("details", { class: "ocrBlock", id: "ocrManual", open: !!$("ocrManual")?.open }' in _ocr
+    and 'ocrPost("save", { ...f, revision: st.revision, check: true }' in _ocr
+    and 'ocrPost("enable", { enabled: !enabled, revision: st.revision }' in _ocr
+    and 'ocrArm("enable"' not in _ocr
+    and "st?.enabled ? ocrTryPanel() : null" in _ocr,
 )
-
 check(
-    "本地 OCR 下载部署：两击确认后只发一次 install {confirmed:true,job_id}；部署状态单独校验与计序号，不送进配置校验；只在进行中有界轮询",
-    _ocr.count("bridge.apiPost(OCR_API.install, { confirmed: true, job_id: jobId })") == 1
-    and _ocr.count("OCR_API.install,") == 1
-    and 'ocrArm("install", ocrInstall, ocrInstContext' in _ocr
-    and "function ocrInstStatus(d)" in _ocr
+    "本地 OCR 一键部署绑定任务与配置修订，仅进行中轮询",
+    _ocr.count(
+        "bridge.apiPost(OCR_API.install, { confirmed: true, job_id: jobId, revision: OCR.st.revision, force })"
+    )
+    == 1
     and "ocrInstStatus(await bridge.apiGet(OCR_API.instStatus" in _ocr
-    and "ocrStatus(await bridge.apiGet(OCR_API.instStatus" not in _ocr
-    and 'typeof d.accepted !== "boolean"' in _ocr
     and "if (!OI.st?.running || OI.err || OI.busy" in _ocr
     and "OI.polls >= OI_POLL_MAX" in _ocr
+    and "if (finished) { await ocrLoad(); loadVisionSaved(); }" in _ocr
     and "ocrLoad(); ocrInstLoad();" in _js
     and "clearTimeout(OI.pollT); OI.pollT = 0;  // 离页" in _js
     and "clearTimeout(OI.pollT); OI.pollT = 0;  // 隐藏" in _js,
-)
-_fill = _ocr[_ocr.index("function ocrFillRecommended()") : _ocr.index("function renderOcrInst()")]
-check(
-    "部署成功只把推荐路径填进未保存草稿：不调用保存 / 检查 / 启用 / 试识别，并撤销旧确认与旧检查",
-    "OCR.form = next; OCR.dirty = !same;" in _fill
-    and "ocrRevoke(); OCR.check = null;" in _fill
-    and not any(w in _fill for w in ("apiPost", "ocrPost", "ocrTry(", "ocrInstall("))
-    and 'engine: "rapidocr", python: s.recommended_python, model_dir: s.model_dir' in _fill,
 )
 _try = _ocr[_ocr.index("async function ocrTry()") : _ocr.index("let otNode = null;")]
 check(
@@ -7246,7 +7368,7 @@ async def _install_job_proxy_checks():
     calls = []
 
     class Installer:
-        async def start(self, confirm=False, *, expected_job_id=None):
+        async def start(self, confirm=False, *, expected_job_id=None, **kwargs):
             calls.append((confirm, expected_job_id))
             return {"accepted": False, "reason": "job_conflict"}
 
@@ -7257,6 +7379,7 @@ async def _install_job_proxy_checks():
     ):
         panel = _panel()
         panel.p.local_ocr_installer = Installer()
+        panel.p.local_ocr = _SnapshotLocal()
 
         async def read():
             return body
@@ -7270,6 +7393,7 @@ async def _install_job_proxy_checks():
         )
     panel = _panel()
     panel.p.local_ocr_installer = Installer()
+    panel.p.local_ocr = _SnapshotLocal()
     before = len(calls)
 
     async def closed_read():
@@ -7295,27 +7419,54 @@ def _install_job_checks():
     if not node:
         print("[SKIP] 安装 job_id 页面状态机：未找到 Node.js")
         return
-    source = _js[_js.index("const OI =") : _js.index("// 推荐路径只进表单草稿")]
-    source += _js[_js.index("function renderOcrInst()") : _js.index("// —— 单次本地试识别")]
-    source += _js[_js.index("function ocrArm(") : _js.index("async function ocrPost(")]
+    source = _js[_js.index("const OI =") : _js.index("// —— 单次本地试识别")]
     source = "const RM_SWITCH={busy:false};\n" + source
     program = r"""
 const vm=require('node:vm'),fs=require('node:fs'),src=fs.readFileSync(0,'utf8');
 const A='a'.repeat(32),B='b'.repeat(32),C='c'.repeat(32);
 const status=(id=A,state='idle',extra={})=>({job_id:id,state,running:state==='queued',progress:0,message:'结果',recommended_python:'',model_dir:'',...extra});
-function fixture(){const gets=[],posts=[],ocr={arm:'install'},dom={};const c=vm.createContext({OCR:ocr,curView:'vision',visionAdv:true,document:{visibilityState:'visible'},OCR_API:{},ocrFillRecommended(){},$:()=>dom,el:(tag,attrs,...children)=>({tag,attrs,children}),vpPut:(_, ...children)=>{dom.children=children;},setTimeout:()=>0,clearTimeout(){},renderOcr(){},renderOcrInst(){},ocrRevoke(){ocr.arm='';ocr.armCtx='';},bridge:{apiGet:()=>new Promise(r=>gets.push(r)),apiPost:(_,body)=>new Promise(r=>posts.push({body,r}))}});vm.runInContext(src+';globalThis.t={OI,ocrInstStatus,ocrInstContext,ocrInstLoad,ocrInstall,click:()=>ocrArm("install",ocrInstall,ocrInstContext,()=>!!OI.st&&!OI.busy&&!OI.st.running&&!OI.err,6000)};',c);return {...c.t,c,gets,posts,dom};}
+function fixture(){
+  const gets=[],posts=[],ocr={st:{revision:7,installed_ready:false}},dom={};
+  const c=vm.createContext({OCR:ocr,curView:'vision',document:{visibilityState:'visible'},OCR_API:{},
+    $:()=>dom,el:(tag,attrs,...children)=>({tag,attrs,children}),vpPut:(_, ...children)=>{dom.children=children;},
+    templateText:id=>id, setTimeout:()=>0,clearTimeout(){},renderOcrBar(){},ocrLoad(){},loadVisionSaved(){},
+    bridge:{apiGet:()=>new Promise(r=>gets.push(r)),apiPost:(_,body)=>new Promise(r=>posts.push({body,r}))}});
+  vm.runInContext(src+';globalThis.t={OI,ocrInstStatus,ocrInstLoad,ocrInstall,renderOcrInst};',c);
+  function button(id){c.t.renderOcrInst();function walk(n){if(n?.attrs?.id===id)return n;for(const child of n?.children||[]){const r=walk(child);if(r)return r;}}return walk(dom);}
+  return {...c.t,c,gets,posts,dom,button};
+}
 const rows=[];async function test(name,fn){try{await fn();rows.push({name,ok:true});}catch(e){rows.push({name,ok:false,error:e.message});}}
 function ok(x,m){if(!x)throw Error(m);}
 (async()=>{
 await test('旧后端缺ID或非法ID拒绝',()=>{const f=fixture();for(const id of [undefined,'bad']){let rejected=false;try{f.ocrInstStatus(status(id===undefined?null:id));}catch{rejected=true;}ok(rejected,'未拒绝无效ID');}});
-await test('两窗口同形状态换ID撤销确认并保留历史',async()=>{const f=fixture();f.OI.st=status(A,'failed');const before=f.ocrInstContext();let p=f.ocrInstLoad();f.gets.shift()(status(B,'failed'));await p;ok(f.OI.prev.job_id===A,'同状态历史丢失');ok(JSON.stringify(f.dom).includes('上一次部署（'+A),'历史未显示');ok(f.c.OCR.arm==='','确认未撤销');ok(before!==f.ocrInstContext(),'确认上下文未绑定ID');ok(f.OI.msg.text.includes('变化'),'缺变化提示');});
+await test('不支持的平台首次读取和部署被拒都只显示一处手动路径提示',async()=>{
+  for(const initial of [true,false]){
+    const f=fixture();
+    const load=f.ocrInstLoad();
+    f.gets.shift()(status(A,'idle',{supported:!initial}));
+    await load;
+    if(!initial){
+      const post=f.ocrInstall();
+      f.posts.shift().r(status(B,'unsupported',{accepted:false,reason:'unsupported',message:'后端平台说明'}));
+      await post;
+    }
+    const button=f.button('ocrBtn-install');
+    ok(button.attrs.disabled && !f.button('ocrBtn-instRefresh').attrs.disabled,'部署与刷新按钮状态不正确');
+    await button.attrs.onclick();
+    ok(!f.posts.length,'在不支持的平台重复提交');
+    const rendered=JSON.stringify(f.dom);
+    ok(rendered.split('ocr.setup.unsupported').length===2,'平台说明数量错误');
+    ok(!/后端平台说明|当前平台不支持|当前平台自动部署不支持|下载部署不可执行|后端说明/.test(rendered),'仍有重复说明');
+  }
+});
+await test('两窗口同形状态换ID保留历史',async()=>{const f=fixture();f.OI.st=status(A,'failed');let p=f.ocrInstLoad();f.gets.shift()(status(B,'failed'));await p;ok(f.OI.prev.job_id===A,'同状态历史丢失');ok(JSON.stringify(f.dom).includes('上一次部署（'+A),'历史未显示');ok(f.OI.msg.text.includes('变化'),'缺变化提示');});
 await test('POST绑定原ID同ID终态保留提交归属',async()=>{const f=fixture();f.OI.st=status();let p=f.ocrInstall();ok(f.posts[0].body.job_id===A,'POST未绑定ID');f.posts.shift().r(status(B,'queued',{accepted:true}));await p;ok(f.OI.ownJobId===B,'未记录本页归属');p=f.ocrInstLoad();f.gets.shift()(status(B,'succeeded'));await p;ok(f.OI.ownJobId===B&&!f.OI.msg,'终态提示或归属错误');p=f.ocrInstLoad();f.gets.shift()(status(C,'queued'));await p;ok(!f.OI.ownJobId&&!f.OI.msg.accepted,'外部任务继承归属');});
 await test('接单返回旧ID拒绝',async()=>{const f=fixture();f.OI.st=status();const p=f.ocrInstall();f.posts.shift().r(status(A,'queued',{accepted:true}));await p;ok(f.OI.err&&!f.OI.ownJobId,'旧ID被接单认领');});
 await test('拒绝接单新ID不认领',async()=>{const f=fixture();f.OI.st=status();const p=f.ocrInstall();f.posts.shift().r(status(B,'failed',{accepted:false,reason:'job_conflict'}));await p;ok(!f.OI.ownJobId,'拒绝响应被认领');});
 await test('未知回复不重试不认领',async()=>{const f=fixture();f.OI.st=status();const p=f.ocrInstall();f.posts.shift().r(status(null,'queued',{accepted:true}));await p;ok(f.OI.err&&!f.OI.ownJobId&&!f.posts.length,'未知回复认领或重试');const q=f.ocrInstLoad();f.gets.shift()(status(B,'queued'));await q;ok(!f.OI.ownJobId,'GET猜测接单归属');});
 await test('迟到GET及POST不覆盖新状态',async()=>{const f=fixture();f.OI.st=status();const old=f.ocrInstLoad();const p=f.ocrInstall();f.gets.shift()(status(C));await old;ok(f.OI.st.job_id===A,'迟到GET覆盖');const during=f.ocrInstLoad();await during;ok(!f.gets.length,'POST期间发GET');f.OI.seq++;f.OI.st=status(C);f.posts.shift().r(status(B,'queued',{accepted:true}));await p;ok(f.OI.st.job_id===C&&!f.OI.ownJobId,'迟到POST覆盖');});
-await test('实际两击同ID只提交一次并绑定A',async()=>{const f=fixture();f.c.OCR.arm='';f.OI.st=status(A);f.click();ok(!f.posts.length,'首击已提交');const p=f.ocrInstLoad();f.gets.shift()(status(A));await p;f.click();ok(f.posts.length===1&&f.posts[0].body.job_id===A,'二击未绑定A单发');f.click();ok(f.posts.length===1,'在途重复提交');f.posts[0].r(status(B,'queued',{accepted:true}));await Promise.resolve();});
-await test('实际两击间同状态换ID只重新确认',async()=>{const f=fixture();f.c.OCR.arm='';f.OI.st=status(A);f.click();const p=f.ocrInstLoad();f.gets.shift()(status(B));await p;ok(!f.OI.prev,'初始idle被显示为历史任务');f.click();ok(!f.posts.length&&f.c.OCR.arm==='install','换ID后第二击仍提交');});
+await test('一键部署绑定两个修订且在途不重复提交',async()=>{const f=fixture();f.OI.st=status(A);f.OI.loaded=true;const btn=f.button('ocrBtn-install');ok(!btn.attrs.disabled,'安装未开放');let p=btn.attrs.onclick();ok(f.posts.length===1&&f.posts[0].body.job_id===A&&f.posts[0].body.revision===7&&!f.posts[0].body.force,'未按当前状态提交');btn.attrs.onclick();ok(f.posts.length===1,'在途重复提交');f.posts.shift().r(status(B,'queued',{accepted:true}));await p;});
+await test('已就绪禁止重复安装并提供显式修复',async()=>{const f=fixture();f.OI.st=status(B,'succeeded');f.OI.loaded=true;f.c.OCR.st.installed_ready=true;const btn=f.button('ocrBtn-install');ok(btn.attrs.disabled&&btn.children.includes('ocr.deployed'),'未显示已部署');await btn.attrs.onclick();ok(!f.posts.length,'重复安装');const p=f.button('ocrBtn-reinstall').attrs.onclick();ok(f.posts[0].body.force===true,'修复未传force');f.posts.shift().r(status(C,'queued',{accepted:true}));await p;});
 process.stdout.write(JSON.stringify(rows));})().catch(e=>{console.error(e);process.exit(1);});
 """
     result = subprocess.run(
@@ -7324,7 +7475,7 @@ process.stdout.write(JSON.stringify(rows));})().catch(e=>{console.error(e);proce
     check("安装 job_id 页面函数执行", result.returncode == 0, result.stderr)
     if result.returncode == 0:
         rows = json.loads(result.stdout)
-        check("安装 job_id 页面状态机没有漏跑", len(rows) == 9)
+        check("安装 job_id 页面状态机没有漏跑", len(rows) == 10)
         for row in rows:
             check("安装 job_id：" + row["name"], row["ok"], row.get("error", ""))
 
@@ -7845,16 +7996,12 @@ async def _font_pinned_protocol_checks():
 
 asyncio.run(_font_pinned_protocol_checks())
 
-_mode = _js[
-    _js.index("// —— 紫卡读取方式：本地 OCR / 单模型 / 双路模型") : _js.index(
-        "function renderTaskStatus(group)"
-    )
-]
+_mode = _js[_js.index("const RM_NAME") : _js.index("function renderTaskStatus(group)")]
 _actual_mode = _mode[_mode.index("function rivenMode()") : _mode.index("const rmField")]
 check(
     "紫卡读取方式：实际生效只消费统一后端快照，严格校验模式/修订/依据/阻塞；缺失或失败待确认",
     "state.vr.d?.riven_effective_mode" in _actual_mode
-    and '["local", "single", "dual", "unknown"]' in _actual_mode
+    and '["local", "local_fallback", "single", "dual", "unknown"]' in _actual_mode
     and "/^[a-f0-9]{64}$/" in _actual_mode
     and all(
         field in _actual_mode
@@ -7863,6 +8010,7 @@ check(
             "local_state",
             "local_revision",
             "single_ocr",
+            "local_fallback",
             "isolated",
             "blocked",
             "reason",
@@ -7879,13 +8027,13 @@ check(
 
 _mode_draft = _mode[_mode.index("function rmSet(") : _mode.index("function rmCard(")]
 check(
-    "紫卡云端草稿仍独立保存，三模式切换仅由确认入口发出",
+    "紫卡云端草稿仍独立保存，四模式切换仅由确认入口发出",
     not any(
         w in _mode_draft
         for w in ("apiPost", "apiGet", "ocrPost", "ocrArm", "settings_save", "localStorage")
     )
     and _mode.count('apiPost("riven_mode_switch", { mode, revision, confirmed: true })') == 1
-    and '"riven_single_ocr", "scan_cooldown"' in _js
+    and '"riven_single_ocr", "riven_local_cloud_fallback", "scan_cooldown"' in _js
     and "这里只改云端方式，不会启停本地 OCR，也不会改渠道选择。" in _mode,
 )
 check(
@@ -7893,8 +8041,8 @@ check(
     "只在双路模式下使用" in _js
     and "不参与：首读与增强图不带文本提示词，位置复读用内置提示词" in _mode
     and "未指定：单模型会停止（不沿用兼容主渠道，也不自动挑选）" in _mode
-    and "rmUses(rm.mode, r?.route" in _js
-    and 'rmNow.mode === "single" && n.dataset.route === "riven"' in _js,
+    and "rmUses(rm, r?.route" in _js
+    and 'rmCloudMode(rmNow) === "single" && n.dataset.route === "riven"' in _js,
 )
 _crawl = _js[_js.index("const CRAWL_ST = {") : _js.index('crawlBtn("crawlWm", "wm_ranks"')]
 check(
@@ -8026,6 +8174,65 @@ asyncio.run(_data_source_test_checks())
 asyncio.run(_data_source_reload_pending_checks())
 
 
+async def _panel_private_error_checks():
+    from unittest.mock import AsyncMock, Mock, patch
+
+    failure = RuntimeError("private-response-marker")
+    client = _Client()
+    client.refresh_valence = client.refresh_acrichis_week = AsyncMock(side_effect=failure)
+    client.refresh_community_static = AsyncMock(side_effect=failure)
+    panel = _panel(client=client)
+    with patch.object(W, "logger") as log:
+        for action in (panel.refresh, panel.pull):
+            reply = await action()
+            check(
+                "刷新失败回执只公开异常类别",
+                "private-response-marker" not in str(reply) and "RuntimeError" in str(reply),
+            )
+        check("刷新日志不含异常正文", "private-response-marker" not in str(log.mock_calls))
+
+    class UnreadBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            raise AssertionError("不应读取该响应正文")
+            yield b""
+
+    calls = []
+
+    def font_reply(req):
+        calls.append(req.url.path)
+        if req.url.path == "/first":
+            return httpx.Response(302, headers={"Location": "/last"}, stream=UnreadBody())
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=UnreadBody())
+
+    with tempfile.TemporaryDirectory() as tmp:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(font_reply)) as client:
+            target = Path(tmp) / "font.ttf"
+            job = {"log": []}
+            loaded = await W.WebPanel._fetch_font(client, "https://font.example/first", target, job)
+            check(
+                "字体导入跳过跳转正文并在解码前拒绝压缩",
+                not loaded
+                and calls == ["/first", "/last"]
+                and job["diagnostic"] == "ValueError"
+                and not list(Path(tmp).iterdir()),
+            )
+    store = Mock()
+    store.all.side_effect = failure
+    result = W.subscriptions(store)
+    check(
+        "读取订阅失败隐藏存档详情",
+        result["diagnostic"] == "RuntimeError" and "private-response-marker" not in str(result),
+    )
+    result = await W.WebPanel._route_response(AsyncMock(side_effect=failure, __name__="read"))()
+    check(
+        "路由兜底隐藏异常正文",
+        result["diagnostic"] == "RuntimeError" and "private-response-marker" not in str(result),
+    )
+
+
+asyncio.run(_panel_private_error_checks())
+
+
 async def _de_mirror_settings_checks():
     from unittest.mock import patch
     from core.api_client import DEFAULT_DE_WORLDSTATE, WarframeClient
@@ -8052,7 +8259,9 @@ async def _de_mirror_settings_checks():
     await client.http.aclose()
     client._http = httpx.AsyncClient(transport=httpx.MockTransport(transport))
     try:
-        with patch("core.api_client.private_url_reason", return_value=""):
+        with patch(
+            "core.api_client.public_url_transport", return_value=httpx.MockTransport(transport)
+        ):
             await panel.conntest()
             body = {"changes": {"de_worldstate_url": f" {official},\n{first}, {first} "}}
             saved = await panel.settings_save()
@@ -8087,13 +8296,15 @@ async def _de_mirror_settings_checks():
             )
         from core import api_client
 
-        reason = api_client.private_url_reason
-
-        async def public_fixture(url):
-            return "" if url == second else await reason(url)
+        def guarded_transport(request):
+            if request.url.host == "127.0.0.1":
+                raise api_client.PublicURLRejected("受限地址", request=request)
+            return transport(request)
 
         body = {"target": "worldstate"}
-        with patch.object(api_client, "private_url_reason", side_effect=public_fixture):
+        with patch.object(
+            api_client, "public_url_transport", return_value=httpx.MockTransport(guarded_transport)
+        ):
             result = await panel.conntest()
         check(
             "仅后备 DE 地址变更也刷新探测，逐条脱敏并拦截回环地址",
@@ -8128,8 +8339,12 @@ async def _damage_engine_panel_checks():
     calls = []
 
     class FakeService:
-        def status(self):
-            return {"installed": False, "running": False}
+        def status(self, cfg):
+            return {
+                "installed": False,
+                "running": False,
+                "port": cfg.get("damage_engine_portable_port", 0),
+            }
 
         def install(self, cfg):
             calls.append(("install", cfg["damage_engine_url"]))
@@ -8138,6 +8353,9 @@ async def _damage_engine_panel_checks():
         async def check(self, cfg):
             calls.append(cfg["damage_engine_mode"])
             return {"ok": True, "version": "0.1.0", "data_revision": "a" * 40}
+
+        async def reconfigure_portable(self, port):
+            pass
 
     config = EngineConfig(damage_engine_token="dummy-token")
     panel = W.WebPanel(
@@ -8150,10 +8368,14 @@ async def _damage_engine_panel_checks():
         fields["damage_engine_token"]["value"] is None
         and fields["damage_engine_token"]["configured"],
     )
-    check("默认内置估算", fields["damage_engine_mode"]["value"] == "builtin")
+    check(
+        "默认独立引擎且无内置选项",
+        fields["damage_engine_mode"]["value"] == "simulation"
+        and fields["damage_engine_mode"]["options"] == ["simulation"],
+    )
     body = {
         "changes": {
-            "damage_engine_mode": "simulation",
+            "damage_engine_mode": "builtin",
             "damage_engine_url": "http://127.0.0.1:8788/",
         }
     }
@@ -8164,10 +8386,11 @@ async def _damage_engine_panel_checks():
     panel._body = get_body
     saved = await panel.settings_save()
     check(
-        "切换后立即生效且地址归一",
+        "兼容旧版模式保存且地址归一",
         not saved["need_reload"]
         and panel.p.cfg["damage_engine_mode"] == "simulation"
-        and panel.p.cfg["damage_engine_url"] == "http://127.0.0.1:8788",
+        and panel.p.cfg["damage_engine_url"] == "http://127.0.0.1:8788"
+        and saved["values"]["damage_engine_mode"] == "simulation",
     )
     check("读取部署状态不启动", (await panel.damage_engine_status())["ok"] and not calls)
     body = {"action": "install"}
@@ -8178,6 +8401,11 @@ async def _damage_engine_panel_checks():
         (await panel.damage_engine_action())["version"] == "0.1.0" and calls == ["simulation"],
     )
     body = {"action": "install", "confirmed": True}
+    check(
+        "未配置本机端口时禁止部署",
+        (await panel.damage_engine_action())["code"] == "engine.port_required",
+    )
+    panel.p.cfg["damage_engine_portable_port"] = 8765
     check(
         "点击部署后返回构建状态",
         (await panel.damage_engine_action())["running"]
@@ -8219,7 +8447,7 @@ async def _damage_engine_panel_checks():
         local_panel._body = get_body
         saved = await local_panel.settings_save()
         check(
-            "切回内置取消旧下载并停止已托管的完整模拟",
+            "移除本机端口取消旧下载并停止托管引擎",
             set(saved["saved"]) == set(body["changes"])
             and service.task.cancelled()
             and stopped == [child]
@@ -8398,10 +8626,14 @@ async def _rust_standalone_engine_checks():
 
     requests = []
     downloads = {}
+    stage_trace = []
+    record_stage = None
 
     def serve(request):
         url = str(request.url)
         requests.append(url)
+        if record_stage:
+            record_stage()
         return httpx.Response(200, content=downloads[url])
 
     factory = httpx.AsyncClient
@@ -8467,12 +8699,79 @@ async def _rust_standalone_engine_checks():
                             service.root.mkdir(parents=True)
                             (service.root / "portable-runtime.zip").write_bytes(bundle)
                             config["damage_engine_portable_bundle_sha256"] = digest
+                        stage_trace.clear()
+
+                        def snapshot_stage():
+                            status = service.status(config)
+                            assert status["running"]
+                            stage_trace.append(
+                                (status["install_stage"], status["install_progress"])
+                            )
+
+                        record_stage = snapshot_stage
+                        original_download = engine.download_file
+                        original_unpack = engine.unpack
+
+                        async def track_bundle(*args, progress, **kwargs):
+                            def report(done, total):
+                                progress(done, total)
+                                snapshot_stage()
+
+                            return await original_download(*args, progress=report, **kwargs)
+
+                        def track_unpack(*args, **kwargs):
+                            snapshot_stage()
+                            return original_unpack(*args, **kwargs)
+
+                        async def track_probe(*args, **kwargs):
+                            snapshot_stage()
+                            return await probe(*args, **kwargs)
+
+                        service._run = track_probe
                         with (
                             patch.object(engine.httpx, "AsyncClient", side_effect=client),
                             patch.object(engine.asyncio, "create_subprocess_exec", spawn),
+                            patch.object(engine, "download_file", track_bundle),
+                            patch.object(engine, "unpack", track_unpack),
                         ):
                             service.install(config)
                             await service.task
+                        record_stage = None
+                        phase_order = list(dict.fromkeys(stage for stage, _ in stage_trace))
+                        expected_phases = (
+                            [
+                                "fetch_release",
+                                "download_bundle",
+                                "unpack",
+                                "download_inputs",
+                                "probe",
+                            ]
+                            if split
+                            else ["unpack", "probe"]
+                        )
+                        status = service.status(config)
+                        check(
+                            f"{label} {mode}阶段、进度与成功清理",
+                            phase_order == expected_phases
+                            and (
+                                not split
+                                or (
+                                    ("download_bundle", {"done": 0, "total": len(bundle)})
+                                    in stage_trace
+                                    and (
+                                        "download_bundle",
+                                        {"done": len(bundle), "total": len(bundle)},
+                                    )
+                                    in stage_trace
+                                    and ("download_inputs", {"done": 18, "total": 42})
+                                    in stage_trace
+                                )
+                            )
+                            and not status["running"]
+                            and status["install_stage"] is None
+                            and status["install_progress"] is None,
+                            repr(stage_trace),
+                        )
                         release = service.portable_release
                         check(
                             f"{label} {mode}安装及探针通过",
@@ -8620,6 +8919,12 @@ async def _rust_standalone_engine_checks():
                         service._run.assert_not_awaited()
                 check(
                     f"{mode}完成后清理暂存目录", not list(service.root.glob("portable-install-*"))
+                )
+                check(
+                    f"{mode}结束后清理阶段与进度",
+                    not after["running"]
+                    and after["install_stage"] is None
+                    and after["install_progress"] is None,
                 )
                 check(
                     f"{mode}使用预期取包方式",
@@ -8857,6 +9162,7 @@ const el = (_tag, _attrs, ...children) => ({children});
 const productText = data => ({data});
 const vrRoutes = () => [route], vrRoute = () => route, fmtTime = () => "00:00";
 const rivenMode = () => ({mode: "dual"}), rmUses = () => true, vLimits = () => "", renderVisionSummary = () => {};
+const rmCloudMode = m => m.mode, rmRouteText = (_m, text) => text;
 const elements = new Map();
 const $ = id => {
   if (!elements.has(id)) elements.set(id, {value: "riven", replaceChildren(...children) { this.children = children; }});
@@ -8923,7 +9229,7 @@ WEB_DESCRIPTIVE_OPTIONS = {
     "display_timezone": ["system"],
     "render_mode": ["image", "auto", "text"],
     "wiki_link_source": ["en", "huiji"],
-    "damage_engine_mode": ["builtin", "simulation"],
+    "damage_engine_mode": ["simulation"],
     "scan_detail_mode": ["auto", "lazy", "eager"],
 }
 WEB_VISION_TASKS = (
@@ -8945,7 +9251,6 @@ WEB_TC_SETTING_MEANINGS = {
     "render_mode.text": r"純(?:文字|文本)",
     "wiki_link_source.en": r"英文.*(?:官方|預設)|官方.*英文",
     "wiki_link_source.huiji": r"灰機.*(?:中文|wiki)",
-    "damage_engine_mode.builtin": r"內[建置].*(?:估算|估計)",
     "damage_engine_mode.simulation": r"完整模擬",
     "scan_detail_mode.auto": r"自動.*(?:按鈕|按需|依需求)",
     "scan_detail_mode.lazy": r"(?:一律|總是|僅|固定).*(?:按需|依需求)",
@@ -9216,6 +9521,19 @@ async def _s4_regression_receipts(root):
         checks[code] = check_result
     assert checks["invalid_engine"]["finding_receipts"][0]["params"] == {"engine": "rapidocr"}
 
+    combined = await post(
+        "riven_ocr_save",
+        **{
+            **settings,
+            "python": "relative/bin/python",
+            "revision": local.status()["revision"],
+            "check": True,
+        },
+    )
+    assert combined["check_ok"] is False and combined["check_persisted"] is False
+    assert combined["finding_receipts"] == checks["python_absolute_path"]["finding_receipts"]
+    checks["python_absolute_path"] = combined
+
     checked = {"ok": True, "message": "本地 OCR 检查通过", "code": "ocr.checked", "params": {}}
     with patch.object(local, "_check_settings", AsyncMock(return_value=checked)):
         checks["passed"] = await post("riven_ocr_check", **settings)
@@ -9315,6 +9633,21 @@ async def _web_baseline_payload(root, directory):
         assert set(empty_settings["field_catalog"]) == WEB_SCHEMA_FIELDS
         standalone_page = await _english_page_payload(panel, root, empty_prefs)
         panel.p.cfg = config.copy()
+        await import_pack(manager, directory, "fonts-sc-enhanced")
+        from unittest.mock import AsyncMock
+
+        panel._body = AsyncMock(return_value={})
+        no_download = await panel.font_download()
+        assert no_download["already_installed"] and not no_download["started"]
+        assert no_download["fonts"]["enhanced_state"] == "ready"
+        bold = next((root / "assets/fonts-sc-enhanced").rglob("NotoSansCJKsc-Bold.otf"))
+        with bold.open("r+b") as font:
+            font.write(b"damaged")
+        assert (await panel.resources())["fonts"]["enhanced_state"] == "repair"
+        bold.unlink()
+        assert (await panel.resources())["fonts"]["enhanced_state"] == "repair"
+        check("完整字体包通过渲染校验，等长损坏与缺少粗体都可重新下载", True)
+        panel._body = invalid
         await import_pack(manager, directory, "locale-tc")
         prefs = await panel.panel_language()
         settings = await panel.settings()
@@ -9531,7 +9864,7 @@ function standalone() {
         assert.equal(row.code, phase === "exception" ? "panel.request_failed" : "panel.closed");
         assert.doesNotMatch(panelReply(row).message, /[\u3400-\u9fff]/, name);
         assert.ok(receiptText(row), name);
-        if (phase === "exception") assert.match(row.diagnostic, /fixture failed/);
+        if (phase === "exception") assert.equal(row.diagnostic, "RuntimeError");
       }
     }
   }
@@ -9747,7 +10080,8 @@ const reply = (name, query = {}) => {
 };
 const location = {hash: "#/overview"};
 const window = {
-  AstrBotPluginPage: {ready: async () => {}, apiGet: async (...args) => reply(...args),
+  AstrBotPluginPage: {ready() { throw new Error("旧桥不应被选中"); }, apiGet: noop, apiPost: noop},
+  AstrBotPluginView: {ready: async () => {}, apiGet: async (...args) => reply(...args),
     apiPost: async (...args) => reply(...args)},
   addEventListener: noop,
 };
@@ -9816,6 +10150,7 @@ const probe = `
     assert.equal(curView, view);
     assert.equal($("err").hidden, true, view + ": " + $("err").textContent);
     for (const id of expected[view]) assert.ok($(id)?.textContent.trim(), view + " #" + id);
+    if (view === "vision") assert.ok(!$("ocrManual").open);
     capture();
     if (view === "settings") {
       showAllPlat = true;
@@ -9830,10 +10165,13 @@ const probe = `
     }
   }
   const keys = new Set(document.querySelectorAll(".field[data-key]").map(row => row.dataset.key));
-  // riven_single_ocr 由识图页的三张模式卡操作。
-  assert.equal(document.querySelectorAll("#vMode [data-mode]").length, 3);
+  // 紫卡读取模式由识图页的四张模式卡操作。
+  assert.equal(document.querySelectorAll("#vMode [data-mode]").length, 4);
   keys.add("riven_single_ocr");
-  assert.deepEqual(keys, new Set(replies.settings.groups.flatMap(group => group.fields.map(field => field.key))));
+  keys.add("riven_local_cloud_fallback");
+  const visible = replies.settings.groups.flatMap(group => group.fields.map(field => field.key))
+    .filter(key => key !== "damage_engine_mode");
+  assert.deepEqual(keys, new Set(visible));
   assert.equal($("fresh").children.length, replies.overview.freshness.length);
   assert.equal($("commandGroups").children.length, replies.commands_config.groups.length);
   assert.ok(!$("pvImg").hidden && $("pvImg").src.startsWith("data:image/png;base64,"));
@@ -9856,11 +10194,11 @@ const probe = `
       /有效的 HTTP/, /內網/],
   };
   location.hash = "#/vision"; route(); await settle();
-  replies.riven_ocr_check = fix.ocr.python_absolute_path;
+  replies.riven_ocr_save = fix.ocr.python_absolute_path;
   OCR.form = {engine: "rapidocr", python: "relative/bin/python", model_dir: "/models"};
   renderOcrBar();
-  assert.ok(!$("ocrBtn-check").hasAttribute("disabled"));
-  await $("ocrBtn-check").onclick();
+  assert.ok(!$("ocrBtn-save").hasAttribute("disabled"));
+  await $("ocrBtn-save").onclick();
   assert.equal(OCR.check.check_ok, false);
   state.vr = {d: fix.routes};
   rmSet(true);
@@ -9942,7 +10280,163 @@ const probe = `
   assert.equal(state.orig[key], "");
   assert.equal(input().value, "");
   assert.ok(!Object.hasOwn(state.edits, key));
+  async function testThemeDiscardDuringRelease() {
+    location.hash = "#/appearance"; route(); await settle();
+    TH.cur.bg_dim = 0.45;
+    TH.cur.image_drafts = {bg: "old-draft"};
+    let finish;
+    hostBridge.apiPost = (name, body) => {
+      if (name !== "theme_draft_release") return basePost(name, body);
+      assert.deepEqual(body.tokens, ["old-draft"]);
+      return new Promise(resolve => { finish = resolve; });
+    };
+    const discarding = $("themeDiscard").onclick();
+    $("bgDim").value = "0.42"; $("bgDim").oninput();
+    finish({released: true});
+    await discarding;
+    assert.deepEqual(TH.cur.image_drafts, {});
+    assert.equal(TH.cur.bg_dim, 0.42);
+    assert.ok(thDirty());
+    hostBridge.apiPost = basePost;
+  }
+  async function testOcrDraftAcrossRefresh() {
+    location.hash = "#/vision"; route(); await settle();
+    const installStatus = OI.st;
+    OI.st = {...installStatus, state:"idle", supported:false};
+    renderOcrInst();
+    for (const [lang, manual] of [["zh","「高级」"], ["tc","「進階」"], ["en","Advanced"]]) {
+      locale=lang; dictionaries=lang==="tc"?{tc:replies.reviewed}:{};
+      localize($("ocrInst"));
+      const text=$("ocrInst").textContent;
+      for (const part of ["Linux x86_64","Windows x86_64","CPython 3.12",manual]) {
+        assert.equal(text.split(part).length,2,text);
+      }
+      assert.ok($("ocrBtn-install").hasAttribute("disabled"));
+      assert.ok(!$("ocrBtn-instRefresh").hasAttribute("disabled"));
+    }
+    OI.st = installStatus;
+    assert.ok($("ocrManual").contains($("ocr-python")) && $("ocrManual").contains($("ocrBtn-save")));
+    const base = {...replies.riven_ocr_status, engine: "rapidocr", python: "runtime-a", model_dir: "models-a",
+      enabled: false, check_ok: null, revision: 30};
+    OCR.dirty = false; ocrAdopt(base); renderOcr();
+    const edit = value => $("ocr-python").oninput({target: {value}});
+    edit("local-runtime");
+    ocrAdopt({...base, revision: 31, model_dir: "models-b"}); renderOcr();
+    assert.equal(OCR.form.model_dir, "models-b");
+    assert.equal(OCR.form.python, "local-runtime");
+    assert.ok(OCR.dirty);
+    ocrAdopt({...base, revision: 32, python: "runtime-b", model_dir: "models-b"}); renderOcr();
+    assert.equal(OCR.form.python, "local-runtime");
+    assert.match($("ocrMsg").textContent, /runtime-b/);
+    edit("runtime-b");
+    assert.equal(OCR.dirty, false);
+    const previous = replies.riven_ocr_status;
+    const ready = {...base, revision:33, models_found:true, check_ok:true, installed_ready:true};
+    replies.riven_ocr_status=ready; ocrAdopt(ready); renderOcr();
+    const calls=[];
+    hostBridge.apiPost=async (name,body)=>{
+      if(name!=="riven_ocr_enable") return basePost(name,body);
+      calls.push(body);
+      return replies.riven_ocr_status={...ready, enabled:body.enabled, revision:body.revision+1};
+    };
+    try {
+      for (const [lang,expected] of [
+        ["zh",["已部署（校验通过）","重新部署","保存并检查","启用本地紫卡 OCR"]],
+        ["tc",["已部署（驗證通過）","重新部署","儲存並檢查","啟用本機裂罅 OCR"]],
+        ["en",["Deployed and verified","Redeploy","Save and check","Enable local Riven OCR"]]
+      ]) {
+        locale=lang; dictionaries=lang==="tc"?{tc:replies.reviewed}:{};
+        localize($("vOcr"));
+        assert.deepEqual(["install","reinstall","save","enable"].map(key=>$("ocrBtn-"+key).textContent),expected);
+      }
+      assert.ok($("ocrBtn-install").hasAttribute("disabled"));
+      assert.ok(!$("ocrBtn-enable").hasAttribute("disabled"));
+      await $("ocrBtn-enable").onclick();
+      assert.ok($("ocrTry") && !$("ocrBtn-disable").hasAttribute("disabled"));
+      await $("ocrBtn-disable").onclick();
+      assert.deepEqual(calls,[{enabled:true,revision:33},{enabled:false,revision:34}]);
+      assert.ok(!$("ocrTry"));
+    } finally {
+      replies.riven_ocr_status=previous;
+      hostBridge.apiPost=basePost;
+    }
+  }
+  async function testFontPollLifecycle() {
+    location.hash = "#/appearance"; route(); await settle();
+    const baseGet = hostBridge.apiGet, timers = new Map();
+    const original = [setTimeout, clearTimeout, setInterval, clearInterval];
+    let seq = 0, calls = 0, finish;
+    globalThis.setTimeout = globalThis.setInterval = (fn, ms) => {
+      if (fn === pollRes) timers.set(++seq, fn);
+      return seq;
+    };
+    globalThis.clearTimeout = globalThis.clearInterval = id => timers.delete(id);
+    hostBridge.apiGet = (name, args) => {
+      if (name !== "resources") return baseGet(name, args);
+      ++calls;
+      return new Promise((resolve, reject) => { finish = {resolve, reject}; });
+    };
+    const snapshot = structuredClone(state.res);
+    snapshot.fonts.job = {state: "running", file: "fixture.ttf", total: 5, got: 1};
+    const tick = () => {
+      assert.equal(timers.size, 1);
+      const [id, fn] = [...timers][0];
+      timers.delete(id);
+      return fn();
+    };
+    try {
+      renderFonts(snapshot.fonts);
+      const pending = tick();
+      const duplicate = pollRes();
+      assert.equal(calls, 1);
+      location.hash = "#/data"; route();
+      finish.resolve(snapshot); await Promise.all([pending, duplicate]);
+      assert.equal(timers.size, 0);
+      location.hash = "#/appearance"; route();
+      const failed = tick();
+      finish.reject(new Error("fixture")); await failed;
+      assert.equal(timers.size, 1);
+      const retry = tick();
+      snapshot.fonts.job = {state: "done", file: "fixture.ttf"};
+      finish.resolve(snapshot); await retry;
+      assert.equal(timers.size, 0);
+      assert.equal($("fontDl").disabled, false);
+      for (const [condition,disabled,labels] of [
+        ["absent",false,["下载完整字库","Download full fonts","下載完整字庫"]],
+        ["ready",true,["已安装完整字库","Full fonts installed","已安裝完整字庫"]],
+        ["repair",false,["修复 / 更新完整字库","Repair / update full fonts","修復 / 更新完整字庫"]],
+      ]) {
+        renderFonts({...snapshot.fonts, enhanced_state: condition});
+        assert.equal($("fontDl").disabled, disabled);
+        for (const [i,lang] of ["zh","en","tc"].entries()) {
+          locale=lang; dictionaries=lang==="tc"?{tc:replies.reviewed}:{};
+          localize($("fontDl")); assert.equal($("fontDl").textContent,labels[i]);
+        }
+      }
+
+    } finally {
+      locale = "en"; dictionaries = {};
+      hostBridge.apiGet = baseGet;
+      [globalThis.setTimeout, globalThis.clearTimeout, globalThis.setInterval, globalThis.clearInterval] = original;
+    }
+  }
+  async function testFailedFontUploadKeepsSelection() {
+    const file = {name: "fixture.ttf", size: 99};
+    const original = hostBridge.upload;
+    hostBridge.upload = async () => ({status:"error", code:"fonts.file_too_small"});
+    $("fontFile").files = [file]; $("fontFile").value = file.name;
+    try {
+      await $("fontUpload").onclick({currentTarget: $("fontUpload")});
+      assert.equal($("fontFile").value, file.name);
+      assert.ok($("r-upload").classList.contains("s-stale"));
+    } finally { hostBridge.upload = original; }
+  }
+  await testOcrDraftAcrossRefresh();
+  await testThemeDiscardDuringRelease();
+  await testFontPollLifecycle();
+  await testFailedFontUploadKeepsSelection();
   assert.deepEqual([...missed], []);
+  console.log("panel-dom-complete");
 `;
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 new AsyncFunction("assert", "audit", "scan", "settle", "missed", "leaks", "replies", source + probe)(
@@ -9964,7 +10458,11 @@ new AsyncFunction("assert", "audit", "scan", "settle", "missed", "leaks", "repli
         timeout=15,
         check=False,
     )
-    check("S4 英文无外部语言包：全部面板可见节点零汉字裸露", proc.returncode == 0, proc.stderr)
+    check(
+        "S4 英文无外部语言包：页面文案与异步控件回执",
+        proc.returncode == 0 and "panel-dom-complete" in proc.stdout,
+        proc.stderr,
+    )
 
 
 def _web_baseline_observations(payload, rendered):
@@ -10100,9 +10598,10 @@ def _web_baseline_observations(payload, rendered):
 
 def _check_web_baseline_probes():
     import shutil
-    from subprocess import CalledProcessError
+    from subprocess import CalledProcessError, run
 
     from asset_pack_cases import offline
+    from test_tc_locale import PANEL_NODE
 
     stage = os.environ.get("SDJK_ENFORCE_WEB_STAGE")
     if stage not in (None, "", "S4"):
@@ -10118,6 +10617,24 @@ def _check_web_baseline_probes():
         return
     with tempfile.TemporaryDirectory(prefix="sdjk-web-s4-") as temp, offline():
         payload = asyncio.run(_web_baseline_payload(Path(temp), Path(directory)))
+    page = ROOT / "pages/sdjk/index.html"
+    engine = run(
+        [node, "-e", PANEL_NODE],
+        input=json.dumps(
+            [
+                page.read_text(encoding="utf-8"),
+                payload["dictionary"],
+                W.panel_catalog(page),
+                "engine",
+                None,
+            ]
+        ),
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    check("冻结繁中包与简英面板：引擎进度、最新版和部署回执", engine.returncode == 0, engine.stderr)
     _english_page_dom(node, payload)
     try:
         rendered = _web_baseline_dom(node, payload)
@@ -10125,8 +10642,8 @@ def _check_web_baseline_probes():
         check("Web S4 生产 JS 探针", False, exc.stderr)
         return
     check(
-        "S4 英文无外部字典：55 路由边界与 46 个设置键",
-        rendered["standalone"] == {"fields": 46, "routes": 55},
+        "S4 英文无外部字典：55 路由边界与 47 个设置键",
+        rendered["standalone"] == {"fields": 47, "routes": 55},
     )
     zh = rendered["zh"]
     check(
@@ -10347,6 +10864,11 @@ def _language_dialog_chrome():
 
     name = "真实 Chrome 首次语言对话框、布局、保存及字典切换"
     forced = os.environ.get("SDJK_PANEL_BROWSER")
+    if os.environ.get("SDJK_SKIP_PANEL_BROWSER") == "1" and not (
+        forced or os.environ.get("SDJK_ENFORCE_WEB_STAGE") == "S4"
+    ):
+        print(f"[SKIP] {name}（SDJK_SKIP_PANEL_BROWSER=1）")
+        return
     browsers = (
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -10394,7 +10916,14 @@ let tcStage = 0;
 let tcReadFailure = Boolean(parameter.real);
 let tcReadFailures = 0, previewFailure = false, rejectPreview, finishEngineStatus;
 let releaseInstall, rejectedLocale = false;
+const engineRelease = "5d240974ca33c5b3", engineTag = "portable-rust-" + engineRelease;
+const engineLatest = { ok: true, backend: "portable", source_url: "https://example.invalid/engine",
+  installed: true, started: true, download_supported: true, runtime: "rust-standalone",
+  release: engineRelease, available_release: engineTag, upgrade_available: false,
+  port: 8765, engine_ready: true, platform: "windows-x86_64" };
+let engineState = {...engineLatest};
 const installs = [];
+const assert = (ok, info) => { if (!ok) throw new Error(info); };
 const response = () => ({ ...(tcStage > 0 ? parameter.real.pref : parameter.real?.initialPref || parameter.preference), language: persisted || "",
   card_language: card === "cn" ? "zh" : card, sync_card_language: !initialized });
 window.AstrBotPluginPage = {
@@ -10413,10 +10942,10 @@ window.AstrBotPluginPage = {
       sessions: [{key: "fixture", umo: "fixture", push: null, subs: [{event: "裂隙", until: -1}]}],
     }} : parameter.overview;
     if (route === "about" && parameter.real) return {data_versions: {registry_total: 2, registry_status: {ok: 2}}};
-    if (route === "damage_engine_status" && parameter.real)
-      return new Promise(resolve => { finishEngineStatus = () => resolve({
-        ok: true, backend: "portable", source_url: "https://example.invalid/engine",
-      }); });
+    if (route === "damage_engine_status" && parameter.real) {
+      if (finishEngineStatus) return {...engineState};
+      return new Promise(resolve => { finishEngineStatus = () => resolve({...engineState}); });
+    }
     if (route === "resources") return parameter.resources;
     if (route === "asset_packs_status" && parameter.real) {
       const status = parameter.real.status[tcStage];
@@ -10433,6 +10962,14 @@ window.AstrBotPluginPage = {
     return {};
   },
   apiPost: async (route, body) => {
+    if (route === "damage_engine_action" && parameter.real) {
+      if (body.action === "install") {
+        assert(body.confirmed && !engineState.running, "one confirmed engine install");
+        engineState = {...engineState, running: true, install_stage: "download_bundle",
+          install_progress: {done: 45, total: 100} };
+      } else assert(body.action === "check_release", "check engine release");
+      return {...engineState};
+    }
     if (route === "asset_pack_install" && parameter.real) {
       installs.push(body);
       if (parameter.width === 320 && body.pack_id === "locale-tc" && !rejectedLocale) {
@@ -10452,6 +10989,14 @@ window.AstrBotPluginPage = {
       return card === "cn" ? parameter.real.previewSC : parameter.real.previews[tcStage === 2 ? 1 : 0];
     }
     if (route === "conntest" && body.target === "vision_routes") {
+      if (parameter.scenario === "riven-layout") return {
+        riven_effective_mode: {mode: "local_fallback", revision: "a".repeat(64), blocked: false,
+          reason: "先使用本地 OCR，拒收后按已保存的云端偏好读取", reason_code: "local_fallback_selected",
+          basis: {local_manager: true, local_state: "enabled", local_revision: 1,
+            single_ocr: false, local_fallback: true, isolated: true}},
+        routes: ["riven", "line", "line_recheck"].map(route => ({route, available: true,
+          selected_provider_ids: ["fixture-channel"], source_mode: "explicit"})),
+      };
       return { routes: [{ route: "riven", available: false, source_mode: "unknown" }] };
     }
     if (route !== "settings_save") return {};
@@ -10501,7 +11046,6 @@ window.fixtureRun = async () => {
   const opts = () => [...select.options];
   const buttons = () => [...$("languageChoices").children];
   const button = (id) => buttons().find((btn) => btn.dataset.panelLocale === id);
-  const assert = (ok, info) => { if (!ok) throw new Error(info); };
   async function until(predicate, label) {
     const deadline = performance.now() + 4000;
     while (performance.now() < deadline) {
@@ -10539,6 +11083,44 @@ window.fixtureRun = async () => {
     bar.scrollWidth <= bar.clientWidth, "top bar stays on one row");
   for (const block of dialog.querySelectorAll("#languageHeading span, #languageSyncHint span"))
     assert(block.lang && block.scrollWidth <= block.clientWidth, "native block fits");
+  if (parameter.scenario === "riven-layout") {
+    button("en").click();
+    await until(() => persisted === "en" && !dialog.open, "save English before measuring");
+    location.hash = "#/vision";
+    const grid = () => $("vMode").querySelector(".rmCards");
+    await until(() => grid()?.getBoundingClientRect().width > 0 &&
+      grid().querySelector(".on")?.dataset.mode === "local_fallback", "load four reading mode cards");
+    const nextLayout = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const measured = [];
+    for (const width of [320, 375, 768, 1050, 1440]) {
+      window.frameElement.width = width;
+      await until(() => innerWidth === width, "match requested viewport");
+      for (const open of [false, true]) {
+        let cards = [...grid().children];
+        assert(cards.map(card => card.dataset.mode).join() === "local,local_fallback,single,dual", "four cards in order");
+        cards.forEach(card => { card.querySelector("details").open = open; });
+        await nextLayout();
+        cards = [...grid().children];
+        const close = (a, b) => Math.abs(a - b) <= 1;
+        const rects = cards.map(card => card.getBoundingClientRect());
+        const buttons = cards.map(card => card.querySelector("button").getBoundingClientRect());
+        assert(cards.every(card => card.scrollWidth <= card.clientWidth + 1), "card text stays within its width");
+        assert(rects.every((rect, index) => rect.left >= 0 && rect.right <= width + 1
+          && buttons[index].right <= rect.right + 1 && buttons[index].bottom <= rect.bottom), "cards and buttons fit viewport");
+        assert(rects.every(rect => close(rect.width, rects[0].width)), "equal-width cards");
+        if (width <= 680)
+          assert(rects.every((rect, index) => close(rect.left, rects[0].left)
+            && (index === 0 || rect.top > rects[index - 1].bottom)), "stacked single column");
+        else
+          assert(close(rects[0].top, rects[1].top) && close(rects[2].top, rects[3].top)
+            && close(rects[0].left, rects[2].left) && close(rects[1].left, rects[3].left)
+            && rects[2].top > rects[0].bottom && rects[1].left > rects[0].right
+            && close(buttons[0].bottom, buttons[1].bottom) && close(buttons[2].bottom, buttons[3].bottom), "2 × 2 grid with aligned buttons");
+      }
+      measured.push(width);
+    }
+    return {...diagnostics, settingsReads, rivenWidths: measured};
+  }
   if (parameter.real) {
     const group = () => select.querySelector("optgroup");
     const install = $("languageInstallDialog");
@@ -10608,15 +11190,47 @@ window.fixtureRun = async () => {
     location.hash = "#/about";
     await until(() => $("aboutData").textContent.includes("2 份（正常 2）"), "TC About registry count");
     location.hash = "#/engine";
-    const engineHint = "支援 Linux x86_64 / arm64 與 macOS arm64，無需特定 Python 版本。";
+    const engineHint = "支援 Linux x86_64 / arm64、macOS arm64 與 Windows x86_64，無須特定 Python 版本。";
     await until(() => finishEngineStatus && $("engineDownloadHint").textContent === engineHint, "TC initial engine hint");
     finishEngineStatus();
     await until(() => !$("engineSource").hidden, "engine data rendered");
+    const engInstall = $("engineInstall"), releaseCheck = $("engineCheckRelease");
+    const installState = $("engineInstallState"), checked = $("engineCheckResult");
+    const progress = () => installState.querySelector("progress");
+    async function latest(label, receipt) {
+      await until(() => engInstall.disabled && engInstall.textContent === label &&
+        installState.textContent.includes(" · " + label) && installState.textContent.includes("windows-x86_64"),
+        "latest engine state and button");
+      releaseCheck.click();
+      await until(() => checked.textContent === receipt, "latest engine check result");
+      assert(!progress(), "finished engine has no progress bar");
+    }
+    await latest("已是最新", `已是最新版本（${engineTag}）`);
+    engineState = {...engineLatest, release: "previous", upgrade_available: true};
+    releaseCheck.click();
+    await until(() => !engInstall.disabled && checked.textContent === "可安裝 " + engineTag,
+      "a different release can be installed");
+    engInstall.click();
+    await until(() => engInstall.disabled && engInstall.classList.contains("busy") &&
+      engInstall.textContent === "升級中…" && installState.textContent.includes("下載執行套件 45%"),
+      "upgrade button and bundle progress");
+    assert(progress()?.value === 45 && progress().max === 100 && !checked.textContent,
+      "measured download and cleared availability receipt");
+    assert(installState.scrollWidth <= installState.clientWidth + 1, "upgrade progress fits");
+    engineState = {...engineState, install_stage: "download_inputs", install_progress: {done: 18, total: 42}};
+    await until(() => installState.textContent.includes("同步上游資料 18/42") && progress()?.value === 18,
+      "poll displays input file progress");
+    engineState = {...engineLatest};
+    await until(() => checked.textContent === "已更新至 " + engineRelease && !engInstall.classList.contains("busy"),
+      "upgrade publishes completed release");
+    await latest("已是最新", `已是最新版本（${engineTag}）`);
     assert($("engineDownloadHint").textContent === engineHint, "TC loaded engine hint");
     choose("en");
     await until(() => persisted === "en" && document.documentElement.lang === "en" && !select.disabled, "English panel");
+    await latest("Up to date", `Up to date (${engineTag})`);
     choose("cn");
     await until(() => persisted === "cn" && document.documentElement.lang === "zh-CN" && !select.disabled, "SC panel");
+    await latest("已是最新", `已是最新版本（${engineTag}）`);
     assert(card === "tc", "panel choices independent");
     location.hash = "#/settings";
     const cardSelect = () => document.querySelector('#settingsForm [data-key="default_language"] select');
@@ -10774,6 +11388,7 @@ window.fixtureRun = async () => {
         matrix = [(0, 960, "two"), (0, 320, "esc"), (1, 960, "three"), (1, 320, "recovery")]
         if real:
             matrix.extend((0, width, "production") for width in (320, 430, 960, 1280))
+        matrix.append((0, 1440, "riven-layout"))
         for choice, width, scenario in matrix:
             params = json.dumps(
                 {
@@ -10956,6 +11571,8 @@ const timeout = setTimeout(() => disconnected(new Error("Chrome fixture timed ou
                 and (
                     row.get("tc")
                     if row["scenario"] == "production"
+                    else row.get("rivenWidths") == [320, 375, 768, 1050, 1440]
+                    if row["scenario"] == "riven-layout"
                     else row.get("settingsFields") == fields
                     and row.get("settingsGroups", 0) > 2
                     and row.get("settingsError") == ""
@@ -10968,6 +11585,611 @@ const timeout = setTimeout(() => disconnected(new Error("Chrome fixture timed ou
             json.dumps({"browser": result["product"], "language_layouts": rows}, ensure_ascii=False)
         )
 
+
+async def test_closed_write_boundaries():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    for route in ("riven_ocr_save", "riven_ocr_enable", "riven_ocr_check", "riven_ocr_try"):
+        panel = _panel()
+        service = panel.p.local_ocr = SimpleNamespace(
+            save=AsyncMock(), check=AsyncMock(), enable=AsyncMock(), recognize=AsyncMock()
+        )
+
+        async def body():
+            panel.close()
+            return {"confirmed": True, "revision": 1, "image_data_url": W._PING_PNG}
+
+        panel._body = body
+        result = await getattr(panel, route)()
+        assert result == panel._ocr_unavailable(), route
+        assert not any(method.await_count for method in vars(service).values()), route
+
+    for close_on in (1, 2):
+        panel = _panel()
+        config = panel.p._config = _Conf()
+        panel.p.cfg = {}
+        reads = 0
+        registry = await panel._locale_registry()
+
+        async def locales():
+            nonlocal reads
+            reads += 1
+            if reads == close_on:
+                panel.close()
+            return registry
+
+        panel._body = AsyncMock(return_value={"initial_language": "en"})
+        panel._locale_registry = locales
+        assert await panel.settings_save() == panel._gone()
+        assert not config and not panel.p.cfg
+
+
+async def test_refresh_stops_on_close():
+    from unittest.mock import AsyncMock
+
+    for name in ("refresh", "pull"):
+        panel = _panel()
+        client = panel.p.client
+
+        async def first(**kwargs):
+            panel.close()
+            return "fresh"
+
+        client.refresh_valence = first
+        client.refresh_acrichis_week = AsyncMock(return_value="fresh")
+        client.refresh_community_static = AsyncMock(return_value={})
+        assert await getattr(panel, name)() == panel._gone()
+        client.refresh_acrichis_week.assert_not_awaited()
+        client.refresh_community_static.assert_not_awaited()
+        assert not panel._refresh_lock.locked()
+
+
+async def test_panel_public_failures():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    with tempfile.TemporaryDirectory() as directory:
+        marker = "fixture-private-value"
+        private = f"Bearer {marker} {directory} https://example.invalid/?key={marker}"
+        error = OSError(private)
+        panel = _panel()
+        panel.p.cfg = {}
+        panel.p._config = _Conf()
+        panel.p._config.save_config = Mock(side_effect=error)
+        panel._body = AsyncMock(return_value={})
+        panel._migration_plan = lambda _: {"can_apply": True}
+        preview = await panel.vision_migration_prepare()
+        panel._body.return_value = {"changes": {"page_size": 9}}
+        panel.p.client.refresh_valence = AsyncMock(side_effect=error)
+        panel.p.client.refresh_community_static = AsyncMock(side_effect=error)
+        panel.p.client.flare_reachable = AsyncMock(side_effect=error)
+        pip = SimpleNamespace(install=AsyncMock(side_effect=error))
+        with _patch.dict(sys.modules, {"astrbot.core": SimpleNamespace(pip_installer=pip)}):
+            responses = [
+                await panel.deps_install(),
+                await panel.settings_save(),
+                await panel.refresh(),
+                await panel.pull(),
+                await panel._test_flare(),
+                W.subscriptions(SimpleNamespace(all=Mock(side_effect=error))),
+                await panel._route_response(AsyncMock(side_effect=error))(),
+            ]
+        for result in responses:
+            encoded = json.dumps(result, ensure_ascii=False)
+            assert "OSError" in encoded
+            assert all(value not in encoded for value in (marker, directory, "example.invalid"))
+        assert preview["token"] in panel._migration_previews
+        panel.p._config.save_config.side_effect = None
+        assert (await panel.settings_save())["saved"] == ["page_size"]
+        assert not panel._migration_previews
+
+        panel._body.return_value = {
+            "confirmed": True,
+            "revision": 1,
+            "image_data_url": W._PING_PNG,
+        }
+        failure = {
+            "ok": False,
+            "state": "worker_error",
+            "status": "local_error",
+            "code": "ocr.worker_error",
+            "params": {},
+            "message": f"本地 OCR 识别失败：{private}",
+            "diagnostic": private,
+            "configuration_revision": 1,
+        }
+        success = {"ok": True, "state": "accepted", "configuration_revision": 1}
+        panel.p.local_ocr = SimpleNamespace(recognize=AsyncMock(side_effect=[failure, success]))
+        result = await panel.riven_ocr_try()
+        assert result["code"] == "ocr.worker_error" and result["configuration_revision"] == 1
+        assert all(value not in str(result) for value in (marker, directory, "example.invalid"))
+        assert await panel.riven_ocr_try() == success
+
+
+async def test_request_and_field_types():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    with tempfile.TemporaryDirectory() as directory:
+        renderer = _R.ImageRenderer(Path(directory) / "cards")
+        panel = _panel()
+        panel.p.renderer = renderer
+        panel.p._config = _Conf()
+        panel.p.cfg = {}
+        renderer.appearance_path.write_text('{"theme":{"bg_dim":0.1}}')
+        before = renderer.appearance_path.read_bytes()
+        save = panel._route_response(panel.theme_save)
+        request = SimpleNamespace(json=AsyncMock())
+        with _patch.dict(sys.modules, {"astrbot.api.web": SimpleNamespace(request=request)}):
+            for payload in (
+                [],
+                None,
+                "draft",
+                {"use_bg": "false"},
+                {"colors": []},
+                {"bg_dim": "NaN"},
+                {"bg_scale": "1e999"},
+            ):
+                request.json.return_value = payload
+                result = await save()
+                assert result.get("code") == "panel.invalid_request", repr(payload)
+                assert renderer.appearance_path.read_bytes() == before
+        panel.p._config.save_config = Mock()
+        for key, value in (
+            ("vision_provider_id", {"id": "channel"}),
+            ("proxy", False),
+            ("super_admins", [None]),
+            ("panel_platforms", [{"id": "qq"}]),
+            ("panel_platforms", ["entry" * 14000]),
+        ):
+            panel._body = AsyncMock(return_value={"changes": {key: value, "page_size": 9}})
+            result = await panel.settings_save()
+            assert result["code"] == "settings.invalid" and result["errors"][0]["field"] == key
+        panel.p._config.save_config.assert_not_called()
+        assert not panel.p.cfg
+        panel._body.return_value = {"changes": {"super_admins": [123, " tester "]}}
+        assert (await panel.settings_save())["saved"] == ["super_admins"]
+        assert panel.p.cfg["super_admins"] == ["123", "tester"]
+
+
+async def test_sync_uploads_and_limits():
+    import io
+    from unittest.mock import AsyncMock
+    from PIL import Image
+
+    class Uploaded(io.BytesIO):
+        filename = "sample.ttf"
+
+    with tempfile.TemporaryDirectory() as directory:
+        panel = _panel()
+        renderer = panel.p.renderer = _R.ImageRenderer(Path(directory) / "cards")
+        png = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(png, "PNG")
+        panel._fonts_state = dict
+        panel._check_cjk_font = lambda path: ""
+        for route in ("theme_upload_bg", "theme_upload_logo", "font_upload"):
+            font = route == "font_upload"
+            data = b"font" * 8 if font else png.getvalue()
+            with (
+                _patch.object(W, "_IMPORT_MIN_BYTES", 1),
+                _patch.object(W, "_IMPORT_MAX_BYTES" if font else "_IMG_MAX_BYTES", len(data)),
+            ):
+                for payload, oversized in ((data + b"!", True), (data, False)):
+                    panel._upload_file = AsyncMock(return_value=Uploaded(payload))
+                    result = await panel._route_response(getattr(panel, route))()
+                    if oversized:
+                        assert result["code"] == (
+                            "fonts.file_too_large" if font else "appearance.image_too_large"
+                        )
+                    elif font:
+                        assert (renderer.user_font_dir / result["saved"]).read_bytes() == data
+                    else:
+                        assert result["draft"] in panel._theme_drafts and result["size"] == [8, 8]
+        assert not list(renderer.user_font_dir.glob("*.part"))
+        up = Uploaded(data[:32])
+        up.filename = "\U00020000" * 80 + ".ttf"
+        panel._upload_file.return_value = up
+        with _patch.object(W, "_IMPORT_MIN_BYTES", 1):
+            result = await panel.font_upload()
+        assert (renderer.user_font_dir / result["saved"]).read_bytes() == data[:32]
+        assert len(("." + result["saved"] + "." + "a" * 32 + ".part").encode()) <= 255
+        panel.close()
+
+
+async def test_font_download_readiness():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    with tempfile.TemporaryDirectory() as directory:
+        panel = _panel()
+        panel.p.renderer = _R.ImageRenderer(Path(directory) / "cards")
+        faces = {slot: (slot, b"font") for slot in ("regular", "bold")}
+        row = {
+            "pack_id": "fonts-sc-enhanced",
+            "active_version": "1",
+            "target_version": "1",
+            "installed_versions": ["1"],
+            "last_error": None,
+        }
+        manager = panel.p.asset_packs = SimpleNamespace(
+            status=lambda: {"packs": [row]},
+            snapshot_value=Mock(return_value=("1", faces)),
+            install_pack=AsyncMock(return_value={}),
+        )
+        panel._body = AsyncMock()
+        for force in (None, False, 1, "true"):
+            panel._body.return_value = {"force": force}
+            reply = await panel.font_download()
+            assert reply["already_installed"] and not reply["started"]
+            assert reply["fonts"]["enhanced_state"] == "ready"
+        manager.install_pack.assert_not_awaited()
+        for patch_row, pair, force in [
+            ({}, ("1", faces), True),
+            ({}, None, False),
+            ({}, ("1", {"regular": faces["regular"]}), False),
+            ({"target_version": "2"}, ("1", faces), False),
+            ({"last_error": "snapshot_invalid"}, ("1", faces), False),
+            ({"active_version": None, "installed_versions": []}, None, False),
+        ]:
+            with _patch.dict(row, patch_row):
+                manager.snapshot_value.return_value = pair
+                panel._body.return_value = {"force": force}
+                reply = await panel.font_download()
+                assert reply["started"]
+                await panel._font_task
+        assert manager.install_pack.await_count == 6
+
+
+async def test_font_job_terminal_failure():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    panel = _panel()
+    panel.p.renderer = SimpleNamespace(
+        user_font_dir=None, refresh_asset_fonts=Mock(side_effect=OSError("fixture"))
+    )
+    panel.p.asset_packs = SimpleNamespace(install_pack=AsyncMock(return_value={}))
+    panel._body = AsyncMock(return_value={})
+    panel._enhanced_font_state = lambda: "absent"
+    panel._fonts_state = lambda state=None: {"job": dict(panel.font_job)}
+    assert (await panel.font_download())["started"]
+    await asyncio.gather(panel._font_task, return_exceptions=True)
+    assert panel.font_job["state"] == "failed" and panel.font_job["diagnostic"] == "OSError"
+    panel.p.renderer.refresh_asset_fonts.side_effect = None
+    assert (await panel.font_download())["started"]
+    await panel._font_task
+    assert panel.font_job["state"] == "done"
+
+
+async def test_theme_reload_rollback():
+    from unittest.mock import AsyncMock, Mock
+
+    with tempfile.TemporaryDirectory() as directory:
+        panel = _panel()
+        renderer = panel.p.renderer = _R.ImageRenderer(Path(directory) / "cards")
+        original = {"theme": {"colors": {"accent": "#123456"}}, "font_regular": "selected"}
+        renderer.appearance_path.write_text(json.dumps(original))
+        panel._body = AsyncMock(return_value={"colors": {"accent": "#abcdef"}})
+        renderer.reload_theme = Mock(side_effect=[OSError("fixture"), None])
+        result = await panel.theme_save()
+        assert result.get("code") == "appearance.save_failed"
+        assert renderer.load_appearance() == original and renderer.reload_theme.call_count == 2
+
+
+async def test_close_drains_pending_operations():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    for route, target in (
+        ("deps_install", ""),
+        ("pull", ""),
+        ("conntest", "market"),
+        ("conntest", "flare"),
+        ("riven_ocr_check", ""),
+        ("riven_ocr_try", ""),
+    ):
+        panel = _panel()
+        entered, cancelling, release = (asyncio.Event() for _ in range(3))
+
+        async def work(*args, **kwargs):
+            if entered.is_set():
+                raise AssertionError("同一操作重复启动")
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelling.set()
+                await release.wait()
+
+        pip = SimpleNamespace(install=AsyncMock(side_effect=work))
+        panel.p.client.refresh_valence = work
+        panel.p.client.probe_data_source = work
+        panel.p.client.flare_reachable = work
+        panel.p.local_ocr = SimpleNamespace(check=work, recognize=work)
+        panel._body = AsyncMock(
+            return_value={
+                "target": target,
+                "confirmed": True,
+                "revision": 1,
+                "image_data_url": W._PING_PNG,
+            }
+        )
+        with _patch.dict(sys.modules, {"astrbot.core": SimpleNamespace(pip_installer=pip)}):
+            request = asyncio.create_task(getattr(panel, route)())
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                if route == "deps_install":
+                    assert (await panel.deps_install())["code"] == "dependencies.busy"
+                    pip.install.assert_awaited_once()
+                if route == "riven_ocr_check":
+                    assert (await asyncio.wait_for(panel.riven_ocr_check(), 1))[
+                        "code"
+                    ] == "ocr.busy"
+                cleanup = panel.close()
+                assert cleanup is not None and not cleanup.done()
+                await asyncio.wait_for(cancelling.wait(), 1)
+                assert panel.close() is cleanup and not cleanup.done()
+                release.set()
+                await asyncio.wait_for(cleanup, 1)
+                assert await asyncio.wait_for(request, 1) == (
+                    panel._ocr_unavailable() if route.startswith("riven_ocr_") else panel._gone()
+                )
+            finally:
+                release.set()
+                if not request.done():
+                    request.cancel()
+                await asyncio.gather(request, return_exceptions=True)
+
+
+async def test_asset_import_reserves_pack():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    panel = _panel()
+    manager = panel.p.asset_packs = SimpleNamespace(
+        check_local_import=Mock(return_value=SimpleNamespace(version="1")),
+        rollback_pack=AsyncMock(return_value={}),
+        install_pack=AsyncMock(return_value={}),
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def read():
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        return None
+
+    panel._query_pairs = lambda: [("pack_id", "locale-tc")]
+    panel._upload_file = AsyncMock(side_effect=read)
+    panel._body = AsyncMock(return_value={"pack_id": "locale-tc"})
+    first = asyncio.create_task(panel.asset_pack_import())
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        for action in (
+            panel.asset_pack_import,
+            panel.asset_pack_rollback,
+            panel.asset_pack_install,
+        ):
+            assert (await action())["error"] == "operation_conflict"
+        manager.rollback_pack.assert_not_awaited()
+        manager.install_pack.assert_not_awaited()
+        panel._upload_file.assert_awaited_once()
+        panel._body.return_value = {"pack_id": "fonts-tc"}
+        await panel.asset_pack_rollback()
+        manager.rollback_pack.assert_awaited_once_with("fonts-tc")
+    finally:
+        release.set()
+        await first
+    panel._body.return_value = {"pack_id": "locale-tc"}
+    await panel.asset_pack_rollback()
+    manager.rollback_pack.assert_awaited_with("locale-tc")
+
+
+async def test_close_waits_for_upload_reads():
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    for route in ("font_upload", "theme_upload_bg", "theme_upload_logo"):
+        with tempfile.TemporaryDirectory() as directory:
+            for step in ("multipart", "sync_read"):
+                panel = _panel()
+                root = Path(directory)
+                panel.p.renderer = SimpleNamespace(user_font_dir=root, reload_theme=lambda: None)
+                entered = asyncio.Event()
+                release = threading.Event()
+                loop = asyncio.get_running_loop()
+
+                def read(size):
+                    loop.call_soon_threadsafe(entered.set)
+                    if not release.wait(2):
+                        raise TimeoutError("读取未收尾")
+                    return b""
+
+                async def multipart():
+                    entered.set()
+                    await asyncio.Event().wait()
+
+                panel._upload_file = (
+                    multipart
+                    if step == "multipart"
+                    else AsyncMock(return_value=SimpleNamespace(filename="upload.ttf", read=read))
+                )
+                request = asyncio.create_task(getattr(panel, route)())
+                try:
+                    await asyncio.wait_for(entered.wait(), 1)
+                    cleanup = panel.close()
+                    assert cleanup is not None and not cleanup.done()
+                    if step == "sync_read":
+                        await asyncio.sleep(0)
+                        assert not request.done() and not cleanup.done()
+                        release.set()
+                    await asyncio.wait_for(cleanup, 1)
+                    assert await asyncio.wait_for(request, 1) == panel._gone()
+                    assert not panel._theme_drafts and not list(root.iterdir())
+                finally:
+                    release.set()
+                    if not request.done():
+                        request.cancel()
+                    await asyncio.gather(request, return_exceptions=True)
+
+
+async def test_idle_cache_expiry_and_capacity():
+    import io
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from PIL import Image
+
+    panel = _panel()
+    panel.p.renderer = SimpleNamespace(reload_theme=lambda: None)
+    panel.p.client.probe_data_source = AsyncMock(return_value={"ok": True, "attempts": []})
+    panel._migration_plan = lambda _: {"can_apply": True}
+    panel._body = AsyncMock(return_value={})
+    data = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(data, "PNG")
+    occupied, release = asyncio.Event(), asyncio.Event()
+
+    async def upload():
+        if panel._upload_file.await_count == 8:
+            occupied.set()
+        if panel._upload_file.await_count <= 8:
+            await release.wait()
+        return SimpleNamespace(read=AsyncMock(return_value=data.getvalue()))
+
+    panel._upload_file = AsyncMock(side_effect=upload)
+    loop = asyncio.get_running_loop()
+    schedule = loop.call_later
+    clock = SimpleNamespace(monotonic=lambda: now, time=time.time, perf_counter=time.perf_counter)
+    now = 1000
+    alarms = {}
+
+    def call_later(delay, callback, *args, **kwargs):
+        handle = schedule(delay, callback, *args, **kwargs)
+        if getattr(callback, "__self__", None) is panel:
+            alarms[handle] = now + delay, callback, args
+        return handle
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+        for handle, (deadline, callback, args) in list(alarms.items()):
+            if deadline <= now and not handle.cancelled():
+                handle.cancel()
+                callback(*args)
+
+    with _patch.object(W, "time", clock), _patch.object(loop, "call_later", call_later):
+        pending = asyncio.gather(*(panel.theme_upload_bg() for _ in range(8)))
+        try:
+            await asyncio.wait_for(occupied.wait(), 1)
+            assert (await panel.theme_upload_logo()).get("code") == "appearance.draft_capacity"
+        finally:
+            release.set()
+            uploaded = await pending
+        versions = [row["draft"] for row in uploaded]
+        assert (await panel.theme_upload_logo()).get("code") == "appearance.draft_capacity"
+        assert set(versions) == set(panel._theme_drafts) and panel._upload_file.await_count == 8
+        panel._body.return_value = {"tokens": versions[:1]}
+        await panel.theme_draft_release()
+        assert "draft" in await panel.theme_upload_logo()
+        assert "token" in await panel.vision_migration_prepare()
+        panel._compare_jobs["draft"] = {"state": "ready", "expires": now + 100}
+        panel._body.return_value = {"token": "draft"}
+        assert (await panel.vision_compare_release())["released"]
+        panel._body.return_value = {"target": "market"}
+        assert (await panel.conntest())["ok"]
+        advance(30)
+        assert not panel._data_test_cache and panel._migration_previews and panel._compare_results
+        advance(150)
+        assert not panel._migration_previews and panel._compare_results
+        advance(420)
+        assert not panel._compare_results and panel._theme_drafts
+        advance(1200)
+        assert not panel._theme_drafts
+        assert not any(not handle.cancelled() for handle in alarms)
+        assert "draft" in await panel.theme_upload_bg()
+        panel.close()
+        assert not any(not handle.cancelled() for handle in alarms)
+
+
+async def test_font_cache_after_replacement():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    with tempfile.TemporaryDirectory() as directory:
+        panel = _panel()
+        root = Path(directory)
+        renderer = SimpleNamespace(user_font_dir=root)
+        target = root / "selected.ttf"
+        probe = Mock(return_value={"name": "family"})
+        with (
+            _patch.object(_R, "pick_cjk_face", probe),
+            _patch.object(_R._Fonts, "PACKED", []),
+            _patch.object(_R._Fonts, "SYSTEM", []),
+        ):
+            for size in range(1, 5):
+                target.write_bytes(b"f" * size)
+                assert panel._font_library(renderer)[0]["family"] == "family"
+                panel._font_library(renderer)
+                assert probe.call_count == size and len(panel._font_info) == 1
+            target.unlink()
+            assert not panel._font_library(renderer) and not panel._font_info
+
+
+async def test_font_url_and_flare_receipts():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    with tempfile.TemporaryDirectory() as directory:
+        panel = _panel()
+        panel.p.renderer = SimpleNamespace(user_font_dir=Path(directory))
+        panel.p.cfg = {"allow_private_urls": True}
+        panel._import_worker = AsyncMock()
+        panel._fonts_state = dict
+        marker = "private-fixture"
+        for url in (
+            {"path": "font.ttf"},
+            "https://example.invalid:bad/font.ttf",
+            f"https://user:{marker}@example.invalid/font.ttf",
+            "https://example.invalid/" + "a" * 8200 + ".ttf",
+        ):
+            panel._body = AsyncMock(return_value={"url": url})
+            result = await panel.font_import_url()
+            assert result["code"] == "fonts.invalid_url" and marker not in str(result)
+        panel._import_worker.assert_not_called()
+        url = f"https://example.invalid/font.ttf?signature={marker}"
+        panel._body.return_value = {"url": url}
+        assert (await panel.font_import_url())["started"]
+        await panel._font_task
+        panel._import_worker.assert_awaited_once_with(panel.p.renderer, "font.ttf", url)
+        client = panel.p.client
+        client._flare_urls = [f"https://user:{marker}@example.invalid/{marker}/v1?q={marker}"]
+        panel._body.return_value = {"target": "flare"}
+        for reachable in (True, False):
+            client._reach = reachable
+            result = await panel.conntest()
+            assert result["ok"] == reachable and marker not in str(result)
+            assert "https://example.invalid" in result["detail"]
+
+
+for _regression in (
+    test_closed_write_boundaries,
+    test_refresh_stops_on_close,
+    test_panel_public_failures,
+    test_request_and_field_types,
+    test_sync_uploads_and_limits,
+    test_font_download_readiness,
+    test_font_job_terminal_failure,
+    test_theme_reload_rollback,
+    test_close_drains_pending_operations,
+    test_asset_import_reserves_pack,
+    test_close_waits_for_upload_reads,
+    test_idle_cache_expiry_and_capacity,
+    test_font_cache_after_replacement,
+    test_font_url_and_flare_receipts,
+):
+    asyncio.run(_regression())
+    check(_regression.__name__, True)
 
 _language_dialog_chrome()
 

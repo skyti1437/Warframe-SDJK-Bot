@@ -393,7 +393,12 @@ try:
         from unittest.mock import AsyncMock, patch
 
         inst = make_inst()
-        inst.cfg = {"scan_cooldown": 0, "scan_detail_mode": "lazy"}
+        inst.cfg = {
+            "scan_cooldown": 0,
+            "scan_detail_mode": "lazy",
+            "disabled_commands": [],
+            "damage_engine_url": "https://engine.invalid",
+        }
         inst._ocr_busy, inst._ocr_last = set(), {}
         inst._event_has_image = inst._can_send_actions = lambda e: True
         inst._safe_sender = lambda e: "user"
@@ -420,7 +425,6 @@ try:
             patch.object(
                 lo, "to_damage_spec", side_effect=lambda an: {"source": an["weapon"]["name"]}
             ),
-            patch.object(lo, "mod_dps_comparison", return_value=None),
             patch.object(lo, "card_lines", side_effect=lambda *a, **kw: []),
         ):
             first = asyncio.create_task(send("A"))

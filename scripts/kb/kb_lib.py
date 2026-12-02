@@ -13,7 +13,15 @@ import json
 import math
 import os
 import re
+import stat
+import tempfile
+import unicodedata
 from collections import Counter, OrderedDict
+from pathlib import Path, PureWindowsPath
+
+MAX_ZIP_MEMBER_BYTES = 128 * 1024 * 1024
+MAX_ZIP_TOTAL_BYTES = 512 * 1024 * 1024
+ZIP_COPY_CHUNK_BYTES = 64 * 1024
 
 # ---------------------------------------------------------------------------
 # 目录约定（环境变量，2026-09-21 阶段 2 去硬编码）：
@@ -59,13 +67,84 @@ def find_zip(prefix):
     return cands[0]
 
 
-def zip_root(zip_path):
-    """取 zip 内部顶层目录前缀(如 warframe-items-master/)——兼容任意版本号打包。"""
-    import zipfile as _zf
+def _zip_parts(name):
+    parts = name.split("/")
+    if any(
+        part in {"", ".", ".."}
+        or part.endswith((" ", "."))
+        or any(c in part for c in "\\:\0")
+        or PureWindowsPath(part).is_reserved()
+        for part in parts
+    ):
+        raise ValueError("ZIP 包含无效路径")
+    return parts
 
-    with _zf.ZipFile(zip_path) as z:
-        first = z.namelist()[0]
-    return first.split("/")[0] + "/"
+
+def zip_root(archive):
+    """取 zip 内部顶层目录前缀(如 warframe-items-master/)——兼容任意版本号打包。"""
+    entries = archive.infolist()
+    if not entries:
+        raise ValueError("ZIP 为空")
+    first = entries[0].orig_filename
+    parts = _zip_parts(first.removesuffix("/"))
+    if len(parts) == 1 and not first.endswith("/"):
+        raise ValueError("ZIP 缺少顶层目录")
+    return parts[0] + "/"
+
+
+def extract_zip_members(archive, base, folder, members):
+    """核对选中成员和输出路径，逐个流式写入后替换目标。"""
+    root = Path(base).resolve()
+    planned = {}
+    files = set()
+    folders = set()
+    total = 0
+    for info, relative in members:
+        _zip_parts(info.orig_filename)
+        file_type = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
+        if info.is_dir() or file_type not in (0, stat.S_IFREG):
+            raise ValueError("ZIP 成员必须为普通文件")
+        total += info.file_size
+        if info.file_size > MAX_ZIP_MEMBER_BYTES or total > MAX_ZIP_TOTAL_BYTES:
+            raise ValueError("ZIP 解包内容超过大小上限")
+        parts = _zip_parts(relative)
+        key = tuple(unicodedata.normalize("NFC", part).casefold() for part in parts)
+        parents = {key[:index] for index in range(1, len(key))}
+        if key in files or key in folders or files & parents:
+            raise ValueError("ZIP 含冲突的输出路径")
+        files.add(key)
+        folders.update(parents)
+
+        target = root
+        for part in (folder, *parts):
+            target /= part
+            if target.is_symlink():
+                raise ValueError("ZIP 输出路径包含符号链接")
+        planned[target] = info
+
+    (root / folder).mkdir(parents=True, exist_ok=True)
+    for target, info in planned.items():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = None
+        try:
+            with (
+                archive.open(info) as source,
+                tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp,
+            ):
+                temp_path = Path(tmp.name)
+                remaining = info.file_size
+                while chunk := source.read(min(remaining + 1, ZIP_COPY_CHUNK_BYTES)):
+                    remaining -= len(chunk)
+                    if remaining < 0:
+                        raise ValueError("ZIP 成员超出声明大小")
+                    tmp.write(chunk)
+                if remaining:
+                    raise ValueError("ZIP 成员短于声明大小")
+            temp_path.replace(target)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+    return len(planned)
 
 
 DATA = kb_data_dir()

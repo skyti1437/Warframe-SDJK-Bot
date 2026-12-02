@@ -48,11 +48,13 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
+import shlex
 import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
 
 # 清单 schema：1 = 两列 [路径, md5]；2 = 三列 [路径, md5, md5_lf]（2026-10-17 加）。
@@ -130,7 +132,13 @@ def scan_tree(root: Path, *, deployment=False) -> dict[str, FileHash]:
     """只读扫描一棵树 → {posix 相对路径: FileHash}。不修改任何文件、不跟随符号链接。"""
     out: dict[str, FileHash] = {}
     root = root.resolve()
-    for dirpath, dirnames, filenames in os.walk(root):
+    if not root.is_dir():
+        sys.exit(f"[tri_sync_audit] 扫描根目录不存在：{root}")
+
+    def unreadable(exc):
+        sys.exit(f"[tri_sync_audit] 无法遍历目录：{exc}")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable):
         rel_dir = Path(dirpath).relative_to(root)
         if rel_dir.parts and rel_dir.parts[0] in TOP_EXCLUDE:
             dirnames[:] = []
@@ -159,16 +167,47 @@ def load_tree(arg: str, *, deployment=False) -> dict[str, FileHash]:
     （⇒ 不给「仅行尾不同」标记，也不影响「以字节为准」的需传判定）。
     """
     p = Path(arg)
-    if p.suffix.lower() == ".json":
-        data = json.loads(p.read_text(encoding="utf-8"))
-        out: dict[str, FileHash] = {}
-        for row in data["files"]:
-            if deployment and not _deployment_path(row[0]):
-                continue
-            out[row[0]] = FileHash(row[1], row[2] if len(row) >= 3 else None)
-        return out
     if p.is_dir():
         return scan_tree(p, deployment=deployment)
+    if p.suffix.lower() == ".json":
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            sys.exit(f"[tri_sync_audit] 无法读取清单 {p}：{exc}")
+        schema = data.get("schema") if isinstance(data, dict) else None
+        if type(schema) is not int or schema not in (SCHEMA_LEGACY, SCHEMA):
+            sys.exit("[tri_sync_audit] 清单版本无效")
+        rows = data.get("files")
+        if not isinstance(rows, list) or (
+            "file_count" in data
+            and (type(data["file_count"]) is not int or data["file_count"] != len(rows))
+        ):
+            sys.exit("[tri_sync_audit] 清单文件数与内容不符")
+        out: dict[str, FileHash] = {}
+        for i, row in enumerate(rows, 1):
+            if not isinstance(row, list) or len(row) != schema + 1:
+                sys.exit(f"[tri_sync_audit] 清单第 {i} 行列数无效")
+            rel, md5 = row[:2]
+            md5_lf = row[2] if schema == SCHEMA else None
+            if (
+                not isinstance(rel, str)
+                or any(part in ("", ".", "..") for part in rel.split("/"))
+                or "\\" in rel
+                or PureWindowsPath(rel).drive
+                or "\0" in rel
+                or rel in out
+                or not isinstance(md5, str)
+                or not re.fullmatch(r"[a-fA-F0-9]{32}", md5)
+                or (
+                    md5_lf is not None
+                    and (
+                        not isinstance(md5_lf, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", md5_lf)
+                    )
+                )
+            ):
+                sys.exit(f"[tri_sync_audit] 清单第 {i} 行路径重复或路径、摘要无效")
+            out[rel] = FileHash(md5.lower(), md5_lf.lower() if md5_lf else None)
+        return {rel: h for rel, h in out.items() if not deployment or _deployment_path(rel)}
     sys.exit(f"[tri_sync_audit] 无法读取树：{arg}（应为目录或清单 json）")
 
 
@@ -298,6 +337,8 @@ OPS_PREFIX = ".zcode/skills/astrbot-server-triage/scripts/automations/"
 
 def _match_face(profile: str, rel: str) -> str | None:
     """路径属于该 profile 的哪一面：``runtime`` / ``tools`` / ``None``（不进计划）。"""
+    if any(part.startswith("._") for part in rel.split("/")):
+        return None
     if profile == "plugin":
         if rel in PLUGIN_RUNTIME_EXACT or rel.startswith(PLUGIN_RUNTIME_PREFIX):
             return "runtime"
@@ -444,14 +485,14 @@ def _plan_commands(
         ):
             new_dirs.append(parent)
     for d in new_dirs:
-        cmds.append(f"ssh {SSH_HOST} 'mkdir -p ~/astrbot_plugin_warframe/{d}'")
+        mkdir = "mkdir -p ~/astrbot_plugin_warframe/" + shlex.quote(d)
+        cmds.append(shlex.join(["ssh", SSH_HOST, mkdir]))
     for rel in transfer:
-        cmds.append(f"scp {rel} {SSH_HOST}:~/astrbot_plugin_warframe/{rel}")
+        cmds.append(shlex.join(["scp", rel, f"{SSH_HOST}:~/astrbot_plugin_warframe/{rel}"]))
     if transfer:
-        cmds.append("md5sum " + " ".join(transfer))
-        cmds.append(
-            f"ssh {SSH_HOST} 'cd ~/astrbot_plugin_warframe && md5sum " + " ".join(transfer) + "'"
-        )
+        checksum = shlex.join(["md5sum", *transfer])
+        cmds.append(checksum)
+        cmds.append(shlex.join(["ssh", SSH_HOST, "cd ~/astrbot_plugin_warframe && " + checksum]))
     if profile == "plugin":
         cmds.append(f"ssh {SSH_HOST} 'cd ~/astrbot_plugin_warframe && ./deploy.sh'")
         code = action["code"]

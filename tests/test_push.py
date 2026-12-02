@@ -8,6 +8,7 @@ import copy
 import sys
 import tempfile
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -195,6 +196,40 @@ check(
 )
 
 asyncio.run(main())
+
+
+async def fissure_windows():
+    from unittest.mock import AsyncMock, patch
+
+    with tempfile.TemporaryDirectory() as folder:
+        client = FakeClient()
+        origin = "fixture://fissures"
+        store = SubscriptionStore(Path(folder) / "subs.json")
+        sub = Subscription(origin, "pc", "裂隙")
+        daemon = PushDaemon(client, store, AsyncMock(), FakeLogger())
+        now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        row = {
+            "missionType": "Capture",
+            "node": "Ukko",
+            "expiry": _iso(now + timedelta(minutes=30)),
+        }
+        client.fissures = AsyncMock(
+            return_value=[
+                dict(row, id="live"),
+                dict(row, id="next", activation=_iso(now + timedelta(seconds=1))),
+                dict(row, id="old", expiry=_iso(now)),
+            ]
+        )
+        with patch("time.time", return_value=now.timestamp()):
+            assert not await daemon._snapshot_diff("pc", [sub])
+            assert daemon._last["pc"]["fissure_ids"] == ["live"]
+        with patch("time.time", return_value=now.timestamp() + 1):
+            events = await daemon._snapshot_diff("pc", [sub])
+            assert [key for _, key, _ in events] == ["next"]
+            assert not await daemon._snapshot_diff("pc", [sub])
+
+
+asyncio.run(fissure_windows())
 
 # —— 取消选择器（2026-09-14 修「蹲 取消 裂隙 捕获 把全群订阅删光」）——
 from core.push import build_cancel_selector  # noqa: E402
@@ -507,6 +542,8 @@ from core.formatters import palladino_shop as _pshop  # noqa: E402
 
 
 async def sliver_scenario():
+    from unittest.mock import patch
+
     tmp5 = Path(tempfile.mkdtemp())
     st = SubscriptionStore(tmp5 / "subs_sliver.json")
     sent_l: list[tuple[str, str]] = []
@@ -532,6 +569,10 @@ async def sliver_scenario():
     fmt_mod._now = lambda: boundary - timedelta(minutes=30)
     await d.tick()
     check("A3 首轮只建基线不推", sent_l == [], str(sent_l))
+    with patch("core.push.palladino_shop", return_value={"rotation": {"epoch": "invalid"}}):
+        await d.tick()
+    await d.tick()
+    check("A3 坏缓存与同轮恢复均不触发重置", sent_l == [], str(sent_l))
     fmt_mod._now = lambda: boundary + timedelta(minutes=30)
     await d.tick()
     fmt_mod._now = orig
@@ -1643,7 +1684,10 @@ async def z_pause_scenarios():
         await d.tick()
 
         async def fail(u, text, at=None):
-            raise RuntimeError("timeout")
+            raise TimeoutError(
+                "uid=USER_FIXTURE credential=TOKEN_FIXTURE "
+                "https://example.invalid/image?signature=SIGNATURE_FIXTURE"
+            )
 
         d.send = fail
         for i in range(push_mod.FAIL_PURGE_THRESHOLD):
@@ -1676,8 +1720,13 @@ async def z_pause_scenarios():
         str(p),
     )
     check(
-        "暂停 reason = 异常短文本，且不含会话号",
-        "timeout" in str(p["reason"]) and "g1" not in str(p["reason"]),
+        "暂停持久化与日志只输出失败分类",
+        p["reason"] == "delivery_timeout"
+        and any("delivery_timeout" in line for line in lg.warn_lines)
+        and all(
+            marker not in gpath1.read_text(encoding="utf-8") + "\n".join(lg.warn_lines)
+            for marker in ("USER_FIXTURE", "TOKEN_FIXTURE", "SIGNATURE_FIXTURE")
+        ),
         str(p["reason"]),
     )
     gs_reload = GroupStore(gpath1)
@@ -2123,12 +2172,12 @@ async def z_store_failure_scenarios():
     finally:
         store_mod.logger = real_logger
     calls = []
-    real_fsync = store_mod.os.fsync
-    store_mod.os.fsync = lambda fd: (calls.append(fd), real_fsync(fd))[1]
+    real_fsync = os.fsync
+    os.fsync = lambda fd: (calls.append(fd), real_fsync(fd))[1]
     try:
         await s5.add(_zsub("g1", "夜灵"))
     finally:
-        store_mod.os.fsync = real_fsync
+        os.fsync = real_fsync
     check("P3-2 save 在 replace 前 fsync", len(calls) == 1 and p.exists())
 
 
@@ -2148,7 +2197,7 @@ async def z_cancel_scenarios():
     await asyncio.sleep(0.05)
     check(
         "发送子任务内部取消只记录投递失败",
-        t.done() and not t.cancelled() and any("发送被取消" in x for x in lg.warn_lines),
+        t.done() and not t.cancelled() and any("delivery_failed" in x for x in lg.warn_lines),
         str(lg.warn_lines),
     )
     # 守护任务真的在「发送中」被取消（stop/重载）⇒ 继续上抛，任务以取消结束，且有日志
@@ -2534,6 +2583,16 @@ def t_log_masks_session_id():
         "★ 日志会话号打码：aiocqhttp:GroupMessage:987654321 → 98*****21",
         mask_umo("aiocqhttp:GroupMessage:987654321") == "aiocqhttp:GroupMessage:98*****21",
     )
+    from core.logging_compat import mask_id, mask_in_text
+
+    session = "member:test_group:example"
+    origin = f"bot:GroupMessage:{session}"
+    masked = f"bot:GroupMessage:{mask_id(session)}"
+    check(
+        "复合会话标识从消息类型后整体遮罩",
+        mask_umo(origin) == masked
+        and mask_in_text(f"{origin} / {session}", origin) == f"{masked} / {mask_id(session)}",
+    )
     import ast as _ast
 
     _src = (Path(__file__).resolve().parent.parent / "core" / "push.py").read_text(encoding="utf-8")
@@ -2553,9 +2612,10 @@ t_log_masks_session_id()
 
 
 def t_exception_text_masked():
-    """验证日志与面板暂停原因均遮盖异常文本中的会话号。"""
+    """发送异常与历史暂停记录映射到固定分类。"""
     from core.logging_compat import mask_in_text
-    from core.push import _brief_reason
+    from core.push import _delivery_failure_reason
+    from core.store import push_pause_reason
 
     umo = "test:GroupMessage:987654321"
     err = RuntimeError(f"send failed target={umo}; group 987654321 gone")
@@ -2564,7 +2624,8 @@ def t_exception_text_masked():
         "异常原文里的完整会话标识与会话号都打码", "987654321" not in out and "98*****21" in out, out
     )
     check(
-        "面板暂停原因同样打码", "987654321" not in _brief_reason(err, umo), _brief_reason(err, umo)
+        "未知发送异常和旧暂停原文归为同一个固定分类",
+        _delivery_failure_reason(err) == push_pause_reason(str(err)) == "delivery_failed",
     )
     import ast as _ast
 
@@ -2578,7 +2639,7 @@ def t_exception_text_masked():
         and "mask_umo" in _ast.unparse(n)
     ]
     check(
-        "★ 带会话号的推送日志里，异常原文都经过 mask_in_text（不直接传 err / exc）",
+        "★ 带会话号的推送日志里，异常原文不直接传入",
         bare == [],
         str(bare),
     )
@@ -2694,10 +2755,16 @@ async def t_terminate_cancellation():
                             f"卸载{mode}：收尾后传播取消",
                             isinstance(results[0], asyncio.CancelledError),
                         )
-                    elif mode == "close_error":
+                    elif mode in ("close_error", "stop_error"):
+                        step = "连接池关闭" if mode == "close_error" else "推送守护停止"
                         check(
-                            "卸载：连接池关闭异常被记录并正常收尾",
-                            results == [None] and any("close probe" in line for line in log.lines),
+                            f"卸载：{step}异常分类被记录并正常收尾",
+                            results == [None]
+                            and any(f"{step}收尾异常：RuntimeError" in line for line in log.lines)
+                            and all(
+                                "close probe" not in line and "stop probe" not in line
+                                for line in log.lines
+                            ),
                         )
                     else:
                         check(f"卸载{mode}：全部调用正常结束", all(x is None for x in results))
@@ -2725,19 +2792,21 @@ async def t_terminate_cancellation():
 
         from unittest.mock import AsyncMock, Mock
 
-        for failure in (
-            "panel",
-            "scan",
-            "simulations",
-            "begin",
-            "ocr",
-            "installer",
-            "engine",
-            "bridge",
-            "stop",
-            "stats",
-            "http",
-        ):
+        expected_logs = {
+            "panel": "停用面板异常",
+            "scan": "关闭识卡队列异常",
+            "simulations": "关闭模拟队列异常",
+            "begin": "关闭连接池入口异常",
+            "ocr": "本地紫卡 OCR 关闭收尾异常",
+            "installer": "本地 OCR 部署任务关闭收尾异常",
+            "engine": "独立伤害引擎关闭收尾异常",
+            "bridge": "按钮回调关闭收尾异常",
+            "stop": "推送守护停止收尾异常",
+            "stats": "指令统计落盘收尾异常",
+            "http": "连接池关闭收尾异常",
+        }
+        for failure, expected_log in expected_logs.items():
+            log_start = len(log.lines)
             calls = []
 
             def hook(label, asynchronous=False):
@@ -2778,7 +2847,8 @@ async def t_terminate_cancellation():
                     "stats",
                     "http",
                 ]
-                and any("组件探针 " + failure in line for line in log.lines),
+                and any(f"{expected_log}：RuntimeError" in line for line in log.lines[log_start:])
+                and all("组件探针" not in line for line in log.lines[log_start:]),
                 str(calls),
             )
 
@@ -2822,7 +2892,9 @@ async def t_terminate_cancellation():
             await asyncio.sleep(0)
             check(
                 "卸载超时：迟到异常被记录并解除引用",
-                not obj._terminate_pending and any("late stop probe" in line for line in log.lines),
+                not obj._terminate_pending
+                and any("推送守护停止收尾异常：RuntimeError" in line for line in log.lines)
+                and all("late stop probe" not in line for line in log.lines),
             )
         obj = Host()
         obj.client = WarframeClient(flare_enabled=False)
@@ -3761,7 +3833,7 @@ async def t_json_store_async_write():
         for fail_first in (False, True):
             entered, release = threading.Event(), threading.Event()
             calls, active, peak = [], [0], [0]
-            real_fsync = store_mod.os.fsync
+            real_fsync = os.fsync
 
             def slow_fsync(fd):
                 active[0] += 1
@@ -3778,7 +3850,7 @@ async def t_json_store_async_write():
                 finally:
                     active[0] -= 1
 
-            with patch.object(store_mod.os, "fsync", slow_fsync):
+            with patch.object(os, "fsync", slow_fsync):
                 first = asyncio.create_task(store.save())
                 for _ in range(200):
                     if entered.is_set():
@@ -3819,7 +3891,7 @@ async def t_json_store_async_write():
 
         # 非取消的故障须把原始异常交还调用方，且 fsync/replace 两处失败均保旧。
         for boundary in ("fsync", "replace"):
-            target = store_mod.os if boundary == "fsync" else Path
+            target = os if boundary == "fsync" else Path
             store._data["记录"]["value"] = 4
             with patch.object(target, boundary, side_effect=OSError("注入写盘失败")):
                 try:
@@ -3964,7 +4036,8 @@ async def t_shared_bounty_poll():
 
     d.tick_hook = hook
 
-    async def get(url, **kwargs):
+    @asynccontextmanager
+    async def stream(method, url, **kwargs):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -3973,7 +4046,7 @@ async def t_shared_bounty_poll():
                 await asyncio.Event().wait()
             finally:
                 cancelled.set()
-        return httpx.Response(
+        yield httpx.Response(
             200,
             request=httpx.Request("GET", url),
             json={
@@ -3984,7 +4057,7 @@ async def t_shared_bounty_poll():
             },
         )
 
-    client.http.get = get
+    client.http.stream = stream
     player = asyncio.create_task(client.bounty_cycle())
     try:
         await asyncio.wait_for(started.wait(), 1)
@@ -4752,6 +4825,122 @@ async def s2_normalized_push_facts():
 
 
 asyncio.run(s2_normalized_push_facts())
+
+
+async def test_failure_state_follows_live_subscriptions():
+    from unittest.mock import AsyncMock
+
+    with tempfile.TemporaryDirectory() as folder:
+        store = SubscriptionStore(Path(folder) / "subs.json")
+        daemon = PushDaemon(
+            ScriptClient(), store, AsyncMock(side_effect=TimeoutError()), FakeLogger()
+        )
+        await store.sync([_zsub(umo, once=False) for umo in ("gone", "active")])
+        for umo in ("gone", "active"):
+            assert await daemon._send_guarded(umo, "msg", []) == "fail"
+            assert await daemon._send_guarded(umo, "msg", []) == "fail"
+        assert daemon._fail_count == {"gone": 1, "active": 1}
+        await daemon._write_pause("gone", {"since": time.time(), "next_try": time.time() + 60})
+        await store.remove(lambda s: s.umo == "gone")
+        await daemon.tick()
+        check(
+            "取消最后一条订阅后回收会话失败状态，保留活跃会话计数",
+            daemon._fail_count == {"active": 1}
+            and "gone" not in daemon._fail_tick
+            and not daemon._pause_of("gone"),
+        )
+        await store.sync([])
+        await daemon.tick()
+        check(
+            "空闲轮也回收最后一个会话的失败记录", not daemon._fail_count and not daemon._fail_tick
+        )
+
+
+async def test_reload_fences_group_settings_write():
+    import threading
+    from unittest.mock import patch
+    from core import store as store_mod
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+
+        def generation():
+            groups = store_mod.GroupStore(root / "groups.json")
+            return PushDaemon(
+                None, SubscriptionStore(root / "subs.json"), None, FakeLogger(), groups=groups
+            )
+
+        old = generation()
+        await old.groups.set_switch("room", "push", True)
+        real_fsync = os.fsync
+        ready, release = asyncio.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def delay_first(fd):
+            if not ready.is_set():
+                loop.call_soon_threadsafe(ready.set)
+                assert release.wait(5)
+            return real_fsync(fd)
+
+        with patch.object(os, "fsync", side_effect=delay_first):
+            late = asyncio.create_task(old.groups.set_pause("room", {"fails": 5}))
+            try:
+                await asyncio.wait_for(ready.wait(), 2)
+                fresh = generation()
+                await fresh.groups.set_lang("room", "en")
+            finally:
+                release.set()
+                (result,) = await asyncio.gather(late, return_exceptions=True)
+        reread = store_mod.GroupStore(fresh.groups.path)
+        check("旧代未提交的群设置在接管时拒绝", isinstance(result, OSError))
+        check(
+            "接管后群设置存档与新实例一致，旧代不能恢复暂停",
+            reread.get("room") == fresh.groups.get("room")
+            and reread.lang("room") == "en"
+            and not reread.pause_of("room"),
+        )
+        (result,) = await asyncio.gather(
+            old.groups.set_switch("room", "push", False), return_exceptions=True
+        )
+        check(
+            "旧实例的后续修改也不能覆盖现有群设置",
+            isinstance(result, OSError)
+            and store_mod.GroupStore(fresh.groups.path).get("room")["push"],
+        )
+
+
+def test_invalid_subscription_warnings_are_bounded():
+    from unittest.mock import patch
+    from core import store
+
+    with tempfile.TemporaryDirectory() as folder, patch.object(store.logger, "warning") as warning:
+        path = Path(folder) / "subscriptions.json"
+        valid = _zsub()
+        path.write_text(json.dumps([valid.to_dict(), *range(12)]))
+        saved = SubscriptionStore(path)
+        saved.BAD_WARNING_LIMIT = 4
+        assert [sub.sid for sub in saved.all()] == [valid.sid]
+        first = warning.call_count
+        saved.all()
+        check(
+            "大量坏订阅只留下有限去重记录，轮询不重复刷日志",
+            0 < len(saved._bad_warned) <= saved.BAD_WARNING_LIMIT
+            and first == warning.call_count
+            and first <= saved.BAD_WARNING_LIMIT + 1,
+        )
+        path.write_text(json.dumps([valid.to_dict(), "new-bad-row"]))
+        saved.load()
+        check(
+            "重新读取订阅后释放旧记录，新坏条目仍有告警",
+            [sub.sid for sub in saved.all()] == [valid.sid]
+            and len(saved._bad_warned) == 1
+            and warning.call_count == first + 1,
+        )
+
+
+test_invalid_subscription_warnings_are_bounded()
+asyncio.run(test_failure_state_follows_live_subscriptions())
+asyncio.run(test_reload_fences_group_settings_write())
 
 if FAILED:
     print(f"共 {len(FAILED)} 项失败：{FAILED}")

@@ -56,6 +56,7 @@ PLATFORM_ALIASES = {
 }
 PLATFORM_DISPLAY = {"pc": "国际服", "ps": "国际服", "xb": "国际服", "sw": "国际服"}
 
+MAX_COMMAND_CHARS = 16 * 1024
 _MODIFIER_RE = re.compile(r"^-(?P<body>[A-Za-z0-9]+)$")
 _COMMAND_FLAGS = frozenset((*PLATFORMS, "w", "t", "r"))
 
@@ -114,8 +115,8 @@ COMMAND_ALIASES: dict[str, set[str]] = {
     "wiki": {"wiki", "wk", "维基"},
     "valence": {"武器融合", "融合"},
     "damage": {"伤害", "伤害计算"},
-    "scan": {"识卡", "读卡", "配卡识别", "识图", "识别配卡"},
-    "scandamage": {"识卡伤害", "扫伤害"},
+    "scan": {"識卡", "辨識配裝", "辨識", "识卡", "读卡", "配卡识别", "识图", "识别配卡"},
+    "scandamage": {"配裝傷害", "識卡傷害", "识卡伤害", "扫伤害"},
     "loadoutrecommend": {"配卡推荐"},
     # ---- 市场与查价 ----
     "wm": {"wm"},
@@ -785,9 +786,6 @@ def _is_command_modifier(token: str) -> bool:
     )
 
 
-_TC_CALENDAR_WORD = "日曆"
-
-
 def _find_command(
     tokens: list[str],
     alias_table: dict[str, str],
@@ -806,11 +804,14 @@ def _find_command(
             and index not in quoted
             and index + 1 < len(tokens)
             and index + 1 not in quoted
-            and tokens[index + 1] == _TC_CALENDAR_WORD
-            and reviewed
-            and reviewed.get(_TC_CALENDAR_WORD) == ("calendar", None)
         ):
-            return index + 1, tokens[index + 1]
+            word = tokens[index + 1]
+            if (
+                ALIAS_TO_COMMAND.get(word.lower()) == "calendar"
+                or EN_ALIAS_TO_COMMAND.get(word.lower()) == "calendar"
+                or (reviewed and reviewed.get(command_word(word)) == ("calendar", None))
+            ):
+                return index + 1, word
         if low in alias_table:
             return index, tok
         if reviewed and index not in quoted and command_word(tok) in reviewed:
@@ -833,8 +834,13 @@ def _find_command(
 
 def parse(message: str, *, extra_commands: Optional[dict[str, str]] = None) -> Parsed:
     """把一条消息解析为 Parsed。没有命中主指令时 command 为 None。"""
+    if len(message) > MAX_COMMAND_CHARS:
+        return Parsed()
     res = Parsed(raw=message)
-    words = list(_tokenize(message.strip()))
+    text = message.strip()
+    if text.startswith("/"):
+        return res
+    words = list(_tokenize(text))
     tokens = [token for token, _ in words]
     quoted = {index for index, (_, wrapped) in enumerate(words) if wrapped}
     locales = i18n.registry()
@@ -859,7 +865,9 @@ def parse(message: str, *, extra_commands: Optional[dict[str, str]] = None) -> P
         ):
             alias_table[tokens[0].lower()] = extra_commands[tokens[0].lower()]
 
-    command_index, raw = _find_command(tokens, alias_table, reviewed, quoted)
+    command_index, raw = (
+        (-1, "") if text.startswith(".") else _find_command(tokens, alias_table, reviewed, quoted)
+    )
     if raw:
         low = raw.lower()
         res.command_raw = raw
@@ -873,7 +881,7 @@ def parse(message: str, *, extra_commands: Optional[dict[str, str]] = None) -> P
 
     calendar_year = (
         command_index - 1
-        if raw == _TC_CALENDAR_WORD
+        if res.command == "calendar"
         and command_index > 0
         and tokens[command_index - 1] == "1999"
         and command_index - 1 not in quoted
@@ -886,11 +894,14 @@ def parse(message: str, *, extra_commands: Optional[dict[str, str]] = None) -> P
             if suffix := tok[len(raw) :]:
                 res.content.append(suffix)
             continue
-        if (reviewed or locales.command_aliases) and index in quoted:
+        if index in quoted:
             res.quoted_content.add(len(res.content))
             res.content.append(tok)
             continue
         if res.command in ("analysis", "loadoutrecommend") and _typed_negative_stat(tok):
+            res.content.append(tok)
+            continue
+        if res.command in ("wr", "rm") and tok.startswith("-") and _PRICE_RE.fullmatch(tok):
             res.content.append(tok)
             continue
         m = _MODIFIER_RE.match(tok)
@@ -914,8 +925,8 @@ def parse(message: str, *, extra_commands: Optional[dict[str, str]] = None) -> P
             elif body == "r":
                 res.whisper = True
                 res.modifiers.append(tok)
-            elif body.isdigit() and int(body) >= 1:
-                res.page = int(body)
+            elif body.isdigit() and 0 < len(digits := body.lstrip("0")) <= 9:
+                res.page = int(digits)
                 res.modifiers.append(tok)
             elif res.command in ("wr", "rm") and _wr_negative_stat(tok):
                 res.content.append(tok)
@@ -1493,25 +1504,101 @@ _CN_STAT_INPUT_ALIASES: dict[str, tuple[str, ...]] = {
     "damage_vs_techrot": ("对技术腐化伤害", "对技术腐化的伤害", "技术腐化伤害"),
 }
 # <<< CN-LOCALE-TABLE
+RIVEN_STAT_TC: dict[str, str] = {
+    "melee_damage": "近戰傷害",
+    "damage": "傷害",
+    "crit_chance": "暴擊機率",
+    "crit_damage": "暴擊傷害",
+    "multishot": "多重射擊",
+    "fire_rate": "射速",
+    "attack_speed": "攻擊速度",
+    "status_chance": "狀態觸發機率",
+    "status_duration": "狀態持續時間",
+    "range": "範圍",
+    "initial_combo": "起始連擊數",
+    "combo_duration": "連擊持續時間",
+    "heavy_attack_efficiency": "重擊效率",
+    "extra_combo_count": "機率額外獲得連擊數",
+    "combo_gain_chance": "機率獲得連擊數",
+    "finisher_damage": "處決傷害",
+    "slide_crit": "滑行攻擊暴擊機率",
+    "slash_damage": "切割",
+    "impact_damage": "衝擊",
+    "puncture_damage": "穿刺",
+    "heat_damage": "火焰",
+    "cold_damage": "冰凍",
+    "toxin_damage": "毒素",
+    "electric_damage": "電擊",
+    "damage_vs_grineer": "對 Grineer 傷害",
+    "damage_vs_corpus": "對 Corpus 傷害",
+    "damage_vs_infested": "對 Infested 傷害",
+    "magazine_capacity": "彈匣容量",
+    "ammo_max": "彈藥最大值",
+    "projectile_speed": "投射物速度",
+    "punch_through": "穿透",
+    "reload_speed": "裝填速度",
+    "recoil": "武器後座力",
+    "zoom": "變焦",
+    "gas_damage": "毒氣傷害",
+    "corrosive_damage": "腐蝕傷害",
+    "viral_damage": "病毒傷害",
+    "radiation_damage": "輻射傷害",
+    "blast_damage": "爆炸傷害",
+    "magnetic_damage": "磁力傷害",
+    "damage_vs_orokin": "對 Orokin 傷害",
+    "damage_vs_scaldra": "對清剿隊傷害",
+    "damage_vs_techrot": "對科腐者傷害",
+    "weakpoint_damage": "弱點傷害",
+    "weakpoint_crit_chance": "弱點暴擊機率",
+    "status_damage": "狀態傷害",
+    "ammo_efficiency": "彈藥效率",
+    "reload_holstered": "收起武器時彈匣每秒自動裝填",
+    "melee_heavy_attack_damage": "重擊傷害",
+    "melee_heavy_attack_charge": "重擊蓄力攻擊速率",
+    "melee_parry_angle": "招架角度",
+    "melee_slam_damage": "震地傷害",
+}
 _TC_STAT_INPUT_ALIASES: dict[str, tuple[str, ...]] = {
-    "melee_damage": ("基傷", "傷害"),
-    "crit_chance": ("暴擊機率",),
-    "crit_damage": ("暴傷", "爆傷", "暴擊傷害"),
-    "multishot": ("多重射擊", "多射"),
+    "melee_damage": ("基傷", RIVEN_STAT_TC["damage"]),
+    "crit_damage": ("暴傷", "爆傷"),
+    "multishot": ("多射",),
+    "attack_speed": ("近戰攻擊速度",),
     "status_chance": ("觸發", "觸發機率", "觸率"),
     "slide_crit": ("滑行暴擊",),
-    "range": ("範圍", "攻擊範圍"),
+    "range": ("攻擊範圍", "近戰攻擊範圍"),
     "initial_combo": ("連擊", "初始連擊"),
-    "combo_duration": ("連擊持續時間",),
-    "impact_damage": ("衝擊",),
-    "cold_damage": ("冰凍",),
-    "electric_damage": ("電擊",),
-    "magazine_capacity": ("彈匣", "彈匣容量"),
+    "magazine_capacity": ("彈匣",),
     "projectile_speed": ("飛行速度",),
-    "reload_speed": ("裝填", "裝填速度"),
-    "recoil": ("後座力", "武器後座力"),
-    "zoom": ("變焦",),
+    "reload_speed": ("裝填",),
+    "recoil": ("後座力",),
+    "reload_holstered": ("收納時，重新裝填彈匣",),
+    "melee_heavy_attack_damage": ("重擊時，近戰傷害", "重擊時近戰傷害"),
+    "melee_slam_damage": ("震地攻擊傷害", "震波傷害"),
 }
+for _sid, _name in RIVEN_STAT_TC.items():
+    if _sid != "damage":
+        _TC_STAT_INPUT_ALIASES[_sid] = (*_TC_STAT_INPUT_ALIASES.get(_sid, ()), _name)
+_TC_ELEMENT_DAMAGE_SUFFIX = "傷害"
+for _sid in (
+    "slash_damage",
+    "impact_damage",
+    "puncture_damage",
+    "heat_damage",
+    "cold_damage",
+    "toxin_damage",
+    "electric_damage",
+):
+    _TC_STAT_INPUT_ALIASES[_sid] += (RIVEN_STAT_TC[_sid] + _TC_ELEMENT_DAMAGE_SUFFIX,)
+_TC_ELEMENT_NAMES = {
+    "gas_damage": "毒氣",
+    "corrosive_damage": "腐蝕",
+    "viral_damage": "病毒",
+    "radiation_damage": "輻射",
+    "blast_damage": "爆炸",
+    "magnetic_damage": "磁力",
+}
+for _sid, _name in _TC_ELEMENT_NAMES.items():
+    _TC_STAT_INPUT_ALIASES[_sid] += (_name,)
 for _sid, _names in (*_CN_STAT_INPUT_ALIASES.items(), *_TC_STAT_INPUT_ALIASES.items()):
     _cur = RIVEN_STAT_ALIASES[_sid]
     if isinstance(_cur, set):
@@ -1701,6 +1788,12 @@ def _join_stat_tokens(content: Iterable[str]) -> Iterable[str]:
     lookup, _, word_max = _active_stat_lookup()
     i = 0
     while i < len(tokens):
+        if i + 2 < len(tokens) and tokens[i + 1] in ("-", "~", "～", "–", "−"):
+            price_range = "".join(tokens[i : i + 3])
+            if _PRICE_RANGE_RE.fullmatch(command_word(price_range).replace("−", "-")):
+                yield price_range
+                i += 3
+                continue
         # 双持武器名中的 & 两侧属于同一个名称，不能把其中一侧当词条。
         if i + 2 < len(tokens) and tokens[i + 1] in ("&", "＆"):
             yield " ".join(tokens[i : i + 3])
@@ -1720,7 +1813,7 @@ def _join_stat_tokens(content: Iterable[str]) -> Iterable[str]:
 
 
 def _wr_price(q: WRQuery, raw: str) -> bool:
-    token = raw.casefold()
+    token = unicodedata.normalize("NFKC", raw).casefold().replace("−", "-")
     lower = upper = None
     if match := _PRICE_RANGE_RE.fullmatch(token):
         lower, upper = map(Decimal, match.groups())
@@ -1938,6 +2031,7 @@ class WMQuery:
     buy: bool = False  # 收购（查看收购单）
     group_buy: Optional[list[tuple[str, int]]] = None  # 合购 [(item, qty)]
     group_buy_dropped: int = 0  # 合购超出 GROUP_BUY_MAX 被忽略的项数（回复里提示）
+    invalid_group_buy: bool = False
     quantity: Optional[int] = None  # 3个 -> 同时出售 >= 3
     rank: Optional[int] = None  # 零级/满级/3级；满级用 -1 表示
     rank_word: str = ""  # 原始 rank 词（展示用）
@@ -1947,6 +2041,7 @@ class WMQuery:
     part: str = ""  # 部件关键词（蓝图/机体/系统/头部/配件…）
     part_id: str = ""  # canonical part role
     part_en_raw: str = ""  # 英文写的部件词原文（如 "Mesa Prime Neuroptics" 里的 "Neuroptics Blueprint"），供回落重组
+    whole_item: str = ""  # 含部件词的完整候选名，保留原顺序并去掉品级、买卖方向等参数
 
 
 # ★ 部件关键词（2026-09-19 玩家反馈「wm 母牛 蓝图」搜出来全是整套）：
@@ -2106,37 +2201,30 @@ _WM_EN_MODIFIER_WORDS = {
 }
 
 
-def _wm_tail_start(tokens: list[str]) -> int:
+def _wm_tail_start(tokens: list[str], quoted: set[int]) -> int:
     """部件和精炼档仅在尾部的连续修饰段中识别。"""
-    n = len(tokens)
-    low = [t.lower() for t in tokens]
-
-    def _is_mod(i: int) -> int:
-        """tokens[i:] 起头是修饰词则返回占用 token 数，否则 0。"""
-        w = low[i]
-        if i + 1 < n and f"{w} {low[i + 1]}" in WM_PART_EN:
-            return 2
-        if w in WM_PART_EN or w in _WM_EN_REFINE or w in _WM_EN_MODIFIER_WORDS:
-            return 1
-        if re.fullmatch(r"\d+x|x\d+|rank\d+|\d+", w):
-            return 1
-        return 0
-
-    # 末尾连续修饰词段的起点（纯数字只在段内才算，不单独当起点）
-    start = n
-    i = n - 1
-    while i >= 0:
-        two = i >= 1 and f"{low[i - 1]} {low[i]}" in WM_PART_EN
-        if two:
-            start = i - 1
-            i -= 2
-            continue
-        if _is_mod(i) and not (low[i].isdigit() and start == n):
-            start = i
-            i -= 1
-            continue
-        break
-    return start
+    end = len(tokens)
+    while end and end - 1 not in quoted:
+        word = tokens[end - 1].casefold()
+        prev = tokens[end - 2].casefold() if end >= 2 and end - 2 not in quoted else ""
+        if f"{prev} {word}" in WM_PART_EN or (prev == "rank" and word.isdecimal()):
+            end -= 2
+        elif (
+            word in WM_PART_EN
+            or word in _WM_EN_REFINE
+            or word in _WM_EN_MODIFIER_WORDS
+            or word in _REFINEMENT_MAP
+            or word in _PART_STRENGTH
+            or word in ("满级", "零级", "墨染", "收购", "部件", "总图")
+            or re.fullmatch(r"\d+(?:x|个|级)|x\d+|rank\d+", word)
+            or any(
+                tc_filter("wm", kind, word) for kind in ("part", "direction", "rank", "refinement")
+            )
+        ):
+            end -= 1
+        else:
+            break
+    return end
 
 
 WM_PART_IDS = {key: words[0].replace(" ", "_") for key, words in WM_PART_EN_MATCH.items()}
@@ -2166,34 +2254,42 @@ def parse_wm(
     q = WMQuery()
     item_parts: list[str] = []
     raw_parts: list[str] = []
+    name_tokens: list[str] = []
+    embedded_part = False
     tokens = list(content)
     if preset:
         tokens.insert(0, preset)
         quoted = {index + 1 for index in quoted}
-    tail = _wm_tail_start(tokens)
+    tail = _wm_tail_start(tokens, quoted)
     i = 0
     while i < len(tokens):
         tok = tokens[i]
         word = tok.casefold()
-        nxt = tokens[i + 1].casefold() if i + 1 < len(tokens) else ""
+        nxt = tokens[i + 1].casefold() if i + 1 < len(tokens) and i + 1 not in quoted else ""
         in_tail = i >= tail
         part = ""
+        start = i
         if i in quoted:
             item_parts.append(tok)
+            name_tokens.append(tok)
         elif reviewed_part := tc_filter("wm", "part", tok):
             part = _WM_ID_PART[reviewed_part]
         elif refinement := tc_filter("wm", "refinement", tok):
-            q.refinement = _WM_EN_REFINE[refinement]
+            q.refinement = refinement
             q.refinement_word = tok
         elif rank := tc_filter("wm", "rank", tok):
             q.rank = -1 if rank == "max" else 0
             q.rank_word = tok
         elif word in ("收购", "buy", "buying", "wtb") or tc_filter("wm", "direction", tok):
             q.buy = True
-        elif word in ("合购", "group", "groupbuy") and ("," in nxt or "*" in nxt):
-            full = _parse_group_list(tokens[i + 1])
-            q.group_buy = full[:GROUP_BUY_MAX]
-            q.group_buy_dropped = len(full) - len(q.group_buy)
+        elif word in ("合购", "group", "groupbuy") and any(c in nxt for c in ",，*＊"):
+            try:
+                full = _parse_group_list(tokens[i + 1])
+            except ValueError:
+                q.invalid_group_buy = True
+            else:
+                q.group_buy = full[:GROUP_BUY_MAX]
+                q.group_buy_dropped = len(full) - len(q.group_buy)
             i += 1
         elif re.fullmatch(r"(\d+个|\d+x|x\d+)", word):
             q.quantity = int(re.sub(r"\D", "", word))
@@ -2230,11 +2326,19 @@ def parse_wm(
             rest, part = _extract_part(tok)
             if rest:
                 item_parts.append(rest)
+                if part:
+                    embedded_part = True
+                else:
+                    name_tokens.append(tok)
+        if part:
+            name_tokens.extend(tokens[start : i + 1])
         if part and _PART_STRENGTH[part] >= _PART_STRENGTH.get(q.part, -1):
             q.part = part
             q.part_id = WM_PART_IDS[part]
         i += 1
     q.part_en_raw = " ".join(raw_parts)
+    if embedded_part or raw_parts:
+        q.whole_item = " ".join(name_tokens)
     q.item = " ".join(item_parts).strip()
     return q
 
@@ -2249,11 +2353,11 @@ def _parse_group_list(blob: str) -> list[tuple[str, int]]:
         part = part.strip()
         if not part:
             continue
-        if "*" in part:
-            name, _, cnt = part.partition("*")
-            out.append((name.strip(), int(cnt or 1)))
-        else:
-            out.append((part, 1))
+        name, mark, cnt = part.replace("＊", "*").partition("*")
+        qty = 1
+        if not name.strip() or (mark and (not cnt.isdecimal() or (qty := int(cnt)) < 1)):
+            raise ValueError("invalid group buy item or quantity")
+        out.append((name.strip(), qty))
     return out
 
 

@@ -1,4 +1,4 @@
-"""管理员主动触发的冻结本地 OCR 资源安装；不修改识别配置或启用状态。"""
+"""管理员主动部署冻结的本地 OCR 环境并校验配置。"""
 
 from __future__ import annotations
 
@@ -8,13 +8,16 @@ import json
 import os
 import platform
 import re
-import signal
 import sys
 import uuid
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
+
+from .local_ocr import MODEL_HASHES, OCRConflict, _subprocess_kwargs, _terminate, checked_models
+from .logging_compat import private_httpx_stream
+from .ui_messages import ui
 
 
 MAX_ASSET_BYTES = 256 * 1024 * 1024
@@ -36,6 +39,37 @@ MODELSCOPE_ENTRY_HOSTS = frozenset(
     {"modelscope.cn", "www.modelscope.cn", "modelscope.com", "www.modelscope.com"}
 )
 MODELSCOPE_MODEL_CDN = "cdn-lfs-cn-1.modelscope.cn"
+WHEEL_COUNT = 25
+
+
+def _platform_system():
+    system, machine = platform.system(), platform.machine().lower()
+    if system == "Windows" and machine in {"amd64", "x86_64"}:
+        return system
+    if system == "Linux" and machine == "x86_64":
+        return system
+    return None
+
+
+def _venv_python(runtime_dir):
+    return runtime_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _matches_wheel(filename, system):
+    if filename.endswith(("-py3-none-any.whl", "-py2.py3-none-any.whl")):
+        return True
+    platform_tag = (
+        "win_amd64"
+        if system == "Windows"
+        else r"manylinux[0-9_]+_x86_64(?:\.manylinux[0-9_]+_x86_64)*"
+    )
+    # 接受本版 CPython ABI，以及以 Python 3.2 至 3.12 为最低版本的稳定 ABI。
+    return (
+        re.search(
+            r"-(?:cp312-cp312|cp3(?:[2-9]|1[0-2])-abi3)-" + platform_tag + r"\.whl\Z", filename
+        )
+        is not None
+    )
 
 
 def _official_url(url: str) -> tuple[str, str, int | None]:
@@ -103,6 +137,8 @@ class LocalOCRInstaller:
         self.models = self.root / "models"
         self.runtime = self.root / "runtime"
         self.manifest_path = Path(plugin_root) / "core" / "data" / "local_ocr_assets.json"
+        self._model_identity = None
+        self._models_verified = False
         self._task = None
         self._proc = None
         self._closed = False
@@ -114,13 +150,57 @@ class LocalOCRInstaller:
             "message": "尚未执行安装",
         }
 
+    def settings(self):
+        return {
+            "engine": "rapidocr",
+            "python": str(_venv_python(self.runtime)),
+            "model_dir": str(self.models),
+        }
+
+    def readiness(self, status):
+        settings = self.settings()
+        managed = (
+            all(status.get(key) == value for key, value in settings.items())
+            and (self.runtime / MARKER).is_file()
+        )
+        return {"managed": managed, "installed_ready": managed and self._verified(status)}
+
+    def _verified(self, status):
+        if not (
+            status.get("ok")
+            and status.get("check_ok") is True
+            and status.get("models_found")
+            and os.access(status["python"], os.X_OK)
+            and Path(status["python"]).is_file()
+        ):
+            return False
+        try:
+            marker = json.loads((self.runtime / MARKER).read_bytes())
+            _, digest = self._platform_manifest()
+            if marker != {"owner": OWNER, "manifest_sha256": digest, "state": "succeeded"}:
+                return False
+            identity = []
+            for name in MODEL_HASHES:
+                st = (self.models / name).stat()
+                identity.append((st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns))
+            if identity != self._model_identity:
+                try:
+                    checked_models(self.models)
+                    verified = True
+                except (OSError, ValueError):
+                    verified = False
+                self._model_identity, self._models_verified = identity, verified
+            return self._models_verified
+        except (OSError, ValueError):
+            return False
+
     def status(self) -> dict:
         return {
             **self._job,
             "code": "ocr.install." + self._job.get("reason_code", self._job["state"]),
             "params": self._job.get("params", {}),
             "running": self._task is not None and not self._task.done(),
-            "recommended_python": str(self.runtime / "bin" / "python")
+            "recommended_python": str(_venv_python(self.runtime))
             if self._job["state"] == "succeeded"
             else "",
             "model_dir": str(self.models),
@@ -129,24 +209,53 @@ class LocalOCRInstaller:
     @staticmethod
     def _supported() -> bool:
         return (
-            platform.system() == "Linux"
-            and platform.machine().lower() == "x86_64"
-            and platform.python_implementation() == "CPython"
+            platform.python_implementation() == "CPython"
             and sys.version_info[:2] == (3, 12)
+            and sys.maxsize > 2**32
+            and _platform_system() is not None
         )
 
-    def _manifest(self):
+    def _platform_manifest(self):
+        system = _platform_system()
         content = self.manifest_path.read_bytes()
         manifest = json.loads(content)
         if not isinstance(manifest, dict):
             raise ValueError("冻结资源清单必须是对象")
-        if manifest.get("platform") != {"system": "Linux", "machine": "x86_64", "python": "3.12"}:
+        alternatives = manifest.pop("additional_platforms", {})
+        if not isinstance(alternatives, dict):
             raise ValueError("冻结资源平台清单不受支持")
+        machine = "x86_64"
+        if system == "Windows":
+            windows = alternatives.get("windows-x86_64")
+            if not isinstance(windows, dict):
+                raise ValueError("缺少 Windows 冻结资源清单")
+            manifest.update(
+                platform=windows.get("platform"), dependencies=windows.get("dependencies")
+            )
+            machine = "AMD64"
+        if system is None or manifest.get("platform") != {
+            "system": system,
+            "machine": machine,
+            "python": "3.12",
+        }:
+            raise ValueError("冻结资源平台清单不受支持")
+        if alternatives:
+            # 按当前平台计算标记，沿用旧 Linux 清单的序列化格式以复用已部署环境。
+            content = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+        return manifest, hashlib.sha256(content).hexdigest()
+
+    def _manifest(self):
+        if not self._supported():
+            raise ValueError("冻结资源平台清单不受支持")
+        manifest, digest = self._platform_manifest()
+        system = manifest["platform"]["system"]
         files = []
         seen = set()
+        wheels = set()
         for kind in ("dependencies", "models"):
             entries = manifest.get(kind)
-            if not isinstance(entries, list) or not entries:
+            expected = WHEEL_COUNT if kind == "dependencies" else len(MODEL_HASHES)
+            if not isinstance(entries, list) or len(entries) != expected:
                 raise ValueError("冻结资源清单不完整")
             for entry in entries:
                 if not isinstance(entry, dict):
@@ -161,22 +270,35 @@ class LocalOCRInstaller:
                     or not re.fullmatch(r"[a-fA-F0-9]{64}", sha)
                 ):
                     raise ValueError("冻结资源名称或 SHA256 无效")
-                if kind == "dependencies" and (
-                    not filename.endswith(".whl")
-                    or not isinstance(entry.get("name"), str)
-                    or not entry["name"]
-                    or not isinstance(entry.get("version"), str)
-                    or not entry["version"]
-                ):
-                    raise ValueError("冻结依赖必须有准确名称、版本和 wheel 文件")
-                if kind == "models" and not filename.endswith(".onnx"):
-                    raise ValueError("冻结模型必须是 ONNX 文件")
-                _official_url(entry.get("url", ""))
+                _, host, _ = _official_url(entry.get("url", ""))
+                if kind == "dependencies":
+                    if (
+                        not _matches_wheel(filename, system)
+                        or host != "files.pythonhosted.org"
+                        or urlsplit(entry["url"]).path.rsplit("/", 1)[-1] != filename
+                        or not isinstance(entry.get("name"), str)
+                        or not entry["name"]
+                        or entry["name"] in wheels
+                        or not isinstance(entry.get("version"), str)
+                        or not entry["version"]
+                    ):
+                        raise ValueError("冻结依赖必须有准确名称、版本和匹配平台的 PyPI wheel")
+                    wheels.add(entry["name"])
+                elif MODEL_HASHES.get(filename) != sha.lower():
+                    raise ValueError("冻结模型名称或 SHA256 无效")
                 seen.add(filename)
                 files.append((kind, {**entry, "sha256": sha.lower()}))
-        return manifest, files, hashlib.sha256(content).hexdigest()
+        return manifest, files, digest
 
-    async def start(self, confirm: bool = False, *, expected_job_id: str | None = None) -> dict:
+    async def start(
+        self,
+        confirm: bool = False,
+        *,
+        expected_job_id: str | None = None,
+        service=None,
+        revision=None,
+        force=False,
+    ) -> dict:
         if self._closed:
             return {**self.status(), "accepted": False, "reason": "closed"}
         if confirm is not True:
@@ -185,6 +307,19 @@ class LocalOCRInstaller:
             return {**self.status(), "accepted": False, "reason": "job_conflict"}
         if self._task is not None and not self._task.done():
             return {**self.status(), "accepted": False, "reason": "busy"}
+        if service is not None:
+            status = service.status()
+            if revision is None:
+                revision = status["revision"]
+            if not status.get("ok") or type(revision) is not int or revision != status["revision"]:
+                return {**self.status(), "accepted": False, "reason": "revision_conflict"}
+            if not force and self.readiness(status)["installed_ready"]:
+                return {
+                    **self.status(),
+                    "accepted": False,
+                    "reason": "already_installed",
+                    "installed_ready": True,
+                }
         # 比较、换代和排队之间不让出事件循环；旧窗口不能重用已消费的状态世代。
         job_id = uuid.uuid4().hex
         if not self._supported():
@@ -192,7 +327,8 @@ class LocalOCRInstaller:
                 "job_id": job_id,
                 "state": "unsupported",
                 "progress": 0,
-                "message": "自动部署仅支持 Linux x86_64 CPython 3.12，请使用手动环境路径",
+                "message": ui("ocr.setup.unsupported"),
+                "message_key": "ocr.setup.unsupported",
             }
             return {**self.status(), "accepted": False, "reason": "unsupported"}
         try:
@@ -213,7 +349,9 @@ class LocalOCRInstaller:
             "progress": 0,
             "message": "已确认，准备校验冻结资源",
         }
-        self._task = asyncio.create_task(self._run(manifest, files, digest))
+        self._task = asyncio.create_task(
+            self._run(manifest, files, digest, service, revision, force)
+        )
         return {**self.status(), "accepted": True}
 
     async def _hash_file(self, path: Path) -> str:
@@ -226,14 +364,17 @@ class LocalOCRInstaller:
                 await asyncio.sleep(0)
         return digest.hexdigest()
 
-    async def _asset(self, client, kind, entry):
+    async def _asset(self, client, kind, entry, *, repair=False):
         directory = self.wheels if kind == "dependencies" else self.models
+        if directory.is_symlink():
+            raise ValueError("资源缓存目录不能是符号链接")
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / entry["filename"]
         if target.exists() or target.is_symlink():
-            if await self._hash_file(target) != entry["sha256"]:
+            if await self._hash_file(target) == entry["sha256"]:
+                return
+            if not repair:
                 raise ValueError(f"已有缓存 SHA256 不符，未覆盖：{target.name}")
-            return
         temporary = directory / ("." + entry["filename"] + "." + uuid.uuid4().hex + ".part")
         url = entry["url"]
         origin = _official_url(url)
@@ -241,7 +382,7 @@ class LocalOCRInstaller:
         async def download():
             current = url
             for redirect in range(4):
-                async with client.stream("GET", current) as response:
+                async with private_httpx_stream(client, "GET", current) as response:
                     if response.status_code in (301, 302, 303, 307, 308):
                         next_url = urljoin(current, response.headers.get("location", ""))
                         if redirect == 3 or not _redirect_allowed(kind, origin, current, next_url):
@@ -273,27 +414,16 @@ class LocalOCRInstaller:
             temporary.unlink(missing_ok=True)
 
     async def _stop(self, process):
-        grouped = type(getattr(process, "pid", None)) is int
-
-        def send(sig):
-            try:
-                if grouped:
-                    os.killpg(process.pid, sig)
-                elif process.returncode is None:
-                    (process.terminate if sig == signal.SIGTERM else process.kill)()
-            except ProcessLookupError:
-                pass
-
-        send(signal.SIGTERM)
+        _terminate(process)
         try:
             await asyncio.wait_for(process.wait(), 3)
         except asyncio.TimeoutError:
-            send(signal.SIGKILL)
+            _terminate(process, force=True)
             await process.wait()
         finally:
             # venv/ensurepip 可能有子进程；进程组只由本次创建，不留下后台安装。
-            if grouped:
-                send(signal.SIGKILL)
+            if os.name == "posix" and type(getattr(process, "pid", None)) is int:
+                _terminate(process, force=True)
 
     async def _command(self, args):
         env = dict(os.environ)
@@ -315,7 +445,7 @@ class LocalOCRInstaller:
             asyncio.create_subprocess_exec(
                 *map(str, args),
                 env=env,
-                start_new_session=True,
+                **_subprocess_kwargs(),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
@@ -351,7 +481,7 @@ class LocalOCRInstaller:
         actual = json.loads(
             await self._command(
                 [
-                    self.runtime / "bin" / "python",
+                    _venv_python(self.runtime),
                     "-I",
                     "-B",
                     "-c",
@@ -372,9 +502,9 @@ class LocalOCRInstaller:
         finally:
             temporary.unlink(missing_ok=True)
 
-    async def _runtime(self, manifest, digest):
+    async def _runtime(self, manifest, digest, *, repair=False):
         if self.runtime.exists() or self.runtime.is_symlink():
-            if self.runtime.is_symlink():
+            if self.runtime.is_symlink() or (self.runtime / MARKER).is_symlink():
                 raise ValueError("runtime 已存在且是符号链接，未覆盖；请使用手动环境路径")
             try:
                 marker = json.loads((self.runtime / MARKER).read_text(encoding="utf-8"))
@@ -382,11 +512,17 @@ class LocalOCRInstaller:
                 raise ValueError(
                     "runtime 已存在且不属于本安装器，未覆盖；请使用手动环境路径"
                 ) from exc
-            if marker != {"owner": OWNER, "manifest_sha256": digest, "state": "succeeded"}:
-                raise ValueError("runtime 已存在但标记/版本不匹配，未覆盖；请检查保留的安装诊断")
-            await self._versions(manifest)
-            return
-        self.runtime.mkdir()  # 独占占位；整个运行环境不移动，venv shebang/解释器链接路径稳定。
+            if not isinstance(marker, dict) or marker.get("owner") != OWNER:
+                raise ValueError("已有运行环境不属于本安装器，未覆盖")
+            if not repair:
+                if marker != {"owner": OWNER, "manifest_sha256": digest, "state": "succeeded"}:
+                    raise ValueError(
+                        "runtime 已存在但标记/版本不匹配，未覆盖；请检查保留的安装诊断"
+                    )
+                await self._versions(manifest)
+                return
+        else:
+            self.runtime.mkdir()
         self._marker(digest, "installing")
         try:
             self._job.update(state="creating_venv", progress=70, message="创建专用 Python 虚拟环境")
@@ -394,12 +530,13 @@ class LocalOCRInstaller:
             self._job.update(state="installing", progress=80, message="仅从冻结 wheel 缓存安装依赖")
             await self._command(
                 [
-                    self.runtime / "bin" / "python",
+                    _venv_python(self.runtime),
                     "-I",
                     "-B",
                     "-m",
                     "pip",
                     "install",
+                    *(["--force-reinstall"] if repair else []),
                     "--no-index",
                     "--find-links",
                     self.wheels,
@@ -414,10 +551,18 @@ class LocalOCRInstaller:
             self._marker(digest, "failed", error=type(exc).__name__)
             raise
 
-    async def _run(self, manifest, files, digest):
+    async def _run(self, manifest, files, digest, service=None, revision=None, force=False):
         self._downloaded = 0
 
         async def prepare():
+            nonlocal revision
+            if self.root.is_symlink():
+                raise ValueError("部署目录不能是符号链接")
+            if force and service is not None:
+                current = service.status()
+                if all(current.get(k) == v for k, v in self.settings().items()):
+                    await service.save({**self.settings(), "revision": revision})
+                    revision += 1
             self.root.mkdir(parents=True, exist_ok=True)
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(60, connect=15), follow_redirects=False, trust_env=False
@@ -429,25 +574,40 @@ class LocalOCRInstaller:
                         message=f"校验/准备冻结资源：{entry['filename']}",
                         params={"file": entry["filename"]},
                     )
-                    await self._asset(client, kind, entry)
-            await asyncio.wait_for(self._runtime(manifest, digest), 300)
+                    await self._asset(client, kind, entry, repair=force)
+            await asyncio.wait_for(self._runtime(manifest, digest, repair=force), 300)
 
         try:
             await asyncio.wait_for(prepare(), 900)
+            if service is not None:
+                result = await service.save_and_check({**self.settings(), "revision": revision})
+                if not result["ok"]:
+                    self._job.update(
+                        state="failed",
+                        reason_code="check_failed",
+                        message=result["message"],
+                        diagnostic=result.get("code", "ocr.check_failed"),
+                    )
+                    return
             self._job.update(
                 state="succeeded",
                 progress=100,
-                message="专用环境与模型已准备好；请手动保存推荐路径、检查并启用，本任务未更改配置",
+                message="专用环境与模型已准备好",
+                reason_code="ready" if service is not None else "succeeded",
+            )
+        except OCRConflict:
+            self._job.update(
+                state="failed", reason_code="revision_conflict", message="配置已变化，请重新读取"
             )
         except asyncio.CancelledError:
             self._job.update(
-                state="cancelled", message="安装已取消；自建环境诊断已保留，配置未改变"
+                state="cancelled", reason_code="stopped", message="安装已取消；自建环境诊断已保留"
             )
             raise
         except asyncio.TimeoutError:
             self._job.update(
                 state="failed",
-                message="资源准备或隔离环境安装超时（单件90秒、安装300秒、整项900秒）；配置未改变",
+                message="资源准备或隔离环境安装超时（单件90秒、安装300秒、整项900秒）",
             )
         except Exception as exc:  # noqa: BLE001 - 后台任务错误必须进入可观察状态
             self._job.update(state="failed", message=f"准备失败：{exc}", diagnostic=str(exc)[:300])
@@ -461,4 +621,4 @@ class LocalOCRInstaller:
             cleanup = asyncio.ensure_future(asyncio.gather(task, return_exceptions=True))
             await _finish(cleanup)
             if task.cancelled():
-                self._job.update(state="cancelled", message="安装已取消，配置未改变")
+                self._job.update(state="cancelled", reason_code="stopped", message="安装已取消")

@@ -24,10 +24,16 @@ WM 那边的 bug 就是栽在「任意子串」上 —— 搜 ``Forma`` 会命�
 
 from __future__ import annotations
 
+import csv
+import gzip
+import hashlib
 import json
 import re
 import threading
-from functools import lru_cache
+import time
+import zlib
+from functools import lru_cache, partial
+from itertools import islice
 from pathlib import Path
 from typing import Optional
 
@@ -47,6 +53,8 @@ _ALIAS_FILE = _DATA / "aliases.json"
 _DE_ITEMS_FILE = _DATA / "de" / "de_items_zh.json"
 _CJK = re.compile(r"[一-鿿]")
 _DROPS_FILE = _DATA / "drops.json"
+_PACKED_INDEX = _DATA / "search_rows.tsv.gz"
+_INDEX_FORMAT = "sdjk-search-1"
 
 _NON_WORD = re.compile(r"[^0-9a-z一-鿿]+")
 
@@ -77,6 +85,9 @@ def _name_variants(name: str) -> list[str]:
 
 def _jload(path: Path) -> dict:
     """读 JSON，文件缺失或损坏时返回空字典（数据文件是可选项）。"""
+    if path == _ALIAS_FILE:
+        data = _paths.load_json(path)
+        return data if isinstance(data, dict) else {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -86,7 +97,7 @@ def _jload(path: Path) -> dict:
 
 def _norm(s: str) -> str:
     """归一化：小写、去标点、压空格。用于比较而非展示。"""
-    return " ".join(_NON_WORD.split((s or "").lower())).strip()
+    return _NON_WORD.sub(" ", (s or "").lower()).strip()
 
 
 _INDEX_LOCK = threading.Lock()
@@ -96,70 +107,164 @@ _IndexRow = tuple[str, str, str, str]
 _SearchIndex = tuple[tuple[_IndexRow, ...], dict[str, list[int]]]
 
 
-@lru_cache(maxsize=1)
-def _build_index() -> _SearchIndex:
-    """构建检索索引。
+_FUZZY_CACHE_SIZE = 128
 
-    Returns:
-        评分使用的有序行，以及展示名和次级名共用的精确名称索引。
-    """
-    rows: dict[str, list[str]] = {}  # norm_key -> [展示名, 次级名, 来源]
 
-    def add(*names: str, source: str) -> None:
-        """把一组等价名（中/英/别名）写进索引。
+def _batches(source):
+    """冷建的大循环按小批交出线程时间，给事件循环调度机会。"""
+    source = iter(source)
+    deadline = time.monotonic() + 0.003
+    while batch := tuple(islice(source, 256)):
+        yield from batch
+        if time.monotonic() >= deadline:
+            time.sleep(0.0002)
+            deadline = time.monotonic() + 0.003
 
-        展示名一律**优先取中文**：同一个英文 key 会被多条来源重复注册
-        （掉落表只给英文、官方导出给中文），若按先到先得就会把中文顶掉，
-        用户搜英文看到的却是英文名。
-        """
-        cn = next((n for n in names if n and _CJK.search(n)), "")
-        en = next((n for n in names if n and not _CJK.search(n)), "")
-        shown = cn or next((n for n in names if n), "")
-        second = en or next((n for n in names[1:] if n and n != shown), "")
-        for n in filter(None, names):
-            # 等价写法一并入索引（「赋能·精确」也登记「精确赋能」/「赋能精确」）
-            for v in _name_variants(n):
-                k = _norm(v)
-                if not k:
+
+def _drop_names() -> tuple[str, ...]:
+    """检索只用掉落物名。已有整表时共享，否则取完名字即释放掉率与地点。"""
+    table = _paths.load_json(_DROPS_FILE, retain=False)
+    return tuple((table.get("items") if isinstance(table, dict) else None) or ())
+
+
+def _source_paths(data_dir: Path | None = None) -> tuple[Path, ...]:
+    files = (
+        _DATA / "de" / "name_en.json",
+        _DATA / "de" / "name_zh.json",
+        _DE_ITEMS_FILE,
+        _ALIAS_FILE,
+        _DROPS_FILE,
+    )
+    if data_dir is None or data_dir == _DATA:
+        return files
+    return tuple(data_dir / path.relative_to(_DATA) for path in files)
+
+
+def _source_hashes(data_dir: Path | None = None) -> list[str]:
+    hashes = []
+    for path in _source_paths(data_dir):
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            while chunk := source.read(128 * 1024):
+                digest.update(chunk)
+        hashes.append(digest.hexdigest())
+    return hashes
+
+
+def _packed_rows(path: Path | None = None) -> tuple[_IndexRow, ...] | None:
+    """逐行读随包投影，输入变动、缺件或校验失败时交回源表构建。"""
+    try:
+        with gzip.open(path or _PACKED_INDEX, "rt", encoding="utf-8", newline="") as stream:
+            version, count, *hashes = stream.readline().split()
+            expected_hashes = _source_hashes() if path is None else _source_hashes(path.parent)
+            if version != _INDEX_FORMAT or hashes != expected_hashes:
+                return None
+            expected = int(count)
+            strings = {}
+            rows = []
+            for key, shown, second, source in _batches(
+                csv.reader(stream, delimiter="\t", strict=True)
+            ):
+                rows.append(
+                    (
+                        strings.setdefault(key, key),
+                        strings.setdefault(shown, shown),
+                        strings.setdefault(second, second),
+                        strings.setdefault(source, source),
+                    )
+                )
+            return tuple(rows) if rows and len(rows) == expected else None
+    except (OSError, EOFError, ValueError, csv.Error, zlib.error):
+        return None
+
+
+def _build_rows() -> tuple[_IndexRow, ...]:
+    drops = _drop_names()
+    rows: dict[str, _IndexRow] = {}
+
+    def add(first: str, other: str = "", *, source: str) -> None:
+        first, other = first or "", other or ""
+        first_cn = _CJK.search(first) if first else None
+        other_cn = _CJK.search(other) if other and other != first else None
+        shown = other if other_cn and not first_cn else first or other
+        if first and not first_cn:
+            second = first
+        else:
+            second = other if other != shown or not (first_cn or other_cn) else ""
+        for name in (first, other) if other and first != other else (first,):
+            if not name:
+                continue
+            variants = _name_variants(name) if "·" in name or "・" in name else (name,)
+            for variant in variants:
+                key = _norm(variant)
+                if not key:
                     continue
-                cur = rows.get(k)
-                if cur is None or (_CJK.search(shown) and not _CJK.search(cur[0])):
-                    rows[k] = [shown, second, source]
+                old = rows.get(key)
+                if old is None or ((first_cn or other_cn) and not _CJK.search(old[1])):
+                    if key == variant:
+                        key = variant
+                    rows[key] = (key, shown, second, source)
 
-    # 旧索引的 en 是内部类名，不能拿来当显示名（例如 frost 对应一件皮肤）。
-    # 英文名从同一 DE 资产路径取。旧中文索引补充仅在旧表存在的中文查询。
+    # 同路径的官方双语名优先，旧表只补中文名。字典替换保留首个键的位置。
     names_en = _jload(_DATA / "de" / "name_en.json")
-    for path, zh in _jload(_DATA / "de" / "name_zh.json").items():
+    registered = set()
+    for path, zh in _batches(_jload(_DATA / "de" / "name_zh.json").items()):
         en = names_en.get(path, "")
         if isinstance(zh, str) and isinstance(en, str):
             add(zh, en, source="官方")
-    for it in _jload(_DE_ITEMS_FILE).get("items") or []:
-        if isinstance(it, dict):
-            add(it.get("zh", ""), source="官方")
+            registered.add(zh)
+    del names_en
+    for it in _batches(_jload(_DE_ITEMS_FILE).get("items") or ()):
+        if isinstance(it, dict) and (zh := it.get("zh")) and zh not in registered:
+            add(zh, source="官方")
+    del registered
     aliases = _jload(_ALIAS_FILE)
-    for zh, slug in (aliases.get("wm_items") or {}).items():
-        add(zh, (slug or "").replace("_", " "), source="别名")
-    for zh, slug in (aliases.get("riven_items") or {}).items():
-        add(zh, (slug or "").replace("_", " "), source="别名")
-    _drops = _paths.load_json(_DROPS_FILE)  # 与 drops / wiki_intro 共享（只读）
-    for en in (_drops.get("items") if isinstance(_drops, dict) else None) or {}:
+    for section in ("wm_items", "riven_items"):
+        for zh, slug in (aliases.get(section) or {}).items():
+            add(zh, (slug or "").replace("_", " "), source="别名")
+    for en in drops:
         add(en, source="掉落表")
-    indexed_rows = tuple((k, v[0], v[1], v[2]) for k, v in rows.items())
+
+    return tuple(rows.values())
+
+
+@lru_cache(maxsize=1)
+def _build_snapshot():
+    indexed_rows = _packed_rows() or _build_rows()
     exact: dict[str, list[int]] = {}
-    for index, (_, shown, second, _) in enumerate(indexed_rows):
-        for name in (shown, second):
-            key = matching.normalize_name(name)
-            if key:
-                hits = exact.setdefault(name if name == key else key, [])
-                if not hits or hits[-1] != index:
+    keys: dict[str, str] = {}
+    for index, (key, shown, second, _) in enumerate(_batches(indexed_rows)):
+        for name in (shown, second) if second and second != shown else (shown,):
+            normalized = keys.get(name)
+            if normalized is None:
+                normalized = matching.normalize_name(name)
+                if normalized == name:
+                    normalized = name
+                elif normalized == key:
+                    normalized = key
+                keys[name] = normalized
+            if normalized:
+                hits = exact.get(normalized)
+                if hits is None:
+                    exact[normalized] = [index]
+                elif hits[-1] != index:
                     hits.append(index)
-    return indexed_rows, exact
+    # 每代独享模糊结果；在途旧查询只会写回它自己那一代。
+    rank = lru_cache(maxsize=_FUZZY_CACHE_SIZE)(partial(_rank_rows, indexed_rows))
+    return (indexed_rows, exact), rank
+
+
+def _build_index() -> _SearchIndex:
+    return _get_snapshot()[0]
+
+
+def _get_snapshot():
+    with _INDEX_LOCK:
+        return _build_snapshot()
 
 
 def _get_index() -> _SearchIndex:
-    """同进程冷构建单飞；lru_cache 本身不合并在途调用。"""
-    with _INDEX_LOCK:
-        return _build_index()
+    return _build_index()
 
 
 def _index() -> tuple[_IndexRow, ...]:
@@ -167,14 +272,13 @@ def _index() -> tuple[_IndexRow, ...]:
 
 
 def _clear_index() -> None:
-    # 等在途构建结束后清理，保证 clear 返回后不会被旧构建重新填入。
     with _INDEX_LOCK:
-        _build_index.cache_clear()
+        _build_snapshot.cache_clear()
 
 
-_index.cache_clear = _clear_index
-_index.cache_info = _build_index.cache_info
-_index.cache_parameters = _build_index.cache_parameters
+_index.cache_clear = _build_index.cache_clear = _clear_index
+_index.cache_info = _build_index.cache_info = _build_snapshot.cache_info
+_index.cache_parameters = _build_index.cache_parameters = _build_snapshot.cache_parameters
 
 
 def _score_patterns(query: str) -> tuple[re.Pattern, Optional[re.Pattern]]:
@@ -194,7 +298,7 @@ def _score(
     if key.startswith(query):
         return 1
     whole, partial = patterns if patterns is not None else _score_patterns(query)
-    if whole.search(key):
+    if query in key and whole.search(key):
         return 2
     if partial is not None and partial.search(key):
         return 3
@@ -227,6 +331,11 @@ def search(query: str, limit: int = 8) -> list[dict]:
     q = _norm(query)
     if len(q) < 1:
         return []
+    if names := matching.riven_tc_ids(query):
+        if len(names) != 1:
+            return []
+        en = names[0]
+        return [{"name": matching.riven_tc_names()[en], "en": en, "source": "官方", "score": 0}]
     tc_hits = []
     if __package__ and _CJK.search(query):
         from . import i18n
@@ -238,7 +347,7 @@ def search(query: str, limit: int = 8) -> list[dict]:
     #   大小写/空格/中点/全半角无关）——「阿索代prime」≡「阿索代 Prime」。
     #   命中直接返回，不动下方原有打分链（零回归）。
     nq = matching.normalize_name(query)
-    rows, exact = _get_index()
+    (rows, exact), rank = _get_snapshot()
     if hits := exact.get(nq):
         # 与评分分支一样，已命中时 limit <= 0 仍保留首条。
         return [
@@ -247,24 +356,33 @@ def search(query: str, limit: int = 8) -> list[dict]:
         ]
     if tc_hits:
         return tc_hits
+    limit = max(1, limit)
+    # 长查询和全量导出只做当次计算，缓存只保留小页的行号。
+    hits = rank(q, limit) if len(q) <= 128 and limit <= 32 else _rank_rows(rows, q, limit)
+    return [
+        {"name": rows[i][1], "en": rows[i][2], "source": rows[i][3], "score": score}
+        for score, i in hits
+    ]
+
+
+def _rank_rows(rows, q, limit):
     patterns = _score_patterns(q)
-    scored: list[tuple[int, str, str, str, str]] = []
-    for key, shown, second, source in rows:
-        s = _score(q, key, patterns)
-        if s < 0:
-            continue
-        scored.append((s, shown, second, source, key))
-    scored.sort(key=lambda r: (r[0], len(r[4]), r[1]))
-    out: list[dict] = []
-    seen: set[str] = set()
-    for s, shown, second, source, key in scored:
-        if shown.lower() in seen:
-            continue
-        seen.add(shown.lower())
-        out.append({"name": shown, "en": second, "source": source, "score": s})
-        if len(out) >= limit:
-            break
-    return out
+    scored = []
+    for i, (key, shown, _, _) in enumerate(rows):
+        score = _score(q, key, patterns)
+        if score >= 0:
+            scored.append((score, len(key), shown, i))
+    scored.sort()
+    seen = set()
+    hits = []
+    for score, _, shown, i in scored:
+        name = shown.lower()
+        if name not in seen:
+            seen.add(name)
+            hits.append((score, i))
+            if len(hits) >= limit:
+                break
+    return tuple(hits)
 
 
 def best(query: str) -> Optional[dict]:

@@ -3,14 +3,8 @@
 import re
 import unicodedata
 
+from ..riven_analysis import _STAT_CATEGORY_ANNOTATIONS as CATEGORY_ANNOTATIONS
 
-CATEGORY_ANNOTATIONS = {
-    "重击时x2": "crit_chance",
-    "弓类武器效果加倍": "fire_rate",
-    # 英文客户端卡面「(x2 for Heavy Attacks)」「(x2 for Bows)」，键为 NFKC+casefold+去空白
-    "x2forheavyattacks": "crit_chance",
-    "x2forbows": "fire_rate",
-}
 BRACKETS = "()（）"
 
 
@@ -39,7 +33,7 @@ def split_tail_annotation(text):
     if not match:
         return {**result, "valid": False}
     body = re.sub(r"\s+", "", unicodedata.normalize("NFKC", match["body"]).casefold())
-    sid = CATEGORY_ANNOTATIONS.get(body)
+    sid = CATEGORY_ANNOTATIONS.get(body.replace("×", "x"))
     if sid is None or not match["base"].strip():
         return {**result, "valid": False}
     return {

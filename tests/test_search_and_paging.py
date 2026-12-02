@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -305,7 +306,8 @@ def _index_singleflight():
         S._alias_slug_index.cache_clear()
 
 
-_index_singleflight()
+with patch.object(S, "_packed_rows", return_value=None):
+    _index_singleflight()
 
 
 async def _wiki_cold_lookup_keeps_loop_running():
@@ -369,7 +371,8 @@ async def _wiki_cold_lookup_keeps_loop_running():
 
 import asyncio  # noqa: E402
 
-asyncio.run(_wiki_cold_lookup_keeps_loop_running())
+with patch.object(S, "_packed_rows", return_value=None):
+    asyncio.run(_wiki_cold_lookup_keeps_loop_running())
 
 
 async def _wiki_bilingual_cold_cards():

@@ -15,6 +15,13 @@ from pathlib import Path
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 24_000_000
 MAX_REQUEST_BYTES = 14 * 1024 * 1024
+MAX_OUTPUT_BYTES = 2 * 1024 * 1024
+
+
+class _WorkerError(ValueError):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
 
 
 def deny_download(*args, **kwargs):
@@ -87,10 +94,15 @@ def read_request(stream):
 
     if not isinstance(request, dict):
         raise ValueError("本地 OCR 请求格式无效")
+    model_dir = request.get("model_dir")
+    if not isinstance(model_dir, str) or not model_dir or "\0" in model_dir:
+        raise ValueError("本地 OCR 模型目录无效")
     if set(request) == {"model_dir", "image_bytes"}:
         size = request["image_bytes"]
         if type(size) is not int or not 0 < size <= MAX_IMAGE_BYTES:
             raise ValueError("图片不能为空且不能超过 10MiB")
+        if len(header) + size > MAX_REQUEST_BYTES:
+            raise ValueError("本地 OCR 请求超限")
         image = stream.read(size)
         if len(image) != size or stream.read(1):
             raise ValueError("图片长度与声明不符")
@@ -103,27 +115,47 @@ def read_request(stream):
             raise ValueError("图片不能为空且不能超过 10MiB")
     else:
         raise ValueError("本地 OCR 请求格式无效")
-    return request["model_dir"], image
+    return model_dir, image
+
+
+def decode_image(image_bytes):
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(io.BytesIO(image_bytes), formats=("PNG", "JPEG", "WEBP")) as source:
+            if source.width * source.height > MAX_IMAGE_PIXELS:
+                raise _WorkerError("image_pixels")
+            orientation = source.getexif().get(274, 1)
+            oriented = ImageOps.exif_transpose(source)
+            if "A" not in oriented.getbands() and "transparency" not in oriented.info:
+                return oriented.convert("RGB"), orientation
+
+            # 用不透明背景合成可见像素，防止全透明 RGB 被当成卡面文字。
+            rgba = oriented.convert("RGBA")
+            image = Image.new("RGB", rgba.size)
+            image.paste(rgba, mask=rgba.getchannel("A"))
+            return image, orientation
+    except Image.DecompressionBombError as exc:
+        raise _WorkerError("image_pixels") from exc
+    except (OSError, SyntaxError) as exc:
+        raise _WorkerError("invalid_image") from exc
 
 
 def recognize(model_dir, image_bytes):
     model_dir = Path(model_dir)
     root = Path(__file__).resolve().parent.parent
     if not model_dir.is_absolute() or model_dir.resolve().is_relative_to(root):
-        raise ValueError("模型目录需要位于插件源码目录以外的绝对路径")
+        raise _WorkerError("model_directory")
 
-    from PIL import Image, ImageOps
+    from PIL import Image
 
-    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
-    with Image.open(io.BytesIO(image_bytes)) as source:
-        if source.width * source.height > MAX_IMAGE_PIXELS:
-            raise ValueError("图片像素超过本地 OCR 上限")
-        orientation = source.getexif().get(274, 1)
-        image = ImageOps.exif_transpose(source).convert("RGB")
-
+    image, orientation = decode_image(image_bytes)
     manager, parser = load_components(root)
     # 在导入 OCR 前再校验实际模型；检查通过不等于将来文件永远不变。
-    paths = manager.checked_models(model_dir)
+    try:
+        paths = manager.checked_models(model_dir)
+    except manager._OCRCheckError as exc:
+        raise _WorkerError(exc.code) from exc
     from rapidocr import RapidOCR
     from rapidocr.utils.download_file import DownloadFile
     import cv2
@@ -194,19 +226,18 @@ def main():
     with os.fdopen(descriptor, "w", encoding="utf-8") as protocol:
         sys.addaudithook(network_guard)
         try:
-            result = recognize(*read_request(sys.stdin.buffer))
+            try:
+                request = read_request(sys.stdin.buffer)
+            except (TypeError, ValueError, RecursionError) as exc:
+                raise _WorkerError("protocol_error") from exc
+            result = recognize(*request)
             output = json.dumps(result, ensure_ascii=False, allow_nan=False)
-            if len(output.encode("utf-8")) > 2 * 1024 * 1024:
-                raise ValueError("本地 OCR 结果超限")
+            if len(output.encode("utf-8")) + 1 > MAX_OUTPUT_BYTES:
+                raise _WorkerError("output_limit")
             protocol.write(output + "\n")
         except Exception as exc:
-            protocol.write(
-                json.dumps(
-                    {"status": "local_error", "message": f"{type(exc).__name__}: {exc}"},
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
+            code = exc.code if isinstance(exc, _WorkerError) else "worker_failed"
+            protocol.write(json.dumps({"status": "local_error", "code": code}) + "\n")
             return 2
     return 0
 

@@ -6,7 +6,7 @@ Look up Warframe from your group chat on QQ, Telegram, Discord, Slack, KOOK and 
 
 Replies can be in **Simplified Chinese, English, or Traditional Chinese** (international servers only; Traditional Chinese is available via optional official language and font packs in the admin panel). English and Traditional Chinese modes use DE's official names for nodes, missions, items, weapons and factions wherever available.
 
-Commands take **free-form arguments**: `command + content + modifiers`, in any order, separated by spaces. There are **59 main commands**; send `wfhelp` for the full list.
+Commands take **free-form arguments**. Enter `command + content + modifiers` in any order, separated by spaces. The plugin provides **59 main commands**. Send `wfhelp` to see the commands enabled in your chat.
 
 > Found a bug, translation or calculation discrepancy, card layout glitch, or have a feature request? Please open an issue on [GitHub Issues](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) (including the command you sent, screenshots, or error logs helps a lot).
 
@@ -21,8 +21,8 @@ Version history: [CHANGELOG.en.md](https://github.com/skyti1437/Warframe-SDJK-Bo
 | ![Current and upcoming Arbitration](assets/readme/en-arbitration.png) | ![Meso A1 relic rewards and availability](assets/readme/en-relic.png) |
 | **Steel Path Void Fissures** | **Riven stat ranges** |
 | ![Steel Path Void Fissures grouped by era](assets/readme/en-fissures.png) | ![Rubico Prime Riven stat ranges](assets/readme/en-riven-ranges.png) |
-| **Damage calculation** | **Command list** |
-| ![Soma damage and DPS breakdown](assets/readme/en-damage.png) | ![English command list](assets/readme/en-help.png) |
+| **Legacy damage card (historical example)** | **Command list** |
+| ![Legacy Soma damage estimate card](assets/readme/en-damage.png) | ![English command list](assets/readme/en-help.png) |
 
 > The examples use saved game data. The Arbitration card uses UTC+08:00. See [Configuration](#configuration) to choose your display time zone.
 
@@ -36,20 +36,26 @@ Image cards use a bundled SC Regular face covering 3,500 common Han characters a
 
 The 11-page admin panel needs AstrBot ≥ 4.24.1 and is visible only to dashboard admins (including **Command switches** and **Damage engine**). Choose Simplified Chinese or English on first setup. You can later set the interface language separately from the default card language. Appearance previews use the saved card language. Open **Command statistics** for 7-day and 30-day counts, outcomes and approximate handler latency.
 
+### Set up the damage engine
+
+New installations start with `damage`, `build`, `traits`, `scan`, and `scandamage` off. To enable commands that need the engine, open **Damage Engine**, save an unused local port such as `8765`, and select **Download and deploy**. The installer supports Rust runtimes for Linux x86_64, Linux arm64, macOS arm64, and Windows x86_64.
+
+If you already run a compatible service, enter a custom HTTP(S) address that AstrBot can reach and a Bearer token if required. Save and select **Check saved service**. A valid custom address is used for simulations and connection checks. When the engine is ready, enable the commands you need in **Command Switches**. You can enable experimental `scan` independently with a vision provider to read and check builds.
+
 ## Quick start
 
 To get English replies, either add `-en` to a message, or have a group admin run `.language en` once for the chat, or set `default_language` to `en` in the plugin settings (see [Display language](#display-language)).
 
 | Send | You get |
 | --- | --- |
-| `wfhelp` | The full command list |
+| `wfhelp` | The enabled commands |
 | `fissures` · `fissures steel survival` | Void Fissures; filter by Steel Path, mission type or era |
 | `arbitration` · `arbitration efficient` | Current and upcoming Arbitrations with community ratings |
 | `baro` | Baro Ki'Teer's location and stock |
 | `relic Axi A2` · `parts Rubico Prime Barrel` | Relic rewards / where a part drops |
 | `wm soma prime set` | warframe.market sell orders |
 | `wr glaxion Critical Chance` | Riven auctions for a weapon |
-| `damage Soma vs Heavy Gunner 100` | Panel / per-hit / DPS breakdown |
+| `damage Soma vs Heavy Gunner 100 Serration` | After setup, the selected build's stats and average DPS over the simulation window |
 | `subscribe fissure steel axi survival` | A push alert when a matching fissure appears |
 | `裂隙 -en` | Any Chinese command, answered in English |
 
@@ -67,7 +73,7 @@ English command words are matched only as **the first word** of a message (so `w
 | Relics and parts | `relic` / `relics` `parts` `farm` `relicrun` / `openrelic` `ducats` | Rewards, sources and availability, full Prime set farming plans, Ducat rankings |
 | Market and rivens | `wm` `wr` `rm` `trend` `rank` / `ranking` `rgrade` / `rivenanalysis` `rrange` / `rivenranges` `splice` `dispo` / `disposition` | warframe.market orders and auctions, price trends, riven stat ranges and grading |
 | Weapon auctions | `xh <weapon> [element] [min %] [ephemera]` | Kuva, Tenet and Coda weapons. Try `xh Tenet Arca Plasmor radiation 50`. |
-| Damage and builds | `damage` / `dmg` `scan` `scandmg` / `scandamage` `build` `traits` `valence` | Damage calculator, build screenshot reading, reference & Riven loadout recommendations, trait matrices |
+| Damage and builds | `damage` / `dmg` `scan` `scandmg` / `scandamage` `build` `traits` `valence` | Simulate damage, read and check build screenshots, search builds with or without a Riven, and compare Riven stats |
 | Info | `news` `alerts` `invasions` `events` `nw` / `nightwave` `calendar` `simaris` / `synthesis` `kuva` `incarnon` `tenet` `coda` `conclave` `wfleet` / `construction` `wiki <term>` `translate <term>` | News, limited-time content, weekly weapons, wiki links and bilingual names |
 | Subscriptions | `subscribe` / `sub` | Push alerts (see [Subscriptions](#subscriptions)) |
 | Help and status | `wfhelp` `wfstatus` | Full command list and chat status (status requires admin permission) |
@@ -127,7 +133,7 @@ Buttons and menus depend on what each platform and AstrBot adapter supports.
 - **Lark / Feishu and other platforms without button callbacks**: text and image output. NapCat keeps plain commands and the `-r` whisper text.
 - In-game whisper buttons only copy text for pasting into the game.
 
-The build screenshot reader (`scan`) chooses between on-demand details and two pages based on the platform's button support; `scan_detail_mode` can force a mode. Each scan record belongs to the chat and the original sender and expires after 30 minutes.
+The first `scan` card shows the recognized build and checks it against the screenshot. When `scandamage` is enabled and the engine is ready, `scan_detail_mode=auto` uses buttons for on-demand simulation where supported and otherwise attempts to include the result with the reply. `lazy` always waits for a request. `eager` simulates the confirmed build with the reply. Each scan record belongs to the chat and the original sender and expires after 30 minutes.
 
 ## Screenshot reading (optional)
 
@@ -145,12 +151,13 @@ Edit settings on the plugin config page in AstrBot, or on the admin panel **Sett
 | `display_timezone` | Time zone for replies, cards, notifications, the admin panel and subscription windows. Defaults to the AstrBot runtime's system time zone. Fixed offsets such as `UTC+10:00` and `UTC+05:30` are available. |
 | `worldsource` | World state source: `de` = DE official (default, supports multi-mirror failover via `de_worldstate_urls`) / `warframestat` = community mirror |
 | `wiki_link_source` | Wiki links use the official English Warframe Wiki by default. Chinese replies can use Huiji Wiki. Add `huiji` at the end of a Chinese-mode query to use it once. |
-| `damage_engine_mode` | `estimate` (built-in, default) or `simulation` (standalone pure-Rust binary for Linux x86_64 / arm64 and macOS arm64; no Python 3.12 requirement; one-click upgrade from legacy Python installs in the **Damage engine** panel) |
+| `damage_engine_portable_port` | Local engine port. Save an unused port before downloading and deploying. |
+| `damage_engine_url` / `damage_engine_token` | Custom remote engine address and optional Bearer token. A valid custom address is used for calculations and connection checks. |
 | `digest_timezone` | Time zone for the daily group digest. Defaults to `Asia/Shanghai`. |
 | `default_platform` | `pc` / `ps` / `xb` / `sw` (groups can override with `.platform`) |
 | `render_mode` | `image` (default) / `auto` (images for long replies only) / `text` |
 | `super_admins` | Sender IDs allowed to use admin commands anywhere |
-| `scan_detail_mode` | `auto` / `lazy` / `eager` |
+| `scan_detail_mode` | `auto`, `lazy`, or `eager` for calculations from a build scan. Requires `scandamage` and a ready engine. |
 | `flaresolverr_enabled` / `flaresolverr_urls` | Optional FlareSolverr fallback for wiki-based data |
 | `community_data_url` | Community data URL; empty uses the `bot-data` branch of this repository |
 | `push_interval` / `proxy` / `http_timeout` | Push polling interval and network settings |
@@ -178,7 +185,7 @@ Edit settings on the plugin config page in AstrBot, or on the admin panel **Sett
 | Element bonuses, Baro history, wiki card text (excerpted, translated, rearranged), old riven dispositions | [wiki.warframe.com](https://wiki.warframe.com) | [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/); applies to this data only |
 | Font | Noto Sans CJK SC subset (© Adobe) | SIL OFL 1.1, see `core/data/fonts/OFL.txt` |
 
-The damage calculator follows the wiki formulas and is cross-checked against [wfsim](https://github.com/magenie33/wfsim) (no code copied). **Results are theoretical estimates and have not been verified at scale in real gameplay**; always trust the in-game numbers. The Baro Ki'Teer prediction is a statistical guess from wiki visit history, **not an official forecast**. The bounty camp ("tent") calculation follows the public algorithm of [calamity-inc/wf.browse.oracle](https://github.com/calamity-inc/wf.browse.oracle), reimplemented in Python without copying its files.
+Damage and build searches use the standalone engine. Compare results using the equipment, target, and simulation duration shown on the card. Earlier damage formulas were cross-checked against [wfsim](https://github.com/magenie33/wfsim) (no code copied). The Baro Ki'Teer prediction is a statistical guess from wiki visit history, **not an official forecast**. The bounty camp ("tent") calculation follows the public algorithm of [calamity-inc/wf.browse.oracle](https://github.com/calamity-inc/wf.browse.oracle), reimplemented in Python without copying its files.
 
 ## Privacy
 

@@ -241,6 +241,11 @@ def _disp_name(d: dict) -> str:
     )
 
 
+def _has_seller(user) -> bool:
+    name = (user or {}).get("ingame_name")
+    return isinstance(name, str) and name.strip() not in ("", "?")
+
+
 def _stat_label(sid: str, riven_type: str = "", group: str = "") -> str:
     """紫卡词条展示名：繁中取官方 TC 词条；中文取 RIVEN_STAT_ZH；英文取游戏内英文名（枪械的基伤写 Damage）。"""
     if i18n.uses_tc_pack():
@@ -383,8 +388,9 @@ class MarketCommands:
                 others = {w for k, ws in WM_PART_EN_MATCH.items() if k != "蓝图" for w in ws}
                 for p in parts:
                     nm = (p.get("en") or "").lower()
+                    stem = nm.removesuffix("blueprint").rstrip()
                     if nm.endswith("blueprint") and not any(
-                        w in nm.replace("blueprint", "").split() for w in others
+                        stem == w or stem.endswith(" " + w) for w in others
                     ):
                         return p
             else:
@@ -415,6 +421,12 @@ class MarketCommands:
         can_actions = callable(capability) and capability(event)
 
         q = parse_wm(parsed.content, parsed.preset, quoted=getattr(parsed, "quoted_content", ()))
+        if q.invalid_group_buy:
+            return err_card(
+                ui("market.group_buy_invalid"),
+                "wm group Serration*2,Vitality",
+                title=ui("market.group_buy_title"),
+            )
         if q.group_buy:
             return await self._wm_group_buy(q, platform)
         if not q.item:
@@ -435,21 +447,12 @@ class MarketCommands:
                     )
                 )
             return reply
-        # 「头」部件黑话：消歧在整名解析之前（教训见 _head_part_resolve 注释）
-        # 英文写的部件词：先试整串原文能否精确命中某个物品（Flame Blade、Mesa Prime Chassis…），
-        # 命中就按原名走，不拆件
-        _en_exact = None
-        if q.part_en_raw and q.item:
-            _full = f"{q.item} {q.part_en_raw}"
-            _cand = await self.client.resolve_wm_item(_full)
-            if _cand and (_cand.get("en") or "").lower() == _full.lower():
-                _en_exact = _cand
-                q.item, q.part, q.part_id = _full, "", ""
-        _head = None if _en_exact else await _head_part_resolve(self.client, q.item)
-        if _en_exact:
-            item = _en_exact
-        elif _head:
-            q.item, item = _head
+        # 物品名本身也可能含部件词。整名单品优先，套装别名仍须按所选部件查价。
+        item = await self.client.resolve_wm_exact(q.whole_item) if q.whole_item else None
+        if item and "set" not in (item.get("tags") or ()) and not item["url_name"].endswith("_set"):
+            q.item, q.part, q.part_id = q.whole_item, "", ""
+        elif head := await _head_part_resolve(self.client, q.item):
+            q.item, item = head
             q.part = "头部"
             q.part_id = WM_PART_IDS[q.part]
         else:
@@ -512,6 +515,7 @@ class MarketCommands:
                         title=ui("market.price_title"),
                     )
                 item = picked
+                parts = []
         # ── 品级 / 遗物精炼 / 墨染 过滤（2026-09-25 补：解析早就有，一直没接）──
         # 先取订单再判品级：满级要参考「挂单里出现的最高级」（WM 有 44 个 MOD
         # 条目没给 maxRank），无级挂单则忽略该词并说明。
@@ -551,7 +555,7 @@ class MarketCommands:
         hint = "" if parsed.whisper or not best else ui("market.orders.source_hint")
         # 套装附带部件参考价（2026-09-14 维护者要求）：单查部件走上面的
         # 归一化匹配（wm 席瓦蓝图），这里只在命中套装时多拉几个部件订单。
-        # 具体部件复用已取的部件表。标签缺失时仍可从详情识别套装。
+        # 标签缺失时仍可从详情识别套装。
         if q.part_id in ("", "parts") and (is_set or unknown_tags):
             try:
                 parts = await self.client.wm_set_parts(item["url_name"])
@@ -588,15 +592,17 @@ class MarketCommands:
             # -r 给前 5 个卖家各生成一条密语（在线优先同展示顺序，
             # 2026-09-14 维护者要求：原来只有第一个）
             whisper_item = item.get("en") or item["url_name"]
-            for o in pool[:5]:
-                reply.whisper.append(fmt.build_whisper(o, whisper_item, sell=q.buy))
+            for o in pool:
+                if _has_seller(o.get("user")):
+                    reply.whisper.append(fmt.build_whisper(o, whisper_item, sell=q.buy))
+                    if len(reply.whisper) == 5:
+                        break
         if can_actions:
             whisper_item = item.get("en") or item["url_name"]
             page, _ = reply.page_position
             shown = pool[(page - 1) * self.page_size : page * self.page_size]
             for number, order in enumerate(shown[:4], 1):
-                seller = (order.get("user") or {}).get("ingame_name")
-                if seller and seller != "?":
+                if _has_seller(order.get("user")):
                     reply.actions.append(
                         Action(
                             ui("button.number", number=number),
@@ -653,7 +659,9 @@ class MarketCommands:
         """
         if q_rank is None:
             return None, ""
-        ranks = {o.get("mod_rank") for o in (orders or []) if o.get("mod_rank") is not None}
+        ranks = {
+            rank for o in orders or () if (rank := fmt.market_int(o.get("mod_rank"))) is not None
+        }
         tags = set(item.get("tags") or [])
         has_rank_meta = bool(item.get("max_rank")) or bool({"mod", "arcane_enhancement"} & tags)
         if orders is None:
@@ -665,10 +673,10 @@ class MarketCommands:
             _w = q_rank_word or q_rank
             return None, ui("market.orders_no_rank_ignored", word=_w)
         if q_rank == -1:
-            rank, src = item.get("max_rank"), "item"
-            if not rank and ranks:
+            rank, src = fmt.market_int(item.get("max_rank")), "item"
+            if rank is None and ranks:
                 rank, src = max(ranks), "orders"
-            if not rank:
+            if rank is None:
                 rank, src = (5 if "arcane_enhancement" in tags else 10), "fallback"
             rank = int(rank)
             note = ui(
@@ -750,8 +758,7 @@ class MarketCommands:
                     or type(stock) is not int
                     or stock < qty
                     or user.get("status") not in ("ingame", "online")
-                    or not seller
-                    or seller == "?"
+                    or not _has_seller(user)
                 ):
                     continue
                 items = sellers.setdefault(seller, {})
@@ -1011,6 +1018,7 @@ class MarketCommands:
             min_rerolls=q.rerolls_min,
             require_negative=q.require_negative,
         )
+        auctions = fmt.market_auctions(auctions, riven=True)
         neg_set = set(negatives)
         pos_set = set(positives)
         # 显式 3+1，或三个指定正词条 + 具体/任意负面，均不自动放宽条件。
@@ -1162,15 +1170,14 @@ class MarketCommands:
                 f'"{item.get("name", weapon.get("url_name"))}" for {price} platinum. (warframe.market)'
             )
 
-        if parsed.whisper and best:
-            reply.whisper.append(auction_whisper(best))
+        if parsed.whisper:
+            if contact := next((a for a in ordered if _has_seller(a.get("owner"))), None):
+                reply.whisper.append(auction_whisper(contact))
         if can_actions:
             page, _ = reply.page_position
             shown = ordered[(page - 1) * page_size : page * page_size]
             for number, auction in enumerate(shown, 1):
-                owner = auction.get("owner") or {}
-                seller = owner.get("ingame_name")
-                if not seller or seller == "?":
+                if not _has_seller(auction.get("owner")):
                     continue
                 reply.actions.append(
                     Action(
@@ -1340,7 +1347,7 @@ class MarketCommands:
         try:
             snap = await self.client.de_weekly_rivens(platform, force=_is_refresh(content))
         except Exception as e:  # noqa: BLE001
-            logger.warning("[sdjk] 紫卡周报拉取失败：%r", e)
+            logger.warning("[sdjk] 紫卡周报拉取失败：%s", type(e).__name__)
             return err_card(
                 ui("rank.riven_fetch_failed", error=api_client.public_error_text(e)),
                 ui("rank.riven_retry_fix"),
@@ -1470,7 +1477,9 @@ class MarketCommands:
         item = await self.client.resolve_wm_item(name)
         if not item:
             return await self._wm_suggest(name)
-        stats = await self.client.wm_statistics(item["url_name"], platform)
+        stats = fmt.normalize_trend_stats(
+            await self.client.wm_statistics(item["url_name"], platform, for_trend=True)
+        )
         summary = self.client.summarize_stats(stats)
         display = _disp_name(item)
         title, lines = fmt.fmt_trend(display, stats, summary)
@@ -1493,7 +1502,11 @@ class MarketCommands:
     @staticmethod
     def _rolls_ok(a: dict, q) -> bool:
         """洗数硬条件（放宽词条匹配时单独保留）。"""
+        if q.rerolls_min is None and q.max_rerolls is None:
+            return True
         r = fmt._riven_rolls(a)
+        if r is None:
+            return False
         if q.rerolls_min is not None and r < q.rerolls_min:
             return False
         if q.max_rerolls is not None and r > q.max_rerolls:
@@ -1534,10 +1547,7 @@ class MarketCommands:
             nurls = {at.get("url_name") for at in neg}
             if not neg_set <= nurls:
                 return False
-        rerolls = fmt._riven_rolls(a)  # WM 字段名是 re_rolls，取错会恒为 0
-        if q.rerolls_min is not None and rerolls < q.rerolls_min:
-            return False
-        if q.max_rerolls is not None and rerolls > q.max_rerolls:
+        if not MarketCommands._rolls_ok(a, q):
             return False
         if ignore_status:
             # 放宽「在线状态」单独一档（词条条件仍然全保留）——完全匹配但卖家

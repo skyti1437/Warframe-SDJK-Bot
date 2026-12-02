@@ -68,6 +68,12 @@ for _seed, _want in VECTORS.items():
 check("无种子返回空", tents.region_locations("Ostrons", None) == [])
 check("未知地区返回空", tents.region_locations("Nope", 45267) == [])
 check("坏种子安全返回空", tents.region_locations("Ostrons", "abc") == [])
+for bad in ("bad", True, 1.5, {}, None):
+    check(
+        "不可用的希图斯种子走 Oracle",
+        tents.seed_of([{"syndicateKey": "CetusSyndicate", "seed": bad}]) is None,
+    )
+check("字符串零仍是有效种子", tents.seed_of([{"syndicateKey": "CetusSyndicate", "seed": "0"}]) == 0)
 check(
     "seed_of 取 CetusSyndicate 的种子",
     tents.seed_of(

@@ -13,7 +13,8 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+from collections import OrderedDict
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -26,8 +27,11 @@ import json
 import os
 import re
 import random
+import threading
 import time
+import sys
 from pathlib import Path
+from sys import float_info
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -50,11 +54,19 @@ except ImportError:  # pragma: no cover
 from . import de_worldstate, i18n, paths
 from . import __version__ as _CORE_VERSION  # UA 版本段随插件版本派生（单一来源）
 from .cache import TTLCache
-from .logging_compat import logger
+from .store import finish_write, write_json_atomic
+from .logging_compat import (
+    logger,
+    private_httpx_stream,
+    redact_httpcore_trace,
+    suppress_httpx_request_log,
+)
 from .ui_messages import ui
 
 DATA_DIR = Path(__file__).resolve().parent / "data"  # 包内静态数据（只读）
 _PRICE_VIEW_INSTANCES = count()
+_SNAPSHOT_REPLACE_LOCK = threading.Lock()
+_JSON_THREAD_BYTES = 256 * 1024
 # 运行期写盘的文件名（排行落盘 / 快照 / 缓存）：实际路径经 core.paths 解析到
 # data/plugin_data/<插件名>，绝不写插件包目录（AstrBot 插件规范要求）。
 RANKS_NAME = "wm_ranks.json"  # 价格排行全量落盘（后台爬取）
@@ -235,7 +247,7 @@ async def resolve_public_url(url: str) -> tuple[str, tuple[str, ...]]:
 
 
 async def private_url_reason(url: str) -> str:
-    """旧入口仅作地址预检；字体下载通过 resolve_public_url 和 font_url_transport 固定目标。"""
+    """配置保存前的地址预检；实际请求使用公网传输固定目标。"""
     reason, _ = await resolve_public_url(url)
     return reason
 
@@ -252,8 +264,14 @@ def official_asset_proxy_transport(proxy: str):
         raise httpx.ProxyError("官方资产代理配置无效") from None
 
 
-def font_url_transport(proxy: str | None = None, *, network_backend=None, ssl_context=None):
-    """字体直链专用传输：HTTPX 保留域名语义，HTTPcore 仅连接已校验 IP。
+class PublicURLRejected(httpx.RequestError if httpx is not None else RuntimeError):
+    """地址未通过公网检查，尚未尝试连接。"""
+
+
+def public_url_transport(
+    proxy: str | None = None, *, network_backend=None, ssl_context=None, dns_timeout: float = 8.0
+):
+    """公网直链传输：HTTPX 保留域名语义，HTTPcore 仅连接已校验 IP。
 
     只用公开 transport/pool/backend 接口；后端注入供离线协议测试，不参与面板配置。
     池按原域名隔离，代理的 CONNECT / SOCKS 目标也固定，TLS 始终校验原域名。
@@ -294,7 +312,7 @@ def font_url_transport(proxy: str | None = None, *, network_backend=None, ssl_co
 
         async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
             if not self.tls_names:
-                raise httpcore.ConnectError("字体连接出现额外 TLS 层")
+                raise httpcore.ConnectError("公网连接出现额外 TLS 层")
             hostname = self.tls_names.pop(0)
             stream = await self.stream.start_tls(ssl_context, hostname, timeout)
             return Stream(stream, self.tls_names)
@@ -336,11 +354,30 @@ def font_url_transport(proxy: str | None = None, *, network_backend=None, ssl_co
     class Transport(httpx.AsyncBaseTransport):
         def __init__(self):
             self.pools = {}
+            self.connecting = set()
+            self.closed = False
 
         async def handle_async_request(self, request):
-            reason, ips = await resolve_public_url(str(request.url))
+            if self.closed:
+                raise httpx.RequestError("公网传输已关闭", request=request)
+            task = asyncio.create_task(self._request(request))
+            self.connecting.add(task)
+            try:
+                return await task
+            finally:
+                self.connecting.discard(task)
+
+        async def _request(self, request):
+            connect_timeout = request.extensions.get("timeout", {}).get("connect")
+            limit = dns_timeout if connect_timeout is None else min(dns_timeout, connect_timeout)
+            try:
+                reason, ips = await asyncio.wait_for(
+                    resolve_public_url(str(request.url)), timeout=limit
+                )
+            except asyncio.TimeoutError:
+                raise httpx.ConnectTimeout("公网地址解析超时", request=request) from None
             if reason:
-                raise httpx.RequestError(f"字体地址不可用：{reason}", request=request)
+                raise PublicURLRejected(reason, request=request)
             ip = ips[0]  # 失败关闭；不回退域名重解析或未经校验的地址。
             selected = proxy
             if selected is None and not proxy_bypass(request.url.netloc.decode("ascii")):
@@ -377,7 +414,7 @@ def font_url_transport(proxy: str | None = None, *, network_backend=None, ssl_co
                     elif pu.scheme in ("socks5", "socks5h"):
                         pool = httpcore.AsyncSOCKSProxy(**opts)
                     else:
-                        raise ValueError("不支持的字体下载代理类型")
+                        raise httpx.ProxyError("不支持的公网下载代理类型", request=request)
                 else:
                     pool = httpcore.AsyncConnectionPool(**opts)
                 self.pools[key] = pool
@@ -389,6 +426,7 @@ def font_url_transport(proxy: str | None = None, *, network_backend=None, ssl_co
             headers.append((b"Host", request.headers["Host"].encode("ascii")))
             extensions = dict(request.extensions)
             extensions.pop("sni_hostname", None)  # 两层代理 TLS 由 Stream 分别处理。
+            extensions.setdefault("trace", redact_httpcore_trace)
             req = httpcore.Request(
                 method=request.method,
                 url=httpcore.URL(
@@ -413,10 +451,18 @@ def font_url_transport(proxy: str | None = None, *, network_backend=None, ssl_co
             )
 
         async def aclose(self):
+            self.closed = True
+            connecting = tuple(self.connecting)
+            for task in connecting:
+                task.cancel()
+            await asyncio.gather(*connecting, return_exceptions=True)
             for pool in self.pools.values():
                 await pool.aclose()
 
     return Transport()
+
+
+font_url_transport = public_url_transport
 
 
 def normalize_community_base(raw: str) -> str:
@@ -761,7 +807,7 @@ def _parse_acrithis_observed(value: str):
 
 
 def community_acrithis_ok(payload: dict, now=None) -> tuple[bool, str]:
-    """发布的言录使货单是否可用：未过期 + 有物品 + observed 不早于本周一。"""
+    """发布的言录使货单是否可用：未过期、有物品、已知上报日期在本周内。"""
     from datetime import datetime, timedelta, timezone
 
     now = now or datetime.now(timezone.utc)
@@ -800,6 +846,8 @@ def community_acrithis_ok(payload: dict, now=None) -> tuple[bool, str]:
             )
             if obs < monday:
                 return False, f"observed 早于本周一（{obs_raw}）"
+            if obs > now:
+                return False, f"observed 晚于当前日期（{obs_raw}）"
     return True, "ok"
 
 
@@ -821,6 +869,18 @@ def _de_riven_platform(platform: str) -> str:
 
 
 DEFAULT_DE_WORLDSTATE = "https://api.warframe.com/cdn/worldState.php"
+
+
+def _community_time(value) -> datetime:
+    if isinstance(value, str) and not value.strip().lstrip("-").isdecimal():
+        stamp = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            raise ValueError("时间戳缺少时区")
+        return stamp
+    ms = de_worldstate._ms(value)
+    if ms is None:
+        raise ValueError("时间戳无效")
+    return datetime.fromtimestamp(ms / 1000, timezone.utc)
 
 
 def parse_de_worldstate_urls(raw: str) -> list[str]:
@@ -1088,11 +1148,7 @@ class _MarketRow(dict):
     __setitem__ = __delitem__ = __ior__ = clear = pop = popitem = setdefault = update = _readonly
 
 
-def _valid_wm_item(row) -> bool:
-    if not isinstance(row, dict) or not all(
-        isinstance(row.get(key), str) and row[key].strip() for key in ("id", "slug")
-    ):
-        return False
+def _valid_wm_names(row) -> bool:
     names = row.get("i18n")
     if names is not None and not isinstance(names, dict):
         return False
@@ -1103,15 +1159,56 @@ def _valid_wm_item(row) -> bool:
             or (entry.get("name") is not None and not isinstance(entry["name"], str))
         ):
             return False
+    return True
+
+
+def _valid_optional_stat(value) -> bool:
+    return value is None or (type(value) in (int, float) and 0 <= value <= float_info.max)
+
+
+def _valid_wm_item(row) -> bool:
+    if not isinstance(row, dict) or not all(
+        isinstance(row.get(key), str) and row[key].strip() for key in ("id", "slug")
+    ):
+        return False
     tags = row.get("tags")
     return (
-        (tags is None or isinstance(tags, list) and all(isinstance(tag, str) for tag in tags))
+        _valid_wm_names(row)
+        and (tags is None or isinstance(tags, list) and all(isinstance(tag, str) for tag in tags))
         and (row.get("gameRef") is None or isinstance(row["gameRef"], str))
         and (row.get("tradable") is None or isinstance(row["tradable"], bool))
         and all(
             row.get(k) is None or type(row[k]) is int for k in ("maxRank", "ducats", "tradingTax")
         )
     )
+
+
+def _wm_item_rows(raw):
+    """逐行归一化供快照构建，避免同时保留两份完整的物品行。"""
+    for it in raw if isinstance(raw, list) else ():
+        if not _valid_wm_item(it):
+            continue
+        translations = it.get("i18n") or {}
+        names = {
+            code: name
+            for code, value in translations.items()
+            if isinstance(value, dict) and isinstance(name := value.get("name"), str) and name
+        }
+        yield {
+            "id": it["id"],
+            "url_name": it["slug"],
+            "game_ref": it.get("gameRef") or "",
+            "zh": names.get("zh-hans", ""),
+            "en": names.get("en", ""),
+            "names": MappingProxyType(names),
+            "ducats": it.get("ducats"),
+            "trading_tax": it.get("tradingTax"),
+            "tradable": it.get("tradable"),
+            "tags": tuple(it.get("tags") or ()),
+            # ★ 2026-09-25：WM 自带 maxRank（赋能 5 / 川流不息 5 / 生命力 10）——
+            #   「满级」筛选过去写死 10，赋能与一批 5 级 MOD 必然查空。
+            "max_rank": it.get("maxRank"),
+        }
 
 
 class _WMItems(tuple):
@@ -1478,6 +1575,59 @@ class _DEWorldstateRejected(WarframeAPIError):
     """该 DE 地址或原包未通过校验，可继续尝试后备地址。"""
 
 
+_MAX_JSON_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+class _JSONResponseRejected(WarframeAPIError):
+    """响应大小或编码超出读取限制。"""
+
+
+async def _read_json_response(response) -> bytearray:
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        raise _JSONResponseRejected("JSON 响应使用了未协商的压缩编码")
+    length = response.headers.get("content-length")
+    if length is not None and (
+        not re.fullmatch(r"[0-9]{1,18}", length) or int(length) > _MAX_JSON_RESPONSE_BYTES
+    ):
+        raise _JSONResponseRejected("JSON 响应超过读取上限")
+    body = bytearray()
+    async for block in response.aiter_bytes():
+        if len(body) + len(block) > _MAX_JSON_RESPONSE_BYTES:
+            raise _JSONResponseRejected("JSON 响应超过读取上限")
+        body.extend(block)
+    return body
+
+
+async def _stream_json_response(client, url, *, follow_redirects=None, **options):
+    # HTTPX 自动跳转会先读完整的 3xx 正文，这里关闭该行为并复用其跳转请求。
+    async with private_httpx_stream(
+        client,
+        "GET",
+        url,
+        follow_redirects=False,
+        extensions={"trace": redact_httpcore_trace},
+        **options,
+    ) as response:
+        next_request = response.next_request
+        follow = (
+            follow_redirects
+            if follow_redirects is not None
+            else (next_request is not None and client.follow_redirects)
+        )
+        if not follow or next_request is None:
+            return response, await _read_json_response(response) if response.is_success else b""
+    for _ in range(client.max_redirects):
+        with suppress_httpx_request_log():
+            response = await client.send(next_request, stream=True, follow_redirects=False)
+        try:
+            next_request = response.next_request
+            if next_request is None:
+                return response, await _read_json_response(response) if response.is_success else b""
+        finally:
+            await response.aclose()
+    raise httpx.TooManyRedirects("JSON 响应重定向次数过多", request=next_request)
+
+
 def wm_retry_after_seconds(value, *, now=None, fallback=90.0) -> float:
     """解析 WM 的 Retry-After；长等待不截短，超出浮点范围按无限等待处理。"""
     text = str("" if value is None else value).strip()
@@ -1518,6 +1668,14 @@ class _WMV1ContentError(WarframeAPIError):
     """WM v1 信封不符合消费契约；不能当空结果，也不靠去筛选条件重试。"""
 
 
+class _WMStatisticsFieldError(_WMV1ContentError):
+    """信封和行结构完整，数值异常的响应不能进入共享缓存。"""
+
+    def __init__(self, closed: dict):
+        super().__init__("warframe.market 返回结构异常（成交统计数值），请稍后再试")
+        self.closed = closed
+
+
 # ---------------------------------------------------------------------------
 # 报错脱敏：异常原文（上游 URL / httpx 异常 / FlareSolverr 内网地址）只进日志，
 # 发到群里的只保留「哪个数据源 + 怎么办」。调用方：main.py 指令总入口、各 commands。
@@ -1552,6 +1710,9 @@ _ERR_RAW_PREFIXES = (
     "WM v2 接口错误：",
     "valence ",
     "wiki 倾向表解析异常",
+    "社区世界状态不可用：",
+    "社区世界状态暂不可用：",
+    "wiki HTTP 不可用且 FlareSolverr 已关闭：",
 )
 
 
@@ -1762,6 +1923,8 @@ def public_error_text(exc: BaseException | str) -> str:
     * 拼了上游原文的（见 ``_ERR_RAW_PREFIXES``）整句换成「<数据源> 暂时不可用，请稍后再试」。
     英文与繁中模式只翻译返回值（判断依据仍是中文原文），无法归类的中文原文不透传。
     """
+    if isinstance(exc, BaseException) and not isinstance(exc, WarframeAPIError):
+        return ui("api.error_generic")
     msg = str(exc).strip()
     if i18n.uses_tc_pack():
         return _public_error_text_tc(msg)
@@ -1934,13 +2097,8 @@ def riven_realtime_targets(
 
 
 def load_aliases() -> dict:
-    path = DATA_DIR / "aliases.json"
-    if path.exists():
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            pass
-    return {}
+    # 客户端可改自己的别名映射，原始字符串与检索读者共享。
+    return deepcopy(paths.load_json(DATA_DIR / "aliases.json"))
 
 
 class WorldstateRows(list):
@@ -1983,6 +2141,10 @@ class WarframeClient:
     # 本插件自行保守设置，并非 Wiki 官方公布的配额；HTTP 与 FS 求解共用。
     WIKI_MIN_INTERVAL_S = 1.0
     WIKI_CACHE_LIMIT = 32
+    WS_CACHE_LIMIT = 32
+    LICH_CATEGORY_LIMIT = 128
+    WIKI_CACHE_BYTES = 8 * 1024 * 1024
+    MARKET_TABLE_LIMIT = 4
 
     def __init__(
         self,
@@ -2029,21 +2191,26 @@ class WarframeClient:
         self.community_log: dict[str, dict] = {}
         self.cache = cache or TTLCache(maxsize=1024)
         self._price_view_instance = next(_PRICE_VIEW_INSTANCES)
+        self._proxy = proxy or None
+        self._default_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        self._public_clients = set()
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout),
             follow_redirects=True,
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-            proxy=proxy or None,
+            headers=self._default_headers,
+            proxy=self._proxy,
         )
         self._flare_url = ""  # FlareSolverr 可用地址（首次连通后记忆）
         self._flare_cache: dict[str, tuple[float, float, str]] = {}
         self._wiki_source_cache: dict[str, tuple[float, float, str]] = {}
-        # 已确认「WM 无该玄骸武器挂单类目」的 slug（返回 400），避免重复请求
-        self._lich_unsupported: set = set()
+        # 近期被 WM 返回 400 的武器，生成本次空挂单的提示。
+        self._lich_unsupported: dict[str, None] = {}
         self._aliases = load_aliases()
-        self._wm_item_tables = {}
-        self._riven_tables = {}
+        self._wm_item_tables = OrderedDict()
+        self._wm_item_table_lock = asyncio.Lock()
+        self._riven_tables = OrderedDict()
         self._riven_table_lock = asyncio.Lock()
+        self._weekly_locks = {plat: asyncio.Lock() for plat in set(_DE_RIVEN_PLATFORM.values())}
         self._wm_lock = asyncio.Lock()
         self._wm_last = -math.inf
         self._wm_slots = asyncio.Semaphore(3)
@@ -2060,8 +2227,7 @@ class WarframeClient:
         self._de_url_retry_at: dict[str, float] = {}
         self._de_retry_at = 0.0
         self._de_retry_allows_private = self.allow_private_urls
-        self._ws_failure_until: dict[str, float] = {}
-        self._ws_failure: dict[str, Exception] = {}
+        self._ws_failure_until: dict[str, tuple[float, str]] = {}
         self._ws_last_good: dict[str, dict] = {}
 
     @property
@@ -2082,7 +2248,8 @@ class WarframeClient:
 
     def begin_close(self) -> None:
         """同步封住新请求和新抓取；宿主在扫描旧任务之前调用。"""
-        self._closing = True
+        with _SNAPSHOT_REPLACE_LOCK:
+            self._closing = True
 
     def _ensure_open(self) -> None:
         if getattr(self, "_closing", False) or getattr(self, "_closed", False):
@@ -2240,18 +2407,9 @@ class WarframeClient:
                     target == "community" and bool(self.community_base)
                 )
                 try:
-                    if custom and not self.allow_private_urls:
-                        if await asyncio.wait_for(private_url_reason(url), timeout=8):
-                            row.update(
-                                url="",
-                                error="自填地址指向受限网络，未发送请求",
-                                skipped_reason="private_url",
-                                ms=0,
-                            )
-                            attempts.append(row)
-                            continue
+                    allows_private = self.allow_private_urls
                     # 只回传 origin；已允许访问内网的自填地址整条隐藏。
-                    if not (custom and self.allow_private_urls):
+                    if not (custom and allows_private):
                         parts = urlsplit(url)
                         host = parts.hostname or ""
                         if ":" in host:
@@ -2292,9 +2450,19 @@ class WarframeClient:
                         request_options["follow_redirects"] = False
                     try:
                         self._ensure_open()
-                        async with self._http.stream(
-                            "GET", url, headers=headers, timeout=timeout, **request_options
-                        ) as response:
+                        async with (
+                            self._source_client(
+                                public_only=custom and not allows_private
+                            ) as client,
+                            private_httpx_stream(
+                                client,
+                                "GET",
+                                url,
+                                headers=headers,
+                                timeout=timeout,
+                                **request_options,
+                            ) as response,
+                        ):
                             self._ensure_open()
                             row["status"] = response.status_code
                             if target == "market" and (
@@ -2333,6 +2501,12 @@ class WarframeClient:
                         row["status"] = None
                         row["via"] = "flaresolverr"
                         row["label"] = "wiki 源页（FlareSolverr）"
+                except PublicURLRejected:
+                    row.update(
+                        url="",
+                        error="自填地址指向受限网络，未发送请求",
+                        skipped_reason="private_url",
+                    )
                 except Exception as exc:  # noqa: BLE001 - 对外只给脱敏摘要
                     self._ensure_open()
                     if isinstance(exc, (httpx.TimeoutException, asyncio.TimeoutError)):
@@ -2367,12 +2541,50 @@ class WarframeClient:
     async def close(self) -> None:
         self.begin_close()
         self._closed = True
-        await self._http.aclose()
+        crawls = [
+            task
+            for name in ("_rank_crawl_task", "_riven_rt_crawl_task")
+            if (task := getattr(self, name, None)) is not None and not task.done()
+        ]
+        for task in crawls:
+            task.cancel()
+        try:
+            # 解析线程不能随调用方取消；关闭入口后，等正在使用本代数据的任务退出。
+            await asyncio.gather(
+                *(asyncio.shield(task) for task in (*crawls, *self._ws_parse_tasks.values())),
+                return_exceptions=True,
+            )
+        finally:
+            await asyncio.gather(
+                self._http.aclose(), *(client.aclose() for client in self._public_clients)
+            )
 
     @property
     def http(self):
         """共享的 httpx.AsyncClient（供其他需要长连接的子模块复用连接池）。"""
         return self._http
+
+    @asynccontextmanager
+    async def _source_client(self, *, public_only: bool):
+        self._ensure_open()
+        if not public_only:
+            yield self._http
+            return
+        client = httpx.AsyncClient(
+            transport=public_url_transport(self._proxy),
+            trust_env=False,
+            follow_redirects=False,
+            headers=self._default_headers,
+            timeout=self._http.timeout,
+        )
+        self._public_clients.add(client)
+        try:
+            yield client
+        finally:
+            try:
+                await client.aclose()
+            finally:
+                self._public_clients.discard(client)
 
     # ------------------------------------------------------------------
     # 底层请求：带缓存、重试与指数退避
@@ -2391,6 +2603,7 @@ class WarframeClient:
         follow_redirects: Optional[bool] = None,
         validator: Optional[Callable[[Any], None]] = None,
         de_worldstate: bool = False,
+        community_mirror: bool = False,
     ) -> Any:
         key = cache_key or (
             url
@@ -2404,9 +2617,14 @@ class WarframeClient:
         ensure_open()
         de_request = de_worldstate or url in self._de_worldstate_urls()
         de_mirror = de_request and url != DEFAULT_DE_WORLDSTATE
+        custom_mirror = de_mirror or community_mirror
         allow_private = self.allow_private_urls
         if de_mirror:
             key += "|de-mirror-private" if allow_private else "|de-mirror-public"
+        if community_mirror:
+            key += f"|{url}|{'private' if allow_private else 'public'}"
+        request_headers = httpx.Headers(headers)
+        request_headers["Accept-Encoding"] = "identity"
 
         # 按URL归属兜底，避免新增入口遗漏标志；比较origin及路径边界，拒绝伪前缀。
         def normalized_origin(parts):
@@ -2435,13 +2653,6 @@ class WarframeClient:
         )
 
         async def _do() -> Any:
-            if de_mirror and not (allow_private and self.allow_private_urls):
-                try:
-                    reason = await asyncio.wait_for(private_url_reason(url), timeout=8)
-                except asyncio.TimeoutError:
-                    raise _DEWorldstateRejected("DE 镜像地址解析超时，未发送请求") from None
-                if reason:
-                    raise _DEWorldstateRejected(f"DE 镜像地址受限，未发送请求（{reason}）")
             last_exc: Exception | None = None
             for attempt in range(retries + 1):
                 # 退避或 WM 限速等待期间可能发生卸载，不能再使用已关闭的连接池。
@@ -2450,7 +2661,7 @@ class WarframeClient:
                     # httpx 收到取消后仍可能等待连接清理。为单次请求设置超时，
                     # 避免单条社区通道耗尽总预算。
                     kw = {"timeout": timeout} if timeout is not None else {}
-                    if wm_rate_limit or de_mirror:
+                    if wm_rate_limit or custom_mirror:
                         kw["follow_redirects"] = False
                     elif follow_redirects is not None:
                         kw["follow_redirects"] = follow_redirects
@@ -2459,7 +2670,22 @@ class WarframeClient:
                         await self._wm_acquire(auction_search, timeout)
                     try:
                         ensure_open()
-                        resp = await self._http.get(url, params=params, headers=headers, **kw)
+                        public_only = custom_mirror and not (
+                            allow_private and self.allow_private_urls
+                        )
+                        async with self._source_client(public_only=public_only) as client:
+                            request = _stream_json_response(
+                                client, url, params=params, headers=request_headers, **kw
+                            )
+                            if custom_mirror:
+                                budget = timeout if timeout is not None else client.timeout.read
+                                try:
+                                    resp, body = await _wait_with_timeout(request, timeout=budget)
+                                except asyncio.TimeoutError:
+                                    raise httpx.ReadTimeout("自填数据源响应超时") from None
+                            else:
+                                resp, body = await request
+                        ensure_open()
                     finally:
                         if wm_rate_limit:
                             self._wm_slots.release()
@@ -2508,23 +2734,39 @@ class WarframeClient:
                             raise WarframeAPIError(f"{target.hostname} 限速（HTTP 429）") from exc
                     resp.raise_for_status()
                     try:
-                        data = resp.json()
-                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        if len(body) >= _JSON_THREAD_BYTES:
+                            data = await asyncio.to_thread(json.loads, body)
+                        else:
+                            data = json.loads(body)
+                    except (ValueError, RecursionError) as exc:
                         if de_request:
                             raise _DEWorldstateRejected(
                                 "DE 世界状态返回无效 JSON，请稍后重试"
                             ) from None
-                        raise
+                        if isinstance(exc, UnicodeDecodeError):
+                            raise
+                        raise httpx.DecodingError(
+                            "JSON 响应格式无效", request=resp.request
+                        ) from None
                     if validator is not None:
                         validator(data)
+                    ensure_open()
                     return data
+                except _JSONResponseRejected as exc:
+                    if de_request:
+                        raise _DEWorldstateRejected(f"DE 世界状态响应不可采用（{exc}）") from exc
+                    raise
                 except WarframeAPIError:
+                    raise
+                except PublicURLRejected as exc:
+                    if de_mirror:
+                        raise _DEWorldstateRejected("DE 镜像地址受限，未发送请求") from exc
                     raise
                 except httpx.InvalidURL:
                     if de_mirror:
                         raise _DEWorldstateRejected("DE 镜像地址格式错误") from None
                     raise
-                except (httpx.HTTPError, json.JSONDecodeError) as exc:
+                except (httpx.HTTPError, UnicodeDecodeError) as exc:
                     last_exc = exc
                     if attempt < retries:
                         if wm_rate_limit:
@@ -2538,7 +2780,9 @@ class WarframeClient:
             source = "DE 世界状态" if de_request else url
             why = "未知错误"
             if last_exc is not None:
-                why = ("" if de_request else str(last_exc)) or type(last_exc).__name__
+                why = (
+                    "" if de_request or isinstance(last_exc, UnicodeDecodeError) else str(last_exc)
+                ) or type(last_exc).__name__
             raise WarframeAPIError(f"请求失败（{source}）：{why}") from last_exc
 
         data = await self.cache.get_or_fetch(key, ttl, _do)
@@ -2586,10 +2830,13 @@ class WarframeClient:
             or any(isinstance(data.get(key), list) for key in sections)
         ):
             raise _DEWorldstateRejected("DE 世界状态缺少有效的原包字段，请稍后重试")
-        stamp = data.get("Time")
-        if type(stamp) in (int, float):
+        if "Time" in data:
+            try:
+                stamp = de_worldstate._ms(data["Time"])
+            except (OSError, OverflowError, ValueError):
+                stamp = None
             now = time.time()
-            if not now - 600 <= stamp <= now + 120:
+            if stamp is None or not (now - 600) * 1000 <= stamp <= (now + 120) * 1000:
                 raise _DEWorldstateRejected("DE 世界状态快照过期或时间超前，请稍后重试")
 
     @staticmethod
@@ -2611,8 +2858,8 @@ class WarframeClient:
         try:
             if not isinstance(data, dict):
                 raise ValueError("整包不是对象")
-            stamp = datetime.fromisoformat(data["timestamp"].replace("Z", "+00:00"))
-            if stamp.tzinfo is None or not -120 <= time.time() - stamp.timestamp() <= 600:
+            stamp = _community_time(data["timestamp"])
+            if not -120 <= time.time() - stamp.timestamp() <= 600:
                 raise ValueError("时间戳过期或超前")
             for key, typ in (
                 ("fissures", list),
@@ -2671,15 +2918,23 @@ class WarframeClient:
         key = WarframeClient._community_node_key(value)
         return de_worldstate._node_name(key) if key else value
 
+    def _remember_ws(self, cache, key, value):
+        cache.pop(key, None)
+        cache[key] = value
+        if len(cache) > self.WS_CACHE_LIMIT:
+            del cache[next(iter(cache))]
+
     async def _community_ws_bundle(self, platform: str, *, fallback: bool = True) -> dict:
         # 整包缓存身份同时包含源地址、平台、语言；校验失败不进入缓存。
+        self._ensure_open()
         language = i18n.upstream_lang(
             "community", builtin_default="en" if self.language == "en" else "zh"
         )
         url = f"{self.worldstate_base}/{platform}"
         key = f"ws-fallback|{url}|{language}"
         data = None
-        if time.monotonic() < self._ws_failure_until.get(key, 0):
+        cooldown = self._ws_failure_until.get(key)
+        if cooldown is not None and time.monotonic() < cooldown[0]:
             cached = self._ws_last_good.get(key)
             if cached is not None:
                 try:
@@ -2688,9 +2943,9 @@ class WarframeClient:
                 except WarframeAPIError:
                     pass
             if data is None:
-                raise WarframeAPIError("社区世界状态暂不可用，请稍后重试") from self._ws_failure[
-                    key
-                ]
+                raise WarframeAPIError("社区世界状态暂不可用，请稍后重试") from WarframeAPIError(
+                    cooldown[1]
+                )
         try:
             if data is None:
                 try:
@@ -2704,24 +2959,26 @@ class WarframeClient:
                         headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
                         validator=self._validate_community_ws,
                     )
+                    self._ws_failure_until.pop(key, None)
                 except WarframeAPIError as exc:
                     # 网络抖动时沿用仍通过原始时间戳校验的最近成功包；不延长其新鲜期。
                     cached = self._ws_last_good.get(key)
                     if cached is None:
                         raise
                     self._validate_community_ws(cached)
-                    self._ws_failure_until[key] = time.monotonic() + 30
-                    self._ws_failure[key] = exc
+                    self._remember_ws(
+                        self._ws_failure_until, key, (time.monotonic() + 30, str(exc))
+                    )
                     data = cached
-            self._ws_last_good[key] = data
+            self._remember_ws(self._ws_last_good, key, data)
         except (WarframeAPIError, KeyError, ValueError, TypeError, AttributeError) as exc:
-            self._ws_failure_until[key] = time.monotonic() + 30
-            self._ws_failure[key] = exc
+            self._remember_ws(self._ws_failure_until, key, (time.monotonic() + 30, str(exc)))
             raise WarframeAPIError(f"社区世界状态暂不可用：{exc}") from exc
 
         return await self._parsed_ws_bundle(data, key, fallback=fallback)
 
     async def _parsed_ws_bundle(self, raw: dict, source: str, *, fallback: bool | None) -> dict:
+        self._ensure_open()
         registry = i18n.registry()
         current = self._ws_parse_registry
         if current is None or registry.revision > current.revision:
@@ -2751,16 +3008,24 @@ class WarframeClient:
                 try:
                     # 等待者可以取消；线程、并发额度和结果发布均由共享任务持有。
                     async with self._parse_lock:
+                        self._ensure_open()
                         if fallback is None:
+                            now_ms = int(time.time() * 1000)
                             bundle = await asyncio.to_thread(de_worldstate.parse_worldstate, raw)
-                            valid_until = math.inf
+                            edge = await asyncio.to_thread(
+                                de_worldstate.next_update_ms, raw, bundle, now_ms
+                            )
+                            valid_until = edge / 1000 if edge is not None else math.inf
                         else:
                             bundle, valid_until = await asyncio.to_thread(
                                 self._convert_community_ws, raw, fallback, time.time()
                             )
+                        self._ensure_open()
                         current = self._ws_parse_registry
                         if current is registry:
-                            self._ws_parsed[key] = (raw, bundle, valid_until, generation)
+                            self._remember_ws(
+                                self._ws_parsed, key, (raw, bundle, valid_until, generation)
+                            )
                         return bundle
                 finally:
                     self._ws_parse_tasks.pop(task_key, None)
@@ -2781,6 +3046,12 @@ class WarframeClient:
             if at > now:
                 boundaries.append(at)
 
+        def active(row):
+            for field in ("activation", "expiry"):
+                if (stamp := de_worldstate._ms(row.get(field))) is not None:
+                    boundary(stamp / 1000)
+            return de_worldstate._in_window(row, now_ms, "activation", "expiry")
+
         def section(name, convert, value):
             try:
                 bundle[name] = convert(value)
@@ -2797,6 +3068,13 @@ class WarframeClient:
         def fissures(rows):
             out = []
             for row in rows:
+                row = dict(row)
+                for field in ("activation", "expiry"):
+                    value = row.get(field)
+                    if type(value) in (float, int, dict) or (
+                        isinstance(value, str) and value.isdecimal()
+                    ):
+                        row[field] = de_worldstate._iso(de_worldstate._ms(value))
                 node = row.get("node") or ""
                 key = self._community_node_key(row.get("nodeKey") or node)
                 if not key:
@@ -2825,17 +3103,21 @@ class WarframeClient:
             out = []
             for row in rows:
                 if row.get("isStorm") is True:
-                    expiry = datetime.fromisoformat(row["expiry"].replace("Z", "+00:00"))
-                    if expiry.tzinfo is None:
-                        raise ValueError("虚空风暴到期时间缺少时区")
+                    expiry = _community_time(row["expiry"])
                     end = expiry.timestamp()
                     boundary(end)
-                    if end > now:
-                        out.append(dict(row, nodeCn=row["node"], _msLeft=int((end - now) * 1000)))
+                    if (start := de_worldstate._ms(row.get("activation"))) is not None:
+                        boundary(start / 1000)
+                    if de_worldstate._in_window(row, now_ms, "activation", "expiry"):
+                        out.append(
+                            dict(row, nodeCn=row["node"], _msLeft=round(end * 1000) - now_ms)
+                        )
             out.sort(key=lambda row: row["_msLeft"])
             return out
 
         def sortie(value):
+            if not active(value):
+                return {}
             variants = []
             for row in value.get("variants") or []:
                 node = row.get("node", "")
@@ -2909,10 +3191,11 @@ class WarframeClient:
 
         def trader(value):
             trader = dict(value)
-            activation = datetime.fromisoformat(trader["activation"].replace("Z", "+00:00"))
-            expiry = datetime.fromisoformat(trader["expiry"].replace("Z", "+00:00"))
-            if activation.tzinfo is None or expiry.tzinfo is None or activation >= expiry:
+            activation = _community_time(trader["activation"])
+            expiry = _community_time(trader["expiry"])
+            if activation >= expiry:
                 raise ValueError("奸商时间窗口错误")
+            trader.update(activation=activation.isoformat(), expiry=expiry.isoformat())
             start, end = activation.timestamp(), expiry.timestamp()
             boundary(start)
             boundary(end)
@@ -2937,6 +3220,8 @@ class WarframeClient:
             return trader
 
         def hunt(value):
+            if not active(value):
+                return {}
             hunt = dict(value)
             variants = hunt.get("variants") or hunt.get("missions") or []
             hunt["variants"] = [
@@ -2954,6 +3239,9 @@ class WarframeClient:
             return hunt
 
         def prime_vault(value):
+            for field in ("activation", "expiry"):
+                if (stamp := de_worldstate._ms(value.get(field))) is not None:
+                    boundary(stamp / 1000)
             vault = de_worldstate.community_prime_vault(value, now_ms)
             for row in value.get("schedule") or []:
                 stamp = de_worldstate._ms(row.get("expiry"))
@@ -2970,6 +3258,23 @@ class WarframeClient:
                 state = "day" if cetus["isDay"] else "night"
             if state in ("day", "night"):
                 cetus = dict(cetus, state=state, isDay=state == "day")
+                end = de_worldstate._ms(cetus.get("expiry"))
+                if end is not None and end <= now_ms:
+                    anchor = end + (de_worldstate.CETUS_NIGHT_MS if state == "day" else 0)
+                    cetus = de_worldstate.cetus_cycle(anchor, now_ms)
+                    cambion = bundle.get("cambionCycle")
+                    if (
+                        isinstance(cambion, dict)
+                        and de_worldstate._ms(cambion.get("expiry")) == end
+                    ):
+                        bundle["cambionCycle"] = dict(
+                            cambion,
+                            state="fass" if cetus["isDay"] else "vome",
+                            expiry=cetus["expiry"],
+                            timeLeft=cetus["timeLeft"],
+                        )
+                if (end := de_worldstate._ms(cetus.get("expiry"))) is not None:
+                    boundary(end / 1000)
                 bundle["cetusCycle"] = cetus
                 section("earthCycle", de_worldstate.earth_cycle, cetus)
         for field, convert in (
@@ -2987,24 +3292,38 @@ class WarframeClient:
             ("voidTrader", trader),
             ("nightwave", de_worldstate.community_nightwave),
             ("archonHunt", hunt),
-            ("calendar", de_worldstate.community_calendar),
+            ("calendar", lambda v: de_worldstate.community_calendar(v) if active(v) else {}),
             ("syndicateMissions", de_worldstate.adapt_community_syndicate_missions),
             ("alerts", lambda v: de_worldstate.community_alerts(v, self._community_node_name)),
             (
                 "invasions",
-                lambda v: de_worldstate.community_invasions(v, self._community_node_name),
+                lambda v: de_worldstate.community_invasions(
+                    [r for r in v if active(r)], self._community_node_name
+                ),
             ),
             ("dailyDeals", de_worldstate.community_daily_deals),
             ("conclaveChallenges", de_worldstate.community_conclave),
             ("flashSales", lambda v: de_worldstate.community_flash_sales(v, now_ms)),
-            ("descendia", lambda v: de_worldstate.community_descendia(v, now_ms)),
+            (
+                "descendia",
+                lambda v: de_worldstate.community_descendia(v, now_ms) if active(v) else {},
+            ),
             ("zarimanCycle", lambda v: de_worldstate.community_cycle("zariman", v)),
             ("news", de_worldstate.community_news),
         ):
             if field in data:
                 section(field, convert, data[field])
         if "archimedeas" in data:
-            section("archimedeas", de_worldstate.community_archimedeas, data["archimedeas"])
+
+            def archimedeas(rows):
+                current = sorted(
+                    (r for r in rows if active(r)),
+                    key=lambda r: de_worldstate._ms(r.get("activation")) or 0,
+                    reverse=True,
+                )
+                return de_worldstate.community_archimedeas(current)
+
+            section("archimedeas", archimedeas, data["archimedeas"])
             if "archimedeas" in failed:
                 for name in ("deepArchimedea", "temporalArchimedea"):
                     bundle[name] = None
@@ -3036,11 +3355,13 @@ class WarframeClient:
         )
 
         # 到期/开售会改变投影中的成员；倒计时文本在读取栏目时按当前秒数计算。
-        for row in bundle.get("goals") or []:
-            for field in ("expiry", "grace"):
+        for row in data.get("events") or []:
+            if not isinstance(row, dict):
+                continue
+            for field in ("activation", "expiry", "gracePeriod"):
                 stamp = de_worldstate._ms(row.get(field))
                 if stamp is not None:
-                    boundary((stamp + 1) / 1000)  # 活动解析器在到期毫秒之后结束
+                    boundary(stamp / 1000)
         return bundle, min(boundaries, default=math.inf)
 
     @staticmethod
@@ -3065,13 +3386,11 @@ class WarframeClient:
     async def _resilient_de_bundle(self, platform: str) -> dict:
         async with self._ws_lock:
             urls = self._de_worldstate_urls()
-            if self._de_retry_allows_private != self.allow_private_urls:
-                self._de_retry_allows_private = self.allow_private_urls
-                self._de_url_retry_at = {
-                    url: until
-                    for url, until in self._de_url_retry_at.items()
-                    if url == DEFAULT_DE_WORLDSTATE
-                }
+            policy_changed = self._de_retry_allows_private != self.allow_private_urls
+            self._de_retry_allows_private = self.allow_private_urls
+            retained = {url for url in urls if not policy_changed or url == DEFAULT_DE_WORLDSTATE}
+            for stale in self._de_url_retry_at.keys() - retained:
+                del self._de_url_retry_at[stale]
             for index, url in enumerate(urls, 1):
                 if time.monotonic() < self._de_url_retry_at.get(url, 0):
                     continue
@@ -3577,9 +3896,9 @@ class WarframeClient:
         monday = (now - timedelta(days=now.weekday())).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
-        if observed < monday:
+        if not monday <= observed <= now:
             logger.info(
-                "[sdjk] 言录使当期上报尚未更新（observed %s < 本周一），本轮不落盘",
+                "[sdjk] 言录使上报日期不在本周已过时段（%s），本轮不落盘",
                 parsed["observed"],
             )
             return "not-updated"
@@ -3980,19 +4299,46 @@ class WarframeClient:
     @staticmethod
     def _validate_wm_v2(data: Any, path: str = "") -> None:
         """WM 错误信封必须在写入共享请求缓存之前拒绝。"""
-        if isinstance(data, dict):
-            if data.get("error"):
-                raise WarframeAPIError(f"WM v2 接口错误：{data['error']}")
-            # 缺少 data 是响应结构异常。返回 None 会被上层当成零条挂单。
-            if "data" not in data:
-                raise WarframeAPIError("warframe.market 返回结构异常（缺 data 字段），请稍后再试")
+        if not isinstance(data, dict):
+            raise WarframeAPIError("warframe.market 返回结构异常（响应应为对象）")
+        if data.get("error"):
+            raise WarframeAPIError(f"WM v2 接口错误：{data['error']}")
+        if "data" not in data:
+            raise WarframeAPIError("warframe.market 返回结构异常（缺 data 字段），请稍后再试")
 
+        rows = data["data"]
         if path == "/items":
-            rows = data.get("data") if isinstance(data, dict) else None
             if not isinstance(rows, list) or not any(map(_valid_wm_item, rows)):
                 raise WarframeAPIError("warframe.market 返回结构异常（无有效物品列表）")
+        elif path.startswith("/items/"):
+            if (
+                not isinstance(rows, dict)
+                or {"slug", "setRoot", "setParts"}.isdisjoint(rows)
+                or ("slug" in rows and not (isinstance(rows["slug"], str) and rows["slug"].strip()))
+                or (rows.get("setRoot") is not None and not isinstance(rows["setRoot"], bool))
+                or not _valid_wm_names(rows)
+            ):
+                raise WarframeAPIError("warframe.market 返回结构异常（无有效物品详情）")
+            parts = rows.get("setParts")
+            if parts is not None and (
+                not isinstance(parts, list)
+                or not all(isinstance(part, str) and part for part in parts)
+            ):
+                raise WarframeAPIError("warframe.market 返回结构异常（套装部件列表）")
+        elif path == "/riven/weapons":
+            if (
+                not isinstance(rows, list)
+                or not rows
+                or not all(
+                    isinstance(row, dict)
+                    and isinstance(row.get("slug"), str)
+                    and row["slug"].strip()
+                    and _valid_wm_names(row)
+                    for row in rows
+                )
+            ):
+                raise WarframeAPIError("warframe.market 返回结构异常（紫卡武器列表）")
         elif path.startswith("/orders/item/"):
-            rows = data.get("data") if isinstance(data, dict) else None
             if path.endswith("/top"):
                 if not isinstance(rows, dict) or not all(
                     isinstance(rows.get(k), list) for k in ("sell", "buy")
@@ -4028,40 +4374,24 @@ class WarframeClient:
         cache = self._wm_item_tables
         stale = {"stale_data": cache[lang][0]} if refresh and lang in cache else {}
         raw = await self._wm_v2("/items", ttl=TTL_WM_ITEMS, **stale)
+        self._ensure_open()
         if lang in cache and cache[lang][0] is raw:
+            cache.move_to_end(lang)
             return cache[lang][1]
-        out = []
-        for it in raw if isinstance(raw, list) else ():
-            if not _valid_wm_item(it):
-                continue
-            translations = it.get("i18n") or {}
-            names = {
-                code: name
-                for code, value in translations.items()
-                if isinstance(value, dict) and isinstance(name := value.get("name"), str) and name
-            }
-            out.append(
-                {
-                    "id": it["id"],
-                    "url_name": it["slug"],
-                    "game_ref": it.get("gameRef") or "",
-                    "zh": names.get("zh-hans", ""),
-                    "en": names.get("en", ""),
-                    "names": MappingProxyType(names),
-                    "ducats": it.get("ducats"),
-                    "trading_tax": it.get("tradingTax"),
-                    "tradable": it.get("tradable"),
-                    "tags": tuple(it.get("tags") or ()),
-                    # ★ 2026-09-25：WM 自带 maxRank（赋能 5 / 川流不息 5 / 生命力 10）——
-                    #   「满级」筛选过去写死 10，赋能与一批 5 级 MOD 必然查空。
-                    "max_rank": it.get("maxRank"),
-                }
-            )
-        if not out:
-            raise WarframeAPIError("warframe.market 返回结构异常（无有效物品列表）")
-        table = _WMItems(out)
-        cache[lang] = (raw, table)
-        return table
+        async with self._wm_item_table_lock:
+            self._ensure_open()
+            if lang in cache and cache[lang][0] is raw:
+                cache.move_to_end(lang)
+                return cache[lang][1]
+            table = await asyncio.to_thread(_WMItems, _wm_item_rows(raw))
+            self._ensure_open()
+            if not table:
+                raise WarframeAPIError("warframe.market 返回结构异常（无有效物品列表）")
+            cache[lang] = (raw, table)
+            cache.move_to_end(lang)
+            if len(cache) > self.MARKET_TABLE_LIMIT:
+                cache.popitem(last=False)
+            return table
 
     async def ducats_board(self) -> list[dict]:
         """WM 官方「杜卡德计算器」的同源榜单（网页 tools/ducats 用的就是它）。
@@ -4298,24 +4628,39 @@ class WarframeClient:
         容器内 `wm_riven_weapons()` 实测，2026-10-05）。
         """
         lang = self._lang_code()
+        self._ensure_open()
         query_tables = _RIVEN_QUERY_TABLES.get()
         if query_tables is not None and (self, lang) in query_tables:
             return query_tables[self, lang]
         raw = await self._wm_v2("/riven/weapons", ttl=TTL_WM_ITEMS)
         async with self._riven_table_lock:
-            local = paths.load_json(DATA_DIR / "dispositions_rivenmirror.json") or None
+            local = (
+                await asyncio.to_thread(paths.load_json, DATA_DIR / "dispositions_rivenmirror.json")
+                or None
+            )
+            self._ensure_open()
             cached = self._riven_tables.get(lang)
             if cached and cached[0] is raw and cached[1] is local:
                 table = cached[2]
             else:
                 extra = (local.get("entries") or {}) if isinstance(local, dict) else {}
                 table = await self._build_riven_table(raw or (), extra)
+                self._ensure_open()
                 self._riven_tables[lang] = (raw, local, table)
+            self._riven_tables.move_to_end(lang)
+            if len(self._riven_tables) > self.MARKET_TABLE_LIMIT:
+                self._riven_tables.popitem(last=False)
             if query_tables is not None:
                 query_tables[self, lang] = table
             return table
 
     async def _build_riven_table(self, raw, extra):
+        out, seen_urls = await asyncio.to_thread(self._riven_rows, raw, extra)
+        await self._fill_variant_zh(out)
+        return _RivenWeapons(out, seen_urls - {""})
+
+    @staticmethod
+    def _riven_rows(raw, extra):
         out = []
         seen_urls = set()
         for w in raw:
@@ -4366,8 +4711,7 @@ class WarframeClient:
             out.append(by_url[u])
         # ★ 2026-09-24：补全条目里有一批没有中文名（实测 48 条），不补会
         #   在倾向卡里漏出英文（玩家报障「Larkspur Prime 倾向 0.80」）。
-        await self._fill_variant_zh(out)
-        return _RivenWeapons(out, seen_urls - {""})
+        return out, seen_urls
 
     async def _fill_variant_zh(self, entries: list[dict]) -> None:
         """给缺中文名的紫卡武器条目补中文写法（就地写回；补不到保持英文）。
@@ -4379,6 +4723,13 @@ class WarframeClient:
         miss = [e for e in entries if not (e.get("zh") or "").strip()]
         if not miss:
             return
+        try:
+            items = await self.wm_items()
+        except Exception:  # noqa: BLE001 - WM 不可用时仍可用本地译名
+            items = []
+        await asyncio.to_thread(self._fill_variant_names, entries, miss, items)
+
+    def _fill_variant_names(self, entries, miss, items):
         # 译名候选表：表内已带中文的条目（母武器）+ DE 官方简中表
         base_zh: dict[str, str] = {}
         for e in entries:
@@ -4391,10 +4742,6 @@ class WarframeClient:
         for k, v in _name_en_zh().items():
             base_zh.setdefault(_norm_name_key(k), v)
         # WM 主物品表（套装名去掉「 一套」后缀）
-        try:
-            items = await self.wm_items()
-        except Exception:  # noqa: BLE001 - WM 挂了只用本地表
-            items = []
         by_slug: dict[str, str] = {}
         for it in items:
             zh = (it.get("zh") or "").strip()
@@ -4444,12 +4791,17 @@ class WarframeClient:
         closed = payload.get("statistics_closed") if isinstance(payload, dict) else None
         if not isinstance(closed, dict):
             raise _WMV1ContentError("warframe.market 返回结构异常（成交统计信封），请稍后再试")
-        for period in ("48hours", "90days"):
-            rows = closed.get(period)
+        periods = (closed.get("48hours"), closed.get("90days"))
+        for rows in periods:
             if rows is not None and (
                 not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)
             ):
                 raise _WMV1ContentError("warframe.market 返回结构异常（成交统计列表），请稍后再试")
+        fields = ("volume", "median", "avg_price", "min_price", "max_price", "mod_rank")
+        for rows in periods:
+            for row in rows or ():
+                if not all(_valid_optional_stat(row.get(field)) for field in fields):
+                    raise _WMStatisticsFieldError(closed)
 
     @staticmethod
     def _validate_wm_auctions(data: Any) -> None:
@@ -4459,7 +4811,9 @@ class WarframeClient:
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise _WMV1ContentError("warframe.market 返回结构异常（拍卖挂单列表），请稍后再试")
 
-    async def wm_statistics(self, slug: str, platform: str = "pc") -> dict:
+    async def wm_statistics(
+        self, slug: str, platform: str = "pc", *, for_trend: bool = False
+    ) -> dict:
         """v1 价格统计：近 48 小时逐小时 + 近 90 天逐日。
 
         返回 {"h48": [{t, volume, median, avg, min, max}], "d90": [...]}
@@ -4469,17 +4823,23 @@ class WarframeClient:
             "Platform": _WM_PLATFORM.get(platform, platform),
             "Crossplay": "true",
         }
-        data = await self._fetch_json(
-            f"{self.wm_base}/items/{quote(slug)}/statistics",
-            ttl=TTL_WM_STATS,
-            headers=hdr,
-            cache_key=f"wmstats:{slug}|{platform}",
-            wm_rate_limit=True,
-            validator=self._validate_wm_statistics,
-        )
-        self._validate_wm_statistics(data)
-        payload = (data or {}).get("payload") or {}
-        closed = payload.get("statistics_closed") or {}
+        try:
+            data = await self._fetch_json(
+                f"{self.wm_base}/items/{quote(slug)}/statistics",
+                ttl=TTL_WM_STATS,
+                headers=hdr,
+                cache_key=f"wmstats:{slug}|{platform}",
+                wm_rate_limit=True,
+                validator=self._validate_wm_statistics,
+            )
+            self._validate_wm_statistics(data)
+        except _WMStatisticsFieldError as exc:
+            if not for_trend:
+                raise
+            # 折线按字段显示有效值与缺点；损坏的响应已在缓存发布前被拒绝。
+            closed = exc.closed
+        else:
+            closed = data["payload"]["statistics_closed"]
 
         def norm(rows: list[dict]) -> list[dict]:
             out = []
@@ -4553,14 +4913,56 @@ class WarframeClient:
         except Exception:  # noqa: BLE001 - 缺文件/坏文件都当空数据处理
             return {}
 
-    @staticmethod
-    def _save_json_file(path, payload) -> bool:
+    def _save_json_file(self, path, payload) -> bool:
         """落盘；失败不抛（不影响本次查询），返回 False 让关心的调用方（如价格榜单）记状态。"""
+
+        def replace(tmp, target):
+            with _SNAPSHOT_REPLACE_LOCK:
+                self._ensure_open()
+                tmp.replace(target)
+
         try:
-            paths.atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=1))
+            write_json_atomic(Path(path), payload, indent=1, replace=replace)
             return True
-        except Exception:  # noqa: BLE001 - 落盘失败不影响本次查询
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning("[sdjk] 快照 %s 写入失败：%s", Path(path).name, type(exc).__name__)
             return False
+
+    def _load_snapshot(self, name):
+        data = self._load_json_file(paths.read_path(name))
+        if not isinstance(data, dict):
+            return {}
+        if name in (RANKS_NAME, RIVEN_RT_NAME) and data:
+            rows = data.get("rows") or {}
+            if not isinstance(rows, dict):
+                data.update(rows={}, cursor=0)
+            elif any(not isinstance(row, dict) for row in rows.values()):
+                data["rows"] = {slug: row for slug, row in rows.items() if isinstance(row, dict)}
+                data["cursor"] = 0
+            for field in ("cursor", "done", "total"):
+                if field in data:
+                    try:
+                        data[field] = max(0, int(data[field]))
+                    except (TypeError, ValueError, OverflowError):
+                        data[field] = 0
+            for field in ("retry", "round_failed", "invalid"):
+                if field in data:
+                    values = data[field]
+                    data[field] = (
+                        [v for v in values if isinstance(v, str)]
+                        if isinstance(values, list)
+                        else []
+                    )
+        return data
+
+    async def _read_snapshot(self, name):
+        return await asyncio.to_thread(self._load_snapshot, name)
+
+    async def _write_snapshot(self, name, data):
+        self._ensure_open()
+        return await finish_write(
+            asyncio.to_thread(self._save_json_file, paths.run_dir() / name, data)
+        )
 
     @staticmethod
     def _rank_record(it: dict, stats: dict) -> Optional[dict]:
@@ -4607,7 +5009,7 @@ class WarframeClient:
         lock = self._crawl_lock("_rank_crawl_lock")
         if lock.locked():
             self._note_manual_crawl("degraded", "已有价格榜抓取在进行，本轮未重复执行")
-            return len((self._load_json_file(paths.read_path(RANKS_NAME)) or {}).get("rows") or {})
+            return len((await self._read_snapshot(RANKS_NAME) or {}).get("rows") or {})
         async with lock:
             try:
                 return await self._crawl_wm_ranks(limit)
@@ -4645,7 +5047,7 @@ class WarframeClient:
         items = [it for it in await self.wm_items() if _rank_candidate(it)]
         total = len(items)
         self._rank_source_empty = total == 0
-        old = self._load_json_file(paths.read_path(RANKS_NAME)) or {}
+        old = await self._read_snapshot(RANKS_NAME) or {}
         if total == 0:
             # 物品表取不到时 total=0，旧实现会「瞬间跑满一轮」并刷新 ts（一项没抓却标成新的）
             logger.warning("[sdjk] 价格榜单抓取：WM 物品表为空（可能取不到），本轮跳过、不刷新时间")
@@ -4700,10 +5102,10 @@ class WarframeClient:
             attempted[slug] = True
             return True
 
-        def _save(cur: int) -> None:
+        async def _save(cur: int) -> None:
             nonlocal save_failed
-            ok = self._save_json_file(
-                paths.write_path(RANKS_NAME),
+            ok = await self._write_snapshot(
+                RANKS_NAME,
                 {
                     "ts": ts,
                     "cursor": cur,
@@ -4759,7 +5161,7 @@ class WarframeClient:
             if not already:
                 done += 1
             if not already and done % 50 == 0:
-                _save(idx)
+                await _save(idx)
         finished = idx >= total
         if finished:
             cov = (total - len(failed)) / total
@@ -4770,7 +5172,7 @@ class WarframeClient:
                 low = True  # ts 不动：下个闲时继续，先补失败项
             retry = sorted(set(retry) | failed)
             failed = set()
-        _save(0 if finished else idx)
+        await _save(0 if finished else idx)
         if save_failed:
             logger.warning("[sdjk] 价格榜单落盘失败（磁盘满 / 无权限？），本轮结果可能未保存")
         logger.info(
@@ -4800,7 +5202,7 @@ class WarframeClient:
         lock = self._crawl_lock("_riven_rt_lock")
         if lock.locked():
             self._note_manual_crawl("degraded", "已有紫卡现价抓取在进行，本轮未重复执行")
-            return len(self.riven_realtime_rows().get("rows") or {})
+            return len((await asyncio.to_thread(self.riven_realtime_rows)).get("rows") or {})
         async with lock:
             try:
                 return await self._crawl_riven_realtime(limit)
@@ -4823,15 +5225,12 @@ class WarframeClient:
         self._ensure_open()
         weekly = await self.de_weekly_rivens()
         weapons = await self.wm_riven_weapons()
-        local = paths.load_json(DATA_DIR / "dispositions_rivenmirror.json")
+        local = await asyncio.to_thread(paths.load_json, DATA_DIR / "dispositions_rivenmirror.json")
         disp = local.get("entries") or {} if isinstance(local, dict) else {}
-        try:
-            fam = json.loads(paths.read_path("de/riven_families.json").read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            fam = {}
+        fam = await asyncio.to_thread(paths.load_table, "de/riven_families.json")
         targets = riven_realtime_targets(weekly.get("entries") or [], weapons, disp, fam)
 
-        old = self._load_json_file(paths.read_path(RIVEN_RT_NAME)) or {}
+        old = await self._read_snapshot(RIVEN_RT_NAME) or {}
         rows: dict = old.get("rows") or {}
         cursor = int(old.get("cursor") or 0)
         total = len(targets)
@@ -4915,13 +5314,13 @@ class WarframeClient:
             }
             return True
 
-        def _save(cur: int) -> bool:
+        async def _save(cur: int) -> bool:
             active = [t for t in targets if t not in invalid]
             # 本轮才发现的 400 也会在下次被过滤，保存时同步压缩已扫描前缀的游标。
             resume = sum(t not in invalid for t in targets[:cur])
             return (
-                self._save_json_file(
-                    paths.read_path(RIVEN_RT_NAME),
+                await self._write_snapshot(
+                    RIVEN_RT_NAME,
                     {
                         "ts": ts,
                         "cursor": resume,
@@ -4969,7 +5368,7 @@ class WarframeClient:
                     await asyncio.sleep(self.RIVEN_RT_FAIL_BACKOFF_S)
 
         if stale:  # 裁剪结果立刻落盘，别让「已收录」在下一次存盘前继续溢出
-            save_failed = (not _save(cursor)) or save_failed
+            save_failed = (not await _save(cursor)) or save_failed
         target_set = set(targets)
         remaining = set(targets[cursor:])
         retry_todo = [s for s in retry if s in target_set and s not in remaining]
@@ -4986,13 +5385,13 @@ class WarframeClient:
                 break
             await _step(slug)
             if n_done % 20 == 0:
-                save_failed = (not _save(cursor)) or save_failed
+                save_failed = (not await _save(cursor)) or save_failed
         idx = cursor
         while not aborted and idx < total and (limit is None or n_done < limit):
             await _step(targets[idx])
             idx += 1
             if n_done % 20 == 0:
-                save_failed = (not _save(idx)) or save_failed
+                save_failed = (not await _save(idx)) or save_failed
                 logger.info("[sdjk] 紫卡 WM 现价：进度 %d/%d，已收录 %d 把", idx, total, len(rows))
         round_done = idx >= total
         cursor = 0 if round_done else idx
@@ -5017,7 +5416,7 @@ class WarframeClient:
                 last_err or "未知",
             )
         if not save_failed:
-            save_failed = not _save(cursor)
+            save_failed = not await _save(cursor)
         if save_failed:
             self._note_manual_crawl("error", "本轮紫卡现价保存失败")
         elif (
@@ -5030,7 +5429,7 @@ class WarframeClient:
 
     def riven_realtime_rows(self) -> dict:
         """落盘的紫卡实时排行快照（``{"ts":…, "rows":{slug: {…}}}``）。"""
-        return self._load_json_file(paths.read_path(RIVEN_RT_NAME)) or {}
+        return self._load_snapshot(RIVEN_RT_NAME)
 
     @staticmethod
     def _note_manual_crawl(result: str, detail: str) -> None:
@@ -5125,7 +5524,7 @@ class WarframeClient:
     def start_rank_crawl(self) -> tuple[bool, int, int]:
         """启动后台全量抓取；返回 (是否新启动, 已完成项, 总项数)。"""
         self._ensure_open()
-        data = self._load_json_file(paths.read_path(RANKS_NAME))
+        data = self._load_snapshot(RANKS_NAME)
         task = getattr(self, "_rank_crawl_task", None)
         if (task and not task.done()) or self._crawl_lock("_rank_crawl_lock").locked():
             return False, int(data.get("done") or 0), int(data.get("total") or 0)
@@ -5144,7 +5543,7 @@ class WarframeClient:
 
     def rank_rows(self) -> list[dict]:
         """落盘的排行行（含 slug，供 formatter 按分类过滤）。"""
-        data = self._load_json_file(paths.read_path(RANKS_NAME))
+        data = self._load_snapshot(RANKS_NAME)
         return [{"slug": k, **v} for k, v in (data.get("rows") or {}).items()]
 
     async def de_weekly_rivens(self, platform: str = "pc", force: bool = False) -> dict:
@@ -5155,35 +5554,59 @@ class WarframeClient:
         返回副本带 fallback_from；不会把兜底结果记成主机平台缓存。
         """
         plat = _de_riven_platform(platform)
+        self._ensure_open()
+        async with self._weekly_locks[plat]:
+            return await self._de_weekly_snapshot(plat, force)
+
+    async def _de_weekly_snapshot(self, plat, force):
+        self._ensure_open()
         name = RIVEN_WEEKLY_NAME if plat == "PC" else f"_cache/riven_weekly_{plat.lower()}.json"
+
+        def valid_entries(rows):
+            return (
+                isinstance(rows, list)
+                and bool(rows)
+                and all(
+                    isinstance(row, dict)
+                    and (row.get("compatibility") or row.get("itemType"))
+                    and (row.get("compatibility") is None or isinstance(row["compatibility"], str))
+                    and ("itemType" not in row or isinstance(row["itemType"], str))
+                    and _valid_optional_stat(row.get("median"))
+                    and _valid_optional_stat(row.get("pop"))
+                    for row in rows
+                )
+            )
 
         def cache_ok(snap):
             if not isinstance(snap, dict) or snap.get("platform") != plat:
                 return False
             fetched, entries = snap.get("fetched"), snap.get("entries")
+            now = time.time()
             return (
                 isinstance(fetched, (int, float))
                 and not isinstance(fetched, bool)
-                and 0 <= time.time() - fetched < TTL_RIVEN_WEEKLY
-                and isinstance(entries, list)
-                and bool(entries)
+                and now - TTL_RIVEN_WEEKLY < fetched <= now
+                and valid_entries(entries)
             )
 
         if not force:
-            snap = self._load_json_file(paths.read_path(name))
+            snap = await self._read_snapshot(name)
             if cache_ok(snap):
                 return snap
             if plat != "PC":
                 # 兼容旧版本写在共用文件中的主机快照；只复制匹配的平台，不动PC文件。
-                legacy = self._load_json_file(paths.read_path(RIVEN_WEEKLY_NAME))
+                legacy = await self._read_snapshot(RIVEN_WEEKLY_NAME)
                 if cache_ok(legacy):
                     self._ensure_open()
-                    self._save_json_file(paths.write_path(name), legacy)
+                    await self._write_snapshot(name, legacy)
                     return legacy
         try:
+            self._ensure_open()
             resp = await self._http.get(DE_RIVEN_WEEKLY.format(plat=plat))
             resp.raise_for_status()
-            entries = parse_de_riven_weekly(resp.text)
+            entries = await asyncio.to_thread(lambda: parse_de_riven_weekly(resp.text))
+            if not valid_entries(entries):
+                raise ValueError("周报缺少有效的紫卡交易记录")
         except Exception as exc:
             if plat != "PC":
                 fallback = await self.de_weekly_rivens("pc", force=force)
@@ -5191,7 +5614,7 @@ class WarframeClient:
             raise WarframeAPIError(f"DE 紫卡周报拉取失败：{exc}") from exc
         snap = {"fetched": time.time(), "platform": plat, "entries": entries}
         self._ensure_open()
-        self._save_json_file(paths.write_path(name), snap)
+        await self._write_snapshot(name, snap)
         return snap
 
     # ------------------------------------------------------------------
@@ -5451,7 +5874,10 @@ class WarframeClient:
         except WarframeAPIError as exc:
             msg = str(exc)
             if "400" in msg:
-                self._lich_unsupported.add(weapon_url_name)
+                self._lich_unsupported.pop(weapon_url_name, None)
+                self._lich_unsupported[weapon_url_name] = None
+                if len(self._lich_unsupported) > self.LICH_CATEGORY_LIMIT:
+                    del self._lich_unsupported[next(iter(self._lich_unsupported))]
                 logger.info(
                     "[sdjk] WM 无该玄骸武器的挂单类目：%s（type=%s）", weapon_url_name, lich_type
                 )
@@ -5461,6 +5887,7 @@ class WarframeClient:
                 # 免得玄骸这条路再吐「HTTP 429」这种用户看不懂的措辞。
                 raise WarframeAPIError(self.WM_RATE_LIMIT_HINT) from exc
             raise
+        self._lich_unsupported.pop(weapon_url_name, None)
         return (data or {}).get("payload", {}).get("auctions", [])
 
     def lich_unsupported(self, weapon_url_name: str) -> bool:
@@ -5864,6 +6291,14 @@ class WarframeClient:
         return self._resolve_riven_from_table(query, await self.wm_riven_weapons())
 
     def _resolve_riven_from_table(self, query, weapons):
+        if names := matching.riven_tc_ids(query):
+            hits = matching.riven_tc_rows(names, weapons)
+            if len(hits) == 1:
+                return hits[0]
+            if len(names) != 1 or hits:
+                return None
+            # 组合枪腔体有英文家族名，运行表可能只列主要/次要模式。
+            query = names[0]
         # 官方全名精确命中先于「p = Prime」简写：英文名本身以 p 结尾的武器
         # （如 Arbucep）此前会被拆成「Arbuce + p」再找 Prime 变体 ⇒ 查不到
         _low0 = query.lower().replace(" ", "_")
@@ -6127,6 +6562,7 @@ class WarframeClient:
         if ttl > 0 and (entry := cache.get(url)) is not None:
             saved, deadline, body = entry
             if time.time() < min(deadline, saved + ttl):
+                cache[url] = cache.pop(url)
                 return body
         return None
 
@@ -6135,11 +6571,14 @@ class WarframeClient:
             return
         now = time.time()
         cache.pop(url, None)
-        if len(cache) >= self.WIKI_CACHE_LIMIT:
-            for key in [key for key, (_, expiry, _) in cache.items() if expiry <= now]:
-                del cache[key]
-            if len(cache) >= self.WIKI_CACHE_LIMIT:
-                del cache[next(iter(cache))]
+        size = sys.getsizeof(body)
+        if self.WIKI_CACHE_LIMIT <= 0 or size > self.WIKI_CACHE_BYTES:
+            return
+        for key in [key for key, (_, expiry, _) in cache.items() if expiry <= now]:
+            del cache[key]
+        size += sum(sys.getsizeof(entry[2]) for entry in cache.values())
+        while len(cache) >= self.WIKI_CACHE_LIMIT or size > self.WIKI_CACHE_BYTES:
+            size -= sys.getsizeof(cache.pop(next(iter(cache)))[2])
         cache[url] = (now, now + ttl, body)
 
     async def fetch_wiki_source(
@@ -6952,18 +7391,17 @@ class WarframeClient:
         from datetime import datetime, timedelta, timezone
 
         now = now or datetime.now(timezone.utc)
-        epoch = datetime.fromisoformat(data["epoch"])
-        period = timedelta(hours=int(data.get("period_hours", 96)))
-        win = epoch + (now - epoch) // period * period
-        snap = data.get("valence_snapshot")
-        if not snap:
-            return True
         try:
-            dt = datetime.fromisoformat(snap)
-        except (TypeError, ValueError):
+            epoch = datetime.fromisoformat(data["epoch"])
+            hours = data.get("period_hours", 96)
+            if isinstance(hours, bool) or int(hours) <= 0:
+                return True
+            period = timedelta(hours=int(hours))
+            win = epoch + (now - epoch) // period * period
+            dt = datetime.fromisoformat(data["valence_snapshot"])
+            return not (win <= dt < win + period and dt <= now + timedelta(days=1))
+        except (KeyError, TypeError, ValueError, OverflowError):
             return True
-        # 拒绝未来超过一天的快照，避免它一直被判为新鲜。
-        return dt < win or dt > now + timedelta(days=1)
 
     @classmethod
     def valence_data_complete(cls, data: dict, now=None) -> bool:
@@ -7260,12 +7698,6 @@ class WarframeClient:
         custom = bool(self.community_base)
         if custom:  # 用户自填地址：只走它，不再回落到本项目 bot-data
             urls = (f"{self.community_base}/{name}",)
-            # 自填地址默认拒绝本机及内网目标，且不跟随重定向。
-            if not getattr(self, "allow_private_urls", False):
-                why = await private_url_reason(urls[0])
-                if why:
-                    logger.warning("[sdjk] 社区数据地址被拒绝（%s）：%s", name, why)
-                    return None
         now = time.monotonic()
 
         def host(u: str) -> str:
@@ -7319,8 +7751,8 @@ class WarframeClient:
                         ),
                         retries=0,
                         timeout=cap,  # httpx 自己按时中止（主保险）
-                        # 自填地址不跟随重定向（重定向可绕过上面的内网校验）
-                        follow_redirects=False if custom or github_api else None,
+                        community_mirror=custom,
+                        follow_redirects=False if github_api else None,
                         validator=validate,
                     ),
                     timeout=cap + 2.0,  # 外层取消只作兜底
@@ -7331,11 +7763,14 @@ class WarframeClient:
                 report_failure("not_adopted", host(url), message=str(exc), detail=str(exc))
                 logger.info("[sdjk] 社区快照通道 %s 暂不可采用（%s）：%s", host(url), name, exc)
                 continue
-            except _CommunityContentError as exc:
+            except (_CommunityContentError, _JSONResponseRejected) as exc:
                 content_failed = True
                 # 坏内容是该文件的问题，不让同主机的其它快照一起进入网络冷却。
                 logger.info("[sdjk] 社区快照通道 %s 内容不可用（%s）：%s", host(url), name, exc)
                 report_failure("invalid_content", host(url), message="社区快照结构不合法")
+                continue
+            except PublicURLRejected:
+                report_failure("private_url", message="自填地址受限，未发送请求")
                 continue
             except Exception as exc:  # noqa: BLE001
                 if generation != self._community_generation:

@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.parser import parse, tokenize  # noqa: E402
+from core.parser import MAX_COMMAND_CHARS, parse, tokenize  # noqa: E402
 
 FAILED: list[str] = []
 
@@ -86,6 +86,12 @@ p, e = safe_parse("wr - 裂隙")
 check("内容中夹单横线不抛", e is None, repr(e))
 
 # ---------------------------------------------------------------- 超长输入
+check("超出消息预算不分发截断的命令", parse("wr" + " " * MAX_COMMAND_CHARS).command is None)
+long_page = "9" * 5000
+p = parse("wm -" + long_page)
+check("超长页码按未知修饰符处理", p.page == 1 and p.unknown_modifiers == ["-" + long_page])
+check("带前导零的合法页码兼容", parse("wm -00012").page == 12)
+
 t0 = time.perf_counter()
 p, e = safe_parse("查询 " + "甲" * 5000)
 dt = time.perf_counter() - t0

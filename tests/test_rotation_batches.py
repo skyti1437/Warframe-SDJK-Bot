@@ -213,6 +213,39 @@ def _obj():
 OBJ = _obj()
 
 
+def damaged_rotation_cache():
+    from core.commands.rotations import _elem_txt
+    from core.ui_messages import ui
+
+    path = core_paths.read_path("rotations.json")
+    original = path.read_bytes()
+    try:
+        for value in (
+            [],
+            {"tenet": None},
+            {"tenet": dict(ROT["tenet"], period_hours=0)},
+            {"coda": dict(ROT["coda"], batch_label=["A"])},
+            {"incarnon": dict(ROT["incarnon"], weeks=[[None]])},
+        ):
+            path.write_text(json.dumps(value))
+            key = next(iter(value), "tenet")
+            assert ui("rotation.table_unwired", key=key) in OBJ._rotation_lines(key, key).lines
+        for element, bonus in (
+            ("Heat", 888),
+            ("Heat", True),
+            ("Heat", float("nan")),
+            ([], 35),
+            ("Slash", 30),
+        ):
+            assert _elem_txt({"element": element, "bonus": bonus}) == ui("rotation.pending")
+        assert "25%" in _elem_txt({"element": "Heat", "bonus": 25})
+    finally:
+        path.write_bytes(original)
+
+
+damaged_rotation_cache()
+
+
 # ------------------------------------------------------------------ 表结构
 tenet = ROT.get("tenet") or {}
 coda = ROT.get("coda") or {}
@@ -435,7 +468,9 @@ for _k, _d in (("tenet", tenet), ("coda", coda)):
 # scripts/run_checks.py health；过期判定的边界逻辑由文末固定时钟 fixture 覆盖。
 
 # —— 卡面：每条武器行都带「元素 百分比」，并有一行快照说明 ——
+_CLOCK[0] = datetime.fromisoformat(tenet["valence_snapshot"])
 _reply_t = OBJ._rotation_lines("tenet", "Ergo 信条武器轮换")
+_CLOCK[0] = _SEED_AT
 _reply_c = OBJ._rotation_lines("coda", "Coda 终幕武器轮换")
 for _name, _rep, _n in (("信条", _reply_t, 5), ("终幕", _reply_c, 7)):
     _item_rows = [ln for ln in _rep.lines if ln.startswith("· ")]
@@ -748,6 +783,15 @@ _ls = _card_at(
     "2026-09-22T00:00:00+00:00",
 )
 check("[固定时钟] 缺快照 ⇒ 不印快照说明行", not any("快照" in ln for ln in _ls), str(_ls))
+_ls = _card_at(
+    "tenet",
+    dict(_FX_TENET, valence_snapshot="2026-09-24T00:00:00+00:00"),
+    "2026-09-23T23:59:59+00:00",
+)
+check("[固定时钟] 下一轮快照不能提前标为本轮", any("尚未取得" in ln for ln in _ls))
+_legacy = {"epoch": _FX_TENET["epoch"], "period_hours": 96, "items": ["甲", "乙"]}
+_current, _next = _card_at("tenet", _legacy, _legacy["epoch"])
+assert _current.endswith("甲") and _next.endswith("乙")
 
 _dt.datetime = _REAL_DT
 

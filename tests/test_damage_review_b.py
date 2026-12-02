@@ -12,7 +12,7 @@
      异常种类数计入 MOD 加成的元素。
   #6 元素合成顺序：只加卡面口径说明，不改算法。
 
-全部走 dc.parse_args → dc.calculate 真实入口，不联网。
+全部走 dc.parse_args → reference.calculate 真实入口，不联网。
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import damage_reference as reference  # noqa: E402
 from core import damage_calc as dc  # noqa: E402
 
 FAILED: list[str] = []
@@ -60,7 +61,7 @@ def calc(name: str, args=(), **over) -> tuple[dict, dict]:
     assert w, name
     s, _ = dc.parse_args([*FORMULA_TARGET, *args])
     s.update(over)
-    return w, dc.calculate(s, w)
+    return w, reference.calculate(s, w)
 
 
 # ---------------------------------------------------------------------------
@@ -89,9 +90,9 @@ check(
 )
 check(
     "_dot_elem_bracket：切割 / 毒气恒 1.0，火 +90% → 1.9",
-    dc._dot_elem_bracket("slash", {"singles": {"slash": 90}}) == 1.0
-    and dc._dot_elem_bracket("gas", {"singles": {"gas": 90}}) == 1.0
-    and close(dc._dot_elem_bracket("heat", {"singles": {"heat": 90}}), 1.9),
+    reference._dot_elem_bracket("slash", {"singles": {"slash": 90}}) == 1.0
+    and reference._dot_elem_bracket("gas", {"singles": {"gas": 90}}) == 1.0
+    and close(reference._dot_elem_bracket("heat", {"singles": {"heat": 90}}), 1.9),
 )
 _, _rs0 = calc("Braton Prime")
 check(
@@ -102,10 +103,10 @@ check(
 
 # ---------------------------------------------------------------------------
 print("B2 爆头：人形 ×3")
-check("HEADSHOT_BASE = 3.0", dc.HEADSHOT_BASE == 3.0)
+check("HEADSHOT_BASE = 3.0", reference.HEADSHOT_BASE == 3.0)
 _w, _r = calc("Braton Prime", ["爆头"])
 check("不指定敌人：爆头倍率 3.0", close(_r["head_mult"], 3.0), str(_r["head_mult"]))
-_lines = dc.card_lines(_w, dc.parse_args([*FORMULA_TARGET, "爆头"])[0], _r, [])
+_lines = reference.card_lines(_w, dc.parse_args([*FORMULA_TARGET, "爆头"])[0], _r, [])
 check(
     "卡面注明爆头口径来源",
     any("爆头口径" in ln and "人形头部 ×3" in ln for ln in _lines),
@@ -145,7 +146,7 @@ check("Kuva Chakkhurr：3 × 1.5 = 4.5", close(_r["head_mult"], 4.5), str(_r["he
 
 # 暴击爆头：头部暴击期望 = 1 + 暴率 × (2×总暴伤 − 1)（wfsim pellet.rs:569-575 cd = 2×cd_total）
 _w, _r = calc("Braton Prime", ["对", "Lancer", "爆头"])
-_ehc = dc.crit_expectation(_r["crit_cc"], 2 * _r["crit_cm"])
+_ehc = reference.crit_expectation(_r["crit_cc"], 2 * _r["crit_cm"])
 check(
     "Grineer 枪兵：可暴击爆头，头部 = 身体 × 3 × (1+cc(2cm−1))",
     _r["head_crit"] is True
@@ -174,14 +175,14 @@ check(
 _, _r = calc("Braton Prime", ["对", "Leech Osprey", "爆头"])
 check("Corpus Osprey（飞行单位）逐条标注可暴击爆头", _r["head_crit"] is True, str(_r["head_crit"]))
 _w, _r = calc("Braton Prime", ["Corpus", "爆头"])
-_lines = dc.card_lines(_w, dc.parse_args(["Corpus", "爆头"])[0], _r, [])
+_lines = reference.card_lines(_w, dc.parse_args(["Corpus", "爆头"])[0], _r, [])
 check(
     "不指定敌人 + Corpus：不计暴击爆头，卡面写明",
     _r["head_crit"] is False and any("未计暴击爆头" in ln for ln in _lines),
     str([ln for ln in _lines if "爆头" in ln]),
 )
 _w, _r = calc("Braton Prime", ["爆头"])
-_lines = dc.card_lines(_w, dc.parse_args([*FORMULA_TARGET, "爆头"])[0], _r, [])
+_lines = reference.card_lines(_w, dc.parse_args([*FORMULA_TARGET, "爆头"])[0], _r, [])
 check(
     "G 系合成靶：按可触发计，卡面加注「对 Corpus 人形无暴击爆头」",
     _r["head_crit"] is True and any("对 Corpus 人形无暴击爆头" in ln for ln in _lines),
@@ -227,8 +228,8 @@ _unc = {**_en["Lancer"], "name": "未分类测试敌人", "head_mul": None, "hea
 _w, _ = dc.find_weapon("Braton Prime")
 _s = dc.parse_args([*FORMULA_TARGET, "爆头"])[0]
 _s["enemy"] = _unc
-_r = dc.calculate(_s, _w)
-_lines = dc.card_lines(_w, _s, _r, [])
+_r = reference.calculate(_s, _w)
+_lines = reference.card_lines(_w, _s, _r, [])
 check(
     "未分类敌人（head_mul null，合成记录）仍按人形 3.0，卡面注明未分类",
     close(_r["head_mult"], 3.0) and any("未分类，按人形计" in ln for ln in _lines),
@@ -245,7 +246,7 @@ for _args, _n in (
     (["Braton", "Prime", "火90", "冰90"], 4),
 ):
     _w, _ = dc.find_weapon("Braton Prime")
-    _rr = dc.calculate(dc.parse_args(_args)[0], _w)
+    _rr = reference.calculate(dc.parse_args(_args)[0], _w)
     check(
         f"{' '.join(_args)}：异常种类数 {_n}", _rr["status_types"] == _n, str(_rr["status_types"])
     )
@@ -268,8 +269,8 @@ _want = {
 for _mode, _w in _pick.items():
     _s0 = {**dc.parse_args([*FORMULA_TARGET, "膛线"])[0], "status_types": 3, "dmg_per_status": 0.0}
     _s8 = {**dc.parse_args([*FORMULA_TARGET, "膛线"])[0], "status_types": 3, "dmg_per_status": 80.0}
-    _h0 = dc.calculate(_s0, _w)["health"]
-    _r8 = dc.calculate(_s8, _w)
+    _h0 = reference.calculate(_s0, _w)["health"]
+    _r8 = reference.calculate(_s8, _w)
     check(
         f"{_mode}（{_w['name']}）：3 种异常 × CO 80%、膛线 +{_bd:g}% ⇒ ×{_want[_mode]:.4f}",
         close(_r8["health"] / _h0, _want[_mode]),
@@ -295,19 +296,19 @@ for _nm in ("Grimoire", "Mandonel", "Fulmin", "Larkspur", "Trumna"):
     _w, _ = dc.find_weapon(_nm)
     check(
         f"{_nm} 主开火为 additive（副开火的 independent / inert 不得覆盖）",
-        bool(_w) and dc.co_behavior_of(_w) == "additive_with_base_damage",
-        dc.co_behavior_of(_w) if _w else "weapon not found",
+        bool(_w) and reference.co_behavior_of(_w) == "additive_with_base_damage",
+        reference.co_behavior_of(_w) if _w else "weapon not found",
     )
 check(
     "灵化形态单独取值：拉特昂 Prime 灵化 independent / 原型 additive",
-    dc.co_behavior_of(dc.find_weapon("拉特昂 Prime")[0], incarnon=True) == "independent"
-    and dc.co_behavior_of(dc.find_weapon("拉特昂 Prime")[0]) == "additive_with_base_damage",
+    reference.co_behavior_of(dc.find_weapon("拉特昂 Prime")[0], incarnon=True) == "independent"
+    and reference.co_behavior_of(dc.find_weapon("拉特昂 Prime")[0]) == "additive_with_base_damage",
 )
 
 # ---------------------------------------------------------------------------
 print("#6 元素合成：只加口径说明")
 _w, _r = calc("Braton Prime", ["火90", "冰90"])
-_lines = dc.card_lines(_w, dc.parse_args(["火90", "冰90"])[0], _r, [])
+_lines = reference.card_lines(_w, dc.parse_args(["火90", "冰90"])[0], _r, [])
 check(
     "卡面有元素合成口径说明（槽位顺序 / 自带元素）",
     any("元素合成口径" in ln and "槽位顺序" in ln for ln in _lines),
@@ -463,10 +464,10 @@ check(
 # 改走「蓄力」形态 ⇒ 默认桶别 additive；independent 见文末第四批段的「蓄力」断言。
 check(
     "Nataruk 默认 = 快速射击，CO 桶别 = additive_with_base_damage",
-    dc.co_behavior_of(dc.find_weapon("Nataruk")[0]) == "additive_with_base_damage",
+    reference.co_behavior_of(dc.find_weapon("Nataruk")[0]) == "additive_with_base_damage",
 )
 _w, _r = calc("Kuva Bramma")
-_lines = dc.card_lines(_w, dc.parse_args([])[0], _r, [])
+_lines = reference.card_lines(_w, dc.parse_args([])[0], _r, [])
 check(
     "卡面：含段合计行标注子炸弹颗数",
     any("含段合计" in ln and "×3 颗" in ln for ln in _lines),
@@ -662,8 +663,8 @@ for _q, _want in (
 # ③ 不在表里的敌人：按未指定敌人算 + 卡面列出可用敌人；不被当成 MOD
 _w, _ = dc.find_weapon("Braton Prime")
 _sp = dc.parse_args(["Braton", "Prime", "对", "屠夫"])[0]
-_r = dc.calculate(_sp, _w)
-_lines = dc.card_lines(_w, _sp, _r, [])
+_r = reference.calculate(_sp, _w)
+_lines = reference.card_lines(_w, _sp, _r, [])
 check(
     "「对 屠夫」（已删）：enemy 为空、卡面「不在常用敌人表…可用的有：…枪兵…」",
     _sp["enemy"] is None
@@ -862,7 +863,7 @@ check(
 check(
     "Mutalist Cernos 主段 = 未蓄力 205（去掉毒云 5），CO 桶别 = 未蓄力那条的 independent",
     close(dc.find_weapon("Mutalist Cernos")[0]["damage"]["total"], 205.0)
-    and dc.co_behavior_of(dc.find_weapon("Mutalist Cernos")[0]) == "independent",
+    and reference.co_behavior_of(dc.find_weapon("Mutalist Cernos")[0]) == "independent",
 )
 
 # ---------------------------------------------------------------------------
@@ -937,7 +938,7 @@ check(
     close(_rn["fire_rate_eff"], 9 / (0.2 + 8 * 0.15)),
     str(_rn["fire_rate_eff"]),
 )
-_hdr = _panel_row(dc.card_lines(dc.find_weapon("Burston")[0], dc.parse_args([])[0], _rb, []))
+_hdr = _panel_row(reference.card_lines(dc.find_weapon("Burston")[0], dc.parse_args([])[0], _rb, []))
 check("卡面头部：射速 5（有效 9.32 发/s）", "射速 5（有效 9.32 发/s）" in _hdr, _hdr)
 
 # ③ 蓄力：wiki Fire Rate §Charge Time
@@ -947,7 +948,7 @@ check(
     close(_rl["fire_rate_eff"], 1.0) and close(_rl["dps"], 114.984, 1e-4),
     f"{_rl['fire_rate_eff']} {_rl['dps']}",
 )
-_hdl = _panel_row(dc.card_lines(dc.find_weapon("Lanka")[0], dc.parse_args([])[0], _rl, []))
+_hdl = _panel_row(reference.card_lines(dc.find_weapon("Lanka")[0], dc.parse_args([])[0], _rl, []))
 check("Lanka 卡面：射速 —（有效 1 发/s）", "射速 —（有效 1 发/s）" in _hdl, _hdl)
 _, _ro = calc("Opticor")
 check(
@@ -1053,7 +1054,7 @@ check(
     _rsf["health"] == 0 and _rsf["dps"] == 0,
     f"{_rsf['health']} {_rsf['dps']}",
 )
-_cl = dc.card_lines(dc.find_weapon("Simulor")[0], dc.parse_args([])[0], _rs, [])
+_cl = reference.card_lines(dc.find_weapon("Simulor")[0], dc.parse_args([])[0], _rs, [])
 check(
     "Simulor 卡面：DPS 行注明「直击 0，按含段合计」；面板口径 = 发射球体（直击）",
     any("爆发 DPS：147" in x and "直击 0，按含段合计" in x for x in _cl)
@@ -1233,7 +1234,7 @@ for _nm, _args, _mag, _ac, _ratio in (
 _, _r = calc("Convectrix")
 check("Convectrix 补弹匣 70（WFCD 缺）⇒ 有持续 DPS", _r["magazine"] == 70 and _r["dps_sustained"])
 _w, _r = calc("Panthera")
-_cl = dc.card_lines(_w, dc.parse_args([])[0], _r, [])
+_cl = reference.card_lines(_w, dc.parse_args([])[0], _r, [])
 check(
     "卡面：弹匣 60 ÷ 每发耗 2 弹 = 30 发",
     any("弹匣 60 ÷ 每发耗 2 弹 = 30 发" in x for x in _cl),
@@ -1255,7 +1256,7 @@ for _nm, _args in (
         and _ws[str(_w["uniqueName"]).lower()].get("noReload"),
     )
 _w, _r = calc("Epitaph")
-_cl = dc.card_lines(_w, dc.parse_args([])[0], _r, [])
+_cl = reference.card_lines(_w, dc.parse_args([])[0], _r, [])
 check(
     "葬铭卡面：持续行注明不装填；Uncharged AoE 暴击 0.02（wiki；修前 WFCD 0 被回落成主段 0.48）",
     any("不装填" in x and "持续 DPS" in x for x in _cl)
@@ -1285,7 +1286,7 @@ check(
 
 # ④ Staticor 卡面主段 = 满蓄力（默认形态）
 _w, _r = calc("Staticor")
-_cl = dc.card_lines(_w, dc.parse_args([])[0], _r, [])
+_cl = reference.card_lines(_w, dc.parse_args([])[0], _r, [])
 check(
     "Staticor 面板口径：主段 = Fully Charged Projectile（修前写成 Uncharged Projectile）",
     any(
@@ -1344,8 +1345,8 @@ check(
 def _nat(word):
     spec, rest = dc.parse_args(["Nataruk", word])
     w, _ = dc.find_weapon(" ".join(rest))
-    r = dc.calculate(spec, w)
-    return r, dc.card_lines(w, spec, r)
+    r = reference.calculate(spec, w)
+    return r, reference.card_lines(w, spec, r)
 
 
 _r_full, _l_full = _nat("满蓄力")
@@ -1370,7 +1371,7 @@ check(
 def _card(words):
     spec, rest = dc.parse_args(words)
     w, _ = dc.find_weapon(" ".join(rest))
-    return dc.card_lines(w, spec, dc.calculate(spec, w))
+    return reference.card_lines(w, spec, reference.calculate(spec, w))
 
 
 check(
@@ -1385,7 +1386,7 @@ check(
     and close(calc("Cyanex", ["爆头", "副开火"])[1]["head_mult"], 3.0),
 )
 # ★ 2026-10-26 凤殁灵化降速建模：持续 DPS 按住扳机打空弹池（逐发降速累加），爆发仍按起始射速
-_t_sd = dc.spooldown_hold_seconds(408, 13.33, 51, 0.6)
+_t_sd = reference.spooldown_hold_seconds(408, 13.33, 51, 0.6)
 check(
     "凤殁降速：408 发用时介于满速 30.6s 与全程 60% 51.0s 之间（前 51 发线性、其后 60%）",
     close(_t_sd, sum(1 / (13.33 * (1 - 0.4 * n / 51)) for n in range(51)) + 357 / (13.33 * 0.6)),
@@ -1417,7 +1418,7 @@ check(
     and not any("起转" in x for x in _card(["Braton"])),
 )
 # 按 Wiki 的起始比例和每发增量验证起转射速。
-_rt = dc.spoolup_rate_at(20, 10.667)
+_rt = reference.spoolup_rate_at(20, 10.667)
 check(
     "起转曲线：Gorgon 第 1 发 20%、第 8 发 94.67%、第 9 发封顶 100%",
     close(_rt(0), 0.20) and close(_rt(7), 0.94669) and _rt(8) == 1.0,
@@ -1426,8 +1427,8 @@ check(
     "起转表到满速发数与 wiki Spool 一致（Secura Dual Cestra 原文自相矛盾，按式 6 发）",
     all(
         next(k for k in range(1, 200) if st + inc * (k - 1) >= 100 - 0.05)
-        == dc._FIRE_RATE_SPOOL_SHOTS[n]
-        for n, (st, inc, _) in dc._FIRE_RATE_SPOOLUP.items()
+        == reference._FIRE_RATE_SPOOL_SHOTS[n]
+        for n, (st, inc, _) in reference._FIRE_RATE_SPOOLUP.items()
         if n != "Secura Dual Cestra"
     ),
 )
@@ -1435,7 +1436,7 @@ _, _rg = calc("Gorgon")
 _g = dc.find_weapon("Gorgon")[0]
 _gm = float(_g["magazineSize"]) / float(_g.get("ammoCost") or 1)
 _g_nom = _gm / _rg["fire_rate_eff"]
-_g_hold = dc.ramp_hold_seconds(_gm, _rg["fire_rate_eff"], _rt)
+_g_hold = reference.ramp_hold_seconds(_gm, _rg["fire_rate_eff"], _rt)
 check(
     "Gorgon：持续 = 爆发 × 名义弹匣时间 / (起转后用时 + 装填)；爆发仍按满速",
     close(
@@ -1491,7 +1492,7 @@ check(
 def _evo_note(words):
     spec, rest = dc.parse_args(words)
     w, _ = dc.find_weapon(" ".join(rest))
-    return next((n for n in dc.calculate(spec, w)["notes"] if n.startswith("EVO")), "")
+    return next((n for n in reference.calculate(spec, w)["notes"] if n.startswith("EVO")), "")
 
 
 check(
@@ -1625,8 +1626,8 @@ check(
 _s_el, _ = dc.parse_args(["步枪元素师"])
 _s_el.update(enemy=dc.find_enemy_exact("船员"), level=1)
 _w_el, _ = dc.find_weapon("Braton")
-_r_el_line = dc.calculate(_s_el, _w_el)
-_el_card = "\n".join(dc.card_lines(_w_el, _s_el, _r_el_line))
+_r_el_line = reference.calculate(_s_el, _w_el)
+_el_card = "\n".join(reference.card_lines(_w_el, _s_el, _r_el_line))
 check(
     "显示：步枪元素师标「状态伤害·不增加直伤」+「穿透 +0.6 米（未折算 DPS）」，不再笼统「未计入」",
     "步枪元素师（状态伤害·不增加直伤、穿透 +0.6 米（未折算 DPS））" in _el_card
@@ -1636,8 +1637,8 @@ check(
 _s_sh, _ = dc.parse_args(["霰弹枪元素师"])
 _s_sh.update(enemy=dc.find_enemy_exact("船员"), level=1)
 _w_sh, _ = dc.find_weapon("Hek")
-_r_sh_line = dc.calculate(_s_sh, _w_sh)
-_sh_card = "\n".join(dc.card_lines(_w_sh, _s_sh, _r_sh_line))
+_r_sh_line = reference.calculate(_s_sh, _w_sh)
+_sh_card = "\n".join(reference.card_lines(_w_sh, _s_sh, _r_sh_line))
 check(
     "显示：霰弹枪元素师同时标注弹匣容量和状态伤害",
     "霰弹枪元素师（弹匣容量、状态伤害·不增加直伤）" in _sh_card,
@@ -1887,55 +1888,21 @@ check(
 )
 
 
-_melee_reply = _dr(Parsed(content="空刃 灵化 压迫点 进化基伤".split()))
-_melee_lines = "\n".join(_melee_reply.lines)
-check(
-    "伤害 handler 近战灵化真实链：面板平坦进化220，EVO I与压迫点加算并显示边界",
-    "基伤 220" in _melee_lines
-    and "已激活" in _melee_lines
-    and "MOD 加算" in _melee_lines
-    and "仅计基伤" in _melee_lines
-    and "额外攻击" in _melee_lines
-    and "未计入" in _melee_lines
-    and "计算出错" not in _melee_lines,
-    _melee_lines,
-)
-
-_native_reply = _dr(Parsed(content="Ruvox 灵化 压迫点 狂暴 熔岩冲击".split()))
-_native_lines = "\n".join(_native_reply.lines)
-check(
-    "Ruvox 灵化handler真实链成功出卡且说明普通攻击边界",
-    "已激活" in _native_lines
-    and "普通攻击" in _native_lines
-    and "0.65" in _native_lines
-    and "基伤 170" in _native_lines
-    and "灵化普通攻击" in _native_lines
-    and "含多段合并" not in _native_lines
-    and not any("狂暴" in line and "未计入" in line for line in _native_reply.lines)
-    and "计算出错" not in _native_lines,
-    _native_lines,
-)
-for _native_badarg in (
-    "冲击90",
-    "穿刺90",
-    "切割90",
-    "重创",
-    "螺钻打击",
-    "败兴虐杀",
-    "平衡配重",
-    "重击",
-    "进化射速",
+for command, name, mods in (
+    ("空刃 灵化 压迫点 进化基伤", "Skana", ["Pressure Point"]),
+    (
+        "Ruvox 灵化 压迫点 狂暴 熔岩冲击",
+        "Ruvox",
+        ["Pressure Point", "Fury", "Molten Impact"],
+    ),
 ):
-    _native_badlines = "\n".join(_dr(Parsed(content=["Ruvox", "灵化", _native_badarg])).lines)
+    weapon, spec = _dr(Parsed(content=command.split()))
     check(
-        f"Ruvox handler拒绝 {_native_badarg}：中文解释、操作指导且无内部错误或伤害数字",
-        "原因" in _native_badlines
-        and "怎么改" in _native_badlines
-        and "基础形态" in _native_badlines
-        and not any(
-            word in _native_badlines for word in ("内部错误", "计算出错", "· 面板", "DPS", "对血")
-        ),
-        _native_badlines,
+        f"{name} 保留独立引擎所需的灵化形态和 MOD 顺序",
+        weapon["name"] == name
+        and spec["form"] == "incarnon"
+        and [m["name"] for m in spec["mods"]] == mods,
+        str([m["name"] for m in spec["mods"]]),
     )
 
 # 生成器防止“只要出现35/100便接入”：完整 EVO1 与武器身份必须同时匹配。
@@ -2183,8 +2150,8 @@ _type_spec, _type_tokens = dc.parse_args("Prisma Skana 压迫点 重击".split()
 _type_weapon, _ = dc.find_weapon(" ".join(_type_tokens))
 _type_wrong = json.loads(json.dumps(_type_weapon))
 _type_wrong["type"] = "Rifle"
-_type_correct_result = json.loads(json.dumps(dc.calculate(_type_spec, _type_weapon)))
-_type_wrong_result = json.loads(json.dumps(dc.calculate(_type_spec, _type_wrong)))
+_type_correct_result = json.loads(json.dumps(reference.calculate(_type_spec, _type_weapon)))
+_type_wrong_result = json.loads(json.dumps(reference.calculate(_type_spec, _type_wrong)))
 # weapon_eff 原样携带 type 元数据；移除这一个字段后应无计算差异。
 _type_correct_result["weapon_eff"].pop("type", None)
 _type_wrong_result["weapon_eff"].pop("type", None)

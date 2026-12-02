@@ -55,6 +55,27 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "de_worldstate.json"
 raw = json.loads(FIXTURE.read_text(encoding="utf-8"))
 b = dw.parse_worldstate(raw, now_ms=1788964350000)
 
+
+def test_cetus_millisecond_boundaries():
+    end = 1789193984656
+    source = {"SyndicateMissions": [{"Tag": "CetusSyndicate", "Expiry": end}]}
+    night = 3_000_000
+    day = 6_000_000
+    for now, state, expiry in (
+        (end - night - 1, "day", end - night),
+        (end - night, "night", end),
+        (end - 1, "night", end),
+        (end, "day", end + day),
+        (end + 1, "day", end + day),
+    ):
+        bundle = dw.parse_worldstate(source, now_ms=now)
+        for key in ("cetusCycle", "earthCycle"):
+            assert (bundle[key]["state"], bundle[key]["expiry"]) == (state, dw._iso(expiry))
+        assert bundle["cambionCycle"]["expiry"] == dw._iso(expiry)
+
+
+test_cetus_millisecond_boundaries()
+
 # 节点反查保留同名首条及星球精确命中，源表换新后不沿用旧索引。
 with patch.object(dw, "_load") as _nodes_load:
     _nodes_load.return_value = {
@@ -1099,7 +1120,7 @@ _install_astrbot_stub()  # ★ 必须在 import main 之前
 import main as _main  # noqa: E402
 from core import paths as _core_paths  # noqa: E402
 
-_MARK_BONUS = 77.7  # 运行期副本里独有的哨兵值（包内种子不可能有）
+_MARK_BONUS = 37.7  # 运行期副本里独有的哨兵值（包内种子不含效价）
 _RUNTIME_ROT = {
     "tenet": {
         "mode": "refresh_only",
@@ -1639,7 +1660,7 @@ _s1_raw = json.loads((Path(__file__).parent / "fixtures/de_worldstate.json").rea
 _s1_expected = {"axi a12", "axi h5", "lith k5", "lith m7", "meso e5", "neo b6"}
 for _lang, _label in (("zh", "古纪 K5 遗物"), ("en", "Lith K5 Relic")):
     with dw.i18n.use_lang(_lang):
-        _vault = dw.parse_worldstate(_s1_raw, _NOW)["primeVault"]
+        _vault = dw.parse_worldstate(_s1_raw, dw._ms(_s1_raw["Time"]))["primeVault"]
         _relics = {it["relic_key"]: it for it in _vault["items"] if it["kind"] == "relic"}
         assert _relics.keys() == _s1_expected, _relics
         _k5 = _relics["lith k5"]
@@ -1808,7 +1829,7 @@ _t, _el = fmt.fmt_events(
     ]
 )
 assert any(ln.endswith("剩余 10天14小时") for ln in _el), _el  # 改版：「· 时限　剩…」行
-_active_goals = dw._parse_goals(raw, 0)
+_active_goals = dw._parse_goals(raw, raw["Time"] * 1000)
 _, _goal_lines = fmt.fmt_events(_active_goals)
 for _desc in ("封印奥布山谷的裂缝", "帮助 Konzu 消灭平野上的 Grineer 尸鬼"):
     assert any(line.startswith("· 说明") and _desc in line for line in _goal_lines), _goal_lines
@@ -1822,7 +1843,7 @@ _vault_names = {
     "MPVIridosArmorSet": "炫彩护甲套装",
     "MPVVoidTraceBundle": "虚空光体组合包",
 }
-_vault = dw._parse_prime_vault(raw, 0)
+_vault = dw._parse_prime_vault(raw, dw._ms(raw["Time"]))
 _vault_rows = {
     row["path"].rsplit("/", 1)[-1]: row["name"] for row in _vault["items"] + _vault["evergreen"]
 }
@@ -2402,7 +2423,7 @@ def _s2_worldstate_identity():
         )
         assert de_nw["desc"] == "Kill 15 Enemies while Aim Gliding"
 
-        de_goal = dw._parse_goals(raw, 0)
+        de_goal = dw._parse_goals(raw, raw["Time"] * 1000)
         heat = next(row for row in de_goal if row["tag"] == "HeatFissure")
         community_heat = dw.community_goals(
             [
@@ -2476,3 +2497,190 @@ def _s2_worldstate_identity():
 
 _s2_worldstate_identity()
 print("S2 双源对拍通过：入侵现金、警报奖励、电波参数、活动说明、日历奖励及武形秘仪")
+
+
+def _rotation_boundaries():
+    now = raw["Time"] * 1000
+    for remaining, phase, end in (
+        (3_000_001, "day", now + 1),
+        (3_000_000, "night", now + 3_000_000),
+        (1, "night", now + 1),
+        (0, "day", now + 6_000_000),
+        (-1, "day", now + 5_999_999),
+    ):
+        cycle = dw.cetus_cycle(now + remaining, now)
+        assert (cycle["state"], cycle["expiry"]) == (phase, dw._iso(end)), cycle
+
+    empty = dw.parse_worldstate({}, now)
+    assert all(
+        empty[k].get("state") not in {"day", "night", "fass", "vome"}
+        for k in ("cetusCycle", "earthCycle", "cambionCycle")
+    )
+    assert not empty["voidTrader"] and not empty["calendar"]
+    old = {"Activation": (now - 60_000) // 1000, "Expiry": _ld(now), "_id": "old"}
+    live = {"Activation": _ld(now), "Expiry": (now + 60_000) // 1000, "_id": "live"}
+    future = {"Activation": _ld(now + 60_000), "Expiry": _ld(now + 120_000), "_id": "future"}
+    entries = [future, old, live]
+    ws = {
+        "Sorties": entries,
+        "LiteSorties": entries,
+        "Conquests": [dict(e, Type=t) for t in ("CT_LAB", "CT_HEX") for e in entries],
+        "Descents": entries,
+        "KnownCalendarSeasons": entries,
+        "ActiveMissions": entries,
+        "VoidStorms": entries,
+        "VoidTraders": entries,
+        "SyndicateMissions": [
+            dict(e, Tag=tag, Seed=i)
+            for tag in ("CetusSyndicate", "ZarimanSyndicate")
+            for i, e in enumerate(entries)
+        ],
+    }
+    world = dw.parse_worldstate(ws, now)
+    for key in ("sortie", "archonHunt", "deepArchimedea", "temporalArchimedea", "voidTrader"):
+        assert world[key]["id"] == "live", (key, world[key])
+    for key in ("calendar", "descendia", "zarimanCycle", "cetusCycle"):
+        assert world[key]["expiry"] == dw._iso(now + 60_000), (key, world[key])
+    assert [
+        r["id"] for r in world["syndicateMissions"] if r["syndicateKey"] == "CetusSyndicate"
+    ] == ["live"]
+    with patch.object(
+        fmt, "_now", return_value=dw.datetime.fromtimestamp(now / 1000, dw.timezone.utc)
+    ):
+        assert (
+            len(world["fissures"]) == 6
+            and "2" in fmt.fmt_fissures(world["fissures"], all_rows=True)[0]
+        )
+    assert [r["expiry"] for r in world["voidStorms"]] == [dw._iso(now + 60_000)]
+    expired = dw.parse_worldstate({"Descents": [old], "Sorties": [future]}, now)
+    assert all(not expired[k] for k in ("descendia", "deepArchimedea", "sortie"))
+    assert not dw.parse_worldstate({"Descents": raw["Descents"]}, now)["deepArchimedea"]
+    assert dw.parse_worldstate({"VoidTraders": [old, future]}, now)["voidTrader"]["id"] == "future"
+    goal = dict(old, Tag="Example", GracePeriod=_ld(now + 60_000))
+    assert dw._parse_goals({"Goals": [future, goal]}, now)[0]["ended"]
+    assert not dw._parse_goals({"Goals": [goal]}, now + 60_000)
+    community = {
+        "description": "Example",
+        "activation": dw._iso(now - 60_000),
+        "expiry": dw._iso(now),
+        "gracePeriod": dw._iso(now + 60_000),
+    }
+    assert dw.community_goals([community], str, now)[0]["ended"]
+    assert not dw.community_goals([community], str, now + 60_000)
+    assert dw._ms({"$date": {"$numberLong": "946684800123"}}) == 946684800123
+    assert dw._ms(raw["Time"] + 0.5) == now + 500
+    assert dw._ms("1970-01-01T00:00:00.999999Z") == 999
+    assert fmt.bounty_expiry(raw["Time"]) == fmt.bounty_expiry(now)
+    assault = dict(live, Tag="BalorFomorian", VictimNode="SolNode1")
+    with_assault = dw.parse_worldstate({"Goals": [assault, dict(assault, **old)]}, now)
+    assert [entry["health"] for entry in with_assault["constructionProgress"]["assaults"]] == [None]
+    progress = dw.parse_worldstate(
+        {"ProjectPct": ["bad", 87, 0], "Goals": [dict(assault, HealthPct=0)]}, now
+    )
+    assert [entry["pct"] for entry in progress["constructionProgress"]["projects"]] == [87]
+    assert progress["constructionProgress"]["assaults"][0]["health"] == 0
+    assert dw._parse_goals({"Goals": [dict(live, GracePeriod=_ld(now - 1))]}, now)
+    vault = {
+        "Expiry": now + 60_000,
+        "Manifest": [],
+        "ScheduleInfo": [
+            {"Expiry": now + 360_000, "FeaturedItem": "later"},
+            {"Expiry": now + 180_000, "FeaturedItem": ""},
+        ],
+    }
+    with patch.object(dw, "item_name_opt", side_effect=lambda path: path):
+        upcoming = dw._parse_prime_vault({"PrimeVaultTraders": [vault]}, now)
+    assert upcoming["next_unannounced"] and not upcoming["next"]
+    item = {"ItemType": "/Lotus/Types/Items/MiscItems/OrokinCatalyst", "RegularPrice": 1}
+    previous = dict(old, Manifest=[item], EvergreenManifest=[item])
+    next_visit = dict(future, Manifest=[dict(item, RegularPrice=3)])
+    assert not dw._parse_prime_vault({"PrimeVaultTraders": [next_visit]}, now)
+    stable = dw._parse_prime_vault({"PrimeVaultTraders": [previous]}, now)
+    assert not stable["items"] and stable["evergreen"][0]["prime"] == 1
+    refreshed = dw._parse_prime_vault({"PrimeVaultTraders": [previous, next_visit]}, now + 60_000)
+    assert refreshed["items"][0]["prime"] == 3
+    inv = {
+        "Faction": "FC_GRINEER",
+        "DefenderFaction": "FC_CORPUS",
+        "AttackerReward": {"credits": 2500},
+    }
+    entries = dw.parse_worldstate(
+        {
+            "Invasions": [
+                dict(inv, _id="future", Activation=future["Activation"]),
+                dict(inv, _id="partial", Goal=0),
+                dict(inv, _id="tied", Count=0, Goal=20),
+                dict(inv, _id="broken", Count="?", Goal=30),
+            ]
+        },
+        now,
+    )["invasions"]
+    assert [(r["id"], r["completion"]) for r in entries] == [
+        ("tied", 50),
+        ("partial", None),
+        ("broken", None),
+    ]
+    lines = fmt.fmt_invasions(entries)[1]
+    assert any("2,500" in line for line in lines) and not any("领先" in line for line in lines)
+    stats = dw.community_invasions([{"id": "only-percent", "completion": 37.5}], str)
+    assert stats[0]["attacker_pct"] == 37.5 and stats[0]["defender_pct"] == 62.5
+
+
+async def _cached_rotation_boundary():
+    from core import api_client
+
+    now = raw["Time"]
+    data = {"VoidTraders": [{"Activation": now, "Expiry": now + 10}]}
+    client = api_client.WarframeClient()
+    try:
+        with patch("time.time", return_value=now - 0.001):
+            upcoming = await client._parsed_ws_bundle(data, "de", fallback=None)
+        with patch("time.time", return_value=now):
+            current = await client._parsed_ws_bundle(data, "de", fallback=None)
+        assert not upcoming["voidTrader"]["active"] and current["voidTrader"]["active"]
+        active = {"activation": dw._iso(now * 1000), "expiry": dw._iso((now + 1) * 1000)}
+        later = dict(active, activation=active["expiry"], expiry=dw._iso((now + 60) * 1000))
+        feed = {
+            "timestamp": active["activation"],
+            "fissures": [],
+            "sortie": dict(active, id="sortie"),
+            "cetusCycle": dict(active, state="night"),
+            "cambionCycle": dict(active, state="vome"),
+            "voidTrader": {"activation": now, "expiry": (now + 1) * 1000},
+            "archonHunt": dict(active, id="hunt"),
+            "calendar": dict(active, days=[]),
+            "archimedeas": [
+                dict(later, id="next", typeKey="CT_LAB"),
+                dict(active, id="live", typeKey="CT_LAB"),
+            ],
+        }
+        with patch("time.time", return_value=now):
+            first = await client._parsed_ws_bundle(feed, "fixture-community", fallback=True)
+        with patch("time.time", return_value=now + 1):
+            second = await client._parsed_ws_bundle(feed, "fixture-community", fallback=True)
+        assert first["sortie"]["id"] == "sortie" and first["deepArchimedea"]["id"] == "live"
+        assert not second["sortie"] and not second["archonHunt"] and not second["calendar"]
+        assert second["deepArchimedea"]["id"] == "next"
+        assert first["voidTrader"]["active"] and not second["voidTrader"]["active"]
+        assert first["cetusCycle"]["state"] == "night" and second["cetusCycle"]["state"] == "day"
+        assert second["earthCycle"]["expiry"] == second["cetusCycle"]["expiry"]
+        assert second["cambionCycle"]["state"] == "fass"
+        with patch("time.time", return_value=now):
+            for stamp in (now, now * 1000, _ld(now * 1000), dw._iso(now * 1000)):
+                client._validate_de_ws(dict(data, Time=stamp))
+                client._validate_community_ws(
+                    dict(feed, timestamp=stamp, nightwave={}, constructionProgress={})
+                )
+            for stamp in (str(now - 601), _ld((now - 601) * 1000), "invalid"):
+                try:
+                    client._validate_de_ws(dict(data, Time=stamp))
+                except api_client.WarframeAPIError:
+                    continue
+                raise AssertionError("失效或不可解析的 DE 时间戳应触发回退")
+    finally:
+        await client.close()
+
+
+_rotation_boundaries()
+_aio09.run(_cached_rotation_boundary())
+print("[PASS] 世界状态按毫秒选取当前窗口，缓存到边界重算并校验官方快照时间")

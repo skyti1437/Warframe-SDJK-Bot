@@ -1,8 +1,9 @@
-"""离线构建便携引擎参考配装和单词条矩阵。
+"""从归档引擎导出离线参考配装与单词条矩阵。
 
 每台机器使用同一份插件代码和引擎运行包，指定相同的 --shard-total，
 分别传入从 0 开始的 --shard-index。中断后用原命令继续。全量合并时列出
-各片的目录，无需按顺序传入。小样生成和合并都用 --only-weapons 限定范围。
+各片的目录，无需按顺序传入。合并需显式指定 --out-builds 和 --out-traits。
+小样生成和合并都用 --only-weapons 限定范围。
 用 --only-extra-modes 分片补跑灵化循环、重击和重击震地，再与常规场景一起合并。
 用 --backfill-missing-traits 在已有常规场景中补算非单元素词条，保留参考配装和既有词条结果。
 用 --backfill-element-baselines 为已有场景中收益冲突的正元素词条补算同套对照。
@@ -11,7 +12,7 @@ macOS 和 Linux 运行包均使用 CPython 3.12 及随包的原生扩展。
 解压包缺少上游数据时，可用 --inputs-dir 指定同版源码或已齐备的本地镜像。
 未指定本地镜像时，从发布清单所用的固定上游提交补齐到临时目录。
 
-随包表的 catalog 字典以列名和行数组存储装备。配装的 mods 和 without
+导出表的 catalog 字典以列名和行数组存储装备。配装的 mods 和 without
 数组按普通槽下标排列，空槽及无可比较拆卡数据用 null 表示。词条表首列
 是 stats 字典行的下标，units 存放第二列的单位。耗时仅打印到终端。
 对应基准 KPM 为零时没有可定义的相对收益，百分比列留空。
@@ -44,6 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core import (  # noqa: E402
+    damage_calc,
     damage_engine,
     formatters,
     parser,
@@ -56,12 +58,10 @@ from core import (  # noqa: E402
 
 FINGERPRINT = "535ed49f5a51149d"
 BUILD_LABEL = "2026.08.13.13.24"
-DEFAULT_BUILDS_OUT = ROOT / "core/data" / portable_riven.BUNDLED_BUILDS
-DEFAULT_TRAITS_OUT = ROOT / "core/data" / portable_riven.BUNDLED_TRAITS
-OVERGUARD_BUILDS_OUT = ROOT / "core/data" / portable_riven.BUNDLED_BUILDS_OVERGUARD
-OVERGUARD_TRAITS_OUT = ROOT / "core/data" / portable_riven.BUNDLED_TRAITS_OVERGUARD
-SHIELD_BUILDS_OUT = ROOT / "core/data" / portable_riven.BUNDLED_BUILDS_SHIELD
-SHIELD_TRAITS_OUT = ROOT / "core/data" / portable_riven.BUNDLED_TRAITS_SHIELD
+_TARGET_OPTIONS = {"overguard": "超宏", "shield": "护盾"}
+_TRAIT_IDS = {
+    code: stat for stat, code in (portable_riven.GUN_CODES | portable_riven.MELEE_CODES).items()
+}
 SCHEMA = 1
 WEAPON_FIELDS = ("path", "nameEn", "nameZh", "weaponType", "disposition", "incarnon")
 MODE_FIELDS = ("index", "kind", "nameEn", "nameZh", "trigger", "isAlternateFire", "isIncarnonForm")
@@ -270,6 +270,16 @@ def prepare_engine(engine_dir, inputs_dir, staging):
     return staging
 
 
+def reference_target(variant="default"):
+    spec = damage_calc.default_target()
+    if variant != "default":
+        spec.update(damage_calc.target_option(_TARGET_OPTIONS[variant]))
+    target = damage_engine.portable_target_fields(damage_calc.DEFAULT_ENEMY_PATH, spec)
+    if variant != "shield":
+        target["enemyEnhancements"].pop("shieldOverride", None)
+    return target
+
+
 def setup_engine(engine_dir: Path, out_dir: Path | None = None, *, variant="default"):
     global APP, OUT_DIR, TARGET, STAT_DEFS, TEMPLATES
     os.environ["WF_ANALYZER_SERIAL"] = "1"
@@ -289,7 +299,7 @@ def setup_engine(engine_dir: Path, out_dir: Path | None = None, *, variant="defa
     if (damage_engine.PORTABLE_FINGERPRINT, damage_engine.PORTABLE_DATA) != actual:
         raise ValueError("插件的引擎版本与本脚本不一致")
     APP._disable_analysis_statics_persistence()
-    TARGET = portable_riven.bundled_reference_target(variant=variant)
+    TARGET = reference_target(variant)
     TEMPLATES = APP.EXPORTS.get("rivenTemplates") or {}
     OUT_DIR = out_dir
     # 工具和插件两侧的 ID 都在此核对。D/K 共用插件的「基伤」输入 ID，
@@ -299,7 +309,7 @@ def setup_engine(engine_dir: Path, out_dir: Path | None = None, *, variant="defa
     )
     STAT_DEFS = {}
     for code in sorted(APP.optimizer.RIVEN_RULES):
-        engine_id = portable_riven.TRAIT_IDS[code]
+        engine_id = _TRAIT_IDS[code]
         sid = riven_rating._ENGINE_STAT.get(engine_id, engine_id)
         if code == "D":
             sid = "melee_damage"
@@ -1705,14 +1715,14 @@ def main():
         dest="variant",
         action="store_const",
         const="overguard",
-        help="选择带超宏标准靶及其随包表",
+        help="选择带超宏标准靶",
     )
     target.add_argument(
         "--shield",
         dest="variant",
         action="store_const",
         const="shield",
-        help="选择带模拟护盾的标准靶及其随包表",
+        help="选择带模拟护盾的标准靶",
     )
     cli.set_defaults(variant="default")
     mode = cli.add_mutually_exclusive_group()
@@ -1741,13 +1751,8 @@ def main():
     if args.merge:
         if not args.in_dir or args.shard_total != 1 or args.reuse_ranged_dir is not None:
             cli.error("合并需要 --in-dir 并覆盖全部所选场景")
-        builds_out, traits_out = {
-            "default": (DEFAULT_BUILDS_OUT, DEFAULT_TRAITS_OUT),
-            "overguard": (OVERGUARD_BUILDS_OUT, OVERGUARD_TRAITS_OUT),
-            "shield": (SHIELD_BUILDS_OUT, SHIELD_TRAITS_OUT),
-        }[args.variant]
-        args.out_builds = args.out_builds or builds_out
-        args.out_traits = args.out_traits or traits_out
+        if args.out_builds is None or args.out_traits is None:
+            cli.error("合并需要显式指定 --out-builds 和 --out-traits")
         if args.out_builds.resolve() == args.out_traits.resolve():
             cli.error("两份输出须使用不同路径")
     elif args.out_dir is None or args.in_dir:

@@ -11,7 +11,7 @@
      （wfsim fight/pellet.rs:394-404、data/weapons/attack.rs:704-708）。
   #3 创口溃烂：SC = 基础 ×[1 + MOD + 创口 ×(连击倍率 − 1)]（wfsim fight/resolve.rs:248-253）。
 
-全部走 dc.parse_args → dc.calculate 真实入口，不联网。
+全部走 dc.parse_args → reference.calculate 真实入口，不联网。
 
 #4（2026-10-10 近战与异常准确性批，wfsim HEAD 8267f09）：初始连击下限、一击必杀进基伤组、
 弓/弩射速 MOD ×2、冰冻满层 +1.0、冲击 6s、伤害量化（M57/M80/M81 游戏实测读数）。
@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import damage_reference as reference  # noqa: E402
 from core import damage_calc as dc  # noqa: E402
 
 FAILED: list[str] = []
@@ -48,7 +49,7 @@ def calc(name: str, args=(), **over) -> tuple[dict, dict]:
     assert w, name
     s, _ = dc.parse_args([*FORMULA_TARGET, *args])
     s.update(over)
-    return w, dc.calculate(s, w)
+    return w, reference.calculate(s, w)
 
 
 def _in_total(r: dict) -> list[str]:
@@ -73,7 +74,7 @@ check(
         for m in _r["modes"]
     ),
 )
-_card = "\n".join(dc.card_lines(_w, dc.parse_args([])[0], _r, []))
+_card = "\n".join(reference.card_lines(_w, dc.parse_args([])[0], _r, []))
 check(
     "Kuva Ogris 卡面合计行不再含「火箭直击」",
     "含段合计" in _card and "火箭直击 " not in _card.split("含段合计")[1].split("\n")[0],
@@ -108,14 +109,14 @@ check(
 )
 check(
     "签名函数剔除 total 与非伤害类型",
-    dc._dmg_sig({"blast": 280.0, "total": 280.0, "shieldDrain": 5, "cold": 0})
-    == dc._dmg_sig({"blast": 280.0}),
+    reference._dmg_sig({"blast": 280.0, "total": 280.0, "shieldDrain": 5, "cold": 0})
+    == reference._dmg_sig({"blast": 280.0}),
 )
 
 _n_dup = 0
 _n_seen = 0
 for _wx in dc._load()["weapons"].values():
-    _rx = dc.calculate(dc.parse_args([])[0], _wx)
+    _rx = reference.calculate(dc.parse_args([])[0], _wx)
     if any(m.get("same_as_main") for m in _rx["modes"]):
         _n_seen += 1
     if any(m.get("same_as_main") and m.get("in_total") for m in _rx["modes"]):
@@ -213,7 +214,7 @@ check(
 _w, _r = calc("Kronen Prime", ["邪恶蓄力", "重击", "连击40"])
 check(
     "卡面注明「初始连击是下限」",
-    any("初始连击 30 是下限" in ln for ln in dc.card_lines(_w, dc.parse_args([])[0], _r)),
+    any("初始连击 30 是下限" in ln for ln in reference.card_lines(_w, dc.parse_args([])[0], _r)),
 )
 
 print(
@@ -290,14 +291,15 @@ _wp, _ = dc.find_weapon("Paris Prime")
 _ls = _lo.to_damage_spec({"weapon": _wp, "totals": {"fire_rate": 60.0}})
 check(
     "识卡路径：MOD 库值射速记为 MOD 部分 ⇒ 弓同样翻倍",
-    close(_ls["fire_rate_mod_pct"], 60.0) and close(dc.calculate(_ls, _wp)["fire_rate"], 2.2),
+    close(_ls["fire_rate_mod_pct"], 60.0)
+    and close(reference.calculate(_ls, _wp)["fire_rate"], 2.2),
 )
 
 print("#4d 冰冻满层（wiki Damage/Cold_Damage；wfsim data/debuffs/frozen.yaml:20-24）")
 
 
 def _cold_ss(rate: float) -> dict:
-    return dc.steady_state_dps(
+    return reference.steady_state_dps(
         {"cold": 100.0},
         100.0,
         1.0,
@@ -326,13 +328,13 @@ check("9 层未冻结：仍按阶梯 +0.5", close(_c["cm_bonus"], 0.5) and _c["f
 check("1 层：+0.1", close(_cold_ss(1 / 6)["cm_bonus"], 0.1))
 
 print("#4e 冲击 6s（wiki Damage/Impact_Damage；wfsim stagger.yaml:19）——不参与数值")
-check("STATUS_TABLE impact dur = 6", dc.STATUS_TABLE["impact"]["dur"] == 6.0)
+check("STATUS_TABLE impact dur = 6", reference.STATUS_TABLE["impact"]["dur"] == 6.0)
 _w, _r6 = calc("Kronen Prime")
-dc.STATUS_TABLE["impact"]["dur"] = 1.0
+reference.STATUS_TABLE["impact"]["dur"] = 1.0
 try:
     _w, _r1 = calc("Kronen Prime")
 finally:
-    dc.STATUS_TABLE["impact"]["dur"] = 6.0
+    reference.STATUS_TABLE["impact"]["dur"] = 6.0
 check("冲击时长 1 → 6 稳态 DPS 不变", close(_r6["steady"]["dps_total"], _r1["steady"]["dps_total"]))
 
 print("#4f 伤害量化：各类型取整到 ModdedBase/32（wiki Damage/Calculation；wfsim damage.rs:280）")

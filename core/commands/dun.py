@@ -38,6 +38,7 @@ from ..push import (
     subscription_event,
     subscription_rule,
 )
+from ..store import group_scope, legacy_group_scope
 from ..ui_messages import ui
 from .base import Reply, err_card
 
@@ -260,7 +261,7 @@ class DunCommands:
     """Mixin：蹲订阅 handler（挂载于 main.WarframeSDJK）。"""
 
     async def _h_dun(self, parsed, event, platform) -> Reply:
-        umo = event.unified_msg_origin
+        umo = group_scope(event, getattr(self, "groups", None))
         toks = [str(t) for t in parsed.content or ()]
         operations = {"帮助": "help", "help": "help", "取消": "cancel", "cancel": "cancel"}
         ops = [
@@ -302,6 +303,9 @@ class DunCommands:
         # 就能清空全群订阅。created_by 为空的旧订阅只有管理员能删。
         if "cancel" in ops:
             heads = [t for t, op in zip(toks, ops) if op != "cancel"]
+            scopes = {umo, group_scope(event)}
+            if legacy := legacy_group_scope(event):
+                scopes.add(legacy)
             _admin = self._is_admin(event)
             _me = str(event.get_sender_id() or "").strip()
 
@@ -309,7 +313,7 @@ class DunCommands:
                 return _admin or (bool(_me) and s.created_by == _me)
 
             if not heads:
-                removed = await self.subs.remove(lambda s: s.umo == umo and _mine(s))
+                removed = await self.subs.remove(lambda s: s.scope in scopes and _mine(s))
                 if removed:
                     return Reply(
                         ui("subscription.title"),
@@ -327,8 +331,8 @@ class DunCommands:
                     ui("subscription.empty_fix"),
                     title=ui("subscription.title"),
                 )
-            _, rest, _exact, _fuzzy, _label = build_cancel_selector(
-                umo, heads, event_aliases=_subscription_aliases()
+            selected_event, rest, _exact, _fuzzy, _label = build_cancel_selector(
+                umo, heads, event_aliases=_subscription_aliases(), scopes=scopes
             )
             if i18n.is_en():  # 标签回显玩家写的英文原词，而不是并入后的中文内部键
                 _label = " ".join(
@@ -336,10 +340,12 @@ class DunCommands:
                     for t in (parsed.content or [])
                     if str(t).lower() not in ("cancel", "取消")
                 )
-            scoped = [s for s in self.subs.for_umo(umo) if _mine(s)]
+            scoped = [s for s in self.subs.all() if s.scope in scopes and _mine(s)]
             matches = [s for s in scoped if _exact(s)]
-            if not matches and rest:
-                matches = [s for s in scoped if _fuzzy(s)]
+            ambiguous = not selected_event and len({s.event_id for s in matches}) > 1
+            if ambiguous or (not matches and rest):
+                if not matches:
+                    matches = [s for s in scoped if _fuzzy(s)]
                 candidates = sorted({(s.event, s.rule) for s in matches})
                 if candidates:
                     cancel_prefix = (
@@ -368,7 +374,7 @@ class DunCommands:
                     )
             selected = {s.sid for s in matches}
             removed = await self.subs.remove(
-                lambda s: s.umo == umo and _mine(s) and s.sid in selected
+                lambda s: s.scope in scopes and _mine(s) and s.sid in selected
             )
             if removed:
                 return Reply(
@@ -498,7 +504,8 @@ class DunCommands:
                 ui("subscription.arbi_no_filter_fix"),
             )
         sub = Subscription(
-            umo=umo,
+            umo=event.unified_msg_origin,
+            group_key=umo if umo != event.unified_msg_origin else "",
             platform=platform,
             event=event_type,
             lang=i18n.current_lang(),  # 创建时固化，之后改会话或全局语言不影响这条订阅

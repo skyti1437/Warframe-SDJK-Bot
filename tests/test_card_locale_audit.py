@@ -30,6 +30,8 @@ from itertools import groupby
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
+
 from asset_pack_cases import (
     PACKS,
     PRODUCTION_PACK_RELEASES,
@@ -40,10 +42,12 @@ from asset_pack_cases import (
     offline,
 )
 from test_message_output import Event, Image, Plain, new_plugin, plugin
+from test_riven_rating import _build_reply, _live_catalog_weapon, _matrix_reply
 
 from core import (
     api_client,
     asset_packs,
+    damage_calc,
     damage_engine,
     drops,
     wiki_intro,
@@ -288,9 +292,9 @@ BASELINE_EXPECTATIONS = {
         "https://wiki.warframe.com/w/Serration",
     ),
     "valence": ("image", "57.2%", "57.2%"),
-    "damage": ("image", "30 发弹匣", "30-shot magazine"),
+    "damage": ("image", "76.0", "76.0"),
     "scan": ("image2", "容量 56/60", "Capacity 56/60"),
-    "scandamage": ("image", "卡拉克", "Karak"),
+    "scandamage": ("image", "84.0", "84.0"),
     "loadoutrecommend": ("image", "1,622,602", "1,622,602"),
     "wm": ("image", "31p　×2　FixtureTrader", "31p　×2　FixtureTrader"),
     "wr": ("image", "120p　FixtureTrader", "120p　FixtureTrader"),
@@ -469,9 +473,144 @@ def reward_label(key):
     return name
 
 
+AUDIT_ENGINE_URL = "http://engine.invalid"
+
+
+async def audit_engine_response(endpoint, route, body=None, *, timeout):
+    if endpoint != damage_engine.portable_endpoint({"damage_engine_url": AUDIT_ENGINE_URL}):
+        raise AssertionError("unexpected engine endpoint")
+    identity = damage_engine.LEGACY_PORTABLE_IDENTITY.fields()
+    if route == "/api/health":
+        return httpx.Response(200, json={"ok": True, "schemaVersion": 3, **identity})
+
+    karak = _live_catalog_weapon("Karak", {"index": 0, "available": True})
+    phenmor = _live_catalog_weapon("Phenmor", {"index": 0, "available": True})
+    serration = {
+        "path": damage_calc.find_mod_exact("Serration")["_source_unique_name"],
+        "nameEn": "Serration",
+        "nameZh": "膛线",
+        "rank": 0,
+        "maxRank": 10,
+        "drain": 4,
+        "rawDrain": 4,
+    }
+    arcane = {
+        "path": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/PrimaryDamageOnKill",
+        "nameEn": "Primary Merciless",
+        "nameZh": "主要·无情",
+        "rank": 5,
+        "maxRank": 5,
+    }
+    if route == "/api/catalog":
+        return httpx.Response(
+            200,
+            json={
+                **identity,
+                "schemaVersion": 3,
+                "weapons": [karak, phenmor],
+                "enemies": [
+                    {
+                        "path": damage_calc.DEFAULT_ENEMY_PATH,
+                        "nameEn": "Thrax Centurion",
+                        "complete": True,
+                        "scalingSupported": True,
+                    }
+                ],
+                "manualMods": [serration],
+                "arcanes": [arcane],
+            },
+        )
+
+    assert body["weapon"] in {karak["path"], phenmor["path"]} and body["fireMode"] == 0
+    if route == "/api/build":
+        assert body["weapon"] == phenmor["path"]
+        result = _build_reply(body)
+        result["build"]["mods"] = [{**serration, "slot": 0}]
+        result["autoLoadout"] = {"arcane": {"chosen": [arcane]}}
+        return httpx.Response(200, json=result)
+    if route == "/api/trait-matrix":
+        assert body["weapon"] == phenmor["path"]
+        result = _matrix_reply(body)
+        result["build"].update(full_dps=400022, arcanes=[arcane], incarnonChoices={"tier5": "5-1"})
+        result["matrix"]["baseline_dps"] = 400022
+        crit = {
+            **result["matrix"]["positive"][0],
+            "code": "0",
+            "stat_id": "critical_chance",
+            "pct_31": -8,
+            "pct_21": -6,
+        }
+        fusion = {
+            **result["matrix"]["positive"][1],
+            "code": "CO",
+            "stat_id": "corrosive_damage",
+            "pct_31": 38.6,
+            "pct_21": 40.0,
+        }
+        fusion.pop("weakpoint", None)
+        result["matrix"]["positive"].extend([crit, fusion])
+        return httpx.Response(200, json=result)
+
+    assert route == "/api/simulate", route
+    mods = [{**serration, **mod} for mod in body["mods"]]
+    if body["weapon"] == karak["path"]:
+        dps, shot, critical = (84, 75.8, 0.118) if mods else (76, 65.9, 0.118)
+    else:
+        dps, shot, critical = (1622602 if mods else 1300000), 200.0, 0.2
+    return httpx.Response(
+        200,
+        json={
+            **identity,
+            "damageModel": body["damageModel"],
+            "enemyEnhancements": body["enemyEnhancements"],
+            "headshotMix": {"chance": body["headshotChance"]},
+            "selection": {
+                "weapon": {"path": body["weapon"]},
+                "fireMode": body["fireMode"],
+                "mods": mods,
+                "scenario": body.get("scenario", {}),
+            },
+            "loadoutValidation": {
+                "assignments": mods,
+                "valid": True,
+                "capacity": 4 * len(mods),
+                "capacityLimit": 60,
+            },
+            "benchmarkTimeline": {
+                "windowSeconds": body["windowSeconds"],
+                "windowDps": dps,
+                "shots": 30,
+                "reloads": 1,
+                "context": {
+                    "enemyPath": body["enemy"],
+                    "level": body["level"],
+                    "steelPath": body["steelPath"],
+                },
+            },
+            "moddedStats": {
+                "totalDamage": shot,
+                "critChance": critical,
+                "critMultiplier": 1.5,
+                "statusChance": 0.15,
+                "fireRate": 11.67,
+                "multishot": 1.0,
+                "damageTypes": {"DT_IMPACT": shot},
+            },
+            "arcanes": [{**arcane, **row, "applied": True} for row in body.get("arcanes", ())],
+        },
+    )
+
+
 class AuditHost(plugin.WarframeSDJK):
     def __init__(self, root: Path, renderer):
-        self.cfg = {"display_timezone": "UTC", "scan_cooldown": 0, "scan_detail_mode": "always"}
+        self.cfg = {
+            "display_timezone": "UTC",
+            "scan_cooldown": 0,
+            "scan_detail_mode": "eager",
+            "damage_engine_url": AUDIT_ENGINE_URL,
+            "disabled_commands": [],
+        }
+        self.damage_engine = damage_engine.EngineService(root)
         self.page_size = 15
         self.render_mode = "image"
         self.renderer = renderer
@@ -1244,13 +1383,13 @@ BASELINE_FIELDS = {
         r"Bonus ([\d.]+)% (1) more fusion(?!s)",
     ),
     "damage": (
-        r"实战 DPS ≈ (\d+)｜直伤 (\d+) \+ DoT (\d+)",
-        r"Practical DPS ≈ (\d+)｜Direct (\d+) \+ DoT (\d+)",
+        r"30 秒平均 DPS ([\d.]+)",
+        r"Average DPS over 30 s ([\d.]+)",
     ),
     "scan": r"(?:容量|Capacity) (\d+)/(\d+)",
     "scandamage": (
-        r"实战 DPS ≈ (\d+)｜直伤 (\d+) \+ DoT (\d+)",
-        r"Practical DPS ≈ (\d+)｜Direct (\d+) \+ DoT (\d+)",
+        r"30 秒平均 DPS ([\d.]+)",
+        r"Average DPS over 30 s ([\d.]+)",
     ),
     "loadoutrecommend": (r"30 秒平均 DPS ([\d,]+)", r"Average DPS over 30 s ([\d,]+)"),
     "wm": r"(\d+)p ×(\d+) (FixtureTrader)",
@@ -1316,7 +1455,7 @@ def verify_rendered_baseline(row, fact=None):
         fact = i18n.L("[钢铁] 生存", "[Steel Path] + Survival")
     assert_rendered_fact(row, fact, page=0)
     if route == "scan":
-        assert_rendered_fact(row, i18n.L("实战 DPS ≈ 84", "Practical DPS ≈ 84"), page=1)
+        assert_rendered_fact(row, "84.0", page=1)
 
 
 # 68103892，固定 DE 夹具和 NOW。依次为行数、章节、摘要、列表行、注释。
@@ -1359,10 +1498,10 @@ ZH_PLAYER_STRUCTURE = {
     "incursions": (10, 1, 1, 6, 1),
     "wiki": (5, 0, 4, 0, 1),
     "valence": (7, 0, 4, 0, 3),
-    "damage": (25, 2, 4, 14, 1),
-    "scan": (52, 5, 8, 29, 5),
-    "scandamage": (27, 2, 4, 16, 1),
-    "loadoutrecommend": (28, 5, 0, 20, 2),
+    "damage": (10, 3, 0, 7, 0),
+    "scan": (32, 6, 3, 20, 2),
+    "scandamage": (11, 3, 0, 8, 0),
+    "loadoutrecommend": (22, 4, 0, 16, 1),
     "wm": (5, 1, 1, 1, 1),
     "wr": (6, 1, 1, 1, 1),
     "rm": (6, 1, 1, 1, 1),
@@ -1372,7 +1511,7 @@ ZH_PLAYER_STRUCTURE = {
     "xh": (5, 1, 1, 1, 1),
     "disposition": (3, 0, 3, 0, 0),
     "analysis": (18, 3, 1, 6, 3),
-    "riventraits": (87, 8, 0, 73, 3),
+    "riventraits": (25, 6, 0, 12, 4),
     "ranges": (8, 3, 0, 0, 2),
     "splice": (27, 2, 1, 18, 4),
     "relic": (10, 1, 1, 6, 1),
@@ -1384,7 +1523,7 @@ ZH_PLAYER_STRUCTURE = {
 # 默认内建巡检直接调 handler，帮助和状态保留该入口的独立基线。
 ZH_BUILTIN_STRUCTURE = {
     **ZH_PLAYER_STRUCTURE,
-    "help": (59, 8, 0, 38, 13),
+    "help": (61, 8, 0, 40, 13),
     "status": (9, 3, 0, 6, 0),
 }
 
@@ -1463,6 +1602,13 @@ def verify_business(row):
         assert len(charts) == 1 and charts[0]["values"] == list(range(30, 42)), charts
     if route == "analysis":
         assert "225%" in blob and "178%" in blob and "36%" in blob and "▼" in blob
+    if route == "riventraits" and label == "main":
+        for driver in (
+            ("主要·无情", "Primary Merciless"),
+            ("压制损耗", "Devouring Attrition"),
+            ("非暴击命中越少", "fewer non-critical hits"),
+        ):
+            assert_rendered_fact(row, driver[lang == "en"])
     if route == "nightwave":
         assert i18n.L("7000 声望", "7000 Standing") in blob and "150" in blob
     if route == "dun":
@@ -2438,6 +2584,7 @@ async def compare_images(directory, asset_dir, root):
                                 }
                             )
         finally:
+            await host.damage_engine.close()
             await host.asset_packs.close()
             await host.client._http.aclose()
     for sample in samples:
@@ -2733,6 +2880,7 @@ async def audit_tc_samples(args, root):
                 results.append(row)
                 print(f"[TC] {mode}/{route}: {len(images)} PNG, {len(literal)} 文字段")
     finally:
+        await host.damage_engine.close()
         await host.asset_packs.close()
         await host.client._http.aclose()
     if args.artifacts:
@@ -3121,38 +3269,30 @@ def verify_example_resolution(host, route, row):
 # 冻结的计算与排名事实。词源另与锁定的客户端导出逐字段核对。
 DEEP_TC_FACTS = {
     "damage": (
-        "\u5361\u62c9\u514b",
-        "\u6230\u96c4\u767e\u592b\u9577",
-        "\u5be6\u6230 DPS",
-        "\u2248 76",
-        "30 \u767c\u5f48\u5323",
+        "卡拉克",
+        "戰雄百夫長",
+        "76.0",
     ),
     "scan": (
-        "\u5361\u62c9\u514b",
-        "\u819b\u7dda",
+        "卡拉克",
+        "膛線",
         "56/60",
-        "83.6",
-        "75.8",
-        "\u5be6\u6230 DPS",
-        "\u2248 84",
+        "84.0",
     ),
     "scandamage": (
-        "\u5361\u62c9\u514b",
-        "\u819b\u7dda",
-        "\u6230\u96c4\u767e\u592b\u9577",
-        "\u5be6\u6230 DPS",
-        "\u2248 84",
-        "\u57fa\u50b7+15%",
+        "卡拉克",
+        "膛線",
+        "戰雄百夫長",
+        "84.0",
+        "4/60",
     ),
     "loadoutrecommend": (
-        "\u68b5\u9b54",
-        "\u6230\u96c4\u767e\u592b\u9577",
-        "\u819b\u7dda",
-        "\u6c61\u67d3\u5f48\u5323",
-        "\u4e3b\u8981\u7121\u60c5",
+        "梵魔",
+        "戰雄百夫長",
+        "膛線",
+        "主要無情",
         "1,622,602",
-        "60/60",
-        "\u8150\u8755",
+        "4/60",
     ),
     "disposition": (
         "\u7d55\u8def Prime",
@@ -3173,14 +3313,12 @@ DEEP_TC_FACTS = {
         "\u5f31\u9ede\u66b4\u64ca\u6a5f\u7387",
     ),
     "riventraits": (
-        "\u68b5\u9b54",
-        "\u6230\u96c4\u767e\u592b\u9577",
+        "梵魔",
+        "戰雄百夫長",
         "3+1-",
         "400,022",
         "38.6%",
-        "\u591a\u91cd\u5c04\u64ca",
-        "\u8150\u8755",
-        "\u75c5\u6bd2",
+        "腐蝕",
     ),
     "ranges": (
         "\u7d55\u8def Prime",
@@ -3273,14 +3411,14 @@ def verify_deep_tc(row, *, absent, drawn):
         assert not any("Row 1, slot 1" in value for value in (flat, published))
         if absent:
             first_at, second_at = (published.index(page["title"]) for page in (first, second))
-            assert first_at < published.index("56/60") < second_at < published.index("≈ 84")
+            assert first_at < published.index("56/60") < second_at < published.index("84.0")
         else:
             first_drawn, second_drawn = (
                 "\n".join(call["value"] for call in page["texts"]) for page in row["pages"]
             )
             assert first["title"] in first_drawn and "56/60" in first_drawn
             assert ui("scan.card_lines.row_slot", "tc", number=1, column=1) in first_drawn
-            assert second["title"] in second_drawn and "≈ 84" in second_drawn
+            assert second["title"] in second_drawn and "84.0" in second_drawn
 
 
 TC_HISTORICAL_ROWS = {
@@ -3698,6 +3836,7 @@ async def audit_player_matrix(args, root, *, forced=False):
                     assert not row["images"] and row["text"], row
         finally:
             if host is not None:
+                await host.damage_engine.close()
                 await host.asset_packs.close()
                 await host.client._http.aclose()
             await manager.close()
@@ -4013,6 +4152,7 @@ async def baseline_ocr_messages(_host):
     for expected, (provider, transcribe) in attempts.items():
         with (
             patch.object(riven_ocr_reader, "transcribe", transcribe),
+            patch.object(riven_ocr_reader, "_prepare_original", return_value="fixture:original"),
             patch.object(riven_ocr_reader, "_enhance", return_value=("fixture:enhanced", (1, 1))),
         ):
             data, reason = await riven_ocr_reader.read(
@@ -4062,7 +4202,11 @@ async def baseline_wiki_modular_note(_host):
 async def baseline_damage_help(host):
     zh = await baseline_reply_in_locale(host, "damage", "伤害", "zh")
     en = await baseline_reply(host, "damage", "damage")
-    keys = [f"damage.help.extra_{number}" for number in (15, 20, 21, 22)]
+    keys = (
+        "damage.help.standalone_replay",
+        "damage.help.engine_equipment",
+        "damage.help.incarnon_base_form",
+    )
     assert all(ui(key, "zh") in zh.lines for key in keys), zh.lines
     missing = [key for key in keys if not ui(key, "en") or ui(key, "en") not in en.lines]
     return not missing and not any(_CJK.search(line) for line in en.lines), {
@@ -4261,6 +4405,7 @@ async def audit_baseline_probes(args, root):
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
     finally:
+        await host.damage_engine.close()
         await host.asset_packs.close()
         await host.client._http.aclose()
     if args.artifacts:
@@ -4528,6 +4673,7 @@ async def audit_negative_probes(args, root):
                 print(name, json.dumps(report[name], ensure_ascii=False), flush=True)
         finally:
             await host.client._http.aclose()
+            await host.damage_engine.close()
             await host.asset_packs.close()
             await manager.close()
     if args.artifacts:
@@ -4637,6 +4783,7 @@ async def audit(args, root):
                     if index == 0 and not args.route:
                         await review_regressions(host, failures, output)
                 finally:
+                    await host.damage_engine.close()
                     await host.asset_packs.close()
                     await host.client._http.aclose()
         compare_locales(report)
@@ -4999,12 +5146,6 @@ def inventory_callsites(path, *, scope=None):
                 "f'sdjk-title-{_uuid.uuid4().hex[:8]}'": 1,
             },
         ),
-        ("commands/vision", "_dump_scan_debug", "literal_fstring"): (
-            "write_path 的本地 JPG 调试路径",
-            {
-                "f'scan_debug/{int(_time.time())}.jpg'": 1,
-            },
-        ),
         ("commands/vision", "_extract_riven_from_image", "language_comparison"): (
             "视觉 provider 的属性转录提示词语言",
             {
@@ -5250,12 +5391,6 @@ def inventory_callsites(path, *, scope=None):
                 "f'+.1f'": 1,
                 "f',.{decimals}f'": 1,
                 "f'{dps} · ⟦n⟧0.0%⟦/n⟧'": 1,
-            },
-        ),
-        ("formatters", "fmt_calendar", "literal_fstring"): (
-            "旧简中日期行；TC 已由 fmt_calendar 的官方字段分支返回",
-            {
-                "f'◆ {shown}\\u3000{date[5:7]}月{date[8:10]}日\\u3000{label}'": 1,
             },
         ),
         ("formatters", "fmt_cetus", "literal_fstring"): (
@@ -5532,7 +5667,7 @@ def inventory_callsites(path, *, scope=None):
                 "f'{BRAND}：世界状态 / 市场查价 / 蹲点推送'": 1,
             },
         ),
-        ("main", "_handle_admin", "literal_fstring"): (
+        ("main", "_run_admin_command", "literal_fstring"): (
             "语言管理旧简中回放指令字符串，TC 使用 TC_LANGUAGE_COMMAND",
             {
                 "f'.语言 {value}'": 1,
@@ -5590,7 +5725,7 @@ def inventory_callsites(path, *, scope=None):
                 "is_en()": 1,
             },
         ),
-        ("portable_riven", "_bundled_trait_summary", "literal_fstring"): (
+        ("portable_riven", "_live_trait_summary", "literal_fstring"): (
             "单项裂罅词条推荐的官方名称、百分比和强调样式",
             {
                 "f'+.1f'": 1,
@@ -5626,14 +5761,14 @@ def inventory_callsites(path, *, scope=None):
         ("portable_riven", "_reference_build", "literal_fstring"): (
             "固定配装参考结果的磁盘路径及内存去重键",
             {
-                "f'portable-build:{port}:{identity}'": 1,
+                "f'portable-build:{damage_engine.portable_endpoint_key(port)}:{identity}'": 1,
                 "f'{identity}.json'": 1,
             },
         ),
         ("portable_riven", "_reference_traits", "literal_fstring"): (
             "词条参考模拟结果的磁盘路径及内存去重键",
             {
-                "f'portable-traits:{port}:{identity}'": 1,
+                "f'portable-traits:{damage_engine.portable_endpoint_key(port)}:{identity}'": 1,
                 "f'{identity}.json'": 1,
             },
         ),
@@ -5643,32 +5778,19 @@ def inventory_callsites(path, *, scope=None):
                 "f',.1f'": 1,
             },
         ),
-        ("portable_riven", "_trait_matrix_request", "literal_fstring"): (
-            "本机引擎词条矩阵 HTTP 地址",
-            {
-                "f'http://127.0.0.1:{port}{_TRAIT_MATRIX_ENDPOINT}'": 1,
-            },
-        ),
         ("portable_riven", "analyze", "literal_fstring"): (
             "配卡模拟结果的 TTL 缓存键",
             {
-                "f'portable-result:{port}:{identity}'": 1,
+                "f'portable-result:{damage_engine.portable_endpoint_key(port)}:{identity}'": 1,
             },
         ),
         ("portable_riven", "build_riven", "literal_fstring"): (
             "裂罅模拟配装结果的 TTL 缓存键",
             {
-                "f'portable-riven-build:{port}:{identity}'": 1,
+                "f'portable-riven-build:{damage_engine.portable_endpoint_key(port)}:{identity}'": 1,
             },
         ),
-        ("portable_riven", "comparison_lines", "literal_fstring"): (
-            "裂罅对比卡的倍率与单位",
-            {
-                "f'.1f'": 1,
-                "f'.2f'": 1,
-            },
-        ),
-        ("portable_riven", "evolution_lines", "literal_fstring"): (
+        ("portable_riven", "_evolution_identity", "literal_fstring"): (
             "DE 进化特性的资源路径",
             {
                 "f'{path}/evolution/{code}'": 1,
@@ -6516,6 +6638,7 @@ def main():
         seed_rotations(root)
         with (
             offline(),
+            patch.object(damage_engine, "portable_response", audit_engine_response),
             deterministic_ids(),
             patch.object(render._Fonts, "SYSTEM", []),
             patch.object(paths, "_RUN", root),

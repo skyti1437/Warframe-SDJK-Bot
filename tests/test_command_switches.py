@@ -24,6 +24,8 @@ from tests import test_command_conflict as chat  # noqa: E402 - 复用 AstrBot �
 
 LOCKED = {"help", "status", "wm", "bounty"}
 EXPERIMENTAL = {"scan", "scandamage"}
+ENGINE_REQUIRED = {"damage", "scandamage", "loadoutrecommend", "riventraits"}
+DEFAULT_DISABLED = EXPERIMENTAL | ENGINE_REQUIRED
 CONFIG_KEY = "disabled_commands"
 
 
@@ -59,6 +61,16 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         replies = await chat._drive(self.bot, event)
         return replies, event.stopped
 
+    async def test_progress_context_fallback_preserves_literal_text(self):
+        event = chat._Ev("词条推荐")
+        send = AsyncMock()
+        self.bot.context = SimpleNamespace(send_message=send)
+        with patch.object(chat.plugin, "MessageChain") as factory:
+            chain = factory.return_value.message.return_value
+            await self.bot._send_progress_notice(event, "level_2")
+            chain.use_markdown.assert_called_once_with(False)
+            send.assert_awaited_with(event.unified_msg_origin, chain)
+
     async def test_progress_notice_uses_context_only_for_events_without_send(self):
         event = chat._Ev("词条推荐")
         await self.bot._send_progress_notice(event, "没有 context")
@@ -82,21 +94,22 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
             {
                 "description": "后台全局关闭的指令列表（由控制台「指令开关」管理）",
                 "type": "list",
-                "default": sorted(EXPERIMENTAL),
+                "default": sorted(DEFAULT_DISABLED),
                 "invisible": True,
             },
         )
         self.assertIn(CONFIG_KEY, webpanel.PANEL_ONLY_KEYS)
         self.assertNotIn(CONFIG_KEY, webpanel.RELOAD_KEYS)
         settings = await self.panel.settings()
-        self.assertEqual(settings[CONFIG_KEY], sorted(EXPERIMENTAL))
+        self.assertEqual(settings[CONFIG_KEY], sorted(DEFAULT_DISABLED))
         self.assertNotIn(
             CONFIG_KEY, {field["key"] for group in settings["groups"] for field in group["fields"]}
         )
         old = await self.panel.commands_config()
-        self.assertEqual(old["disabled"], sorted(EXPERIMENTAL))
+        self.assertEqual(old["disabled"], sorted(DEFAULT_DISABLED))
         self.assertEqual(old["default_disabled"], schema[CONFIG_KEY]["default"])
-        self.assertEqual(old["counts"], {"total": 59, "enabled": 57, "disabled": 2, "locked": 4})
+        self.assertFalse(old["engine_ready"])
+        self.assertEqual(old["counts"], {"total": 59, "enabled": 54, "disabled": 5, "locked": 4})
         self.bot.cfg[CONFIG_KEY] = []
         current = await self.panel.commands_config()
         self.assertEqual(current["default_disabled"], old["default_disabled"])
@@ -109,6 +122,8 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual([row["key"] for row in rows], parser.COMMAND_ALIASES.keys())
         self.assertEqual({row["key"] for row in rows if row["locked"]}, LOCKED)
         self.assertEqual({row["key"] for row in rows if row["experimental"]}, EXPERIMENTAL)
+        self.assertEqual({row["key"] for row in rows if row["requires_engine"]}, ENGINE_REQUIRED)
+        self.assertEqual(webpanel.ENGINE_REQUIRED_COMMANDS, ENGINE_REQUIRED)
         self.assertEqual(webpanel.GLOBAL_PROTECTED_COMMANDS, LOCKED)
         self.assertTrue(all(row["enabled"] for row in rows))
         for row in rows:
@@ -138,9 +153,32 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.send(text), ([], False))
         for key in EXPERIMENTAL:
             self.bot._routes[key].assert_not_awaited()
+        self.assertEqual((await self.save(sorted(ENGINE_REQUIRED)))["status"], "ok")
+        self.assertEqual(await self.send("识卡"), ([("plain", "scan")], True))
+        self.assertEqual(await self.send("识卡伤害"), ([], False))
+        self.bot.cfg["damage_engine_url"] = "https://engine.example.invalid"
+        self.assertTrue((await self.panel.commands_config())["engine_ready"])
         self.assertEqual((await self.save([]))["status"], "ok")
         for key, text in (("scan", "识卡"), ("scandamage", "识卡伤害")):
             self.assertEqual(await self.send(text), ([("plain", key)], True))
+
+    async def test_new_enable_requires_engine_for_both_save_formats(self):
+        self.bot.cfg["damage_engine_portable_port"] = 8765
+        base = await self.panel.commands_config()
+        self.assertFalse(base["engine_ready"])
+        legacy = await self.save([key for key in base["disabled"] if key != "damage"])
+        self.assertEqual(legacy["code"], "commands.engine_required")
+        self.assertEqual(legacy["params"], {"commands": ["damage"]})
+        self.panel._body = AsyncMock(
+            return_value={"revision": base["revision"], "changes": {"riventraits": False}}
+        )
+        failed = await self.panel.commands_config_save()
+        self.assertEqual(failed["code"], "commands.engine_required")
+        self.assertEqual(failed["params"], {"commands": ["riventraits"]})
+        self.assertFalse(self.conf.path.exists())
+        self.bot.damage_engine = SimpleNamespace(portable_ready=lambda: True)
+        self.assertTrue((await self.panel.commands_config())["engine_ready"])
+        self.assertEqual((await self.panel.commands_config_save())["status"], "ok")
 
     async def test_lock_and_validation(self):
         self.bot.cfg[CONFIG_KEY] = [*LOCKED, "news", "新闻", "unknown", {}]
@@ -182,6 +220,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         for group in result["groups"]:
             self.assertTrue(all(row["enabled"] == row["locked"] for row in group["commands"]))
 
+        self.bot.cfg["damage_engine_url"] = "https://engine.example.invalid"
         self.conf.fail = True
         self.assertEqual((await self.save([]))["status"], "error")
         self.assertEqual(self.conf[CONFIG_KEY], disabled)
@@ -192,7 +231,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         self.conf.fail = False
         defaults = result["default_disabled"]
         self.assertEqual((await self.save(defaults))["disabled"], defaults)
-        self.assertEqual((await self.panel.commands_config())["counts"]["enabled"], 57)
+        self.assertEqual((await self.panel.commands_config())["counts"]["enabled"], 54)
         self.assertEqual((await self.panel.settings())[CONFIG_KEY], defaults)
         self.assertEqual(
             json.loads(self.conf.path.read_text(encoding="utf-8"))[CONFIG_KEY], defaults
@@ -208,7 +247,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         a = await self.save(first["disabled"] + ["news"])
         b = await self.save(second["disabled"] + ["timers"])
         self.assertEqual((a["status"], b["status"]), ("ok", "ok"))
-        expected = sorted(EXPERIMENTAL | {"news", "timers"})
+        expected = sorted(DEFAULT_DISABLED | {"news", "timers"})
         self.assertEqual(b["disabled"], expected)
         self.assertEqual(self.conf[CONFIG_KEY], self.bot.cfg[CONFIG_KEY])
         self.assertEqual(json.loads(self.conf.path.read_bytes())[CONFIG_KEY], expected)
@@ -222,7 +261,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         latest = await self.panel.commands_config()
         self.assertEqual(latest["revision"], saved["revision"])
         result = await self.save(latest["disabled"] + ["timers"])
-        self.assertEqual(result["disabled"], sorted(EXPERIMENTAL | {"news", "timers"}))
+        self.assertEqual(result["disabled"], sorted(DEFAULT_DISABLED | {"news", "timers"}))
         ambiguous = await self.save(first["disabled"])
         self.assertEqual(ambiguous["code"], "legacy_revision_required")
         self.assertEqual(self.conf[CONFIG_KEY], result["disabled"])
@@ -258,7 +297,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
             post({"revision": rev, "disabled": [*base["disabled"], "timers"]}),
         )
         self.assertEqual((a["status"], b["status"]), ("ok", "ok"))
-        latest = sorted(EXPERIMENTAL | {"news", "timers"})
+        latest = sorted(DEFAULT_DISABLED | {"news", "timers"})
         self.assertEqual(self.conf[CONFIG_KEY], latest)
         repeat = await post({"revision": rev, "changes": {"news": True}})
         self.assertEqual(repeat["disabled"], latest)
@@ -272,7 +311,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         await post({"revision": conflict["revision"], "changes": {"news": False}})
         stale = await post({"revision": rev, "disabled": [*base["disabled"], "news"]})
         self.assertEqual(stale["conflicts"], ["news"])
-        self.assertEqual(stale["disabled"], sorted(EXPERIMENTAL | {"timers"}))
+        self.assertEqual(stale["disabled"], sorted(DEFAULT_DISABLED | {"timers"}))
         self.assertEqual(
             self.bot.cfg[CONFIG_KEY], json.loads(self.conf.path.read_bytes())[CONFIG_KEY]
         )
@@ -363,6 +402,64 @@ saveCommandSwitches().then(()=>{
 """
         result = subprocess.run(
             ["node"], input=script + save + assertions, text=True, capture_output=True, timeout=15
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "需要 Node.js 校验面板脚本")
+    def test_panel_engine_requirement_precedes_experimental_confirmation(self):
+        html = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
+        start = html.index("  function setGroupCommands(")
+        code = html[start : html.index("  function renderCommandGroups(", start)]
+        fixture = r"""
+const assert = require("node:assert/strict");
+const nodes = new Map();
+function $(id) {
+  if (!nodes.has(id)) nodes.set(id, {
+    open: false, showModal() { this.open = true; }, close() { this.open = false; },
+    replaceChildren(value) { this.value = value; },
+  });
+  return nodes.get(id);
+}
+const templateText = key => key;
+const showCommandStatus = () => {}, updateCommandControls = () => {};
+const location = { hash: "#/commands" };
+const scan = {key: "scan", experimental: true};
+const scanDamage = {key: "scandamage", requires_engine: true, experimental: true};
+const commandSwitches = {
+  config: {engine_ready: false, disabled: [scan.key, scanDamage.key]},
+  disabled: new Set([scan.key, scanDamage.key]),
+};
+"""
+        assertions = r"""
+const button = $("commandEnableConfirm"), dialog = $("commandEnableDialog");
+const heading = $("commandEnableHeading");
+setGroupCommands({commands: [scan, scanDamage]}, true);
+assert.equal(heading.value, "commands.engine_required");
+assert.equal(dialog.open, true);
+$("commandEnableCancel").onclick();
+assert.deepEqual([...commandSwitches.disabled], [scan.key, scanDamage.key]);
+assert.equal(location.hash, "#/commands");
+updateCommandDraft([scanDamage], true);
+button.onclick();
+assert.equal(location.hash, "#/engine");
+assert.ok(commandSwitches.disabled.has(scanDamage.key));
+updateCommandDraft([scan], true);
+assert.equal(heading.value, "commands.experimental_enable");
+button.onclick();
+assert.ok(!commandSwitches.disabled.has(scan.key));
+commandSwitches.config.disabled = [];
+updateCommandDraft([scanDamage], true);
+assert.equal(heading.value, "commands.engine_required");
+$("commandEnableCancel").onclick();
+assert.ok(commandSwitches.disabled.has(scanDamage.key));
+commandSwitches.config.engine_ready = true;
+updateCommandDraft([scanDamage], true);
+assert.equal(heading.value, "commands.experimental_enable");
+button.onclick();
+assert.deepEqual([...commandSwitches.disabled], []);
+"""
+        result = subprocess.run(
+            ["node"], input=fixture + code + assertions, text=True, capture_output=True, timeout=15
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 

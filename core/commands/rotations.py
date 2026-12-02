@@ -77,21 +77,28 @@ def _pull_say(status: str) -> str:
     return v
 
 
+def weapon_valence(it: dict) -> tuple[str, float] | None:
+    element = it.get("element")
+    if not isinstance(element, str) or element.lower() not in calc.VALENCE_ELEMENTS.values():
+        return None
+    try:
+        num = float(it.get("bonus"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return (element.lower(), num) if 25 <= num <= calc.VALENCE_CAP else None
+
+
 def _elem_txt(it: dict) -> str:
     """条目行尾的「磁力 25.7%」；没有快照数据时明确标记待获取。"""
-    elem = calc.ELEM_ZH.get((it.get("element") or "").lower())
-    pct = it.get("bonus")
-    if not elem or pct in (None, ""):
+    values = weapon_valence(it)
+    if values is None:
         return ui("rotation.pending")
-    try:
-        num = float(pct)
-    except (TypeError, ValueError):
-        return ui("rotation.pending")
+    element, num = values
     if uses_tc_pack():
-        return f"{calc.tc_element_name(it['element'])} {num:g}%"
+        return f"{calc.tc_element_name(element)} {num:g}%"
     if is_en():
-        return f"{(it.get('element') or '').title()} {num:g}%"
-    return f"{elem} {num:g}%"
+        return f"{element.title()} {num:g}%"
+    return f"{calc.ELEM_ZH[element]} {num:g}%"
 
 
 def _weapon_rows(items: list[dict]) -> list[str]:
@@ -170,24 +177,54 @@ class RotationCommands:
             ).get(key, {})
         except Exception:  # noqa: BLE001
             pass
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
+
+        def unavailable():
+            return Reply(title, [ui("rotation.table_unwired", key=key)])
+
+        passed, next_iso = fmt.rotation_window(data, 96 if key in ("coda", "tenet") else 168)
+        if next_iso is None:
+            return unavailable()
+        epoch = datetime.fromisoformat(data["epoch"])
+        nxt_at = datetime.fromisoformat(next_iso)
+        period = timedelta(
+            hours=int(data.get("period_hours", 96 if key in ("coda", "tenet") else 168))
+        )
+        weeks = data.get("weeks") or []
+        batches = data.get("batches") or []
+        items = data.get("items") or []
+        if not isinstance(items, list):
+            return unavailable()
+        weapon_items = bool(items and isinstance(items[0], dict))
+        groups = weeks or batches or ([items] if weapon_items else [])
+        if not isinstance(groups, list) or any(
+            not isinstance(group, list)
+            or not group
+            or any(
+                not isinstance(row, dict)
+                or not isinstance(row.get("en") or row.get("cn"), str)
+                or any(
+                    row.get(field) is not None and not isinstance(row[field], str)
+                    for field in ("en", "cn", "variant")
+                )
+                for row in group
+            )
+            for group in groups
+        ):
+            return unavailable()
+        try:
+            anchor = int(data.get("anchor_idx", 0))
+            anchor_week = int(data.get("anchor_week", 1))
+            pick = max(1, int(data.get("pick", 1)))
+        except (TypeError, ValueError, OverflowError):
+            return unavailable()
 
         # —— 模式一：固定周循环 ——
-        weeks = data.get("weeks") or []
         if weeks:
-            epoch = datetime.fromisoformat(data["epoch"])
-            anchor_week = int(data.get("anchor_week", 1))
-            period = timedelta(hours=int(data.get("period_hours", 168)))
-            now = datetime.now(timezone.utc)
-            passed = int((now - epoch) // period)
             wk_no = (anchor_week - 1 + passed) % len(weeks) + 1
             cur = weeks[wk_no - 1]
             nxt = weeks[wk_no % len(weeks)]
-            # 本周重置点（周一 00:00 UTC）
-            wd = now.weekday()
-            reset = (now - timedelta(days=wd)).replace(hour=0, minute=0, second=0, microsecond=0)
-            nxt_reset = reset + period
-            _cd = fmt.countdown(nxt_reset.isoformat())
+            _cd = fmt.countdown(next_iso)
             lines = [
                 ui("incarnon.week", week=wk_no, weeks=len(weeks), remaining=fmt._left(_cd)),
                 ui("incarnon.next") + ui("common.list_separator").join(_nm(x) for x in nxt),
@@ -241,17 +278,12 @@ class RotationCommands:
             )
 
         # —— 模式：批次轮换（Coda 终幕：A/B 两批每 4 天交替）——
-        batches = data.get("batches") or []
         if batches:
-            epoch = datetime.fromisoformat(data["epoch"])
-            period = timedelta(hours=int(data.get("period_hours", 96)))
-            now = datetime.now(timezone.utc)
-            passed = int((now - epoch) // period)
-            anchor = int(data.get("anchor_idx", 0))
             idx = (anchor + passed) % len(batches)
             labels = data.get("batch_label") or [str(i + 1) for i in range(len(batches))]
+            if not isinstance(labels, list) or len(labels) != len(batches):
+                return unavailable()
             cur, nxt = batches[idx], batches[(idx + 1) % len(batches)]
-            nxt_at = epoch + period * (passed + 1)
             days = int(data.get("period_hours", 96)) // 24
             _cd = fmt.countdown(nxt_at.isoformat())
             _at = fmt.format_time(nxt_at)
@@ -288,13 +320,7 @@ class RotationCommands:
             return Reply(title, lines, semantic=CardSemantics((semantic,)))
 
         # —— 模式：常驻 + 定期刷新（Tenet 信条：武器常驻，元素加成每 4 天重生成）——
-        items = data.get("items") or []
-        if items and isinstance(items[0], dict):
-            epoch = datetime.fromisoformat(data["epoch"])
-            period = timedelta(hours=int(data.get("period_hours", 96)))
-            now = datetime.now(timezone.utc)
-            passed = int((now - epoch) // period)
-            nxt_at = epoch + period * (passed + 1)
+        if weapon_items:
             days = int(data.get("period_hours", 96)) // 24
             _cd = fmt.countdown(nxt_at.isoformat())
             _at = fmt.format_time(nxt_at)
@@ -327,15 +353,10 @@ class RotationCommands:
             return Reply(title, lines, semantic=CardSemantics((semantic,)))
 
         # —— 模式二：滑动窗口 ——
-        items = data.get("items") or []
-        if not items:
-            return Reply(title, [ui("rotation.table_unwired", key=key)])
-        epoch = datetime.fromisoformat(data["epoch"])
-        hours = max(1, int(data.get("period_hours", 168)))
-        pick = max(1, int(data.get("pick", 1)))
-        slot = int((datetime.now(timezone.utc) - epoch).total_seconds() // 3600 // hours)
-        cur = [items[(slot * pick + i) % len(items)] for i in range(pick)]
-        nxt = [items[((slot + 1) * pick + i) % len(items)] for i in range(pick)]
+        if not items or not all(isinstance(it, str) for it in items):
+            return unavailable()
+        cur = [items[(passed * pick + i) % len(items)] for i in range(pick)]
+        nxt = [items[((passed + 1) * pick + i) % len(items)] for i in range(pick)]
         _sep = ui("common.list_separator")
         lines = [
             ui("rotation.current", items=_sep.join(cur)),
@@ -382,7 +403,7 @@ class RotationCommands:
             try:
                 status = str(await asyncio.wait_for(fn(force=True), 150))
             except Exception as exc:  # noqa: BLE001 - 重抓失败照样给出当前数据
-                logger.warning("[sdjk] 指令重抓失败（%s）：%r", key, exc)
+                logger.warning("[sdjk] 指令重抓失败（%s）：%s", key, type(exc).__name__)
                 return ui("rotation.pull_error", error=type(exc).__name__)
         logger.info("[sdjk] 指令重抓（%s）：%s", key, status)
         return ui("rotation.pull_done", status=_pull_say(status))

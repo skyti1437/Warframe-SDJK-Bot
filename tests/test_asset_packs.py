@@ -361,6 +361,80 @@ class AssetPackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(snap.version, version)
             self.assertEqual({name: snap.read_bytes(name) for name in snap.members}, members)
 
+    async def test_archive_io_runs_off_event_loop(self):
+        f = self.f
+        f.add(self.one, self.two, self.three)
+        loop_thread = threading.get_ident()
+        on_loop = set()
+        observed = set()
+
+        def track(function, operation):
+            def call(*args, **kwargs):
+                observed.add(operation)
+                if threading.get_ident() == loop_thread:
+                    on_loop.add(operation)
+                return function(*args, **kwargs)
+
+            return call
+
+        create = A._create_file
+
+        def open_file(folder, name, *args, **kwargs):
+            file = create(folder, name, *args, **kwargs)
+            if name == "archive.part":
+                file.write = track(file.write, "write")
+            return file
+
+        with (
+            patch.object(A, "_create_file", side_effect=open_file),
+            patch.object(A, "_hash", side_effect=track(A._hash, "hash")),
+            patch.object(A.os, "fsync", side_effect=track(A.os.fsync, "fsync")),
+        ):
+            for row, data, _ in (self.one, self.two, self.three):
+                result = await f.put(data, version=row["version"])
+                self.assertEqual(result["active_version"], row["version"])
+            self.assertEqual((await f.manager.rollback_pack(PACK))["active_version"], "2.0.0")
+            self.assertEqual(await f.manager.uninstall_pack(PACK), {"active_version": None})
+        self.assertEqual(observed, {"write", "hash", "fsync"})
+        self.assertEqual(on_loop, set())
+
+    async def test_close_waits_for_manual_file_verification(self):
+        f = self.f
+        f.add(self.one, self.two)
+        await f.put(self.one[1], version="1.0.0")
+        await f.put(self.two[1])
+        before = self.saved_pointer()
+        for action in ("rollback_pack", "uninstall_pack"):
+            manager = f.make_manager()
+            entered, release = asyncio.Event(), threading.Event()
+            loop = asyncio.get_running_loop()
+            installed = manager._installed
+
+            def verify(*args, **kwargs):
+                loop.call_soon_threadsafe(entered.set)
+                assert release.wait(3)
+                return installed(*args, **kwargs)
+
+            with (
+                self.subTest(action=action),
+                patch.object(manager, "_installed", side_effect=verify),
+            ):
+                operation = asyncio.create_task(getattr(manager, action)(PACK))
+                try:
+                    await asyncio.wait_for(entered.wait(), 2)
+                    manager.begin_close()
+                    closing = asyncio.create_task(manager.close())
+                    await asyncio.sleep(0)
+                    self.assertFalse(closing.done())
+                finally:
+                    release.set()
+                    (result,) = await asyncio.gather(operation, return_exceptions=True)
+                    await manager.close()
+                await closing
+                self.assertIsInstance(result, A.AssetPackError)
+                self.assertEqual(result.code, "closed")
+                self.assertEqual(self.saved_pointer(), before)
+
     async def test_network_and_local_use_same_validator_and_receipt(self):
         f = self.f
         row, data, members = self.one
@@ -709,6 +783,60 @@ class AssetPackTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(staging[0].exists())
         self.assertFalse((f.folder / "2.0.0").exists())
         self.assertEqual(self.saved_pointer(), old)
+
+    async def test_terminate_drains_panel_request_and_asset_install(self):
+        from types import SimpleNamespace
+        from test_message_output import plugin
+        from core.api_client import WarframeAPIError, WarframeClient
+        from core.webpanel import WebPanel
+
+        f = self.f
+        f.add(self.one)
+        owner = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
+        owner.cfg = {}
+        owner.push = SimpleNamespace(stop=AsyncMock())
+        owner.asset_packs = f.manager
+        owner.client = WarframeClient()
+        self.addAsyncCleanup(owner.client.close)
+        panel = owner._panel = WebPanel(owner, "test")
+        panel._body = AsyncMock(return_value={"target": "market"})
+        installing, probing, draining, release = (asyncio.Event() for _ in range(4))
+
+        async def asset_stream(data):
+            installing.set()
+            await asyncio.Event().wait()
+            yield data
+
+        async def probe_response(request):
+            probing.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                draining.set()
+                await release.wait()
+
+        await owner.client.http.aclose()
+        owner.client._http = httpx.AsyncClient(transport=httpx.MockTransport(probe_response))
+        f.responses[self.one[0]["download_urls"][0]] = reply(self.one[1], body=asset_stream)
+        install = asyncio.create_task(f.manager.install_pack(PACK))
+        probe = asyncio.create_task(panel.conntest())
+        try:
+            await asyncio.wait_for(asyncio.gather(installing.wait(), probing.wait()), 2)
+            shutdown = asyncio.create_task(owner.terminate())
+            await asyncio.wait_for(draining.wait(), 2)
+            self.assertFalse(shutdown.done())
+            self.assertEqual((await install)["error"], "closed")
+            self.assertFalse((f.folder / "active.json").exists())
+            with self.assertRaises(WarframeAPIError):
+                await owner.client.wm_items()
+        finally:
+            release.set()
+            await owner.terminate()
+            await asyncio.gather(install, probe, return_exceptions=True)
+        await shutdown
+        self.assertEqual(probe.result()["code"], "panel.closed")
+        self.assertFalse(panel._data_test_cache)
+        self.assertTrue(owner.client.http.is_closed)
 
     async def test_snapshot_generations_cleanup_rollback_and_user_files(self):
         f = self.f

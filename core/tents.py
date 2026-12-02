@@ -186,8 +186,15 @@ def region_locations(
 
 
 def seed_of(syndicates) -> Optional[int]:
-    """从解析后的 SyndicateMissions 里取世界种子（各 Syndicate 同值）。"""
+    """只用希图斯当前赏金板的整数种子。"""
     for s in syndicates or []:
-        if s.get("syndicateKey") == "CetusSyndicate" and s.get("seed") is not None:
-            return int(s["seed"])
+        if isinstance(s, dict) and s.get("syndicateKey") == "CetusSyndicate":
+            seed = s.get("seed")
+            if type(seed) is int:
+                return seed
+            if isinstance(seed, str):
+                try:
+                    return int(seed)
+                except ValueError:
+                    continue
     return None

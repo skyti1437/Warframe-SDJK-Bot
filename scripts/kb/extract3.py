@@ -6,18 +6,12 @@ WF_KB_SRC=数据包 zip 所在目录；两者缺一即报错退出。
 """
 
 import zipfile
-import os
-from kb_lib import kb_data_dir, find_zip, zip_root
+
+from kb_lib import extract_zip_members, find_zip, kb_data_dir, zip_root
 
 BASE = kb_data_dir()
 WSD = find_zip("warframe-worldstate-data")
 DROP = find_zip("warframe-drop-data")
-R1 = zip_root(WSD) + "data/"
-R2 = zip_root(DROP) + "data/"
-
-z1 = zipfile.ZipFile(WSD)
-d1 = os.path.join(BASE, "wsd")
-os.makedirs(d1, exist_ok=True)
 want1 = [
     "archonShards",
     "steelPath",
@@ -30,35 +24,26 @@ want1 = [
     "solNodes",
     "arcanes",
 ]
-n1 = 0
-for nm in want1:
-    for lg in ("", "zh/"):
-        src = R1 + lg + nm + ".json"
-        try:
-            z1.getinfo(src)
-        except KeyError:
-            continue
-        with (
-            z1.open(src) as s,
-            open(os.path.join(d1, (lg.replace("/", "_") or "en_") + nm + ".json"), "wb") as d,
-        ):
-            d.write(s.read())
-        n1 += 1
-print("wsd extracted: %d" % n1)
+with zipfile.ZipFile(WSD) as archive:
+    prefix = zip_root(archive) + "data/"
+    outputs = {
+        f"{prefix}{source_dir}{name}.json": f"{language}_{name}.json"
+        for name in want1
+        for source_dir, language in (("", "en"), ("zh/", "zh"))
+    }
+    members = (
+        (info, outputs[info.filename]) for info in archive.infolist() if info.filename in outputs
+    )
+    print("wsd extracted: %d" % extract_zip_members(archive, BASE, "wsd", members))
 
-z2 = zipfile.ZipFile(DROP)
-d2 = os.path.join(BASE, "drop")
-os.makedirs(d2, exist_ok=True)
-for src, out in (
-    (R2 + "all.json", "all.json"),
-    (R2 + "all.slim.json", "all.slim.json"),
-    (R2 + "missionRewards.json", "missionRewards.json"),
-    (R2 + "syndicates.json", "syndicates.json"),
-):
-    try:
-        z2.getinfo(src)
-    except KeyError:
-        continue
-    with z2.open(src) as s, open(os.path.join(d2, out), "wb") as d:
-        d.write(s.read())
+with zipfile.ZipFile(DROP) as archive:
+    prefix = zip_root(archive) + "data/"
+    outputs = {
+        prefix + name: name
+        for name in ("all.json", "all.slim.json", "missionRewards.json", "syndicates.json")
+    }
+    members = (
+        (info, outputs[info.filename]) for info in archive.infolist() if info.filename in outputs
+    )
+    extract_zip_members(archive, BASE, "drop", members)
 print("drop extracted ok")

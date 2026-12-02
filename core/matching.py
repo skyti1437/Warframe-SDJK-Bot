@@ -21,6 +21,7 @@ import json
 import re
 import threading
 import unicodedata
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Mapping, Optional
 
@@ -80,6 +81,14 @@ def prime_base(q: str) -> Optional[str]:
 # 前缀变体表：官方简中 ↔ 英文词头（WM slug / 英文名里是英文侧）
 # ★ 棱晶/棱镜 双收：DE 官方简中是「棱晶·」（2026-09-23 数据实测 12:0），
 #   「棱镜」为社区常用写法，两者都要能解析。
+_TC_VARIANT_TOKENS = {
+    "信條": "tenet",
+    "教條": "tenet",
+    "勾瘩": "coda",
+    "破壞者": "vandal",
+    "稜鏡": "prisma",
+    "稜晶": "prisma",
+}
 VARIANT_TOKENS: dict[str, str] = {
     "赤毒": "kuva",
     "信条": "tenet",
@@ -110,6 +119,7 @@ VARIANT_TOKENS: dict[str, str] = {
     #   旧表把 carmine 挂在绯红上，会让「绯红·X」展开出错误的变体形态。
     "绯红": "rakta",
     "血光": "rakta",
+    **_TC_VARIANT_TOKENS,
 }
 # 中英同形/缩写自成一类的独立 token
 _STANDALONE = {"dex", "mk1", "prime"}
@@ -142,15 +152,19 @@ def expand_variants(raw: str) -> list[str]:
     的旧行为；倾向表已由 dispositions_rivenmirror.json 补全 199 条变体）。
     """
     s = (raw or "").strip()
+    return list(_short_variant_forms(s) if len(s) <= 128 else _variant_forms(s))
+
+
+def _variant_forms(s: str) -> tuple[str, ...]:
     if not s:
-        return []
-    forms = [normalize(s)]
+        return ()
+    low = normalize(s)
+    forms = [low]
 
     if base := prime_base(s):
         forms.append(normalize(base + "prime"))
         forms.append(normalize("prime" + base))
 
-    low = normalize(s)
     tok_en = rest = ""
     for zh, en in VARIANT_TOKENS.items():
         if low.startswith(zh) and len(low) > len(zh):
@@ -174,7 +188,73 @@ def expand_variants(raw: str) -> list[str]:
         for token in (*tokens, tok_en):
             forms.extend((token + rest, rest + token))
 
-    return list(dict.fromkeys(f for f in forms if f))
+    return tuple(dict.fromkeys(f for f in forms if f))
+
+
+_short_variant_forms = lru_cache(maxsize=512)(_variant_forms)
+
+
+RIVEN_TC_NAMES_FILE = "core/data/de/riven_weapons_tc.json"
+
+
+@lru_cache(maxsize=1)
+def riven_tc_names() -> Mapping[str, str]:
+    try:
+        data = paths.load_json(paths.PKG_DATA / "de/riven_weapons_tc.json", required=True)
+    except (OSError, ValueError):
+        return {}
+    return MappingProxyType(data.get("names", {}))
+
+
+@lru_cache(maxsize=1)
+def _riven_tc_index() -> dict[str, tuple[str, ...]]:
+    index: dict[str, list[str]] = {}
+    for en, tc in riven_tc_names().items():
+        if _HAS_CJK.search(tc):
+            index.setdefault(normalize(tc), []).append(en)
+    return {key: tuple(names) for key, names in index.items()}
+
+
+def riven_tc_ids(query: str) -> tuple[str, ...]:
+    """官繁原名和同词变体写法直达英文身份，保留所有同名候选。"""
+    if not _HAS_CJK.search(query):
+        return ()
+    index = _riven_tc_index()
+    forms = expand_variants(query)
+    if forms and forms[0] in index:
+        return index[forms[0]]
+    return tuple(sorted({name for form in forms[1:] for name in index.get(form, ())}))
+
+
+def riven_tc_rows(names, entries, *, en="en") -> list:
+    if len(names) != 1:
+        return []
+    canonical = names[0]
+    exact = [row for row in entries if row.get(en) == canonical]
+    return exact or [
+        row for row in entries if (row.get(en) or "").casefold() == canonical.casefold()
+    ]
+
+
+def riven_card_name(title, lookup):
+    """仅在完整武器名命中时剥除尾部拉丁词缀。"""
+    if not title:
+        return ""
+    title = title.strip(" ·?？")
+    if lookup(title):
+        return title
+    match = re.fullmatch(r"(.+?)\s+([A-Za-z]+(?:\s*-\s*[A-Za-z]+)*)", title)
+    return (
+        match[1]
+        if match and not is_riven_title_variant_suffix(match[2]) and lookup(match[1])
+        else ""
+    )
+
+
+def is_riven_title_variant_suffix(text: str) -> bool:
+    """候选卡名尾词含明确的武器变体时，不能把这一段剥成紫卡自命名。"""
+    words = re.split(r"[\s·・\-]+", unicodedata.normalize("NFKC", text).casefold())
+    return any(word in _EN_TOKENS or word in {"p", "p版"} for word in words)
 
 
 _NAME_SUFFIXES = ("一套", "组合包", "蓝图", "set", "blueprint", "blueprints")
@@ -225,6 +305,9 @@ def resolve_weapon_name(
     q = (query or "").strip()
     if not q:
         return [], ""
+    tc_names = riven_tc_ids(q)
+    if len(tc_names) > 1:
+        return [], "official_tc"
     hits = [e for e in entries if e.get(zh) == q]
     if hits:
         return hits, "exact"
@@ -247,6 +330,8 @@ def resolve_weapon_name(
             if hits:
                 return hits, "variant"
 
+        if tc_names:
+            return riven_tc_rows(tc_names, entries, en=en), "official_tc"
         if len(nq) >= 2:
             hits = [
                 e
@@ -539,6 +624,9 @@ def suggest_zh(
 #   线上实证：`部件 阿索代prime` 未找到（库里是「阿索代 Prime」）—— 按名查表
 #   的指令对大小写/空格敏感。此后 部件 / wiki / 翻译 等一律先过 normalize_name。
 # ---------------------------------------------------------------------------
+_NAME_SEPARATORS = re.compile(r"[·・•\s]+")
+
+
 def normalize_name(s: str) -> str:
     """名称归一化（所有「按名查表」的统一匹配键；显示仍用原串）。
 
@@ -547,7 +635,7 @@ def normalize_name(s: str) -> str:
     英文「Corrosive Projection」≡「corrosive  projection」同理。
     """
     s = unicodedata.normalize("NFKC", s or "").casefold()
-    return re.sub(r"[·・•·\s]+", "", s)
+    return _NAME_SEPARATORS.sub("", s)
 
 
 _FAMILY_HEAD = re.compile(r"^([\u4e00-\u9fff]{2,4})[·・]\s*[\u4e00-\u9fff]")

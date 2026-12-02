@@ -40,7 +40,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 OSS_DIR = ROOT / "dist" / "opensource" / "astrbot_plugin_warframe_sdjkbot"
@@ -203,7 +203,9 @@ MARKET_SKIP_FILES = {
 # 2026-11-21 随包配装复算数据使市场运行文件 163 → 164。
 # Phase 0A 169 → 171：资产包管理器与发布清单。
 # Phase 0B-1 Wiki 中英文、旧 Bold 和遗物反查移出运行包。
-EXPECTED_MARKET_ENTRIES = 170
+# 紫卡官繁武器名与分析显示词表新增 2 个运行文件。
+# 移除三个标准靶档位的离线配装及词条表和旧紫卡对照，市场运行文件 175 → 168。
+EXPECTED_MARKET_ENTRIES = 168
 # 2026-10-23 紫卡词条池补抽样批：118 → 119（+core/data/de/riven_pools_survey.json；
 #   scripts/ 不进市场件）
 # 2026-10-23 紫卡词条范围批：116 → 118（+core/riven_pools.py、+core/data/de/riven_pools.json；
@@ -222,14 +224,14 @@ def _zip_datetime() -> tuple:
     未变），重建出来的 sha 就不同 —— 我们已经两次因此在上传期被迫「冻结重建」
     （`727ba7a7 → a5159a32` 这类换号）。这里把所有条目钉到**固定时刻**：
     **同内容 ⇒ 同 sha**。可被 ``SOURCE_DATE_EPOCH`` 覆盖（reproducible-builds 惯例）；
-    早于 zip 格式下限（1980-01-01）的值抬到下限，避免打包报错。
+    超出 ZIP 时间范围的值取最近的可表示时刻。
     """
     raw = os.environ.get("SOURCE_DATE_EPOCH", "")
     try:
         epoch = int(raw) if raw.strip() else ZIP_EPOCH_DEFAULT
     except ValueError:
         epoch = ZIP_EPOCH_DEFAULT
-    t = time.gmtime(max(epoch, 315532800))  # 315532800 = 1980-01-01T00:00:00Z
+    t = time.gmtime(min(max(epoch, 315532800), 4354819198))  # 1980-01-01 至 2107-12-31
     return (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec)
 
 
@@ -241,7 +243,8 @@ def _zip_datetime() -> tuple:
 # 四进：build_asset_packs.py、font_tier1_3500.txt、asset_pack_cases.py、wiki_pack_cases.json。
 # 四出：wiki_intro.json、wiki_intro_en.json、NotoSansCJKsc-Subset-Bold.otf、relic_inverse.json。
 # 新增 tests/test_damage_engine_receipts.py 与 tests/test_webpanel_registry.py，tests/ 不进市场件。
-EXPECTED_STAGE_FILES = 373
+# 随包数据 2 个，构建脚本 1 个。
+EXPECTED_STAGE_FILES = 375
 # 2026-10-23 紫卡词条池补抽样批：278 → 280（+scripts/survey_riven_pools.py、+core/data/de/riven_pools_survey.json）
 # 2026-10-23 紫卡词条范围批：274 → 278（+core/riven_pools.py、+core/data/de/riven_pools.json、
 #   +scripts/build_riven_pools.py、+tests/test_riven_ranges.py）
@@ -259,7 +262,15 @@ def market_files(files: dict[str, bytes]) -> dict[str, bytes]:
     out = {}
     for name, content in files.items():
         rel = Path(name)
-        if rel.is_absolute() or ".." in rel.parts or "\\" in name:
+        if any(
+            part in {"", ".", ".."}
+            or part.startswith("._")
+            or part.endswith((" ", "."))
+            or not part.isprintable()
+            or any(c in part for c in "\\:")
+            or PureWindowsPath(part).is_reserved()
+            for part in name.split("/")
+        ):
             raise ValueError(f"非法归档路径：{name}")
         if set(rel.parts) & (SKIP_DIRS | MARKET_SKIP_DIRS):
             continue
@@ -365,7 +376,7 @@ def _publish_github(
 ):
     expected = market_files(files)
     prefix = f"Warframe-SDJK-Bot-{commit}/"
-    out = out.resolve()
+    out = out.parent.resolve() / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".market-", dir=out.parent) as tmp:
         archive = Path(tmp) / "archive.zip"
@@ -410,7 +421,7 @@ def _publish_github(
 def make_github_archive(files: dict[str, bytes], out: Path, **options) -> None:
     """由完整开源投影构建 Git 归档，对拍通过后原子写出，不访问远端。"""
     market_files(files)
-    out = out.resolve()
+    out = out.parent.resolve() / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
     env = _git_environment()
     env.update(
@@ -511,13 +522,9 @@ def main() -> int:
             if not ok:
                 return 1
         else:
-            files = {
-                p.relative_to(OSS_DIR).as_posix(): p.read_bytes()
-                for p in OSS_DIR.rglob("*")
-                if not {".git", "__pycache__"}.intersection(p.relative_to(OSS_DIR).parts)
-                and p.suffix != ".pyc"
-                and p.is_file()
-            }
+            from sync_opensource import stage_files
+
+            files = stage_files(OSS_DIR, skip_bytecode=True)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"✗ 读取开源投影失败：{exc}")
         return 1
@@ -544,6 +551,10 @@ def main() -> int:
 
     try:
         expected = market_files(files)
+        if pr is not None and not args.github_archive:
+            for name, data in expected.items():
+                if problems := pr.public_file_problems(name, data):
+                    raise ValueError("、".join(problems))
         if len(expected) != EXPECTED_MARKET_ENTRIES:
             raise ValueError(f"运行文件数 {len(expected)} != 基线 {EXPECTED_MARKET_ENTRIES}")
         meta = files["metadata.yaml"].decode("utf-8")
@@ -554,7 +565,10 @@ def main() -> int:
         out = (
             args.output
             or ROOT / "dist" / f"astrbot_plugin_warframe_sdjkbot-{version[1]}-{suffix}.zip"
-        ).resolve()
+        )
+        if out.is_symlink():
+            raise ValueError("归档输出不允许使用符号链接")
+        out = out.parent.resolve() / out.name
         bound = ROOT if args.public_checkout else OSS_DIR
         if out.is_relative_to(bound.resolve()):
             raise ValueError("归档输出须位于公开 checkout / 开源 stage 之外")

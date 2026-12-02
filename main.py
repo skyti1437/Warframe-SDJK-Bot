@@ -81,7 +81,7 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from .core.commands.base import Action, _num
     from .core.messaging import MessagingBridge, literal_progress
-    from .core.store import CommandStats, GroupStore, SubscriptionStore
+    from .core.store import CommandStats, GroupStore, SubscriptionStore, group_scope
     from .core.vision_prompts import VisionPromptStore
     from .core.local_ocr import LocalRivenOCR
     from .core.local_ocr_install import LocalOCRInstaller
@@ -146,7 +146,7 @@ except ImportError as _imp_err:  # pragma: no cover
     from core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from core.commands.base import Action, _num
     from core.messaging import MessagingBridge, literal_progress
-    from core.store import CommandStats, GroupStore, SubscriptionStore
+    from core.store import CommandStats, GroupStore, SubscriptionStore, group_scope
     from core.vision_prompts import VisionPromptStore
     from core.local_ocr import LocalRivenOCR
     from core.local_ocr_install import LocalOCRInstaller
@@ -194,35 +194,29 @@ _OCCUPIED_FALLBACK = _BUILTIN_COMMANDS | frozenset(
     }
 )
 _OCCUPIED_CACHE: Optional[frozenset] = None
-_OCCUPIED_EPOCH: int = -1
+_OCCUPIED_HANDLERS: tuple = ()
 
 
 def _occupied_command_words() -> frozenset:
     """「已被内置指令 / 其他插件占用」的指令首词集合。
 
-    从 AstrBot 的 handler 注册表读，**按注册表规模做缓存键** —— 装了新插件 /
-    卸载 / 重载都会让规模变化，于是自动重扫（今天的 dailyhub 就是运行期新装的：
-    固定缓存会让它一直被吞）。任何异常都不许向上抛：探测失败最多少避让，
-    不能让消息处理整体挂掉。
+    注册项与上次一致时复用结果。插件重载可能替换等量注册项，也要更新占用词。
     """
-    global _OCCUPIED_CACHE, _OCCUPIED_EPOCH
-    registry = None
-    epoch = -1
+    global _OCCUPIED_CACHE, _OCCUPIED_HANDLERS
     try:
         from astrbot.core.star.star_handler import star_handlers_registry
 
-        registry = star_handlers_registry
-        epoch = len(registry)
+        handlers = tuple(star_handlers_registry)
     except Exception:  # noqa: BLE001
-        pass
-    if _OCCUPIED_CACHE is not None and epoch == _OCCUPIED_EPOCH:
+        handlers = ()
+    if _OCCUPIED_CACHE is not None and handlers == _OCCUPIED_HANDLERS:
         return _OCCUPIED_CACHE
 
     words: set[str] = set(_OCCUPIED_FALLBACK)
     try:
         from astrbot.core.star.filter.command import CommandFilter
 
-        for handler in registry:
+        for handler in handlers:
             module_path = getattr(handler, "handler_module_path", "") or ""
             if "astrbot_plugin_warframe_sdjkbot" in module_path:
                 continue  # 跳过自己，只收集「别人的」
@@ -230,13 +224,13 @@ def _occupied_command_words() -> frozenset:
                 if not isinstance(flt, CommandFilter):
                     continue
                 for name in (flt.command_name, *(flt.alias or ())):
-                    if name:
+                    if name and (parts := str(name).split(maxsplit=1)):
                         # 指令组是「父 子」两级，用户实际敲的是首词
-                        words.add(str(name).split()[0].lower())
+                        words.add(parts[0].lower())
     except Exception:  # noqa: BLE001
         pass
     _OCCUPIED_CACHE = frozenset(words)
-    _OCCUPIED_EPOCH = epoch
+    _OCCUPIED_HANDLERS = handlers
     return _OCCUPIED_CACHE
 
 
@@ -263,7 +257,7 @@ def _register_menu_shells() -> list[str]:
         try:
             command(entry.en, desc=_shell.__doc__)(_shell)
         except Exception as exc:  # noqa: BLE001 - 菜单注册失败不能拖垮插件加载
-            logger.warning("[sdjk] 平台菜单指令「%s」注册失败：%s", entry.en, exc)
+            logger.warning("[sdjk] 平台菜单指令「%s」注册失败：%s", entry.en, type(exc).__name__)
             continue
         names.append(entry.en)
     return names
@@ -357,7 +351,23 @@ def _resolve_data_dir() -> Path:
 
 def _official_data_dir() -> Path | None:
     try:
-        from astrbot.core.star.star_tools import StarTools
+        try:
+            from astrbot.core.star.star_tools import StarTools
+        except ImportError:
+            # 旧宿主如已使用临时目录存档，继续沿用，避免切换后找不到用户数据。
+            previous = Path(tempfile.gettempdir()) / PLUGIN_NAME
+            if previous.is_dir() and any(previous.iterdir()):
+                return None
+            try:
+                from astrbot.api.util import get_astrbot_data_path
+            except ImportError:
+                from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+            base = get_astrbot_data_path()
+            if not base:
+                return None
+            data_dir = Path(base) / "plugin_data" / PLUGIN_NAME
+            data_dir.mkdir(parents=True, exist_ok=True)
+            return data_dir
 
         root = StarTools.get_data_dir(PLUGIN_NAME)
         return Path(root) if root else None
@@ -394,7 +404,7 @@ def _migrate_legacy_user_data(data_dir: Path) -> None:
 # ★ 两条硬规则（2026-09-17 改版，玩家反馈「主指令乱排 / 缺指令 / 看不懂」）：
 #   1. 左列必须是**真实主指令名**（可照发）＋常用别名，不再是「平台切换」这类
 #      描述性标签 —— 用户是照着这行去发指令的。
-#   2. **全部主指令（当前 58 个）必须出现**，由 tests/test_help_coverage.py 锁住，
+#   2. **全部主指令必须出现**，由 tests/test_help_coverage.py 锁住，
 #      以后新增主指令而忘了写进帮助会直接测试失败（条数按 COMMAND_ALIASES 现算，
 #      不写死在测试里）。
 #   分组依据是「玩家在什么场景下会想用它」，同类指令聚在一组。
@@ -406,7 +416,7 @@ HELP_TOPIC: dict[str, list[tuple[str, str]]] = {
         ("裂隙 / 开核桃", "虚空裂隙（可筛 钢铁/类型/纪元）｜刷遗物建议"),
         ("赏金 / 声望", "各地区赏金与奖励（地球 = 地球赏金）"),
         ("wm 物品名", "市场在售/收购（加 蓝图/机体 查部件）"),
-        ("伤害 武器 [标准靶]", "面板 / 单次命中 / DPS / 分段"),
+        ("伤害 武器 [标准靶]", "独立引擎模拟指定配装"),
         (
             "紫卡分析 武器名 词条数值",
             "词条区间与距中、融合建议、同词条挂单价（负词条加「负」；也可直接发紫卡截图）",
@@ -476,8 +486,7 @@ HELP_NOTES: dict[str, list[str]] = {
     ],
     "伤害与配卡": [
         *dc.TARGET_HELP_ZH,
-        "伤害可加：爆头 病毒10 剥甲 满镀层 钢路 开火N秒｜灵化 / 基础形态 / 副开火 / 蓄力 / "
-        "未蓄力 / 半自动 / 空战 / 地面 / 进化 X / 赤毒辐射60（玄骸回响 25–60%）",
+        "伤害可加：爆头、钢路、开火N秒、剥甲N%、灵化、基础形态、副开火或进化编号",
         "词条推荐与配卡推荐可加「灵化」（含充能循环）、「灵化形态」、「重击」或「震地」切换。",
     ],
     "资料与推送": [
@@ -502,7 +511,7 @@ HELP_TOPIC_EN: dict[str, list[tuple[str, str]]] = {
         ),
         ("bounty", "Bounties and rewards by region"),
         ("wm <item>", "Market sell/buy orders (add blueprint / part words to look up a part)"),
-        ("damage <weapon> [benchmark]", "Panel / single hit / DPS / breakdown"),
+        ("damage <weapon> [benchmark]", "Simulate the specified loadout"),
         (
             "rgrade <weapon> <stats>",
             "Stat ranges, roll quality, splice tips and similar listings (or just send a riven screenshot)",
@@ -599,7 +608,7 @@ HELP_NOTES_EN: dict[str, list[str]] = {
     ],
     "Damage and Builds": [
         *dc.TARGET_HELP_EN,
-        "Damage modifiers: headshot, viral10, strip, full-armor, steelpath, fire Ns | incarnon / base form / alt fire / charged / uncharged / semi-auto / aerial / ground / evolve X / kuva-radiation60",
+        "Damage options: headshot, steelpath, fire Ns, armourStrip=N%, incarnon, base form, alt fire, or an evolution code",
         "Reroll and build modes include cycle (with charging), incarnon (form), heavy and slam.",
     ],
     "Info and Push": [
@@ -630,7 +639,7 @@ HELP_NOTES_EN: dict[str, list[str]] = {
 
 
 @register(
-    "astrbot_plugin_warframe_sdjkbot", "SDJK", f"{BRAND}：世界状态 / 市场查价 / 蹲点推送", "1.3.8"
+    "astrbot_plugin_warframe_sdjkbot", "skyti1437", f"{BRAND}：世界状态 / 市场查价 / 蹲点推送", "1.3.8"
 )
 class WarframeSDJK(
     DailyCommands,
@@ -658,6 +667,12 @@ class WarframeSDJK(
         official_data_dir = _official_data_dir()
         data_dir = official_data_dir if official_data_dir is not None else _resolve_data_dir()
         self.data_dir = data_dir
+        try:
+            from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+
+            self._scan_attachment_dir = Path(get_astrbot_temp_path()).resolve(strict=False)
+        except (ImportError, OSError, ValueError):
+            self._scan_attachment_dir = None
         self.asset_packs = AssetPackManager(official_data_dir, settings=lambda: self.cfg)
         self.locales = i18n.LocaleProvider(self.asset_packs)
         self.vision_prompts = VisionPromptStore(data_dir / "vision_prompts.json")
@@ -842,7 +857,7 @@ class WarframeSDJK(
                 return
             exc = task.exception()
             if exc is not None:
-                logger.warning("[sdjk] 后台任务 %s 异常退出：%r", name, exc)
+                logger.warning("[sdjk] 后台任务 %s 异常退出：%s", name, type(exc).__name__)
 
         return _cb
 
@@ -950,25 +965,29 @@ class WarframeSDJK(
         """逐段记录本地预热的墙钟/线程CPU耗时，区分计算与等待。"""
         self._note_background("warmup", "running")
         try:
-            from .core import damage_calc as dc, de_worldstate as ws, search
+            from .core import damage_calc as dc, de_worldstate as ws
         except ImportError:
-            from core import damage_calc as dc, de_worldstate as ws, search
+            from core import damage_calc as dc, de_worldstate as ws
         segments, bad = [], []
         for name, fn in (
             ("伤害数据", dc.warmup),
-            ("检索索引", search._index),
+            ("检索索引", None),
             ("简中词表", lambda: ws._load("languages_zh.json")),
         ):
             wall, cpu = time.perf_counter(), time.thread_time()
             try:
-                loaded = fn()
-                if name in ("检索索引", "简中词表") and not loaded:
-                    raise ValueError("没有可用数据")
-                outcome = "ok"
+                # Wiki 的首次检索在线程中单飞构建，启动时无需读入整套物品表。
+                if fn is None:
+                    outcome = "deferred"
+                else:
+                    loaded = fn()
+                    if name == "简中词表" and not loaded:
+                        raise ValueError("没有可用数据")
+                    outcome = "ok"
             except Exception as exc:  # noqa: BLE001 - 一项失败不影响其它预热
                 outcome = type(exc).__name__
                 bad.append(name)
-                logger.warning("[sdjk] 预热 %s 失败（不影响功能）：%r", name, exc)
+                logger.warning("[sdjk] 预热 %s 失败（不影响功能）：%s", name, type(exc).__name__)
             record = {
                 "name": name,
                 "wall_ms": round((time.perf_counter() - wall) * 1000, 1),
@@ -1075,7 +1094,7 @@ class WarframeSDJK(
                 self._note_background("rank", "cancelled")
                 raise
             except Exception as e:  # noqa: BLE001
-                logger.warning("[sdjk] 价格榜单自动刷新失败，10 分钟后重试：%s", e)
+                logger.warning("[sdjk] 价格榜单自动刷新失败，10 分钟后重试：%s", type(e).__name__)
                 self._note_background("rank", "error", type(e).__name__)
                 await self._background_sleep("rank", 600)
 
@@ -1144,7 +1163,7 @@ class WarframeSDJK(
                 raise
             except Exception as exc:  # noqa: BLE001 - 单项失败不连累其它预热
                 outcome, detail = "error", type(exc).__name__
-                logger.warning("[sdjk] 首启预热「%s」跳过/失败：%r", tag, exc)
+                logger.warning("[sdjk] 首启预热「%s」跳过/失败：%s", tag, type(exc).__name__)
             checks[tag] = {
                 "result": outcome,
                 "detail": detail,
@@ -1166,7 +1185,7 @@ class WarframeSDJK(
         try:
             res = await self.client.refresh_community_static()
         except Exception as exc:  # noqa: BLE001
-            logger.debug("[sdjk] 社区静态快照不可用：%s", exc)
+            logger.debug("[sdjk] 社区静态快照不可用：%s", type(exc).__name__)
             return {"社区静态": "failed"}
         for name, st in res.items():
             if st.startswith("refreshed"):
@@ -1190,7 +1209,7 @@ class WarframeSDJK(
             try:
                 st = await make()
             except Exception as exc:  # noqa: BLE001
-                logger.debug("[sdjk] 社区快照（%s）不可用：%s", tag, exc)
+                logger.debug("[sdjk] 社区快照（%s）不可用：%s", tag, type(exc).__name__)
                 results[tag] = "failed"
                 continue
             results[tag] = st
@@ -1345,7 +1364,7 @@ class WarframeSDJK(
                 self._note_background("valence", "cancelled")
                 raise
             except Exception as e:  # noqa: BLE001
-                logger.warning("[sdjk] 元素加成快照刷新失败（1 小时后重试）：%s", e)
+                logger.warning("[sdjk] 元素加成快照刷新失败（1 小时后重试）：%s", type(e).__name__)
                 self._note_background("valence", "error", type(e).__name__)
                 await self._background_sleep("valence", 3600)
 
@@ -1356,7 +1375,7 @@ class WarframeSDJK(
             try:
                 return close()
             except (Exception, asyncio.CancelledError) as exc:
-                logger.warning("[sdjk] %s异常：%s", label, exc)
+                logger.warning("[sdjk] %s异常：%s", label, type(exc).__name__)
                 return None
 
         async def finish():
@@ -1375,7 +1394,7 @@ class WarframeSDJK(
                     try:
                         done.result()
                     except (Exception, asyncio.CancelledError) as exc:
-                        logger.warning("[sdjk] %s收尾异常：%s", label, exc)
+                        logger.warning("[sdjk] %s收尾异常：%s", label, type(exc).__name__)
 
                 task.add_done_callback(consume)
                 done, _ = await asyncio.wait({task}, timeout=5)
@@ -1485,7 +1504,7 @@ class WarframeSDJK(
                 try:
                     task.result()
                 except Exception as exc:  # noqa: BLE001 - 保留调用方取消，同时消费收尾异常
-                    logger.warning("[sdjk] 已取消卸载请求的收尾异常：%s", exc)
+                    logger.warning("[sdjk] 已取消卸载请求的收尾异常：%s", type(exc).__name__)
             raise asyncio.CancelledError
         task.result()
 
@@ -1509,7 +1528,10 @@ class WarframeSDJK(
 
         if getattr(self, "_terminating", False):
             return
-        text = (getattr(event, "message_str", "") or "").strip()
+        message = getattr(event, "message_str", "") or ""
+        if len(message) > wf_parser.MAX_COMMAND_CHARS:
+            return
+        text = message.strip()
         if not text or text.startswith("/"):
             return
 
@@ -1521,7 +1543,7 @@ class WarframeSDJK(
         #   AstrBot 自己设的 `is_at_or_wake_command`（内置 CommandFilter 正是看它才响应）⇒ 只要内置会接，
         #   我们就让路。第三方占用词（新闻）仍只按前缀判 —— 私聊 / @机器人 也会置该标记，
         #   对它们一并让路会改变「私聊发新闻由本插件回答」的既有行为。
-        head = text.split(" ", 1)[0].lower()
+        head = text.split(maxsplit=1)[0].lower()
         if head in _BUILTIN_COMMANDS and getattr(event, "is_at_or_wake_command", False) is True:
             logger.info("[sdjk] 「%s」是 AstrBot 内置指令（已唤醒），本次让路", head)
             return
@@ -1533,7 +1555,9 @@ class WarframeSDJK(
         # 管理指令命名空间：“.”
         if text.startswith("."):
             admin_parsed = parse(text)
-            lang = self._resolve_lang(admin_parsed, event.unified_msg_origin)
+            lang = self._resolve_lang(
+                admin_parsed, group_scope(event, getattr(self, "groups", None))
+            )
             admin_words = text[1:].split(maxsplit=1)
             if admin_words and not admin_parsed.lang:
                 word = wf_parser.command_word(admin_words[0])
@@ -1560,15 +1584,14 @@ class WarframeSDJK(
                 event.stop_event()
             return
 
-        umo = event.unified_msg_origin
         groups = getattr(self, "groups", None)
+        umo = group_scope(event, groups)
         aliases = groups.command_aliases(umo) if isinstance(groups, GroupStore) else {}
         # 从旧存档读出的别名同样不可覆盖全局指令。群自定义词只在句首参与解析。
-        first = text.split(maxsplit=1)[0].lower()
-        target = aliases.get(first)
+        target = aliases.get(head)
         parsed = (
-            parse(text, extra_commands={first: target})
-            if target and target in self._routes and not parse(first).command
+            parse(text, extra_commands={head: target})
+            if target and target in self._routes and not parse(head).command
             else parse(text)
         )
         if not parsed.command:
@@ -1586,7 +1609,28 @@ class WarframeSDJK(
         handler = self._routes.get(parsed.command)
         if handler is None:
             return
-        lang = self._resolve_lang(parsed, umo)
+        locales = i18n.registry()
+        language = self._resolve_language_status(parsed, umo)
+        lang = language["effective_language"]
+        saved = language["saved_language"]
+        if (
+            parsed.command in {"analysis", "scan", "scandamage"}
+            and not blocked
+            and (
+                parsed.unavailable_locale == "tc"
+                or (
+                    not parsed.lang
+                    and not parsed.unavailable_locale
+                    and language["reason"] == "pack_unavailable"
+                    and saved.casefold() in i18n.TC_ALIASES
+                )
+            )
+        ):
+            locales = (
+                i18n.riven_tc_registry if parsed.command == "analysis" else i18n.loadout_tc_registry
+            )(locales)
+            lang, parsed.lang = "tc", "tc"
+            parsed.unavailable_locale, parsed.needs_tc_locale = None, False
         if parsed.unavailable_locale and not blocked:
             stream = self._build_results(
                 event, Reply(raw_text=i18n.install_guide(parsed.unavailable_locale)), parsed
@@ -1598,10 +1642,10 @@ class WarframeSDJK(
             stream = self._build_results(event, reply, parsed)
         else:
             platform = parsed.platform or self.groups.platform(umo)
-            if i18n.locale_view(lang):
+            if lang in locales.views:
                 parsed.replay_platform = platform
             stream = self._dispatch(handler, parsed, event, platform)
-        async with aclosing(i18n.localized_stream(stream, i18n.registry(), lang)) as results:
+        async with aclosing(i18n.localized_stream(stream, locales, lang)) as results:
             async for result in results:
                 yield result
         if blocked:
@@ -1642,7 +1686,9 @@ class WarframeSDJK(
             origin = getattr(event, "unified_msg_origin", None)
             context = getattr(self, "context", None)
             if origin and context is not None:
-                await context.send_message(origin, MessageChain().message(text))
+                await context.send_message(
+                    origin, self._literal_result(MessageChain().message(text))
+                )
 
         try:
             await asyncio.wait_for(deliver(), timeout=5)
@@ -2243,7 +2289,7 @@ class WarframeSDJK(
                 try:
                     path = finished.result()
                 except Exception as exc:  # noqa: BLE001 - 取消后的线程异常也要取回并留痕
-                    logger.warning("[sdjk] 已取消回复的渲染任务失败：%r", exc)
+                    logger.warning("[sdjk] 已取消回复的渲染任务失败：%s", type(exc).__name__)
                 else:
                     if path:
                         self._schedule_card_cleanup(path, delay=0)
@@ -2322,10 +2368,14 @@ class WarframeSDJK(
             return True
         if self._qq_group_role(event) in ("admin", "owner"):
             return True
-        admins = (getattr(self, "cfg", None) or {}).get("super_admins") or []
+        admins = (getattr(self, "cfg", None) or {}).get("super_admins")
+        if not isinstance(admins, list):
+            return False
         try:
             sid = str(event.get_sender_id() or "")
-            return bool(sid) and sid in {str(a).strip() for a in admins}
+            return bool(sid) and any(
+                type(a) in (str, int) and str(a).strip() == sid for a in admins
+            )
         except Exception:  # noqa: BLE001
             return False
 
@@ -2372,7 +2422,7 @@ class WarframeSDJK(
                 command = reviewed[0]
         return command if command in self._routes else None
 
-    async def _digest_command(self, umo: str, args: list[str]) -> Reply:
+    async def _digest_command(self, umo: str, args: list[str], *, origin: str = "") -> Reply:
         state = self.groups.get(umo)
         if not args:
             digest = state.get("digest")
@@ -2395,9 +2445,16 @@ class WarframeSDJK(
                 return Reply(raw_text=i18n.format_ui("digest.enable_push_first"))
         else:
             return Reply(raw_text=i18n.format_ui("digest.usage"))
-        await self.groups.edit_option(
-            umo, "digest", lambda old: {**(old if isinstance(old, dict) else {}), "time": clock}
-        )
+
+        def schedule(old):
+            result = {**(old if isinstance(old, dict) else {}), "time": clock}
+            if clock and origin and origin != umo:
+                result["origin"] = origin
+            else:
+                result.pop("origin", None)
+            return result
+
+        await self.groups.edit_option(umo, "digest", schedule)
         return Reply(
             raw_text=(
                 i18n.format_ui("digest.enabled", clock=clock, zone=self._digest_zone().key)
@@ -2499,6 +2556,12 @@ class WarframeSDJK(
         return platform
 
     async def _handle_admin(self, event: AstrMessageEvent, text: str) -> Optional[Reply]:
+        try:
+            return await self._run_admin_command(event, text)
+        except OSError:
+            return Reply(raw_text=i18n.format_ui("admin.save_failed"))
+
+    async def _run_admin_command(self, event: AstrMessageEvent, text: str) -> Optional[Reply]:
         tokens = text[1:].strip().split()
         if not tokens:
             return None
@@ -2506,12 +2569,19 @@ class WarframeSDJK(
         view = i18n.locale_view()
         aliases = i18n.admin_aliases(view) if view else i18n.registry().admin_aliases
         cmd = aliases.get(word) or i18n.ADMIN_COMMAND_WORDS.get(word)
+        if not cmd:
+            return None
+        if any(arg.startswith("-") for arg in args):
+            parsed = parse(text)
+            if parsed.unavailable_locale:
+                return Reply(raw_text=i18n.install_guide(parsed.unavailable_locale))
+            args = [arg for arg in args if arg not in parsed.modifiers]
         if cmd in ("digest", "alias") and args:
             op = aliases.get(wf_parser.command_word(args[0]), args[0])
             if cmd == "digest":
                 op = {"enable": "on", "enablecmd": "on", "disable": "off"}.get(op, op)
             args = [op, *args[1:]]
-        umo = event.unified_msg_origin
+        umo = group_scope(event, getattr(self, "groups", None))
 
         if cmd in _GROUP_ADMIN_COMMANDS:
             group_id = getattr(event, "get_group_id", None)
@@ -2519,12 +2589,9 @@ class WarframeSDJK(
                 return Reply(raw_text=i18n.format_ui("admin.group_only"))
             if not self._is_admin(event):
                 return Reply(raw_text=i18n.format_ui("admin.permission_required"))
-            try:
-                if cmd == "digest":
-                    return await self._digest_command(umo, args)
-                return await self._group_policy_command(umo, cmd, args)
-            except OSError:
-                return Reply(raw_text=i18n.format_ui("admin.save_failed"))
+            if cmd == "digest":
+                return await self._digest_command(umo, args, origin=event.unified_msg_origin)
+            return await self._group_policy_command(umo, cmd, args)
 
         if cmd == "language":
             if not self._is_admin(event):
@@ -2539,6 +2606,8 @@ class WarframeSDJK(
                 language_word = i18n.format_ui("admin.word.language")
                 usage_commands = " / ".join(f".{language_word} {value}" for value in choices)
             usage = i18n.format_ui("language.usage", commands=usage_commands)
+            if len(args) > 1:
+                return Reply(raw_text=usage)
             if args:
                 word = args[0].strip().lower()
                 if aliases.get(wf_parser.command_word(word), word) in i18n.ADMIN_RESET_WORDS:
@@ -2589,7 +2658,7 @@ class WarframeSDJK(
                 return Reply(raw_text=i18n.format_ui("admin.permission_required"))
             if args:
                 plat = normalize_platform(args[0])
-                if not plat:
+                if not plat or len(args) != 1:
                     return Reply(raw_text=i18n.format_ui("admin.platform_usage"))
                 await self.groups.set_platform(umo, plat)
                 return Reply(
@@ -2609,7 +2678,7 @@ class WarframeSDJK(
         if cmd in ("enable", "disable"):
             if not self._is_admin(event):
                 return Reply(raw_text=i18n.format_ui("admin.permission_required"))
-            if not args or args[0] not in ("推送", "聊天"):
+            if len(args) != 1 or args[0] not in ("推送", "聊天"):
                 return Reply(raw_text=i18n.format_ui("admin.switch_usage"))
             value = cmd == "enable"
             await self.groups.set_switch(umo, args[0], value)
@@ -2747,10 +2816,13 @@ class WarframeSDJK(
         commands = i18n.localized_commands()
         english = i18n.is_en() and not commands
         disabled = _global_disabled_commands(getattr(self, "cfg", None))
+        if event is not None and isinstance(getattr(self, "groups", None), GroupStore):
+            disabled |= (
+                self.groups.disabled_commands(group_scope(event, self.groups))
+                - _GROUP_PROTECTED_COMMANDS
+            )
         if commands:
             topics, notes = localized_help_topics()
-            if event is not None and isinstance(getattr(self, "groups", None), GroupStore):
-                disabled |= self.groups.disabled_commands(event.unified_msg_origin)
         else:
             topics, notes = (HELP_TOPIC_EN, HELP_NOTES_EN) if english else (HELP_TOPIC, HELP_NOTES)
         page = CardPage("help", "help", "COMMAND CODEX")
@@ -2853,6 +2925,7 @@ class WarframeSDJK(
                     if (
                         isinstance(old, dict)
                         and old.get("time") == clock
+                        and old.get("origin") == digest.get("origin")
                         and old.get("last") != day
                         and current.get("push")
                         and not current.get("push_pause")
@@ -2876,7 +2949,9 @@ class WarframeSDJK(
                     if callable(markdown):
                         markdown(False)
                 try:
-                    sent = await asyncio.wait_for(self.context.send_message(umo, chain), timeout=12)
+                    sent = await asyncio.wait_for(
+                        self.context.send_message(digest.get("origin") or umo, chain), timeout=12
+                    )
                 except Exception as exc:  # noqa: BLE001 - 回执不确定时不重发
                     logger.warning("[sdjk] 早报发送结果未确认：%s", type(exc).__name__)
                     continue

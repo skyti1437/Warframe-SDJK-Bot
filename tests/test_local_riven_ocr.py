@@ -1148,6 +1148,386 @@ class EnglishLayoutTests(unittest.TestCase):
         self.assertFalse(english_layout.is_english_card(zh))
         self.assertFalse(english_layout.is_english_card(en_raw([("hello", 0, 0, 100)])))
 
+    def test_split_value_bands_establish_language_and_keep_raw_sources(self):
+        raw = en_card(
+            ["Strun Acri-saticron"],
+            [
+                (("+106.4%", 120, 220), ("Critical", 240, 330), ("Chance", 341, 440)),
+                (("+116%", 130, 222), ("Critical Damage", 242, 460)),
+            ],
+        )
+        raw["rows"] += en_raw([("外部界面文字", 20, 60, 220), ("另一段中文", 20, 105, 120)])["rows"]
+        result = self.read(raw)
+        self.assertEqual(result["recognition_state"], "accepted", result["reasons"])
+        self.assertEqual(result["structured"]["weapon"], "Strun")
+        self.assertEqual(result["raw"], raw)
+        self.assertEqual(
+            [source["ids"] for source in result["trace"]["line_sources"]], [[2, 3, 4], [5, 6]]
+        )
+
+    def test_exact_full_weapon_title_and_invalid_tail(self):
+        stats = ["+106.4% Critical Chance", "+116% Critical Damage"]
+        for title in (["Strun Prime"], ["Strun", "Prime"]):
+            with self.subTest(title=title):
+                result = self.read(en_card(title, stats))
+                self.assertEqual(result["recognition_state"], "accepted", result["reasons"])
+                self.assertEqual(result["structured"]["weapon"], "Strun Prime")
+        for tail in (".", "+12", "Garbage", "???"):
+            with self.subTest(tail=tail):
+                result = self.read(en_card([f"Strun {tail}"], stats))
+                self.assertEqual(result["recognition_state"], "partial")
+                self.assertFalse(result["crop_confirmation_allowed"])
+
+    def test_icon_cleanup_keeps_adjacent_numbers_unresolved(self):
+        valid = ["0 +106.4% C:Impact", "+116% Critical Damage"]
+        candidate = self.read(en_card(["Strun Acri-saticron"], valid))
+        self.assertEqual(candidate["recognition_state"], "partial")
+        self.assertTrue(candidate["crop_confirmation_allowed"])
+        self.assertEqual(candidate["structured"]["lines"][0], "+106.4% Impact")
+        source = candidate["trace"]["line_sources"][0]
+        self.assertEqual(source["raw_text"], valid[0])
+        self.assertEqual(source["removed_icon_text"], {"prefix": "0", "icon_text": "C:"})
+        for suspicious in ("0 +106.4% 09 Impact", "+106.4% -5% Impact", "+106.4% 0.95 Impact"):
+            with self.subTest(suspicious=suspicious):
+                result = self.read(en_card(["Strun Acri-saticron"], [suspicious, valid[1]]))
+                self.assertNotEqual(result["recognition_state"], "accepted")
+                self.assertFalse(result["crop_confirmation_allowed"])
+                self.assertEqual(result["structured"]["lines"][0], suspicious)
+
+
+class CardLayoutAmbiguityTests(unittest.TestCase):
+    ENGLISH = ("Strun Acri-saticron", "+106.4% Critical Chance", "+116% Critical Damage", "MR 9")
+    CHINESE = ("欧玛 Acri-saticron", "+88%暴击伤害", "+66%攻击速度", "段位8")
+    TRADITIONAL = ("弧電離子槍 Radi-cronior", "+89% 腐蝕傷害", "+105% 暴擊機率", "精通段位13")
+
+    def test_independent_cards_keep_both_candidates_when_one_footer_is_cropped(self):
+        other_english = ("Boar Visi-crita", "+147.3% Multishot", "+60% Puncture", "MR 11")
+        for left, right in (
+            (self.ENGLISH, other_english),
+            (self.CHINESE, self.TRADITIONAL),
+            (self.CHINESE, other_english),
+            (self.ENGLISH, self.TRADITIONAL),
+        ):
+            for left_has_footer in (False, True):
+                with self.subTest(left=left[0], right=right[0], left_has_footer=left_has_footer):
+                    items = []
+                    for card, x, has_footer in (
+                        (left, 20, left_has_footer),
+                        (right, 380, True),
+                    ):
+                        items.extend(
+                            (text, x, 100 + 45 * i, x + 310)
+                            for i, text in enumerate(card if has_footer else card[:-1])
+                        )
+                    raw = en_raw(list(reversed(items)), width=750)
+                    result = analyze_raw(raw)
+                    self.assertEqual(result["recognition_state"], "rejected")
+                    self.assertIn("ambiguous_regions", result["candidate"]["reason"])
+                    self.assertEqual(result["structured"]["lines"], [])
+                    self.assertEqual(result["raw"], raw)
+
+    def test_adjacent_independent_titles_do_not_claim_one_set_of_stats(self):
+        for card, extra_title in (
+            (self.ENGLISH, "Boar Visi-crita"),
+            (self.CHINESE, "弧電離子槍 Radi-cronior"),
+        ):
+            with self.subTest(card=card[0]):
+                items = [extra_title, *card]
+                raw = en_raw([(text, 100, 35 + 45 * i, 490) for i, text in enumerate(items)])
+                result = analyze_raw(raw)
+                self.assertEqual(result["recognition_state"], "rejected")
+                self.assertIn(
+                    "multiple_independent_titles", result["candidate"]["diagnostics"]["ambiguities"]
+                )
+                self.assertIsNone(result["structured"]["weapon"])
+
+    def test_lateral_title_and_one_stat_can_prove_a_cropped_second_card(self):
+        for card, other in (
+            (self.ENGLISH, self.CHINESE),
+            (self.CHINESE, self.ENGLISH),
+            (self.TRADITIONAL, self.CHINESE),
+        ):
+            with self.subTest(first=card[0], second=other[0]):
+                items = [(text, 20, 100 + 45 * i, 330) for i, text in enumerate(card)]
+                title = (other[0], 390, 100, 710)
+                stat = (other[1], 400, 145, 710)
+                raw = en_raw([*items, title, stat], width=750)
+                result = analyze_raw(raw)
+                self.assertEqual(result["recognition_state"], "rejected")
+                self.assertIn("ambiguous_regions", result["candidate"]["reason"])
+                for single in (title, stat):
+                    raw = en_raw([*items, single], width=750)
+                    result = analyze_raw(raw)
+                    self.assertEqual(result["recognition_state"], "accepted", result["reasons"])
+
+    def test_footer_boundary_preserves_a_close_signed_line_or_flags_it(self):
+        for card, last in ((self.ENGLISH, "-121.1% Impact"), (self.CHINESE, "-27%重击效率")):
+            for footer_y in (208, 171):
+                with self.subTest(card=card[0], footer_y=footer_y):
+                    raw = en_raw(
+                        [
+                            (card[0], 110, 50, 480),
+                            (card[1], 130, 100, 470),
+                            (card[2], 130, 145, 470),
+                            (last, 130, 190, 470),
+                            (card[3], 120, footer_y, 220),
+                        ]
+                    )
+                    result = analyze_raw(raw)
+                    self.assertEqual(result["raw"], raw)
+                    if footer_y == 208:
+                        self.assertEqual(result["recognition_state"], "accepted", result["reasons"])
+                        self.assertEqual(result["structured"]["lines"][-1], last)
+                        self.assertEqual(result["trace"]["line_sources"][-1]["ids"], [3])
+                    else:
+                        self.assertEqual(result["recognition_state"], "partial")
+                        self.assertIn(3, result["candidate"]["diagnostics"]["unresolved_ids"])
+
+    def test_upgrade_preview_in_capacity_or_split_boxes_keeps_no_semantic_values(self):
+        previews = (
+            [("容量 8 → 12", 190, 4, 420)],
+            [("12", 360, 4, 390), ("8", 275, 4, 295), ("→", 310, 4, 340)],
+            [("12", 290, 78, 320), ("8", 290, 4, 320), ("→", 290, 44, 320)],
+        )
+        for card in (self.ENGLISH, self.CHINESE, self.TRADITIONAL):
+            for preview in previews:
+                with self.subTest(card=card[0], preview=preview):
+                    raw = en_raw(
+                        [(text, 120, 150 + 45 * i, 470) for i, text in enumerate(card)] + preview
+                    )
+                    result = analyze_raw(raw)
+                    self.assertEqual(result["recognition_state"], "partial")
+                    self.assertEqual(result["trace"]["parser_positive"], [])
+                    self.assertEqual(result["trace"]["parser_negative"], [])
+                    self.assertFalse(result["crop_confirmation_allowed"])
+                    self.assertEqual(
+                        result["candidate"]["diagnostics"]["upgrade_preview_ids"],
+                        list(range(len(card), len(card) + len(preview))),
+                    )
+                    self.assertEqual(result["raw"], raw)
+
+
+# 实测记录提供了武器名、例句和页脚读数。框坐标及其余数值用构造数据覆盖读卡路径。
+TC_CARD_CASES = (
+    (
+        "Zarr",
+        ("沙皇 Crita",),
+        ("+103% 多重射擊", "+106% 狀態持續時間", "x0.72 對 Grineer 傷害"),
+        ("multishot", "status_duration"),
+        ("damage_vs_grineer",),
+        "6G",
+    ),
+    (
+        "Tonkor",
+        ("征服榴炮 Crita",),
+        ("+150% 傷害", "+80% 暴擊傷害"),
+        ("melee_damage", "crit_damage"),
+        (),
+        "014",
+    ),
+    (
+        "Kuva Bramma",
+        ("赤毒 布拉瑪", "Parcitis"),
+        ("+55% 彈藥效率", "+89% 腐蝕傷害", "+63% 射速（弓類武器效果加倍）"),
+        ("ammo_efficiency", "corrosive_damage", "fire_rate"),
+        (),
+        "09 G",
+    ),
+    (
+        "Sporelacer",
+        ("攙孢 Crita",),
+        ("+84% 暴擊傷害", "+98% 多重射擊"),
+        ("crit_damage", "multishot"),
+        (),
+        "930",
+    ),
+    (
+        "Proboscis Cernos",
+        ("攀吻西諾斯 Crita",),
+        ("+95% 火焰傷害", "+93% 狀態觸發機率"),
+        ("heat_damage", "status_chance"),
+        (),
+        "108",
+    ),
+    (
+        "Grattler",
+        ("葛拉特勒 Crita",),
+        ("+79% 冰凍傷害", "+44% 彈匣容量"),
+        ("cold_damage", "magazine_capacity"),
+        (),
+        "050",
+    ),
+    (
+        "Coda Bassocyst",
+        ("勾瘩 孢索肢囊 Sati-", "caritis"),
+        ("+80% 收起武器時彈匣每秒", "自動裝填", "+80% 裝填速度"),
+        ("reload_holstered", "reload_speed"),
+        (),
+        "562",
+    ),
+    (
+        "Arca Plasmor",
+        ("弧電離子槍 Crita",),
+        ("+100% 暴擊機率", "+88% 投射物速度"),
+        ("crit_chance", "projectile_speed"),
+        (),
+        "6G",
+    ),
+    (
+        "Ferrox",
+        ("鐵晶磁軌炮 Crita",),
+        ("+87% 多重射擊", "+107% 暴擊機率", "x0.72 對", "Grineer 傷害"),
+        ("multishot", "crit_chance"),
+        ("damage_vs_grineer",),
+        "014",
+    ),
+    (
+        "Sporothrix",
+        ("毒孢步槍 Crita",),
+        ("+106%米爆炸傷害", "+110% 穿刺傷害"),
+        ("blast_damage", "puncture_damage"),
+        (),
+        "09 G",
+    ),
+    (
+        "Synapse",
+        ("突觸生化槍 Crita",),
+        ("+95% 狀態持續時間", "+88% 毒素傷害"),
+        ("status_duration", "toxin_damage"),
+        (),
+        "930",
+    ),
+    (
+        "Torid",
+        ("托里德 Crita",),
+        ("+105.2% 暴擊傷害", "+98.3% 多重射擊", "+101.2% 狀態持續時間", "+84.6% 武器後座力"),
+        ("crit_damage", "multishot", "status_duration"),
+        ("recoil",),
+        "108",
+    ),
+    (
+        "Larkspur",
+        ("翠雀 Crita",),
+        ("+105% 電擊傷害", "+75% 彈藥最大值"),
+        ("electric_damage", "ammo_max"),
+        (),
+        "050",
+    ),
+    (
+        "Acceltra",
+        ("迅發電漿炮 Crita",),
+        ("+89% 腐蝕傷害", "+105% 暴擊機率"),
+        ("corrosive_damage", "crit_chance"),
+        (),
+        "562",
+    ),
+    (
+        "Magistar",
+        ("執法者 Crita",),
+        ("+2.4 公尺 近戰攻擊範圍", "+26 起始連擊數", "+7.3 秒 連擊持續時間"),
+        ("range", "initial_combo", "combo_duration"),
+        (),
+        "6G",
+    ),
+    (
+        "Felarx",
+        ("斐獵 Crita",),
+        ("+55% 彈藥效率", "+95% 腐蝕傷害", "x0.72 對 Infested 傷害"),
+        ("ammo_efficiency", "corrosive_damage"),
+        ("damage_vs_infested",),
+        "014",
+    ),
+    (
+        "Dual Ichor",
+        ("惡膿雙斧 Crita",),
+        (
+            "+180% 暴擊機率（重擊×2)",
+            "滑行攻擊 +125% 暴擊機率",
+            "+151% 近戰傷害",
+            "+105% 機率獲得連擊數",
+        ),
+        ("crit_chance", "slide_crit", "melee_damage"),
+        ("combo_gain_chance",),
+        "09 G",
+    ),
+)
+
+
+def tc_raw(title, stats, companion="6G", *, footer="精通段位13"):
+    rows = []
+
+    def add(text, y, left=100, right=340):
+        rows.append(
+            {"text": text, "quad": [[left, y], [right, y], [right, y + 20], [left, y + 20]]}
+        )
+
+    for index, text in enumerate((*title, *stats)):
+        add(text, 20 + index * 26)
+    y = 20 + (len(title) + len(stats)) * 26
+    add(footer, y, 130, 230)
+    add(companion, y - 3, 240, 300)
+    add("內融 5000", y + 26)
+    add("循環次數 8", y + 52)
+    add("極性", y + 78)
+    add("確認", y + 104)
+    return {"width": 500, "height": 500, "orientation": 1, "rows": rows}
+
+
+class TraditionalCardTests(unittest.TestCase):
+    def test_all_traditional_cards_choose_chinese_layout_and_canonical_fields(self):
+        from core.local_riven_ocr import english_layout
+
+        for weapon_id, title, stats, pos, neg, companion in TC_CARD_CASES:
+            with self.subTest(weapon_id=weapon_id):
+                raw = tc_raw(title, stats, companion)
+                self.assertFalse(english_layout.is_english_card(raw))
+                result = analyze_raw(raw)
+                self.assertEqual(result["raw"], raw)
+                self.assertEqual(result["recognition_state"], "accepted", result["reasons"])
+                self.assertEqual(result["structured"]["weapon_id"], weapon_id)
+                self.assertEqual(tuple(sid for sid, _ in result["trace"]["parser_positive"]), pos)
+                self.assertEqual(tuple(sid for sid, _ in result["trace"]["parser_negative"]), neg)
+                self.assertTrue(result["candidate"]["diagnostics"]["footer_companion_exclusions"])
+
+    def test_traditional_normalization_refuses_cross_family_collision(self):
+        catalog = build_catalog(
+            {"entries": {"One": {}, "Two": {}}},
+            {"by_name": {"One": "family-a", "Two": "family-b"}},
+            {"pairs": [["One", "武器"]]},
+            traditional={"names": {"One": "同名 武器", "Two": "同名武器", "Other": "表外"}},
+        )
+        for name in ("同名 武器", "同名武器", "同名・武器"):
+            with self.subTest(name=name):
+                self.assertFalse(assess(name, catalog)["identity_usable"])
+        self.assertFalse(assess("表外", catalog)["exact_exists"])
+
+    def test_title_projection_keeps_unconfirmed_variants_and_intermediate_words(self):
+        from core import matching
+
+        stats = ["+106.4%暴击几率", "+116%暴击伤害"]
+        for title, weapon in (
+            (["海克 Prime"], "海克 Prime"),
+            (["海克", "Vandal"], "海克 Vandal"),
+            (["欧玛Prime"], "欧玛Prime"),
+            (["欧玛Kuva"], "欧玛Kuva"),
+            (["海克 P"], "海克 P"),
+            (["伯斯顿 Prlme Acri-cron"], "伯斯顿 Prlme"),
+            (["伯斯顿 Vandal", "Acri-", "cron"], "伯斯顿 Vandal"),
+        ):
+            with self.subTest(title=title):
+                result = analyze_raw(tc_raw(title, stats))
+                self.assertEqual(result["recognition_state"], "partial")
+                self.assertEqual(result["structured"]["weapon_raw"], weapon)
+                self.assertFalse(result["crop_confirmation_allowed"])
+        for variant in ("Prime", "Vandal", "P"):
+            with self.subTest(variant=variant):
+                self.assertEqual(
+                    matching.riven_card_name(f"海克 {variant}", {"海克"}.__contains__), ""
+                )
+        result = analyze_raw(tc_raw(["伯斯顿 Prime Acri-cron"], stats))
+        self.assertEqual(result["recognition_state"], "accepted", result["reasons"])
+        self.assertEqual(result["structured"]["weapon_id"], "Burston Prime")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

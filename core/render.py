@@ -41,6 +41,8 @@ import unicodedata
 import time
 import threading
 import weakref
+from collections import OrderedDict
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import zip_longest
@@ -139,9 +141,9 @@ def parse_chart(text: str) -> Optional[dict]:
     for v in raw:
         try:
             f = None if v is None else float(v)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             f = None
-        vals.append(None if not f else f)
+        vals.append(f if f and math.isfinite(f) and not isinstance(v, bool) else None)
     if sum(1 for v in vals if v is not None) < 2:
         return None
     labs = obj.get("labels")
@@ -697,24 +699,28 @@ def _tlen(d, font, text: str) -> float:
 FONT_DIR = Path(__file__).resolve().parent / "data" / "fonts"  # core/data/fonts
 # 极性小图标为 64px PNG。私有通用图标或其他图标文件缺失时照常显示极性文字。
 POLARITY_DIR = Path(__file__).resolve().parent / "data" / "icons" / "polarity"
-_POL_ICONS: dict = {}
+_POL_ICONS: OrderedDict = OrderedDict()
+_POL_ICON_LOCK = threading.Lock()
 
 
 def _polarity_icon(key: str):
     """极性图标（RGBA Image）；缺失或坏文件返回 None（装饰项，不抛）。"""
-    if key in _POL_ICONS:
-        return _POL_ICONS[key]
-    img = None
-    if Image is not None:
-        try:
-            p = POLARITY_DIR / f"{key}.png"
-            if p.exists():
-                with Image.open(p) as im:
+    with _POL_ICON_LOCK:
+        if key in _POL_ICONS:
+            _POL_ICONS.move_to_end(key)
+            return _POL_ICONS[key]
+        img = None
+        if Image is not None:
+            try:
+                with Image.open(POLARITY_DIR / f"{key}.png") as im:
                     img = im.convert("RGBA")
-        except Exception:  # noqa: BLE001
-            img = None
-    _POL_ICONS[key] = img
-    return img
+            except Exception:  # noqa: BLE001
+                pass
+        if len(key) <= 128:
+            _POL_ICONS[key] = img
+            if len(_POL_ICONS) > 32:
+                _POL_ICONS.popitem(last=False)
+        return img
 
 
 def _pol_mark_px(font, key: str = "madurai") -> float:
@@ -886,8 +892,8 @@ def _bg_column() -> "Image.Image":
 
 
 def _gradient_background(width: int, height: int) -> "Image.Image":
-    column = _bg_column().resize((1, height), Image.BILINEAR)
-    return column.resize((width, height), Image.NEAREST)
+    with closing(_bg_column().resize((1, height), Image.BILINEAR)) as column:
+        return column.resize((width, height), Image.NEAREST)
 
 
 # 栏目英文名补表（TITLE_THEME 没覆盖或误命中的卡；先于 TITLE_THEME 匹配）
@@ -2073,13 +2079,12 @@ def pick_cjk_face(path) -> Optional[dict]:
             name = " ".join(x for x in f.getname() if x)
         except Exception:  # noqa: BLE001
             name = ""
-        if any(k in name for k in _PREFERRED_FACE) and "Mono" not in name:
+        preferred = any(k in name for k in _PREFERRED_FACE) and "Mono" not in name
+        if preferred or first_ok is None:
             cov = font_face_coverage(f)
             if cov["ok"]:
-                return {"index": idx, "name": name, "coverage": cov}
-        if first_ok is None:
-            cov = font_face_coverage(f)
-            if cov["ok"]:
+                if preferred:
+                    return {"index": idx, "name": name, "coverage": cov}
                 first_ok = {"index": idx, "name": name, "coverage": cov}
     return first_ok
 
@@ -2110,6 +2115,30 @@ def _face_weight(stream, index: int) -> int:
     except (OSError, struct.error, ValueError):
         return 0
     return 0
+
+
+class _FontSizeCache(OrderedDict):
+    """每代字体共用有限个 FreeType 字号实例，同一字体面与字号只打开一次。"""
+
+    LIMIT = 24
+
+    def __init__(self):
+        super().__init__()
+        self.lock = threading.Lock()
+
+    def load(self, key, owner, path, raw, index, size):
+        with self.lock:
+            if key in self:
+                self.move_to_end(key)
+                return self[key]
+            font = ImageFont.truetype(
+                io.BytesIO(raw) if raw is not None else path, size * SS, index=index
+            )
+            font._wf_fonts = weakref.ref(owner)
+            self[key] = font
+            if len(self) > self.LIMIT:
+                self.popitem(last=False)
+            return font
 
 
 class _Fonts:
@@ -2150,7 +2179,7 @@ class _Fonts:
         self._sc_index = 0
         self._idx = {}
         self._slots = {}
-        self._cache = {}
+        self._cache = _FontSizeCache()
         self.enhanced = enhanced
         for path, slot in ((prefer_regular, "regular"), (prefer_bold, "bold")):
             face = pick_cjk_face(path) if path and path.is_file() else None
@@ -2171,6 +2200,8 @@ class _Fonts:
                 self._set(slot, path, index, "system")
         self.has_pair = len(self._slots) == 2
         for path in self.PACKED:
+            if self.has_pair:
+                break
             if not path.is_file():
                 continue
             face = pick_cjk_face(path)
@@ -2322,16 +2353,10 @@ class _Fonts:
             return None
         path, index, source, version, raw = face
         key = (source, version, str(path), index, size)
-        if key not in self._cache:
-            try:
-                font = ImageFont.truetype(
-                    io.BytesIO(raw) if raw else str(path), size * SS, index=index
-                )
-                font._wf_fonts = weakref.ref(self)
-                self._cache[key] = font
-            except (OSError, ValueError):
-                return None
-        return self._cache[key]
+        try:
+            return self._cache.load(key, self, str(path), raw or None, index, size)
+        except (OSError, ValueError):
+            return None
 
 
 def _tc_cmap(raw):
@@ -2376,7 +2401,7 @@ class _TCFonts:
     bold: bytes
     regular_cmap: frozenset[int]
     bold_cmap: frozenset[int]
-    _cache: dict = field(default_factory=dict, compare=False, repr=False)
+    _cache: _FontSizeCache = field(default_factory=_FontSizeCache, compare=False, repr=False)
 
     PACK = "fonts-tc"
     FAMILY = "Noto Sans CJK TC"
@@ -2426,17 +2451,12 @@ class _TCFonts:
             if not cmap or (legacy and len(cmap) != 44810):
                 raise ValueError("TC font coverage")
             faces.append(raw)
-            cmaps.append(cmap)
+            cmaps.append(cmaps[0] if cmaps and cmap == cmaps[0] else cmap)
         return cls(snapshot.version, *faces, *cmaps)
 
     def get(self, which, size):
         key = (which, size)
-        font = self._cache.get(key)
-        if font is None:
-            font = ImageFont.truetype(io.BytesIO(getattr(self, which)), size * SS)
-            font._wf_fonts = weakref.ref(self)
-            self._cache[key] = font
-        return font
+        return self._cache.load(key, self, None, getattr(self, which), 0, size)
 
     def covers_card(self, title, lines, footer):
         if any(ord(ch) not in self.bold_cmap for ch in title if ch not in "\r\n\t"):
@@ -3687,11 +3707,8 @@ class ImageRenderer:
         trait_table = any(
             line
             in {
-                "◆ 随包参考配装 · 全词条",
-                "◆ Bundled reference builds · All traits",
                 "◆ 实时参考配装 · 全词条",
                 "◆ Live reference builds · All traits",
-                ui("riven.traits.bundled_reference_builds_all_traits"),
                 ui("riven.traits.live_reference_builds_all_traits"),
             }
             for line in lines
@@ -4654,14 +4671,15 @@ class ImageRenderer:
             L = 30 * SS
             d.line([(cx, cy + sy * L), (cx + sx * L, cy)], fill=GOLD_BRIGHT, width=3 * SS)
 
-        _vc_cache: dict = {}
-
         def _ty(font, yc):
-            v = _vc_cache.get(id(font))
+            v = getattr(font, "_wf_midline", None)
             if v is None:
                 bb = d.textbbox((0, 0), "国Ag", font=font, anchor="la")
                 v = (bb[1] + bb[3]) / 2
-                _vc_cache[id(font)] = v
+                try:
+                    font._wf_midline = v
+                except AttributeError:
+                    pass
             return yc - v
 
         # —— 头部：kicker（英文栏目名，强调色）+ 标题 + 页码胶囊 + 分隔线 ——
@@ -5227,7 +5245,12 @@ class ImageRenderer:
         d.text((X1, fyc), wm, font=wm_font, fill=INK_FAINT, anchor="rm")
 
         d = None
-        final = img.resize((W, H), Image.Resampling.BOX)
+        if SS == 2:
+            # 2× BOX 先横后纵各做一次带舍入的两像素均值。横向完成即可释放原画布。
+            img = img.reduce((2, 1))
+            final = img.reduce((1, 2))
+        else:
+            final = img.resize((W, H), Image.Resampling.BOX)
         img = None
         out = self.cache_dir / f"card_{random.randrange(1 << 40):010x}.png"
         final.save(out, "PNG", optimize=False, compress_level=1)
@@ -5263,7 +5286,7 @@ class ImageRenderer:
         强引用（热重载安全）。
         """
         cache = self._wrap_cache
-        key = (id(font), text, max_w_px, strict, trim_edges)
+        key = (id(font), text, max_w_px, trim_edges)
         segs = cache.get(key)
         if segs is None:
             segs = self._wrap(text, font, max_w_px, strict=strict, trim_edges=trim_edges)
@@ -5281,13 +5304,18 @@ class ImageRenderer:
         prose: bool = False,
         strict: bool = False,
         trim_edges: bool = True,
+        chip_width=None,
     ) -> list[str]:
         if not text:
             return [""]
         max_w = max_w_px * SS
         d = _measure_draw()
         separators, separator_min_fill = ("、·；，～。！？", 0.85) if prose else ("、·；，～", 0.5)
-        basic = _LAYOUT_BASIC is not None and getattr(font, "layout_engine", None) == _LAYOUT_BASIC
+        basic = (
+            chip_width is None
+            and _LAYOUT_BASIC is not None
+            and getattr(font, "layout_engine", None) == _LAYOUT_BASIC
+        )
 
         def advance(unit: str) -> float:
             if len(unit) == 1:
@@ -5299,11 +5327,13 @@ class ImageRenderer:
             return _tlen(d, font, unit)
 
         def width(s: str) -> float:
+            if chip_width is not None:
+                return chip_width(s) * SS
             return _inline_width(d, font, s)
 
         character_wrap = i18n.locale_spec().formatting.line_break == "character"
 
-        def units(paragraph: str):
+        def text_units(paragraph: str):
             for match in _WRAP_UNIT_RE.finditer(paragraph):
                 unit = match.group()
                 if (
@@ -5314,6 +5344,21 @@ class ImageRenderer:
                     yield from unit
                 else:
                     yield unit
+
+        def units(paragraph: str):
+            start = 0
+            if chip_width is not None:
+                for match in _find_card_tokens(paragraph):
+                    token = match.group()
+                    if token not in _mark_chip_colors() and not _token_style(token)[1]:
+                        continue
+                    yield from text_units(paragraph[start : match.start()])
+                    if width(token) <= max_w:
+                        yield token
+                    else:
+                        yield from text_units(token)
+                    start = match.end()
+            yield from text_units(paragraph[start:])
 
         out: list[str] = []
         active = ""
@@ -5327,7 +5372,7 @@ class ImageRenderer:
                 prev = ""
                 for unit in units(paragraph):
                     w_try = w_line + advance(unit) if basic else width(line + unit)
-                    if w_line > 0 and w_try > max_w and (strict or unit not in _NO_LINE_START):
+                    if w_line > 0 and w_try > max_w:
                         sep = max((line.rfind(c) for c in separators), default=-1)
                         cut = len(line)
                         if (
@@ -5728,9 +5773,10 @@ class ImageRenderer:
         for _, cells, timer, header in members:
             font = head_font if header and not legacy_part_spacing else body_font
             for i, cell in enumerate(cells):
-                width = _inline_width(measure, font, cell) / SS
                 if not header and roles[i] == "chip":
                     width = self._table_chip_width(measure, font, cell)
+                else:
+                    width = _inline_width(measure, font, cell) / SS
                 widths[i] = max(widths[i], width if legacy_part_spacing else math.ceil(width) + 3)
             if timer:
                 timer_width = max(
@@ -5819,12 +5865,24 @@ class ImageRenderer:
                             cell = f"⟦y⟧{mission}⟦/y⟧⟦n⟧{suffix or ''}⟦/n⟧"
                         decorated.append(cell)
                     font = head_font if header else body_font
-                    wrapped = [
-                        self._wrap_cached(cell, font, width - 2, strict=True)
-                        if (header or role in _TABLE_FLEX_ROLES)
-                        else [cell]
-                        for cell, (_, width, role) in zip(decorated, columns, strict=True)
-                    ]
+                    wrapped = []
+                    for i, cell, (_, width, role) in zip(indices, decorated, columns, strict=True):
+                        # 单列已用尽整行。多列数值对照表保留同排省略样式。
+                        compressed = len(indices) == 1 and widths[i] > width
+                        if compressed and role == "chip" and not header:
+                            parts = self._wrap(
+                                cell,
+                                font,
+                                width - 2,
+                                chip_width=lambda s: self._table_chip_width(
+                                    _measure_draw(), font, s
+                                ),
+                            )
+                        elif header or role in _TABLE_FLEX_ROLES or compressed:
+                            parts = self._wrap_cached(cell, font, width - 2, strict=True)
+                        else:
+                            parts = [cell]
+                        wrapped.append(parts)
                     row = {
                         "text": "　".join(selected) if header else "· " + "　".join(selected),
                         "cells": selected,
@@ -6083,7 +6141,7 @@ class ImageRenderer:
                 if pos > 0:
                     x += gap
                 tail_w = self._table_chip_width(d, font, text[m.end() :], mark_chips=False) * SS
-                if x + wch + pad * 2 + gap + tail_w > max_w:
+                if x + wch + pad + gap + tail_w > max_w:
                     chip = False
                     x -= gap if pos > 0 else 0
             if chip:
@@ -6484,22 +6542,29 @@ def _with_bg_image(
     # 同时覆盖裁剪、转色和 Pillow 横纵分步重采样的中间尺寸。
     if max(w, x1 - x0) * max(h, y1 - y0) > MAX_CANVAS_PIXELS:
         return canvas
-    visible = src if (x0, y0, x1, y1) == (0, 0, sw, sh) else src.crop((x0, y0, x1, y1))
-    if visible.mode != "RGB":
-        visible = visible.convert("RGB")
-    tile = visible.resize(
-        (w, h), Image.BILINEAR, box=(left - x0, top - y0, right - x0, bottom - y0)
-    )
+    with ExitStack() as images:
+        visible = src
+        if (x0, y0, x1, y1) != (0, 0, sw, sh):
+            visible = images.enter_context(closing(src.crop((x0, y0, x1, y1))))
+        if visible.mode != "RGB":
+            visible = images.enter_context(closing(visible.convert("RGB")))
+        tile = visible.resize(
+            (w, h), Image.BILINEAR, box=(left - x0, top - y0, right - x0, bottom - y0)
+        )
     if tile.size == canvas.size:
         layer = tile
     else:
         layer = canvas.copy()
         xs = range(0, W_, vw) if fit == "tile" else (max(0, x),)
         ys = range(0, H_, vh) if repeat_y else (max(0, y),)
-        for ty in ys:
-            for tx in xs:
-                layer.paste(tile, (tx, ty))
-    return Image.blend(layer, canvas, max(0.0, min(1.0, dim)))
+        with closing(tile):
+            for ty in ys:
+                for tx in xs:
+                    layer.paste(tile, (tx, ty))
+    if dim <= 0:
+        return layer
+    with closing(layer):
+        return Image.blend(layer, canvas, min(1.0, dim))
 
 
 def _translucent_fill(img: "Image.Image", rect, color, alpha: float, radius: int) -> None:

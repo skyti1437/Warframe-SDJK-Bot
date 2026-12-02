@@ -539,6 +539,50 @@ check(
     f"{_payload.get('file_count')} vs {len(_payload.get('files', []))}",
 )
 _loaded2 = TS.load_tree(str(MAN2))
+with tempfile.TemporaryDirectory() as temporary:
+    folder = Path(temporary)
+    named_dir = folder / "snapshot.json"
+    _write(named_dir, "core/example.py", "pass\n")
+    rc, plan, err = _plan_json("plugin", LOCAL, named_dir)
+    check("以 .json 结尾的目录按树读取", rc == 0 and plan["server"]["files"] == 1, err)
+    manifest = folder / "snapshot-manifest.json"
+    row = ["core/example.py", "a" * 32, "b" * 32]
+    for bad in (
+        {"schema": 2, "files": [row, row]},
+        {"schema": 2, "file_count": 2, "files": [row]},
+        {"schema": 2, "files": [["core/../elsewhere", *row[1:]]]},
+        {"schema": 2, "files": [["D:/table.json", *row[1:]]]},
+        {"schema": 2, "files": [[row[0], "incomplete", row[2]]]},
+        {"schema": 3, "files": []},
+    ):
+        manifest.write_text(json.dumps(bad), encoding="utf-8")
+        rc, plan, err = _plan_json("plugin", LOCAL, manifest)
+        check(
+            "不完整或非规范清单不产生部署计划",
+            rc != 0 and plan is None and "清单" in err and "Traceback" not in err,
+            err,
+        )
+    rc, _, err = _run("--dump-manifest", str(folder / "absent"))
+    check("扫描根不存在时不导出空清单", rc != 0, err)
+    check(
+        "运维计划排除各层 AppleDouble 并保留正本",
+        TS._match_face("ops", TS.OPS_PREFIX + "task.sh") == "runtime"
+        and all(
+            TS._match_face("ops", TS.OPS_PREFIX + name) is None
+            for name in ("._task.sh", "._cache/task.sh")
+        ),
+    )
+
+    rel = "core/资料 甲/weapon's notes.py"
+    commands = TS._plan_commands("plugin", [rel], {"code": "none"}, set())
+    scp = next(line for line in commands if line.startswith("scp "))
+    remote_md5 = next(line for line in commands if line.startswith("ssh ") and "md5sum" in line)
+    check(
+        "带空格和引号的文件在本地和远端保留完整参数",
+        shlex.split(scp)[1:] == [rel, f"{TS.SSH_HOST}:~/astrbot_plugin_warframe/{rel}"]
+        and shlex.split(shlex.split(remote_md5)[-1])[-1] == rel,
+    )
+
 check(
     "schema 2：load_tree 带回 md5 与 md5_lf",
     _loaded2["main.py"].md5 is not None and _loaded2["main.py"].md5_lf is not None,

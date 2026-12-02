@@ -9,8 +9,14 @@ from . import name_evidence, weapon_identity
 
 
 def pixel_box(row):
+    if not isinstance(row, dict):
+        return None
     points = row.get("quad", [])
-    if not points or any(len(point) != 2 for point in points):
+    if (
+        not isinstance(points, (list, tuple))
+        or not points
+        or any(not isinstance(point, (list, tuple)) or len(point) != 2 for point in points)
+    ):
         return None
     xs, ys = zip(*points)
     if not all(isinstance(value, (int, float)) and math.isfinite(value) for value in (*xs, *ys)):
@@ -71,7 +77,11 @@ def project_semantics(analysis, weapon_catalog=None):
     from ..parser import RIVEN_STAT_ZH
 
     lines = list(analysis.get("lines") or [])
-    positive, negative, legal, notes = VC._riven_lines_legal(lines)
+    diagnostics = analysis.get("diagnostics", {})
+    preview = bool(diagnostics.get("upgrade_preview_ids"))
+    positive, negative, legal, notes = VC._riven_lines_legal([] if preview else lines)
+    if preview:
+        notes = [ra.UPGRADE_PREVIEW_MESSAGE[0]]
     identity = weapon_identity.assess(
         analysis.get("weapon"),
         weapon_catalog if weapon_catalog is not None else weapon_identity.load_catalog(),
@@ -151,6 +161,11 @@ def recognition_state(analysis, structured, semantics, geometry, decisions):
     if not analysis.get("accepted_region"):
         reasons.append("卡区未确认：" + str(analysis.get("reason") or "没有可靠候选"))
         return "rejected", reasons
+    diagnostics = analysis.get("diagnostics", {})
+    if diagnostics.get("upgrade_preview_ids"):
+        from ..riven_analysis import UPGRADE_PREVIEW_MESSAGE
+
+        return "partial", [UPGRADE_PREVIEW_MESSAGE[0]]
     if not structured.get("weapon"):
         reasons.append("确认卡区内未提取到武器标题")
     elif not semantics.get("weapon_exact_exists"):
@@ -213,7 +228,8 @@ def recognition_state(analysis, structured, semantics, geometry, decisions):
                 and row.get("semantic_output_matched") is True
             ):
                 reasons.append(f"第 {index + 1} 条词名或语义对应证据不满足整名唯一匹配")
-    diagnostics = analysis.get("diagnostics", {})
+    if diagnostics.get("splice_preview") or semantics.get("hidden"):
+        reasons.append("拼接预览卡含未决词条，请发送完整紫卡")
     for field, label in (("unresolved_ids", "未解决的 OCR 行"), ("ambiguities", "布局歧义")):
         if field not in diagnostics:
             reasons.append("布局分析未提供" + label + "的显式状态")

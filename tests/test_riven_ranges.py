@@ -1581,6 +1581,123 @@ check(
     any("830.9" in line for line in _mlines) and any("×6" in line for line in _mlines),
 )
 
+for _weapon, _allowed in (
+    ("AX-52", {"puncture_damage"}),
+    ("Higasa", {"slash_damage", "puncture_damage"}),
+    ("Gotva Prime", {"puncture_damage"}),
+    ("Grimoire", set()),
+):
+    _root, _members = RP.family_members(_weapon)
+    check(
+        f"{_weapon} 无攻击段时读取主面板物理占比",
+        set(RP.PHYSICAL_STATS) - RP.physical_excluded(_members, _root) == _allowed,
+    )
+_shares = RP._physical_shares(
+    [
+        {
+            "damage": {"total": 100, "impact": 25, "heat": 75},
+            "attacks": [None, {"damage": {"total": 100, "slash": 30, "heat": 70}}],
+        }
+    ]
+)
+check(
+    "各形态分开计算，total 不进入占比分母", _shares == {"impact": 0.25, "puncture": 0, "slash": 0.3}
+)
+with (
+    patch.object(
+        RP, "_family_weapons", return_value=[{"attacks": [None, {"shot_type": "Projectile"}]}]
+    ),
+    patch.object(RP, "family_entry", return_value={"projectile": None}),
+):
+    check(
+        "缺失弹道标签时查有效攻击段",
+        "projectile_speed" not in RP.derived_for("rifle", "probe", ["probe"]),
+    )
+check(
+    "极大有限数值落在区间端点",
+    RA.range_position(1.7e308, 1.0, 2.0) == 100 and RA.range_position(-1.7e308, 1.0, 2.0) == 0,
+)
+with patch.object(RP, "_family_weapons", return_value=[{"damage": {}, "attacks": []}]):
+    with patch.object(
+        RP, "family_entry", return_value={"phys": {"impact": 0.25, "puncture": 0.75, "slash": 0.0}}
+    ):
+        check(
+            "空面板回退官方比例，恰好四分之一排除",
+            RP.physical_excluded(["Probe"], "Probe") == {"impact_damage", "slash_damage"},
+        )
+    with patch.object(RP, "family_entry", return_value={"phys": {"slash": None}}):
+        check(
+            "缺少有效占比保留待确认",
+            not RP.physical_excluded(["Probe"], "Probe")
+            and RP.unconfirmed_for("rifle", "Probe", ["Probe"]) == set(RP.PHYSICAL_STATS),
+        )
+
+with tempfile.TemporaryDirectory() as _tmp, patch.object(RP.paths, "_RUN", Path(_tmp)):
+    _file = RP.paths.write_path(RP.POOLS_NAME)
+    for _revision in (1, 2):
+        RP.paths.atomic_write_text(
+            _file,
+            json.dumps(
+                {
+                    "families": {"name:MixedCase": {"revision": _revision}, "Empty": None},
+                    "class_pools": {"rifle": None},
+                }
+            ),
+        )
+        check(
+            "替换词条池同时刷新大小写索引",
+            RP.family_entry("mixedcase") == {"revision": _revision}
+            and RP.family_entry("Empty") == {},
+        )
+        check("职业池片段缺失回退随包许可", "multishot" in RP.class_pool("rifle"))
+    _file.unlink()
+    check(
+        "删除运行副本后用随包家族证据",
+        RP.family_entry("mixedcase") == {} and bool(RP.family_entry("aksondol")),
+    )
+
+check(
+    "无负槽、非法布局和未知类别没有数值区间",
+    RA.stat_range("recoil", "rifle", 1.2, 3, 0, negative=True) == (None, None)
+    and RA.stat_range("crit_damage", "rifle", 1.2, 4, 0) == (None, None)
+    and RA.stat_range("crit_damage", "", 1.2, 2, 0) == (None, None)
+    and RA.stat_range("combo_gain_chance", "melee", 1.2, 3, 1) == (None, None),
+)
+for _invalid_stat in (("range", 1.6), ("crit_damage", 0), ("crit_damage", float("nan"))):
+    _observed = [("crit_chance", 178.2), _invalid_stat]
+    check(
+        "完整数值校验不跳过非法词条 " + str(_invalid_stat),
+        not RA.disp_feasible(_observed, [], "rifle", 1.2)
+        and RA.disposition_interval(_observed, [], "rifle") == (None, None),
+    )
+check(
+    "弹效 3正下界 36.45% 接受舍入边界 36.4%，排除 36.3%",
+    RA.disp_feasible([("ammo_efficiency", 36.4)], [], "rifle", 1.2, counts=(3, 0))
+    and not RA.disp_feasible([("ammo_efficiency", 36.3)], [], "rifle", 1.2, counts=(3, 0)),
+)
+check(
+    "空职业池无法预测融合",
+    RA.splice_preview(_sp_valid, [], "rifle", pool={})["reasons"] == ["pool_unavailable"],
+)
+for _multiplier in (0.0, float("inf")):
+    _multipliers = {"crit_chance": _multiplier}
+    _stats = [("crit_chance", 178.2), ("multishot", 106.9)]
+    check(
+        f"无效武器乘数 {_multiplier} 不生成区间或反推倾向",
+        RA.stat_range("crit_chance", "rifle", 1.2, 2, 0, stat_multipliers=_multipliers)
+        == (None, None)
+        and not RA.disp_feasible(_stats, [], "rifle", 1.2, stat_multipliers=_multipliers)
+        and RA.disposition_interval(_stats, [], "rifle", stat_multipliers=_multipliers)
+        == (None, None),
+    )
+check(
+    "零值已知词条不能由同卡另一项代为确认等级",
+    RA.infer_riven_rank(
+        [("crit_chance", 178.2), ("multishot", 0)], [], "rifle", observed_rank=8
+    ).status
+    == "conflict",
+)
+
 if FAILED:
     print(f"FAILED {len(FAILED)}: " + ", ".join(FAILED))
     sys.exit(1)

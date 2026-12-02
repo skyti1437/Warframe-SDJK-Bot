@@ -9,6 +9,8 @@ __init__ 抛 ValueError 加载失败。修复后应回退默认值并记 warning
 from __future__ import annotations
 
 import sys
+import tempfile
+from unittest.mock import patch
 import types
 from pathlib import Path
 
@@ -88,6 +90,34 @@ def check(name: str, cond: bool, detail: str = "") -> None:
     )
     if not cond:
         FAILED.append(name)
+
+
+with tempfile.TemporaryDirectory() as location:
+    root = Path(location)
+    public_util = types.SimpleNamespace(get_astrbot_data_path=lambda: root / "host")
+    for module in ("astrbot.api.util", "astrbot.core.utils.astrbot_path"):
+        modules = {
+            "astrbot.api.util": None,
+            "astrbot.core.star.star_tools": None,
+            module: public_util,
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(tempfile, "gettempdir", return_value=location),
+        ):
+            expected = root / "host" / "plugin_data" / plugin.PLUGIN_NAME
+            check(
+                f"缺少 StarTools 时由 {module} 定位持久目录",
+                plugin._official_data_dir() == expected and expected.is_dir(),
+            )
+    previous = root / plugin.PLUGIN_NAME
+    previous.mkdir()
+    (previous / "groups.json").write_text("{}")
+    with (
+        patch.dict(sys.modules, {"astrbot.api.util": public_util}),
+        patch.object(tempfile, "gettempdir", return_value=location),
+    ):
+        check("临时目录已有历史存档时沿用原位置", plugin._resolve_data_dir() == previous)
 
 
 def try_init(cfg):

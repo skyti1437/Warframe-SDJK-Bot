@@ -35,6 +35,7 @@ from .vision import (
     _SCAN_BUDGET,
     _cancel_vision_tasks,
     _prov_id,
+    _route_warning,
     _scan_fit_size,
     _scan_size_ok,
     _vision_chat,
@@ -159,38 +160,20 @@ def _scan_state(host, now: float) -> tuple[dict, dict]:
     return states[0], states[1]
 
 
-async def _scanned_damage_result(host, weapon, spec, overrides, event, platform):
-    cfg, note = getattr(host, "cfg", None), ""
-    # 手填叠层是内置估算的工况，外部引擎没有这项输入。
-    manual_stacks = overrides.get("galv_stacks") is not None
-    if not manual_stacks and (port := de.portable_port(cfg)):
-        try:
-            lines = await de.portable_fixed_lines(host, port, weapon, spec, overrides)
-        except de.ScanReplayUnconfirmed as exc:
-            return [ui("scan.scanned_damage_result.needs_confirmation") + str(exc)], False, ""
-        except (de.EngineError, QueueUnavailable) as exc:
-            note = str(exc)
-            if spec.get("evo_keys") and "loadout_slots" in spec:
-                return [ui("scan.scanned_damage_result.standalone_engine") + note], False, ""
-        else:
-            footer = fmt.fmt_platform_footer(
-                platform, ui("scan.scanned_damage_result.uses_scanned_loadout")
-            )
-            return lines, True, footer
-    elif not manual_stacks and de.full_enabled(cfg):
-        lines, ok = await de.simulation_lines(host, weapon, spec, overrides, event=event)
-        return lines, ok, ""
-
-    if spec.get("builtin_calculation_allowed") is False:
-        lines = [ui("scan.scanned_damage_result.built_in_estimate_requires_verified_screenshot")]
-        ok, footer = False, ""
-    else:
-        result = lo.calculate_bundled_scan(spec, weapon)
-        lines = dc.card_lines(weapon, spec, result, [])
-        ok, footer = result.get("ok"), dc.card_footer(weapon, result)
-    if note:
-        lines.insert(0, ui("scan.scanned_damage_result.standalone_engine") + note)
-    return lines, ok, footer
+async def _scanned_damage_result(host, weapon, spec, overrides, platform):
+    port = de.portable_endpoint(host.cfg, getattr(host, "damage_engine", None))
+    try:
+        lines = await de.portable_fixed_lines(host, port, weapon, spec, overrides)
+    except de.ScanReplayUnconfirmed as exc:
+        return [ui("scan.scanned_damage_result.needs_confirmation") + str(exc)], False, ""
+    except (de.EngineUnreachable, de.EngineVersionMismatch) as exc:
+        return [str(exc), de.install_hint()], False, ""
+    except (de.EngineError, QueueUnavailable) as exc:
+        return [str(exc)], False, ""
+    footer = fmt.fmt_platform_footer(
+        platform, ui("scan.scanned_damage_result.uses_scanned_loadout")
+    )
+    return lines, True, footer
 
 
 def _ocr_drain_color(color):
@@ -214,7 +197,7 @@ class ScanCommands:
         provider = self._try_get_provider(want)
         if provider is not None:
             return [provider]
-        logger.warning("[sdjk] 配卡装备文字渠道「%s」不可用，本次不补读装备文字", want)
+        _route_warning(self, "[sdjk] 配卡装备文字渠道「%s」不可用，本次不补读装备文字", want)
         return []
 
     def _scan_vision_providers(self) -> list:
@@ -233,9 +216,10 @@ class ScanCommands:
         if prov:
             return [prov]
         if isolated:
-            logger.warning("[sdjk] 隔离模式的识卡渠道「%s」不可用，请配置有效专用渠道", want)
+            _route_warning(self, "[sdjk] 隔离模式的识卡渠道「%s」不可用，请配置有效专用渠道", want)
             return []
-        logger.warning(
+        _route_warning(
+            self,
             "[sdjk] 配置的 vision_provider_id_scan「%s」取不到；为免截图外发到未指定的渠道，"
             "本次识卡不回落其它渠道 —— 请在面板选择可用的识卡渠道，或清空该项沿用主渠道",
             want,
@@ -251,10 +235,15 @@ class ScanCommands:
         再按已确认等级折算加成。
         """
         if not self._event_has_image(event):
+            if text := getattr(parsed, "content_str", ""):
+                lines = await _scan_cpu(lo.loadout_text_lines, text)
+                if lines:
+                    return Reply(ui("scan.text.title"), lines)
             return Reply(
                 ui("scan.h_scan.build_scan"),
                 [
                     ui("scan.h_scan.usage_send_screenshot_of_weapon_upgrade"),
+                    ui("scan.text.usage"),
                     ui("scan.experimental"),
                     ui("scan.h_scan.details"),
                     ui("scan.h_scan.reads_weapon_rank_every_mod_card"),
@@ -348,10 +337,8 @@ class ScanCommands:
         )
 
     async def _finish_scan(self, ocr, budget, scope, sequence, event, platform):
-        simulation = de.full_enabled(self.cfg)
         try:
-            options = {"calculate_reference": False} if simulation else {}
-            an = await budget.run(_scan_cpu, lo.analyze, ocr, ocr.get("_pips_rows"), **options)
+            an = await budget.run(_scan_cpu, lo.analyze, ocr, ocr.get("_pips_rows"))
         except asyncio.TimeoutError:
             if self._scan_sequences.get(scope) == sequence:
                 latest, _ = _scan_state(self, time.time())
@@ -360,9 +347,7 @@ class ScanCommands:
         cached_spec = None
         if an.get("weapon"):
             try:
-                cached_spec = (
-                    lo.to_damage_spec(an, simulation=True) if simulation else lo.to_damage_spec(an)
-                )
+                cached_spec = lo.to_damage_spec(an)
             except Exception:  # noqa: BLE001 —— 缓存失败不影响识卡本身
                 cached_spec = None
         token = ""
@@ -383,26 +368,17 @@ class ScanCommands:
             records[token] = (now, *scope, snapshot[1], snapshot[2])
             _scan_state(self, now)
 
-        comparison = None
-        if cached_spec is not None:
-            try:
-                comparison = await budget.run(
-                    asyncio.to_thread, lo.mod_dps_comparison, an, cached_spec
-                )
-            except asyncio.TimeoutError:
-                pass
-            except Exception:  # noqa: BLE001 —— 局部复算失败时照常回图
-                logger.exception("[sdjk] 识卡单卡 DPS 对照生成失败")
-        lines = lo.card_lines(
-            an,
-            simulation=simulation,
-            simulation_ready=cached_spec is not None and simulation,
-            comparison=comparison,
-        )
+        lines = lo.card_lines(an, simulation_ready=cached_spec is not None)
         # 认不全时回显白名单字段，供玩家核对视觉通道的读取结果。
         if not an.get("ok"):
             lines.append(ui("scan.finish_scan.raw_scan_result") + self._ocr_echo(ocr))
 
+        from ..webpanel import _global_disabled_commands
+
+        if "scandamage" in _global_disabled_commands(self.cfg) or not de.engine_ready(
+            self.cfg, getattr(self, "damage_engine", None)
+        ):
+            return Reply(ui("scan.h_scan.build_scan"), lines)
         mode = str(self.cfg.get("scan_detail_mode", "auto")).strip().lower()
         if mode not in {"auto", "lazy", "eager"}:
             mode = "auto"
@@ -414,11 +390,7 @@ class ScanCommands:
         if lazy and cached_spec is not None:
             actions = []
             if token:
-                command = (
-                    f"{i18n.tc_commands()['scandamage'].label} #{token}"
-                    if i18n.uses_tc_pack()
-                    else ui("scan.finish_scan.scandamage", token=token)
-                )
+                command = ui("scan.finish_scan.scandamage", token=token)
                 _vs = ui("scan.finish_scan.vs")
                 if can_actions:
                     # 有按钮时只留一行指令（旧客户端可能不显示按钮），复算示例交给按钮
@@ -450,12 +422,9 @@ class ScanCommands:
         detail = None
         if cached_spec is not None:
             try:
-                if simulation:
-                    detail, _, _ = await budget.run(
-                        _scanned_damage_result, self, an["weapon"], cached_spec, {}, event, platform
-                    )
-                else:
-                    detail = await budget.run(_scan_cpu, self._loadout_detail_lines, an)
+                detail, _, _ = await budget.run(
+                    _scanned_damage_result, self, an["weapon"], cached_spec, {}, platform
+                )
             except asyncio.TimeoutError:
                 detail = None
         if detail:
@@ -500,11 +469,7 @@ class ScanCommands:
             if slot["state"] == "unknown":
                 missing.append(lo._slot_label(slot["id"]) if i18n.uses_tc_pack() else slot["id"])
             elif slot["state"] == "installed":
-                name = (
-                    lo._slot_name(slot)
-                    if i18n.uses_tc_pack()
-                    else (slot.get("name") or slot.get("mod_name") or "?")
-                )
+                name = lo._slot_name(slot)
                 rank = slot.get("rank")
                 label = lo._slot_label(slot["id"]) if i18n.uses_tc_pack() else slot["id"]
                 lines.append(f"· {label}　{name}　{rank if rank is not None else '?'}")
@@ -566,41 +531,16 @@ class ScanCommands:
         out = "｜".join(parts)
         return out[:limit] + ("…" if len(out) > limit else "")
 
-    def _loadout_detail_lines(self, an: dict) -> Optional[list[str]]:
-        """识卡第二页：用与「伤害计算」完全同一套管线出详情。
-
-        识别产物（净基础 + MOD 折算 spec）直接喂 dc.calculate —— 不重写任何
-        公式，页脚提示可用「识卡伤害」换敌人/等级等参数复算。
-        """
-        try:
-            spec = lo.to_damage_spec(an)
-            weapon = an["weapon"]
-            if not spec or not weapon:
-                return None
-            res = lo.calculate_bundled_scan(spec, weapon)
-            if not res.get("ok"):
-                return None
-            out = dc.card_lines(weapon, spec, res, [])
-            out.insert(0, ui("scan.scanned_damage_result.engine_built_in_estimate"))
-            out.append(ui("scan.loadout_detail_lines.to_change_target_try_scandamage_vs"))
-            return fmt.limit_notes(out)
-        except Exception:  # noqa: BLE001 —— 第二页是增强项，失败不挡第一页
-            logger.exception("[sdjk] 识卡伤害详情页生成失败")
-            return None
-
     async def _h_scan_damage(self, parsed, event, platform) -> Reply:
         """识卡伤害：用本人最近一次识卡或按钮绑定的快照跑伤害计算器。
 
-        用法：识卡伤害 [#记录] [对 敌人名] [派系] [N级] [爆头] [镀层N] [异常N] …
-        30 分钟内的识卡缓存有效；沿用已确认的槽位、等级与静态面板，
-        按本次指令的目标、数值覆盖和层数折算。
+        30 分钟内可用记录编号或本会话的最近快照，沿用已确认的槽位和等级，
+        将本次指定的敌人、等级和靶况交给独立引擎。
         """
-        command = (
-            i18n.tc_commands()["scandamage"].label
-            if i18n.uses_tc_pack()
-            else ui("scan.h_scan_damage.scandamage")
-        )
+        command = ui("scan.h_scan_damage.scandamage")
         title = ui("scan.h_scan_damage.build_scan_damage")
+        if not de.engine_ready(self.cfg, getattr(self, "damage_engine", None)):
+            return Reply(title, [de.install_hint()])
         scope = _scan_scope(self, event)
         latest, records = _scan_state(self, time.time())
         rest = [str(t).strip() for t in (parsed.content or []) if str(t).strip()]
@@ -629,7 +569,7 @@ class ScanCommands:
                     ui("scan.experimental"),
                     *dc.target_help_lines(),
                     ui("scan.h_scan_damage.example_scandamage_vs_heavy_gunner_headshot"),
-                    ui("scan.h_scan_damage.example_scandamage_corpus_scandamage_combo"),
+                    ui("scan.help.engine_target"),
                     ui("scan.h_scan_damage.how_to_fix_send_scan_first"),
                 ],
             )
@@ -644,6 +584,15 @@ class ScanCommands:
                 arg_spec, _tokens = dc.parse_args(
                     rest, target_overrides=target, route="scandamage", apply_stacks=False
                 )
+                if arg_spec["evo_keys"]:
+                    arg_spec["evo_keys"] = [
+                        dc.evolution_code(weapon, key) or key for key in arg_spec["evo_keys"]
+                    ]
+                    if any(
+                        dc.loadout_names.candidates("evolutions", key)
+                        for key in arg_spec["evo_keys"]
+                    ):
+                        return Reply(title, [ui("scan.quality.evolution_unconfirmed")])
                 default_spec, _ = dc.parse_args([], route="scandamage")
                 overrides = {k: v for k, v in arg_spec.items() if v != default_spec.get(k)}
                 dc.merge_target_options(overrides, target)
@@ -652,7 +601,7 @@ class ScanCommands:
                 spec["mods"] = [*confirmed_mods, *overrides.get("mods", ())]
                 dc.apply_galvanized_stacks(spec, spec["mods"])
             lines, ok, footer = await _scanned_damage_result(
-                self, weapon, spec, overrides, event, platform
+                self, weapon, spec, overrides, platform
             )
             reply = Reply(title, lines, footer=footer)
             try:
@@ -662,9 +611,7 @@ class ScanCommands:
             if can_actions and ok:
                 # 换目标沿用同一识卡记录，由会话与发送者校验兜底。
                 original = f"{command} #{token}" if token else command
-                if "loadout_slots" in spec and (
-                    de.portable_port(self.cfg) or spec.get("builtin_scan_context")
-                ):
+                if "loadout_slots" in spec:
                     if (mode := overrides.get("form")) in {"base", "alt_fire", "incarnon"}:
                         original += " " + dc.form_command(mode)
                     for code in overrides.get("evo_keys") or ():
@@ -683,7 +630,7 @@ class ScanCommands:
                     )
             return reply
         except Exception as exc:  # noqa: BLE001 —— 绝不静默
-            logger.exception("[sdjk] 识卡伤害复算失败：%r", exc)
+            logger.error("[sdjk] 识卡伤害复算失败：%s", type(exc).__name__)
             return Reply(
                 ui("scan.h_scan_damage.build_scan_damage"),
                 [
@@ -838,7 +785,7 @@ class ScanCommands:
                         if keep
                         else "（未留存截图；排查时可在配置里开启 scan_debug_save）",
                     )
-            bad = 6 if not an.get("weapon") else 0
+            bad = 0 if an.get("weapon") or an.get("equipment_identity") else 6
             bad += 4 * len(an.get("quality", {}).get("reasons", []))
             bad += 3 * sum(
                 r["code"] in {"visible_slot_unread", "inventory_in_loadout"}
@@ -920,7 +867,7 @@ class ScanCommands:
                     try:
                         ocr = t.result()
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("[sdjk] 配卡识别渠道异常：%s", exc)
+                        logger.warning("[sdjk] 配卡识别渠道异常：%s", type(exc).__name__)
                         continue
                     if not ocr:
                         continue
@@ -1016,16 +963,14 @@ class ScanCommands:
                 budget.remember(_finish(ocr), equipment_confirmed=True)
         # —— 武器名单读：主读没认出武器时，用一句话只问标题栏，换上后同一把尺重新打分 ——
         # 长提示词可能使视觉模型把姿态卡名当作武器名，单独询问标题栏可减少干扰。
-        if not current_analysis.get("weapon"):
+        if not (current_analysis.get("weapon") or current_analysis.get("equipment_identity")):
             title = await self._read_weapon_title(image_url)
             if title:
                 ocr_w = {**ocr, "weapon": title}
                 bad_w, title_analysis = await _score(ocr_w)
                 if bad_w < bad:
                     logger.warning(
-                        "[sdjk] 武器名单读修正：%r → %r，校验失败 %d → %d",
-                        ocr.get("weapon"),
-                        title,
+                        "[sdjk] 武器名单读已修正，校验失败 %d → %d",
                         bad,
                         bad_w,
                     )
@@ -1082,7 +1027,7 @@ class ScanCommands:
             main_read=main_read,
             equipment_read=equipment_read,
         )
-        # 完整槽位的最终分析交给消息入口，避免重复计算参考伤害。
+        # 由消息入口核验完整槽位并保存本次快照。
         if not ocr.get("_upgrade_slots"):
             await _score(ocr)
         return _finish(ocr)
@@ -1576,13 +1521,13 @@ class ScanCommands:
                 )
                 text = (getattr(resp, "completion_text", "") or "").strip()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[sdjk] 武器名单读 %s 失败：%s", pid, exc)
+                logger.warning("[sdjk] 武器名单读 %s 失败：%s", pid, type(exc).__name__)
                 continue
             # 只要第一行、去掉引号；过长的多半是把整屏读出来了，换下一个渠道
             line = text.splitlines()[0].strip().strip("「」\"'`") if text else ""
             if line and len(line) <= 40 and lo.clean_weapon_name(line):
                 return line
-            logger.warning("[sdjk] 武器名单读 %s 返回不像标题：%r", pid, text[:60])
+            logger.warning("[sdjk] 武器名单读 %s 返回不像标题", pid)
         return None
 
     async def _read_damage_rows(self, image_url: str) -> Optional[list]:
@@ -1607,7 +1552,7 @@ class ScanCommands:
                 )
                 text = (getattr(resp, "completion_text", "") or "").strip()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[sdjk] 聚焦读行 %s 失败：%s", pid, exc)
+                logger.warning("[sdjk] 聚焦读行 %s 失败：%s", pid, type(exc).__name__)
                 continue
             out = self._parse_damage_rows(text)
             if len(out) >= 3:
@@ -1644,7 +1589,7 @@ class ScanCommands:
                 raw_text = str(getattr(resp, "completion_text", "") or "")
                 text = raw_text.strip()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[sdjk] 配卡识别 %s 调用失败：%s", pid, exc)
+                logger.warning("[sdjk] 配卡识别 %s 调用失败：%s", pid, type(exc).__name__)
                 return None
             ms = (_t.perf_counter() - _t0) * 1000
             ocr = await _scan_cpu(_parse_scan_main, text) if text else None

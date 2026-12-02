@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .weapon_identity import identity_key
+from .weapon_identity import identity_key, name_matches
 
 
 def _shape(name, matching):
@@ -45,8 +45,8 @@ def normalize_weapon_name(raw, catalog, numeric_gate, *, matching):
         result["reason"] = "名称为空"
         return result
     index, records = catalog["index"], catalog["records"]
-    if raw in index:
-        hits = sorted(index[raw])
+    if exact := name_matches(raw, catalog):
+        hits = sorted(exact)
         result["candidates"] = [
             {
                 "weapon_id": en,
@@ -58,21 +58,29 @@ def normalize_weapon_name(raw, catalog, numeric_gate, *, matching):
         ]
         result["match_method"] = "exact"
         result["reason"] = "完整原名精确命中，保持原样"
-        if len(hits) == 1 and records[hits[0]]["identity_scope"] == "riven_entry":
+        if len(hits) == 1:
             result["weapon_id"] = hits[0]
+        else:
+            official = [en for en in hits if "official_tc_exact_join" in exact[en]]
+            if len(official) == 1 and len({identity_key(records[en]) for en in hits}) == 1:
+                result["weapon_id"] = official[0]
         return result
     if len(raw) < 2:
         return result
     near = {}
+    official_origins = {
+        "official_bilingual_exact_join",
+        "official_name_exact_join",
+        "official_tc_exact_join",
+    }
     for name, identities in sorted(index.items()):
-        if (
-            not re.search(r"[\u3400-\u9fff]", name)
-            or len(name) != len(raw)
-            or sum(a != b for a, b in zip(raw, name)) != 1
-        ):
+        if len(name) != len(raw):
+            continue
+        changed = [a + b for a, b in zip(raw, name) if a != b]
+        if len(changed) != 1 or not re.fullmatch(r"[\u3400-\u9fff]{2}", changed[0]):
             continue
         for en, origins in identities.items():
-            if {"official_bilingual_exact_join", "official_name_exact_join"}.intersection(origins):
+            if official_origins.intersection(origins):
                 near.setdefault(identity_key(records[en]), {}).setdefault(en, []).append(name)
     raw_shape = _shape(raw, matching)
     for key, members in sorted(near.items()):

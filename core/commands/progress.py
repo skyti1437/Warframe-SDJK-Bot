@@ -89,7 +89,8 @@ class ProgressCommands:
     @staticmethod
     def _valence_note(data: dict, window_start) -> str:
         """元素加成快照的说明行（快照落在上一轮时明确标「可能已变」）。"""
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta
+        from ..api_client import WarframeClient
 
         raw = data.get("valence_snapshot") or ""
         _missing = ui("rotation.snapshot_unavailable")
@@ -100,14 +101,14 @@ class ProgressCommands:
         except (TypeError, ValueError):
             return _missing
         if snap.tzinfo is None:
-            snap = snap.replace(tzinfo=timezone.utc)
+            return _missing
         stale = snap < window_start
+        if snap >= window_start + timedelta(hours=int(data.get("period_hours", 96))):
+            return _missing
         when = fmt.format_time(snap)
         flag = ui("rotation.snapshot_previous") if stale else ui("rotation.snapshot_current")
-        from ..api_client import WarframeClient
-
         try:
-            same = WarframeClient.valence_values_stale(data)
+            same = WarframeClient.valence_values_stale(data, window_start)
         except Exception:  # noqa: BLE001 - epoch 缺失等：不加标注
             same = False
         if not stale and same:

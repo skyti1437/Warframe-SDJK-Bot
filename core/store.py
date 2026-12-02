@@ -7,7 +7,6 @@ import asyncio
 import copy
 import json
 import math
-import os
 import time
 import uuid
 from bisect import bisect_left
@@ -19,9 +18,10 @@ from typing import Any, Callable, Iterable, Optional
 from . import i18n
 from .logging_compat import logger
 from .parser import TimeWindow
+from .paths import atomic_write_text
 
 
-async def finish_write(write, *, report_write_failure=False) -> None:
+async def finish_write(write, *, report_write_failure=False):
     """等待原子写盘收尾，按调用方策略传播取消或写入异常。"""
     writer = asyncio.create_task(write)
     cancelled = False
@@ -34,40 +34,28 @@ async def finish_write(write, *, report_write_failure=False) -> None:
         except Exception:
             break  # 下方统一提取线程异常，避免后台异常无人读取。
     try:
-        writer.result()
+        result = writer.result()
     except Exception as exc:
         if cancelled and not report_write_failure:
             raise asyncio.CancelledError from exc
         raise
     if cancelled:
         raise asyncio.CancelledError
+    return result
 
 
 def write_json_atomic(
     path: Path, snapshot: Any, *, indent: int | None = None, replace=None
 ) -> None:
     """在线程内完成序列化和原子写；同一实例由 save 的锁串行保护。"""
-    # 跨代写入可同时 fsync 各自的临时文件，仅最终替换需要核对所有权。
-    tmp = path.with_suffix(f".{uuid.uuid4().hex}.tmp" if replace else ".tmp")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(snapshot, ensure_ascii=False, indent=indent)
-        # 先写盘并 fsync，再原子替换：失败时旧存档仍可读取。
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
-        if replace is None:
-            tmp.replace(path)
-        else:
-            replace(tmp, path)
-    except BaseException:
-        # 写入、fsync 或替换失败时保留旧存档，清理本次未提交的临时件。
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
+    atomic_write_text(
+        path, json.dumps(snapshot, ensure_ascii=False, indent=indent), sync=True, replace=replace
+    )
+
+
+def push_pause_reason(value) -> str:
+    """暂停原因只使用约定的投递异常分类。"""
+    return "delivery_timeout" if value == "delivery_timeout" else "delivery_failed"
 
 
 class JsonStore:
@@ -77,7 +65,14 @@ class JsonStore:
         self.path = Path(path)
         self._lock = asyncio.Lock()
         self._data: Any = None
+        self._replace = None
         self.load()
+
+    def bind_writer(self, replace, *, reload=False):
+        self._replace = replace
+        if reload:
+            self._data = None
+            self.load()
 
     def load(self) -> None:
         if self.path.exists():
@@ -134,7 +129,45 @@ class JsonStore:
         await finish_write(write(), report_write_failure=report_write_failure)
 
     def _write_atomic(self, snapshot: Any) -> None:
-        write_json_atomic(self.path, snapshot, indent=1)
+        write_json_atomic(self.path, snapshot, indent=1, replace=self._replace)
+
+
+def legacy_group_scope(event):
+    """只接受能由当前事件独立重建，且同时绑定成员与群的旧键。"""
+    platform = getattr(event, "get_platform_name", None)
+    sender = getattr(event, "get_sender_id", None)
+    instance = getattr(event, "get_platform_id", None)
+    group = getattr(event, "get_group_id", None)
+    if not all(callable(getter) for getter in (platform, sender, instance, group)):
+        return None
+    sep = {"aiocqhttp": "_", "slack": "_", "matrix": "_", "lark": "%"}.get(platform())
+    user, group_id = sender(), group()
+    if sep and user and group_id:
+        origin = f"{instance()}:GroupMessage:{user}{sep}{group_id}"
+        if origin == event.unified_msg_origin:
+            return origin
+    return None
+
+
+def group_scope(event, groups=None):
+    """隔离群以实例和原始群号共享策略，普通会话及话题沿用原标识。"""
+    origin = event.unified_msg_origin
+    group = getattr(event, "get_group_id", None)
+    instance = getattr(event, "get_platform_id", None)
+    if not callable(group) or not callable(instance):
+        return origin
+    group_id = group()
+    if not group_id:
+        return origin
+    prefix = f"{instance()}:GroupMessage:"
+    raw_session = getattr(getattr(event, "message_obj", None), "session_id", None)
+    if not raw_session or not origin.startswith(prefix) or origin == f"{prefix}{raw_session}":
+        return origin
+    shared = f"{prefix}{group_id}"
+    if isinstance(groups, GroupStore) and shared not in groups.all() and origin in groups.all():
+        if origin == legacy_group_scope(event):
+            return origin
+    return shared
 
 
 class GroupStore(JsonStore):
@@ -151,11 +184,14 @@ class GroupStore(JsonStore):
 
     def __init__(self, path: Path, default_platform: str = "pc"):
         super().__init__(path)
+        self._default_platform = default_platform
+
+    def load(self) -> None:
+        super().load()
         if not isinstance(self._data, dict):
             if self._data is not None:
                 self._quarantine(f"顶层应为对象，实为 {type(self._data).__name__}")
             self._data = {}
-        self._default_platform = default_platform
 
     def get(self, umo: str) -> dict:
         rec = dict(self.DEFAULTS)
@@ -240,13 +276,14 @@ class GroupStore(JsonStore):
 
     # ---- 「连续失败暂停」记录（2026-10-17）-----------------------------------
     # 会话连续 FAIL_PURGE_THRESHOLD 轮发送失败后不再清理订阅，而是写一条暂停记录；
-    # 记录形如 {"since": ts, "next_try": ts, "reason": str, "fails": int}。
+    # 记录形如 {"since": ts, "next_try": ts, "reason": code, "fails": int}。
     # 与 push/quiet 同存一个 umo 记录里：`get()` 会把它一并带出来（调用方只读已知键，不受影响）。
     async def set_pause(self, umo: str, info: Optional[dict]) -> None:
         """写入 / 解除暂停记录（info=None 表示解除并 pop 掉该键）。"""
-        await self.edit_option(
-            umo, "push_pause", lambda old: dict(info) if info is not None else None
-        )
+        updated = dict(info) if info is not None else None
+        if updated is not None and "reason" in updated:
+            updated["reason"] = push_pause_reason(updated["reason"])
+        await self.edit_option(umo, "push_pause", lambda old: updated)
 
     def pause_of(self, umo: str) -> Optional[dict]:
         """读该会话的暂停记录；没有 / 类型不对 ⇒ None。"""
@@ -459,6 +496,11 @@ class Subscription:
     lang: str = "zh"
     region: str = "intl"
     rule_spec: dict | None = None
+    group_key: str = ""
+
+    @property
+    def scope(self) -> str:
+        return self.group_key or self.umo
 
     @property
     def event_id(self):
@@ -468,6 +510,8 @@ class Subscription:
 
     def to_dict(self) -> dict:
         result = asdict(self)
+        if not self.group_key:
+            result.pop("group_key")
         if self.rule_spec is None:
             result.pop("rule_spec")
         else:
@@ -497,7 +541,7 @@ class Subscription:
         sub.lang = requested or i18n.DEFAULT_LANG
         if sub.region != "intl":
             sub.region = "intl"
-        for name in ("rule", "created_by"):
+        for name in ("rule", "created_by", "group_key"):
             if getattr(sub, name) is None:
                 setattr(sub, name, "")
             if not isinstance(getattr(sub, name), str):
@@ -562,21 +606,10 @@ class Subscription:
 
 
 class SubscriptionStore(JsonStore):
-    def __init__(self, path: Path):
-        self._replace = None
-        super().__init__(path)
-        self._bad_warned: set[str] = set()
-
-    def bind_writer(self, replace, *, reload=False):
-        self._replace = replace
-        if reload:
-            self._data = None
-            self.load()
-
-    def _write_atomic(self, snapshot):
-        write_json_atomic(self.path, snapshot, indent=1, replace=self._replace)
+    BAD_WARNING_LIMIT = 128
 
     def load(self):
+        self._bad_warned: set[str] = set()
         super().load()
         if not isinstance(self._data, list):
             if self._data is not None:
@@ -590,6 +623,8 @@ class SubscriptionStore(JsonStore):
                 raise TypeError(f"条目不是对象：{type(d).__name__}")
             return Subscription.from_dict(d)
         except Exception as exc:  # noqa: BLE001
+            if len(self._bad_warned) >= self.BAD_WARNING_LIMIT:
+                return None
             tag = json.dumps(d, ensure_ascii=False, sort_keys=True, default=str)[:200]
             if tag not in self._bad_warned:
                 self._bad_warned.add(tag)
@@ -600,13 +635,18 @@ class SubscriptionStore(JsonStore):
                     exc,
                     ",".join(map(str, keys)),
                 )
+                if len(self._bad_warned) == self.BAD_WARNING_LIMIT:
+                    logger.warning(
+                        "[warframe] 坏订阅告警已达 %d 条，重读存档后继续报告",
+                        self.BAD_WARNING_LIMIT,
+                    )
             return None
 
     def all(self) -> list[Subscription]:
         return [s for s in (self._load_one(d) for d in self._data) if s is not None]
 
     def for_umo(self, umo: str) -> list[Subscription]:
-        return [s for s in self.all() if s.umo == umo]
+        return [s for s in self.all() if s.scope == umo]
 
     def has(self, sid: str, *, unnotified: str | None = None) -> bool:
         """检查 SID 是否仍在存档，派发前可同时复查指定事件的去重键。"""
@@ -623,7 +663,7 @@ class SubscriptionStore(JsonStore):
     async def add_with_limit(self, sub: Subscription, limit: int | None) -> bool:
         """在同一笔写入内检查会话配额，满额时返回 False。"""
         async with self._lock:
-            if limit is not None and len(self.for_umo(sub.umo)) >= limit:
+            if limit is not None and len(self.for_umo(sub.scope)) >= limit:
                 return False
             await self._write_locked([*self._data, sub.to_dict()], publish=True)
             return True

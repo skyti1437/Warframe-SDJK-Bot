@@ -63,6 +63,12 @@ def propose_prefix_field(
     anchor = anchors[0]
     if not raw[: anchor.start()].strip():
         return stop("no_prefix")
+    prefix = raw[: anchor.start()].strip()
+    # OCR 常把单个锁图标读成一位数字；另一组数字、单位或符号不能一并裁掉。
+    if re.search(r"[+＋\-−–—－负%％×→⇒]", prefix) or (
+        any(char.isdigit() for char in prefix) and not (len(prefix) == 1 and prefix.isdigit())
+    ):
+        return stop("conflicting_numeric_prefix")
     suffix = numeric_body[anchor.end() :].strip()
     is_multiplier = raw[anchor.start()] in "x×"
     if is_multiplier:

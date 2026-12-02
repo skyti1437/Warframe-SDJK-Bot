@@ -14,9 +14,11 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 import threading
+import time
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, wraps
@@ -852,13 +854,13 @@ def _ms(value: Any) -> Optional[int]:
     （``{"$date": "2026-10-11T01:00:00Z"}``）或裸数字；旧实现对字符串调 ``.get`` 抛
     AttributeError ⇒ 整包解析失败。现在三种形态都认，认不出返回 None。
     """
-    if value is None:
-        return None
+    mongo_ms = False
     if isinstance(value, dict):
         value = value.get("$date")
         if isinstance(value, dict):
             value = value.get("$numberLong")
-    if value is None:
+            mongo_ms = True
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, str) and not value.strip().lstrip("-").isdigit():
         try:
@@ -867,14 +869,19 @@ def _ms(value: Any) -> Optional[int]:
             return None
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        return int(dt.timestamp() * 1000)
+        try:
+            ms = (dt - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(milliseconds=1)
+            return ms if -62135596800000 <= ms < 253402300800000 else None
+        except (ValueError, OSError, OverflowError):
+            return None
     try:
-        num = int(value)
-    except (TypeError, ValueError):
+        num = value if isinstance(value, float) else int(value)
+        if not mongo_ms and abs(num) < 10**11:
+            num *= 1000
+        ms = int(num)
+    except (TypeError, ValueError, OverflowError):
         return None
-    if num < 10**12:  # 秒级
-        num *= 1000
-    return num
+    return ms if -62135596800000 <= ms < 253402300800000 else None
 
 
 def _iso(ms: Optional[int]) -> str:
@@ -885,6 +892,22 @@ def _iso(ms: Optional[int]) -> str:
 
 def _iso_of(raw: dict, key: str) -> str:
     return _iso(_ms((raw or {}).get(key)))
+
+
+def _in_window(row: dict, now_ms: int, start_key="Activation", end_key="Expiry") -> bool:
+    """仅有一个边界的旧记录按该边界判断。"""
+    start, end = _ms(row.get(start_key)), _ms(row.get(end_key))
+    return (row.get(start_key) in (None, "") or start is not None and start <= now_ms) and (
+        row.get(end_key) in (None, "") or end is not None and now_ms < end
+    )
+
+
+def _current_entry(rows, now_ms: int) -> dict:
+    return max(
+        (r for r in rows if isinstance(r, dict) and _in_window(r, now_ms)),
+        key=lambda r: _ms(r.get("Activation")) or 0,
+        default={},
+    )
 
 
 def _oid(raw: Any) -> str:
@@ -1095,9 +1118,11 @@ def earth_cycle(cetus: dict) -> dict:
        于是同一张卡上会同时出现「夜灵平野：白天 剩 1h8m」和
        「地球：夜晚 剩 3h39m」——两条自相矛盾的记录，实测与 browse.wf 对不上。
     """
+    if cetus.get("state") not in ("day", "night"):
+        return {}
     return {
-        "state": cetus.get("state", "day"),
-        "isDay": cetus.get("isDay", True),
+        "state": cetus["state"],
+        "isDay": cetus["state"] == "day",
         "expiry": cetus.get("expiry", ""),
         "timeLeft": cetus.get("timeLeft", ""),
     }
@@ -1105,6 +1130,7 @@ def earth_cycle(cetus: dict) -> dict:
 
 # 夜灵平野 / 赏金周期：150 分钟（100 分钟白天 + 50 分钟夜晚）
 CETUS_PERIOD_S = 9000
+CETUS_NIGHT_MS = 50 * 60_000
 
 
 def cetus_cycle(bounty_end_ms: Optional[int], now_ms: int) -> dict:
@@ -1114,17 +1140,12 @@ def cetus_cycle(bounty_end_ms: Optional[int], now_ms: int) -> dict:
     ⚠️ 不要对 expiry 做「截断到分钟」：DE 下发的是毫秒级（如 ``...:44.656``），
        截断会平白引入最多 59 秒误差，卡面倒计时与游戏内 / browse.wf 就对不上。
     """
-    if not bounty_end_ms:
-        return {"state": "day", "isDay": True, "expiry": "", "timeLeft": "?", "_degraded": True}
-    secs_left = (bounty_end_ms - now_ms) // 1000
-    if secs_left <= 0:
-        # ★ 2026-10-11：DE 包过期未轮换（缓存/维护）时**按 150 分钟周期前滚**，
-        #   不再伪造「剩 3600s」（旧写法：任何时刻都显示白天剩 10 分钟，昼夜可能整个反掉）。
-        secs_left %= CETUS_PERIOD_S
-        if secs_left == 0:
-            secs_left = CETUS_PERIOD_S
-    day = secs_left > 3000  # 50min 夜晚
-    left = (secs_left - 3000) * 1000 if day else secs_left * 1000
+    if bounty_end_ms is None:
+        return {}
+    period = CETUS_PERIOD_S * 1000
+    remaining = (bounty_end_ms - now_ms) % period or period
+    day = remaining > CETUS_NIGHT_MS
+    left = remaining - CETUS_NIGHT_MS if day else remaining
     return {
         "state": "day" if day else "night",
         "isDay": day,
@@ -1546,7 +1567,9 @@ def _parse_sortie(entry: dict, *, archon: bool) -> dict:
 
 def _parse_void_trader(entry: dict, now_ms: int) -> dict:
     act, exp = _ms(entry.get("Activation")), _ms(entry.get("Expiry"))
-    active = bool(act and exp and act <= now_ms < exp)
+    if act is None or exp is None or act >= exp:
+        return {}
+    active = act <= now_ms < exp
     inventory = []
     for it in entry.get("Manifest") or []:
         # 商品名要走 item_name()（含官方简中物品表），只用 language_text() 会
@@ -1862,7 +1885,7 @@ def _parse_alerts(raw: dict) -> list[dict]:
     return out
 
 
-def _parse_invasions(raw: dict) -> list[dict]:
+def _parse_invasions(raw: dict, now_ms: Optional[int] = None) -> list[dict]:
     """入侵：按「双方占比」解析。
 
     DE 的 ``Count`` 是**攻击方**的净推进点数，可为负（被反推）。游戏内的两条进度条
@@ -1881,21 +1904,27 @@ def _parse_invasions(raw: dict) -> list[dict]:
     """
     out = []
     for inv in raw.get("Invasions") or []:
-        if inv.get("Completed"):
+        if not isinstance(inv, dict):
+            raise ValueError("入侵条目格式错误")
+        if inv.get("Completed") or (now_ms is not None and not _in_window(inv, now_ms)):
             continue
-        count = inv.get("Count", 0) or 0
-        goal = inv.get("Goal") or 1
+        count = inv.get("Count")
+        goal = inv.get("Goal")
         vs_infested = bool(
             re.search(
                 r"infest", str((inv.get("DefenderMissionInfo") or {}).get("faction", "")), re.I
             )
             or re.search(r"infest", str(inv.get("Faction", "")), re.I)
         )
-        if vs_infested:
-            at_pct = max(0.0, min(100.0, (1 + count / goal) * 100))
-        else:
-            at_pct = max(0.0, min(100.0, (goal + count) / (2 * goal) * 100))
-        vs_pct = 100.0 - at_pct
+        at_pct = None
+        if type(count) in (int, float) and type(goal) in (int, float) and goal > 0:
+            ratio = count / goal
+            if math.isfinite(ratio):
+                at_pct = max(0.0, min(100.0, (1 + ratio) * (100 if vs_infested else 50)))
+        reported = inv.get("completion")
+        if at_pct is None and type(reported) in (int, float) and 0 <= reported <= 100:
+            at_pct = reported
+        vs_pct = 100.0 - at_pct if at_pct is not None else None
         synth: list[str] = []
 
         def _side(faction_key: str, reward_key: str) -> dict:
@@ -1958,7 +1987,9 @@ def _parse_invasions(raw: dict) -> list[dict]:
             }
         )
     # 与游戏内一致：按「争夺最激烈」排序（越接近 50/50 越靠前）
-    out.sort(key=lambda x: abs(x["attacker_pct"] - 50))
+    out.sort(
+        key=lambda x: abs(x["attacker_pct"] - 50) if x["attacker_pct"] is not None else math.inf
+    )
     return out
 
 
@@ -2200,22 +2231,29 @@ def _construction_project_event(en: str, event: str) -> str:
     return _PROJECT_EVENT_EN.get(event, event) if i18n.is_en() else event
 
 
-def _parse_construction(raw: dict) -> dict:
+def _parse_construction(raw: dict, now_ms: Optional[int] = None) -> dict:
     """舰队建造进度 + 进行中的袭击事件。
 
     Returns:
         ``{"projects": [{name, en, faction, event, pct}], "assaults": [...]}``；
         无数据时返回 ``{}``。
     """
-    pct = raw.get("ProjectPct") or []
-    if not pct:
-        return {}
+
+    def percent(value, maximum):
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return number if not isinstance(value, bool) and 0 <= number <= maximum else None
+
+    pct = raw.get("ProjectPct")
+    pct = pct if isinstance(pct, list) else []
     projects = []
     for i, (name, en, faction, event) in enumerate(_PROJECT_KEYS):
         if i >= len(pct):
             break
-        val = float(pct[i] or 0)
-        if val <= 0:
+        val = percent(pct[i], 100)
+        if not val:
             continue  # 进度为 0 的项没有展示价值
         projects.append(
             {
@@ -2238,6 +2276,8 @@ def _parse_construction(raw: dict) -> dict:
     for g in raw.get("Goals") or []:
         if not isinstance(g, dict) or "VictimNode" not in g:
             continue
+        if now_ms is not None and not _in_window(g, now_ms):
+            continue
         tag = json.dumps(g, ensure_ascii=False)
         hit = next(
             (
@@ -2254,11 +2294,11 @@ def _parse_construction(raw: dict) -> dict:
                 "name": _construction_project_name(hit[1], hit[0]),
                 "en": hit[1],
                 "victim": _node_name(g.get("VictimNode") or ""),
-                "health": float(g.get("HealthPct") or 0),
+                "health": percent(g.get("HealthPct"), 1),
                 "expiry": _iso(_ms(g.get("Expiry"))),
             }
         )
-    return {"projects": projects, "assaults": assaults}
+    return {"projects": projects, "assaults": assaults} if pct or assaults else {}
 
 
 # ---------------------------------------------------------------------------
@@ -2322,8 +2362,8 @@ def _parse_void_storms(raw: dict, now_ms: int) -> list[dict]:
     for s in raw.get("VoidStorms") or []:
         node = s.get("Node") or ""
         end = _ms(s.get("Expiry"))
-        if end and end <= now_ms:
-            continue  # 已结束：用户看卡时已不可玩
+        if not _in_window(s, now_ms):
+            continue
         left_ms = (end or now_ms) - now_ms
         code = s.get("MissionType") or ""
         mission, mission_key = fissure_mission(node, code)
@@ -2359,7 +2399,8 @@ def _parse_goals(raw: dict, now_ms: int) -> list[dict]:
     for g in raw.get("Goals") or []:
         end = _ms(g.get("Expiry"))
         grace = _ms(g.get("GracePeriod"))
-        if end and end < now_ms and (not grace or grace < now_ms):
+        last = "GracePeriod" if grace is not None and (end is None or grace > end) else "Expiry"
+        if not _in_window(g, now_ms, end_key=last):
             continue
         text = _goal_text(
             g.get("Tag") or "",
@@ -2385,7 +2426,7 @@ def _parse_goals(raw: dict, now_ms: int) -> list[dict]:
                 "goal": g.get("Goal"),
                 "expiry": _iso(end),
                 "grace": _iso(grace) if grace else "",
-                "ended": bool(end and end < now_ms),
+                "ended": end is not None and end <= now_ms,
                 "timeLeft": _fmt_left((end or now_ms) - now_ms),
                 "_endMs": end or 0,
                 "rewards": rewards,
@@ -2531,10 +2572,6 @@ def _parse_prime_vault(raw: dict, now_ms: int) -> dict:
     组合包（``MPV*SinglePack``）之前因为查不到名字被整条丢弃，
     现在经 ``_prime_pack_name`` 补齐（见该函数）。
     """
-    pv = (raw.get("PrimeVaultTraders") or [{}])[0]
-    if not pv:
-        return {}
-
     unnamed: list[str] = []
 
     def _rows(src: list) -> list[dict]:
@@ -2583,6 +2620,22 @@ def _parse_prime_vault(raw: dict, now_ms: int) -> dict:
             )
         return out
 
+    visits = raw.get("PrimeVaultTraders") or []
+    pv = _current_entry(visits, now_ms)
+    if not pv:
+        previous = max(
+            (
+                row
+                for row in visits
+                if isinstance(row, dict)
+                and (end := _ms(row.get("Expiry"))) is not None
+                and end <= now_ms
+            ),
+            key=lambda row: _ms(row["Expiry"]),
+            default={},
+        )
+        evergreen = _rows(previous.get("EvergreenManifest"))
+        return {"items": [], "evergreen": evergreen, "unnamed": unnamed} if evergreen else {}
     manifest = pv.get("Manifest")
     if not isinstance(manifest, list):
         raise ValueError("DE 阿耶货单缺失或格式错误")
@@ -2598,16 +2651,18 @@ def _parse_prime_vault(raw: dict, now_ms: int) -> dict:
     cur_exp = _ms(pv.get("Expiry"))
     upcoming = sorted(
         (
-            (_ms(s.get("Expiry")), s)
-            for s in pv.get("ScheduleInfo") or []
-            if _ms(s.get("Expiry")) and _ms(s.get("Expiry")) > now_ms
+            (exp, row)
+            for row in pv.get("ScheduleInfo") or []
+            if isinstance(row, dict)
+            and (exp := _ms(row.get("Expiry"))) is not None
+            and exp > max(now_ms, cur_exp or now_ms)
         ),
         key=lambda t: t[0],
     )
     nxt, nxt_exp, placeholder = "", None, False
     for exp, s in upcoming:
-        if cur_exp and abs(exp - cur_exp) < 60_000:  # 就是当前期，跳过
-            continue
+        if exp != upcoming[0][0]:
+            break
         name = item_name_opt(s.get("FeaturedItem") or "") or ""
         if not name:
             # 有排期条目、但 DE 没写内容（实测下一条的 FeaturedItem 是空串）
@@ -3140,47 +3195,6 @@ def _parse_archimedea(entry: dict, kind: str) -> dict:
     }
 
 
-def _parse_descents(entry: dict) -> dict:
-    """深层科研兼容路径：Conquests 缺 CT_LAB 时回落到旧的 Descents 挑战池。"""
-    if not entry:
-        return {}
-    missions, risks = [], []
-    seen: set[str] = set()
-    for ch in entry.get("Challenges") or []:
-        code = ch.get("Type", "")
-        # ★ 2026-09-28 §二：这里**先走官方解析**再回落英文名 —— 否则 `DESCENT_TYPES`
-        #   英文名一改，`mission_cn()` 就会把本路径的 missionType 变成英文，
-        #   把「深层科研」卡带崩（该卡只做 mission_cn()，中文会被原样透传）。
-        label = descent_type_zh(code) or DESCENT_TYPES.get(
-            code, mission_type(code) if code.startswith("MT_") else _prettify(code)
-        )
-        if label in seen:
-            continue
-        seen.add(label)
-        raw = ch.get("Challenge", "")
-        name, desc = _conquest_text(raw, "CT_LAB")
-        missions.append(
-            {
-                "missionType": label,
-                "faction": "",
-                "risks": [name],
-                "difficulties": [],
-                "expiry": _iso_of(entry, "Expiry"),
-            }
-        )
-        if name or desc:
-            risks.append({"name": name, "description": desc})
-    return {
-        "id": _oid(entry.get("_id")),
-        "kind": "CT_LAB",
-        "activation": _iso_of(entry, "Activation"),
-        "expiry": _iso_of(entry, "Expiry"),
-        "missions": missions,
-        "risks": risks,
-        "variables": [],
-    }
-
-
 # ---------------------------------------------------------------------------
 # 沉沦之地（炼狱塔）：内部代码 -> 官方简中（★ 2026-09-27 §二）
 # ---------------------------------------------------------------------------
@@ -3452,22 +3466,9 @@ def _parse_descendia(entries: list[dict], now_ms: int) -> dict:
     按 8 级优先级解析；只有 ``VoidAberration`` 一族与 DT_BOSS / DT_NETRACELLS /
     DT_SABOTAGE_DEFENSE / DT_UNIQUE 实测官方无键，按内部代码原样带出、卡面加注脚。
     """
-    if not entries:
+    cur = _current_entry(entries, now_ms)
+    if not cur:
         return {}
-
-    # ⚠️ 这里**不能**自己实现一层 `_ms`：DE 的 Descents 时间戳是
-    #    `{"$date": {"$numberLong": "…"}}`（多一层嵌套），只认顶层 `$numberLong`
-    #    会一律得 0 ⇒ 「取当前窗口」退化成永远取 `entries[0]`。线上实测 DE 恰好把
-    #    当前周排在首位，所以一直没暴露；一旦顺序变化就会整卡错周。
-    #    统一走模块级 :func:`_ms`（它已处理 `$date` 嵌套与秒级时间戳）。
-    cur = next(
-        (
-            e
-            for e in entries
-            if (_ms(e.get("Activation")) or 0) <= now_ms < (_ms(e.get("Expiry")) or 0)
-        ),
-        entries[0],
-    )
     chs = []
     for c in cur.get("Challenges") or []:
         chs.append(
@@ -3878,6 +3879,8 @@ def _parse_calendar(entry: dict, now_ms: int) -> dict:
           「DE 未在简中导出这些升级名」是错的）
     三类都没有官方键时，卡面留英文 + 注脚（不硬编）。
     """
+    if not entry:
+        return {}
     days = []
     synthesized: list[str] = []
     no_key: list[str] = []
@@ -4084,7 +4087,8 @@ def community_goals(
             raise ValueError("社区活动缺少名称或到期时间")
         end = _ms(row["expiry"])
         grace = _ms(row.get("gracePeriod"))
-        if end < now_ms and not (grace and grace >= now_ms):
+        last = "gracePeriod" if grace is not None and grace > end else "expiry"
+        if not _in_window(row, now_ms, "activation", last):
             continue
         tag = row.get("tag") or ""
         text = _goal_text(
@@ -4138,7 +4142,7 @@ def community_goals(
                 "goal": maximum if isinstance(maximum, (int, float)) and maximum > 0 else None,
                 "expiry": _iso(end),
                 "grace": _iso(grace),
-                "ended": end < now_ms,
+                "ended": end <= now_ms,
                 "timeLeft": _fmt_left(end - now_ms),
                 "_endMs": end,
                 "rewards": list(dict.fromkeys(filter(None, rewards))),
@@ -4165,6 +4169,7 @@ def community_prime_vault(data: dict, now_ms: Optional[int] = None) -> dict:
     raw = {
         "PrimeVaultTraders": [
             {
+                "Activation": data.get("activation"),
                 "Expiry": data["expiry"],
                 "Manifest": manifest,
                 "ScheduleInfo": [
@@ -4306,9 +4311,11 @@ def community_invasions(rows: list, node_fn: Callable[[str], str]) -> list[dict]
                 "DefenderMissionInfo": {"faction": code(defender)},
                 "AttackerReward": reward(attacker),
                 "DefenderReward": reward(defender),
-                "Count": row.get("count", 0),
-                "Goal": row.get("requiredRuns") or 1,
+                "Count": row.get("count"),
+                "Goal": row.get("requiredRuns"),
+                "completion": row.get("completion"),
                 "Activation": row.get("activation"),
+                "Expiry": row.get("expiry"),
             }
         )
         kept.append(row)
@@ -4472,7 +4479,7 @@ def community_descendia(data: dict, now_ms: Optional[int] = None) -> dict:
             for c in data.get("challenges") or []
         ],
     }
-    now = now_ms or int(datetime.now(timezone.utc).timestamp() * 1000)
+    now = int(time.time() * 1000) if now_ms is None else now_ms
     return _parse_descendia([entry], now)
 
 
@@ -4612,34 +4619,55 @@ def parse_worldstate(raw: dict, now_ms: Optional[int] = None) -> dict:
     每个 section 经 :func:`_section` 独立兜底（失败置空 + 记日志，不整包失败）。
     """
     _FAILED.names = []
-    now_ms = now_ms or int(datetime.now(timezone.utc).timestamp() * 1000)
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
     raw = raw if isinstance(raw, dict) else {}
 
     def _list(key: str) -> list:
         v = raw.get(key)
         return v if isinstance(v, list) else []
 
-    syndicates = [s for s in _list("SyndicateMissions") if isinstance(s, dict)]
-    ostrons = next((s for s in syndicates if s.get("Tag") == "CetusSyndicate"), {})
-    cetus = _section("cetusCycle", lambda: cetus_cycle(_ms(ostrons.get("Expiry")), now_ms))
-    zariman = next((s for s in syndicates if s.get("Tag") == "ZarimanSyndicate"), {}) or next(
-        (s for s in syndicates if s.get("Tag") == "HexSyndicate"), {}
-    )
-
-    sorties = _list("Sorties")
-    lite = _list("LiteSorties")
-    descents = _list("Descents")
-    conquests = [c for c in _list("Conquests") if isinstance(c, dict)]
+    by_tag: dict[str, list] = {}
+    for row in _list("SyndicateMissions"):
+        if isinstance(row, dict) and isinstance(tag := row.get("Tag"), str):
+            by_tag.setdefault(tag, []).append(row)
+    syndicates = {tag: _current_entry(rows, now_ms) for tag, rows in by_tag.items()}
+    cetus_end = _ms(syndicates.get("CetusSyndicate", {}).get("Expiry"))
+    if cetus_end is None:
+        # 旧的赏金板仍可作为平原昼夜的时间锚点；任务与种子仅取当前轮。
+        cetus_end = max(
+            (
+                end
+                for row in by_tag.get("CetusSyndicate", [])
+                if (end := _ms(row.get("Expiry"))) is not None and end <= now_ms
+            ),
+            default=None,
+        )
+    cetus = _section("cetusCycle", cetus_cycle, cetus_end, now_ms)
+    zariman = syndicates.get("ZarimanSyndicate") or {}
 
     def _conquest(kind: str) -> dict:
-        hit = next((c for c in conquests if c.get("Type") == kind), None)
-        return _parse_archimedea(hit, kind) if hit else {}
+        entries = (c for c in _list("Conquests") if isinstance(c, dict) and c.get("Type") == kind)
+        return _parse_archimedea(_current_entry(entries, now_ms), kind)
 
-    def _deep() -> dict:
-        return _conquest("CT_LAB") or (_parse_descents(descents[0]) if descents else {})
+    def _sortie(key: str) -> dict:
+        entry = _current_entry(_list(key), now_ms)
+        return _parse_sortie(entry, archon=key == "LiteSorties") if entry else {}
 
-    def _first(lst: list) -> dict:
-        return lst[0] if lst and isinstance(lst[0], dict) else {}
+    def _trader() -> dict:
+        visits = [
+            r
+            for r in _list("VoidTraders")
+            if isinstance(r, dict)
+            and (start := _ms(r.get("Activation"))) is not None
+            and (end := _ms(r.get("Expiry"))) is not None
+            and start < end
+        ]
+        entry = _current_entry(visits, now_ms) or min(
+            (r for r in visits if _ms(r["Activation"]) > now_ms),
+            key=lambda r: _ms(r["Activation"]),
+            default={},
+        )
+        return _parse_void_trader(entry, now_ms)
 
     bundle = {
         "timestamp": _section("timestamp", _iso_of, raw, "Time"),
@@ -4651,34 +4679,35 @@ def parse_worldstate(raw: dict, now_ms: Optional[int] = None) -> dict:
         ),
         "vallisCycle": _section("vallisCycle", vallis_cycle, now_ms),
         "cambionCycle": {
-            "state": "fass" if cetus.get("isDay") else "vome",
-            "expiry": cetus.get("expiry", ""),
-            "timeLeft": cetus.get("timeLeft", ""),
-        },
+            "state": "fass" if cetus["isDay"] else "vome",
+            "expiry": cetus["expiry"],
+            "timeLeft": cetus["timeLeft"],
+        }
+        if cetus
+        else {},
         "duviriCycle": _section("duviriCycle", duviri_cycle, now_ms),
         "fissures": _section("fissures", _parse_fissures, raw),
-        "sortie": _section(
-            "sortie", lambda: _parse_sortie(_first(sorties), archon=False) if sorties else {}
-        ),
-        "archonHunt": _section(
-            "archonHunt", lambda: _parse_sortie(_first(lite), archon=True) if lite else {}
-        ),
-        "voidTrader": _section(
-            "voidTrader", lambda: _parse_void_trader(_first(_list("VoidTraders")), now_ms)
-        ),
+        "sortie": _section("sortie", _sortie, "Sorties"),
+        "archonHunt": _section("archonHunt", _sortie, "LiteSorties"),
+        "voidTrader": _section("voidTrader", _trader),
         "dailyDeals": _section("dailyDeals", _parse_daily_deals, raw),
         "nightwave": _section("nightwave", _parse_nightwave, raw.get("SeasonInfo") or {}),
         "alerts": _section("alerts", _parse_alerts, raw),
-        "invasions": _section("invasions", _parse_invasions, raw),
+        "invasions": _section("invasions", _parse_invasions, raw, now_ms),
         "news": _section("news", _parse_news, raw),
-        "constructionProgress": _section("constructionProgress", _parse_construction, raw),
+        "constructionProgress": _section("constructionProgress", _parse_construction, raw, now_ms),
         "synthTargets": _section("synthTargets", _parse_synth, raw),
-        "syndicateMissions": _section("syndicateMissions", _parse_syndicate_missions, raw),
-        "deepArchimedea": _section("deepArchimedea", _deep),
+        "syndicateMissions": _section(
+            "syndicateMissions",
+            _parse_syndicate_missions,
+            {"SyndicateMissions": syndicates.values()},
+        ),
+        "deepArchimedea": _section("deepArchimedea", _conquest, "CT_LAB"),
         "temporalArchimedea": _section("temporalArchimedea", _conquest, "CT_HEX"),
-        "descendia": _section("descendia", _parse_descendia, descents, now_ms),
+        "descendia": _section("descendia", _parse_descendia, _list("Descents"), now_ms),
         "calendar": _section(
-            "calendar", lambda: _parse_calendar(_first(_list("KnownCalendarSeasons")), now_ms)
+            "calendar",
+            lambda: _parse_calendar(_current_entry(_list("KnownCalendarSeasons"), now_ms), now_ms),
         ),
         "voidStorms": _section("voidStorms", _parse_void_storms, raw, now_ms),
         "goals": _section("goals", _parse_goals, raw, now_ms),
@@ -4694,3 +4723,32 @@ def parse_worldstate(raw: dict, now_ms: Optional[int] = None) -> dict:
         failed |= {"earthCycle", "cambionCycle"}
     bundle["_failed"] = sorted(failed)
     return bundle
+
+
+def next_update_ms(raw: dict, bundle: dict, now_ms: int) -> Optional[int]:
+    """原包可继续复用，栏目在最早的开场、结束或换相边界重算。"""
+    edges = [
+        _ms((bundle.get(key) or {}).get("expiry"))
+        for key in ("cetusCycle", "vallisCycle", "duviriCycle")
+    ]
+    for key in (
+        "SyndicateMissions",
+        "VoidStorms",
+        "Sorties",
+        "LiteSorties",
+        "Invasions",
+        "VoidTraders",
+        "Conquests",
+        "Descents",
+        "KnownCalendarSeasons",
+        "Goals",
+        "PrimeVaultTraders",
+    ):
+        rows = raw.get(key)
+        if isinstance(rows, list):
+            for row in rows:
+                if isinstance(row, dict):
+                    edges.extend(
+                        _ms(row.get(field)) for field in ("Activation", "Expiry", "GracePeriod")
+                    )
+    return min((v for v in edges if v is not None and v > now_ms), default=None)

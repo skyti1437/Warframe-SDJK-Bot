@@ -97,8 +97,32 @@ try:
     got = counts_of(make_shot([0, 0, 0, 0]))
     check("0 级卡也能占位（全暗 → 报 0，不消失）", got == [0, 0, 0, 0], str(got))
 
+    for ranks in ([0, 3, 5, 8], [10, 8, 3, 0]):
+        bordered = make_shot(ranks, bg=(240, 239, 230))
+        edges = ImageDraw.Draw(bordered)
+        for center in COLS:
+            for side in (center - 75, center + 75):
+                edges.rectangle((side - 1, 411, side + 1, 420), fill=(160, 126, 228))
+        got = counts_of(bordered)
+        check(f"浅色背景和紫色边框保留真实等级 {ranks}", got == ranks, str(got))
+
+    for size in ((1920, 1080), (1920, 2), (0, 20), (1920, 0)):
+        for color in (LIT, LIT_AMBER):
+            check(
+                f"无刻度的纯色区域 {size} {color} 保持未知",
+                not detect_pips(Image.new("RGB", size, color)),
+            )
+    for size in ((0, 32), (32, 0)):
+        observed = pips_engine.count_arcane_rank(
+            Image.new("RGB", size), {"x": 500, "y": 500, "w": 100, "h": 80}
+        )
+        check(f"空赋能裁图 {size} 保持未知", observed["rank"] is None)
+
     # ③ 低分辨率：缩到 1280 宽仍应正确（±1 容差）
     big = make_shot([5, 5, 0, 3])
+    for width in (320, 999):
+        tiny = big.resize((width, width * 9 // 16), Image.Resampling.LANCZOS)
+        check(f"{width} 像素宽的合成刻度图保持未知", not detect_pips(tiny))
     small = big.resize((1280, 720), Image.LANCZOS)
     got2 = counts_of(small)
     ok = (

@@ -170,6 +170,35 @@ check("48h 标签带小时（不是日线口径）", c48 and c48["labels"][0] ==
 c90 = R.parse_chart(charts[1])
 check("90d 标签只到日（MM-DD）", c90 and c90["labels"][0] == "08-01", c90["labels"][0])
 
+
+async def damaged_trade_history():
+    from core.commands.market import MarketCommands
+    from core.parser import parse
+
+    host = MarketCommands()
+    client = host.client = WarframeClient.__new__(WarframeClient)
+    client.language = "zh-hans"
+    client.wm_base = "https://market.invalid"
+    client.resolve_wm_item = AsyncMock(return_value={"en": "Serration", "url_name": "serration"})
+    rows = [
+        {"datetime": 42, "volume": "2", "median": "10", "min_price": "8"},
+        {"datetime": "", "volume": "?", "median": "NaN", "min_price": -9},
+        {"datetime": "", "volume": -3, "median": True},
+        {"datetime": "2026-12-02T10:00:00Z", "volume": 1, "median": 20, "min_price": 15},
+    ]
+    client._fetch_json = AsyncMock(
+        return_value={"payload": {"statistics_closed": {"48hours": rows}}}
+    )
+    reply = await host._h_trend(parse("trend Serration"), None, "pc")
+    series = next(R.parse_chart(s) for s in reply.lines if s.startswith("§CHART"))
+    assert series["values"] == [10, None, None, 20] and series["labels"][0] == ""
+    assert "15.0" in reply.lines[0] and "3" in reply.lines[0]
+    assert "-9" not in "".join(reply.lines)
+    print("[PASS] 成交量与价格按字段隔离，卡首和折线取同一批有效数值")
+
+
+asyncio.run(damaged_trade_history())
+
 # 有效点 < 2 的序列不出图，且不留空的分区标题
 _t2, _l2 = F.fmt_trend(
     "空物品",

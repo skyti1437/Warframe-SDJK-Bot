@@ -288,6 +288,22 @@ async def descendia_failure():
             for name in ("每日突击", "本周重置")
         ),
     )
+    for root in ([], {"tenet": {"period_hours": 0, "epoch": "2026-01-05T00:00:00Z"}}):
+        with patch("core.commands.daily.json.loads", return_value=root):
+            reply = await handler._h_timers(None, None, "pc")
+        assert any("信条" in line and MISSING in line for line in reply.lines)
+        assert any("每日突击" in line and "剩余" in line for line in reply.lines)
+
+    async def cycle(_platform, name):
+        if name == "earth":
+            raise TimeoutError
+        return {"state": "warm" if name == "vallis" else "night"}
+
+    handler.client.cycle.side_effect = cycle
+    cycle_card = await handler._h_cetus(None, None, "pc")
+    assert any("地球" in line and "未知" in line for line in cycle_card.lines)
+    assert any("奥布山谷" in line and "温暖" in line for line in cycle_card.lines)
+    assert not any("月光" in line or "日光" in line for line in cycle_card.lines)
 
 
 async def t_utc_incursion_cache():
@@ -344,6 +360,7 @@ async def t_arbi_schedule_cache_validation():
     good = {"startTs": int(time.time()) - 10, "stepSec": 3600, "nodes": ["A", "B"], "seq": [0, 1]}
     responses = []
     schedule_calls = 0
+    tier_response = {"tierBuckets": {}}
 
     def respond(request):
         nonlocal schedule_calls
@@ -354,7 +371,7 @@ async def t_arbi_schedule_cache_validation():
             return httpx.Response(
                 200, json={"nodes": {"A": {"nameZh": "节点甲"}, "B": {"nameZh": "节点乙"}}}
             )
-        return httpx.Response(200, json={"tierBuckets": {}})
+        return httpx.Response(200, json=tier_response)
 
     client = api_client.WarframeClient()
     await client._http.aclose()
@@ -416,12 +433,38 @@ async def t_arbi_schedule_cache_validation():
                 and schedule_calls == before + 2
                 and not responses,
             )
+        for source, chosen in (
+            ({"tierBuckets": {"S": ["A"], "A": None, "B": "AB"}}, "S"),
+            ({"tierBuckets": []}, "C"),
+            ([], "C"),
+        ):
+            tier_response = source
+            client.cache.drop_prefix(arbi.BASE)
+            responses.append(good)
+            with patch.object(arbi, "load_measured", return_value={"A": {"tier": "C", "n": 7}}):
+                slot = await arbi.current(client)
+            check(
+                "评级表局部损坏仍保留排期和可用评级", slot["key"] == "A" and slot["tier"] == chosen
+            )
     finally:
         await client.close()
 
 
 def main():
     import asyncio
+    import json
+    import tempfile
+    from core import arbi
+
+    with tempfile.TemporaryDirectory() as folder:
+        table = pathlib.Path(folder) / "arb_ratings.json"
+        for rows, expected in (([], {}), ({"A": {"tier": "S"}, "B": []}, {"A": {"tier": "S"}})):
+            table.write_text(json.dumps({"nodes": rows}))
+            with (
+                patch.object(arbi.paths, "read_path", return_value=table),
+                patch.object(arbi, "_MEASURED", None),
+            ):
+                assert arbi.load_measured() == expected
 
     asyncio.run(descendia_failure())
     asyncio.run(t_utc_incursion_cache())

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ntpath
 import platform
 import re
 import sys
@@ -11,7 +12,9 @@ import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+from .logging_compat import private_httpx_stream
 
 # 验收包只含服务、冻结输入和原生模块。按成员读取，既不信任归档路径也不解压符号链接。
 MAX_BUNDLE_SIZE = 60 * 1024 * 1024
@@ -39,7 +42,9 @@ class InstallIssue(ValueError):
 RELEASE_REPO = "https://github.com/skyti1437/warframe-damage-engine"
 RELEASE_DOWNLOAD = RELEASE_REPO + "/releases/download/"
 RELEASE_MANIFEST = RELEASE_REPO + "/releases/latest/download/release-rust.json"
-SUPPORTED_RUST_PLATFORMS = frozenset(("darwin-arm64", "linux-x86_64", "linux-arm64"))
+SUPPORTED_RUST_PLATFORMS = frozenset(
+    ("darwin-arm64", "linux-x86_64", "linux-arm64", "windows-x86_64")
+)
 FINGERPRINT_FORMAT = re.compile(r"[a-f0-9]{16}")
 DATA_VERSION_FORMAT = re.compile(r"[0-9]{4}(?:\.[0-9]{2}){4}")
 UPSTREAM_FORMAT = re.compile(r"[a-f0-9]{40}")
@@ -82,6 +87,16 @@ def engine_identity(fingerprint, data_version):
     return EngineIdentity(fingerprint, data_version)
 
 
+def rust_binary_for(plat: str) -> str:
+    return RUST_BINARY + ".exe" if plat.startswith("windows-") else RUST_BINARY
+
+
+def _windows_reserved(name: str) -> bool:
+    if hasattr(ntpath, "isreserved"):
+        return ntpath.isreserved(name)
+    return ":" in name or name.endswith((".", " ")) or PureWindowsPath(name).is_reserved()
+
+
 def parse_rust_release(data, platform):
     try:
         identity = engine_identity(data["engineFingerprint"], data["dataVersion"])
@@ -90,7 +105,6 @@ def parse_rust_release(data, platform):
         digest = data["runtimeDigest"]
         fields = {
             "runtime": RUST_RUNTIME,
-            "binary": RUST_BINARY,
             "upstream": upstream,
             "dataVersion": identity.data_version,
             "runtimeDigest": digest,
@@ -98,6 +112,7 @@ def parse_rust_release(data, platform):
         assets = data["assets"]
         if (
             data["tag"] != tag
+            or data["binary"] != RUST_BINARY
             or not UPSTREAM_FORMAT.fullmatch(upstream)
             or not FINGERPRINT_FORMAT.fullmatch(digest)
             or any(data[key] != value for key, value in fields.items())
@@ -108,6 +123,7 @@ def parse_rust_release(data, platform):
             asset = assets[key]
             if (
                 asset["platform"] != key
+                or asset["binary"] != rust_binary_for(key)
                 or asset["name"] != "portable-rust-" + key + ".zip"
                 or asset["fingerprint"] != identity.fingerprint
                 or not SHA256.fullmatch(asset["sha256"])
@@ -127,7 +143,7 @@ def parse_rust_release(data, platform):
 
 
 async def fetch_rust_release(client):
-    async with client.stream("GET", RELEASE_MANIFEST) as response:
+    async with private_httpx_stream(client, "GET", RELEASE_MANIFEST) as response:
         response.raise_for_status()
         payload = bytearray()
         async for chunk in response.aiter_bytes(chunk_size=8192):
@@ -157,6 +173,8 @@ def current_platform() -> str:
     machine = platform.machine().lower()
     if sys.platform == "linux":
         machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine)
+    if sys.platform == "win32":
+        return "windows-" + ("x86_64" if machine == "amd64" else machine)
     return f"{sys.platform}-{machine}"
 
 
@@ -182,17 +200,22 @@ def portable_command(release_dir: Path, *args: str) -> tuple[str, ...]:
     if not isinstance(manifest, dict):
         raise InstallIssue("manifest_invalid", "独立引擎运行包清单无效")
     if manifest.get("runtime") == RUST_RUNTIME:
-        binary = release_dir / RUST_BINARY
-        if manifest.get("binary") != RUST_BINARY or not binary.is_file():
+        platform = current_platform()
+        binary = release_dir / rust_binary_for(platform)
+        if (
+            manifest.get("platform") != platform
+            or manifest.get("binary") != binary.name
+            or not binary.is_file()
+        ):
             raise InstallIssue("executable_invalid", "独立引擎运行包的启动程序无效")
         return (str(binary), *args)
     return (sys.executable, "launch.py", *args)
 
 
-async def download_file(client, url, path, limit, expected=None):
+async def download_file(client, url, path, limit, expected=None, *, progress=None):
     digest = sha256()
     count = 0
-    async with client.stream("GET", url) as response:
+    async with private_httpx_stream(client, "GET", url) as response:
         response.raise_for_status()
         with path.open("wb") as output:
             async for block in response.aiter_bytes(chunk_size=256 * 1024):
@@ -201,20 +224,30 @@ async def download_file(client, url, path, limit, expected=None):
                     raise InstallIssue("download_size_limit", "引擎下载文件超过体积上限")
                 digest.update(block)
                 output.write(block)
+                if progress is not None:
+                    progress(count, limit)
     if expected is not None and digest.hexdigest() != expected:
         raise InstallIssue("download_digest", f"引擎文件摘要不一致（{path.name}）", file=path.name)
     return count
 
 
-async def download_inputs(client, dest, files, remaining, *, revision=UPSTREAM_REVISION):
+async def download_inputs(
+    client, dest, files, remaining, *, revision=UPSTREAM_REVISION, progress=None
+):
     base = UPSTREAM_REPO + "/" + revision
     slots = asyncio.Semaphore(4)
+    completed = 0
 
     async def fetch(name, digest):
+        nonlocal completed
         async with slots:
             path = dest / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            return await download_file(client, f"{base}/{name}", path, remaining, digest)
+            size = await download_file(client, f"{base}/{name}", path, remaining, digest)
+            completed += 1
+            if progress is not None:
+                progress(completed, len(files))
+            return size
 
     sizes = await asyncio.gather(
         *(fetch(name, digest) for name, digest in files.items()), return_exceptions=True
@@ -271,11 +304,13 @@ def unpack(
             if require_rust and runtime != RUST_RUNTIME:
                 raise InstallIssue("rust_bundle_required", "请换用纯 Rust 运行包")
             if runtime == RUST_RUNTIME:
+                host_platform = current_platform()
+                binary = rust_binary_for(host_platform)
                 if (
                     manifest.get("fingerprint") != fingerprint
                     or manifest.get("dataVersion") != data_version
-                    or manifest.get("platform") != current_platform()
-                    or manifest.get("binary") != RUST_BINARY
+                    or manifest.get("platform") != host_platform
+                    or manifest.get("binary") != binary
                     or manifest.get("upstream") != upstream_revision
                     or runtime_digest is not None
                     and manifest.get("runtimeDigest") != runtime_digest
@@ -284,7 +319,7 @@ def unpack(
                         "rust_manifest_mismatch", "独立引擎运行包的版本、系统或启动程序不匹配"
                     )
                 required = {
-                    RUST_BINARY,
+                    binary,
                     "LICENSE",
                     "THIRD_PARTY_NOTICES.md",
                     f"data/export/{data_version}/incarnon_defaults.json",
@@ -335,6 +370,8 @@ def unpack(
                     or ".." in part.parts
                     or part.as_posix() != name
                     or "\\" in name
+                    or sys.platform == "win32"
+                    and any(_windows_reserved(item) for item in part.parts)
                     or not isinstance(expected_sha, str)
                     or not SHA256.fullmatch(expected_sha)
                 ):
@@ -350,8 +387,8 @@ def unpack(
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_bytes(raw)
 
-            if runtime == RUST_RUNTIME:
-                (dest / RUST_BINARY).chmod(0o755)
+            if runtime == RUST_RUNTIME and sys.platform != "win32":
+                (dest / binary).chmod(0o755)
             (dest / "manifest.json").write_text(
                 json.dumps(manifest, ensure_ascii=False) + "\n", encoding="utf-8"
             )

@@ -7,13 +7,10 @@ import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
-from pathlib import Path
 from threading import Lock
 
-import httpx
-
 from . import damage_calc as dc
-from . import damage_engine, paths, riven_analysis, riven_rating
+from . import damage_engine, riven_analysis, riven_rating
 from .damage_calc import _load_evo_data, _weapon_family_key, find_enemy_exact, find_weapon_exact
 from .formatters import _stat_name, dps_removal_columns
 from .game_terms import game_label, language_term, tc_mod_name, term
@@ -27,18 +24,6 @@ from .request_queue import QueueUnavailable
 # 上游的 weapon path 和 fireMode 与插件的武器 ID、玩法名各自独立。
 FINGERPRINT = damage_engine.PORTABLE_FINGERPRINT
 TARGET = dc.DEFAULT_ENEMY_PATH
-BUNDLED_BUILDS = "portable_reference_builds.json"
-BUNDLED_TRAITS = "portable_trait_matrix.json"
-BUNDLED_BUILDS_OVERGUARD = "portable_reference_builds_overguard.json"
-BUNDLED_TRAITS_OVERGUARD = "portable_trait_matrix_overguard.json"
-BUNDLED_BUILDS_SHIELD = "portable_reference_builds_shield.json"
-BUNDLED_TRAITS_SHIELD = "portable_trait_matrix_shield.json"
-_BUNDLED_FILES = {
-    "default": (BUNDLED_BUILDS, BUNDLED_TRAITS),
-    "overguard": (BUNDLED_BUILDS_OVERGUARD, BUNDLED_TRAITS_OVERGUARD),
-    "shield": (BUNDLED_BUILDS_SHIELD, BUNDLED_TRAITS_SHIELD),
-}
-_BUNDLED_TARGET_OPTIONS = {"overguard": "超宏", "shield": "护盾"}
 REFERENCE_DISPOSITION = 1.2
 MODES = {
     ("braton_prime", "base"): ("/Lotus/Weapons/Tenno/Rifle/BratonPrime", 0, 0.0),
@@ -55,13 +40,6 @@ MODES = {
         0,
         0.5,
     ),
-}
-BUNDLED_BUILD_MODES = MODES | {
-    ("amprex", "base"): (
-        "/Lotus/Weapons/Corpus/LongGuns/ChainLightningGun/ChainLightningRifle",
-        0,
-        0.5,
-    )
 }
 POLARITIES = {"madurai": "AP_ATTACK", "naramon": "AP_TACTIC", "vazarin": "AP_DEFENSE"}
 # 引擎只接受三种实卡极性。未知时用受支持的值回放，展示和极化计划单独标记。
@@ -92,8 +70,6 @@ LIVE_CACHE_ENTRY_BYTES = 512 * 1024
 SOLVE_TIMEOUT_S = 600
 SOLVE_QUEUE_TIMEOUT_S = 180
 _TRAIT_MATRIX_ENDPOINT = "/api/trait-matrix"
-_MELEE_MODE_KEYS = {"base": "0", "heavy": "heavy", "slam": "slam"}
-_INCARNON_MODES = ("base", "incarnon", "cycle")
 _TRAIT_FLAGS = {
     "spliced": riven_rating._TRAIT_SPLICED,
     "neutral": riven_rating._TRAIT_NEUTRAL,
@@ -103,6 +79,9 @@ _TRAIT_FLAGS = {
 _LIVE_CACHE_WRITE_LOCK = Lock()
 _HEAVY_CALIBER = "/Lotus/Upgrades/Mods/Rifle/DualStat/CorruptedDamageRecoilRifle"
 _SERRATION = "/Lotus/Upgrades/Mods/Rifle/WeaponDamageAmountMod"
+_MELEE_DUPLICATE = "/Lotus/Upgrades/CosmeticEnhancers/Offensive/ReplayLightCritHits"
+_MELEE_INFLUENCE = "/Lotus/Upgrades/CosmeticEnhancers/Offensive/MeleeProcsSpread"
+_NONCRIT_EVOLUTIONS = {"Devastating Attrition": "毁灭损耗", "Devouring Attrition": "压制损耗"}
 
 # 词条 ID 对应上游 RIVEN_RULES，效应、投影和资格由 /api/analyze 判定。
 FUSION_CODES = {
@@ -167,8 +146,6 @@ MELEE_CODES = {
     "heavy_attack_efficiency": "U",
     **MELEE_FUSION_CODES,
 }
-# 反查使用 typed_card 的 ID，保留 D 和 K 各自的语义。
-TRAIT_IDS = {code: stat for stat, code in (GUN_CODES | MELEE_CODES).items()}
 MELEE_ALIASES = {
     "extra_combo_chance": "additional_combo_count_chance",
     "combo_gain_chance": "chance_to_gain_combo_count",
@@ -279,16 +256,6 @@ def _searchable_mode(row, require_analysis):
     )
 
 
-def _cycle_available(catalog_weapon):
-    # 实时目录只标记灵化攻击。用同引擎版本的随包场景核对循环是否可用。
-    document = _load_bundled(BUNDLED_BUILDS)
-    entries = (document or {}).get("weapons", {}).get(catalog_weapon["path"])
-    if entries is None:
-        return True
-    cycle = entries.get("cycle")
-    return bool(cycle and not cycle.get("buildIssue"))
-
-
 def recommendation_mode(weapon, catalog_weapon, mode, *, require_analysis=True, prefer_cycle=True):
     capability = "analysisAvailable" if require_analysis else "buildAvailable"
     if not catalog_weapon or any(
@@ -303,7 +270,7 @@ def recommendation_mode(weapon, catalog_weapon, mode, *, require_analysis=True, 
         weapon["category"] == "Melee"
         and (catalog_weapon.get("exalted") or {}).get("tier") != "cast"
     )
-    if "incarnon" in available and (not prefer_cycle or melee or _cycle_available(catalog_weapon)):
+    if "incarnon" in available:
         available.add("cycle")
         if prefer_cycle and mode is None and not melee:
             mode = "cycle"
@@ -353,7 +320,7 @@ def _fire_mode(weapon, index):
     for row in weapon.get("fireModes") or ():
         if row.get("index") == index:
             return row
-    # 部分旧预计算只存武器路径和索引。
+    # 旧版运行缓存可能只记录武器路径和索引。
     incarnon = any(
         path == weapon.get("path") and fire == index and kind == "incarnon"
         for (_, kind), (path, fire, _) in MODES.items()
@@ -414,394 +381,28 @@ def comparison_context(result, catalog_weapon, mode):
     )
 
 
-def bundled_reference_target(*, variant="default"):
-    spec = dc.target_option("标准靶")
-    if variant != "default":
-        spec.update(dc.target_option(_BUNDLED_TARGET_OPTIONS[variant]))
-    target = damage_engine.portable_target_fields(TARGET, spec)
-    if variant != "shield":
-        # 标准靶本身无盾，沿用已生成场景的靶况字段。
-        target["enemyEnhancements"].pop("shieldOverride", None)
-    return target
-
-
-@lru_cache(maxsize=6)
-def _bundled_document(path, modified, size):
-    # 原子替换文件后，下次查询会重新读取。随包表与实时缓存各自独立。
-    del modified, size
-    data = json.loads(path.read_bytes())
-    variant = next((key for key, names in _BUNDLED_FILES.items() if path.name in names), None)
-    if (
-        variant is not None
-        and type(data["schema"]) is int
-        and data["schema"] == 1
-        and data["engineFingerprint"] == FINGERPRINT
-        and data["buildLabel"] == damage_engine.PORTABLE_DATA
-        and data["target"] == bundled_reference_target(variant=variant)
-        and isinstance(data["weapons"], dict)
-    ):
-        return data
-    return None
-
-
-def _load_bundled(name):
-    if damage_engine.current_portable_identity() != damage_engine.LEGACY_PORTABLE_IDENTITY:
-        return None
-    path = paths.PKG_DATA / name
-    try:
-        info = path.stat()
-        return _bundled_document(path, info.st_mtime_ns, info.st_size)
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def _catalog_row(document, name, index):
-    table = document["catalog"][name]
-    return dict(zip(table["columns"], table["rows"][index], strict=True))
-
-
-@lru_cache(maxsize=3)
-def _bundled_weapons(path, modified, size):
-    document = _bundled_document(path, modified, size)
-    if document is None:
-        return None, {}
-    catalog = {}
-    for weapon, modes in document["weapons"].items():
-        index = next(iter(modes.values()))["weapon"]
-        catalog[weapon] = {
-            **_catalog_row(document, "weapons", index),
-            "path": weapon,
-            "fireModes": [row["mode"] for key, row in modes.items() if key.isdecimal()],
-        }
-    return document, catalog
-
-
-def bundled_weapons(query, choices, target, options):
-    if damage_engine.current_portable_identity() != damage_engine.LEGACY_PORTABLE_IDENTITY:
-        return choices, None, {}
-    """从随包目录解析武器，沿用指令的武器别名和变体规则。"""
-    variant = bundled_variant(target, options)
-    if not query or variant is None:
-        return choices, None, {}
-    name, _ = _BUNDLED_FILES[variant]
-    path = paths.PKG_DATA / name
-    try:
-        info = path.stat()
-        document, catalog = _bundled_weapons(path, info.st_mtime_ns, info.st_size)
-        if not choices:
-            choices = riven_rating.match_portable_weapon(query, catalog)
-            return (
-                choices,
-                document,
-                {weapon["engine_id"]: catalog[weapon["engine_id"]] for weapon in choices},
-            )
-        return choices, document, _match_catalog(catalog, choices)
-    except (OSError, AttributeError, IndexError, StopIteration, KeyError, TypeError, ValueError):
-        return choices, None, {}
-
-
-def bundled_variant(target, options):
-    if options:
-        return None
-    base = dc.target_option("标准靶")
-    # 靶况档位先确定护盾与超宏，弱点率由各模式自己的预计算结果核对。
-    target = {key: value for key, value in (target or {}).items() if key != "headshot"}
-    base.pop("headshot")
-    if not target or target == base:
-        return "default"
-    # 单独加开关时，指令只传覆盖字段。显式加「标准靶」则传完整预设。
-    for variant, token in _BUNDLED_TARGET_OPTIONS.items():
-        overrides = dc.target_option(token)
-        if target == overrides or target == {**base, **overrides}:
-            return variant
-    return None
-
-
-def standard_reference_query(target, options):
-    return bundled_variant(target, options) is not None
-
-
-def _bundled_melee_default_key(entries):
-    # 随包模式记录了用于复现上游默认路线的动作类型。
-    for key, route in (("slam", "slamBullet"), ("heavy", "glaive")):
-        scenario = entries.get(key, {}).get("mode", {}).get("scenario")
-        if riven_rating.melee_route(scenario) == route:
-            return key
-    return _MELEE_MODE_KEYS["base"]
-
-
-def _bundled_modes(entries, mode, *, melee):
-    if melee and (mode is None or mode in _MELEE_MODE_KEYS):
-        key = _bundled_melee_default_key(entries) if mode is None else _MELEE_MODE_KEYS[mode]
-        row = entries.get(key)
-        return [(key, row)] if row and not row.get("buildIssue") else []
-
-    available = [
-        (key, row)
-        for key, row in entries.items()
-        if not row.get("buildIssue") and (mode is None or row["mode"]["kind"] == mode)
-    ]
-    order = (
-        _INCARNON_MODES
-        if any(row["mode"]["kind"] in {"incarnon", "cycle"} for _, row in available)
-        else ()
-    )
-    if mode is None and order:
-        available = sorted(
-            ((key, row) for key, row in available if row["mode"]["kind"] in order),
-            key=lambda entry: order.index(entry[1]["mode"]["kind"]),
-        )
-    return available
-
-
-def _other_bundled_melee_modes(entries, selected):
-    for mode, key in _MELEE_MODE_KEYS.items():
-        if key != selected and (row := entries.get(key)) and not row.get("buildIssue"):
-            yield mode, key, row
-
-
-def _bundled_mode_hint(modes, *, melee=False, default_cycle=False):
-    aliases = (
-        {"base": ("平砍", "base"), "heavy": ("重击", "heavy"), "slam": ("震地", "slam")}
-        if melee
-        else {
-            "base": ("主射", "base"),
-            "incarnon": ("灵化形态", "incarnon"),
-            "cycle": ("灵化", "cycle"),
-        }
-    )
+def _cycle_mode_hint(modes):
+    aliases = {"base": ("主射", "base"), "incarnon": ("灵化形态", "incarnon")}
     if uses_tc_pack():
         mode_names = ui("common.list_separator").join(
-            f"「{riven_rating.mode_label(mode, melee=melee)}」" for mode in modes
+            f"「{riven_rating.mode_label(mode)}」" for mode in modes
         )
     elif is_en():
         mode_names = ", ".join(f'"{aliases[mode][1]}"' for mode in modes)
     else:
         mode_names = "".join(f"「{aliases[mode][0]}」" for mode in modes)
-    if melee:
-        return ui("riven.build.add_to_switch_routes", modes=mode_names)
-    if default_cycle:
-        return ui("riven.build.showing_incarnon_cycle_by_default_add_to", modes=mode_names)
-    return ui("riven.build.add_to_switch_modes", modes=mode_names)
+    return ui("riven.build.showing_incarnon_cycle_by_default_add_to", modes=mode_names)
 
 
 def live_cycle_hint(weapon, catalog, *, require_analysis=True):
     modes = weapon_modes(weapon["engine_id"], catalog, None, require_analysis=require_analysis)
     kinds = {label for label, _ in modes}
     alternatives = [kind for kind in ("base", "incarnon") if kind in kinds]
-    return [_bundled_mode_hint(alternatives, default_cycle=True)] if alternatives else []
+    return [_cycle_mode_hint(alternatives)] if alternatives else []
 
 
 def _headshot_chance(weapon, target):
     return float(target.get("headshot", weapon in HEADSHOT_REQUIRED_WEAPONS or dc.DEFAULT_HEADSHOT))
-
-
-def _bundled_headshot_chance(document, row):
-    chance = (row or {}).get("mode", {}).get("headshotChance", document["target"]["headshotChance"])
-    if not damage_engine._bounded_number(chance, high=1):
-        raise ValueError("随包场景弱点率无效")
-    return chance
-
-
-def _bundled_target(document, row=None):
-    fields = document["target"]
-    return {
-        "enemyPath": fields["enemy"],
-        "enemyName": dc.DEFAULT_ENEMY,
-        "headshotChance": _bundled_headshot_chance(document, row),
-        "level": fields["level"],
-        "steelPath": fields["steelPath"],
-        "windowSeconds": fields["windowSeconds"],
-        "enemyEnhancements": fields["enemyEnhancements"],
-    }
-
-
-def _bundled_entries(document, weapon, target):
-    chance = _headshot_chance(weapon["path"], target or {})
-    return {
-        key: row
-        for key, row in document["weapons"][weapon["path"]].items()
-        if _bundled_headshot_chance(document, row) == chance
-    }
-
-
-async def loadout_references(target):
-    if (variant := bundled_variant(target, {})) is None:
-        return None
-    name, _ = _BUNDLED_FILES[variant]
-    return await asyncio.to_thread(_load_bundled, name)
-
-
-def loadout_reference(document, mode, scope, target, options):
-    """读取同一攻击、靶况及战斗条件下的无卡 DPS 和推荐赋能。"""
-    if document is None or options.keys() & {"innateElement", "innateElementValue", "kitgunParts"}:
-        return None
-    path, index, _ = scope
-    scenario = damage_engine.with_gauge_charging_headshots(
-        {"scenario": options.get("scenario", {}), "headshotChance": _headshot_chance(path, target)}
-    )["scenario"]
-    if scenario.get("aiming") is False:
-        scenario = {key: value for key, value in scenario.items() if key != "aiming"}
-    try:
-        key = mode if mode in {"heavy", "slam", "cycle"} else str(index)
-        row = _bundled_entries(document, {"path": path}, target).get(key)
-        if (
-            not row
-            or row.get("buildIssue")
-            or row["mode"]["kind"] != mode
-            or row["mode"]["index"] != index
-            or row["mode"].get("scenario", {}) != scenario
-            or row["capacity"][document["capacityColumns"].index("valid")] is not True
-            or not damage_engine._bounded_number(row["full_dps"])
-        ):
-            return None
-        arcanes = [
-            {
-                key: value
-                for key, value in _catalog_row(document, "arcanes", i).items()
-                if key in ("path", "rank", "stacks", "uptime") and value is not None
-            }
-            for i in row["arcanes"]
-        ]
-        exilus = (
-            _catalog_row(document, "exilus", row["exilus"]) if row["exilus"] is not None else {}
-        )
-        same_equipment = (
-            ("arcanes" not in options or options["arcanes"] == arcanes)
-            and (
-                options.get("exilus") in (None, {"mode": "auto"})
-                or all(exilus.get(key) == value for key, value in options["exilus"].items())
-            )
-            and (
-                "incarnonChoices" not in options
-                or options["incarnonChoices"] == row["incarnonChoices"]
-            )
-        )
-        return {"dps": row["full_dps"] if same_equipment else None, "arcanes": arcanes}
-    except (IndexError, KeyError, TypeError, ValueError):
-        return None
-
-
-def bundled_build_lines(document, weapon, mode, *, target=None):
-    if weapon is None:
-        return None
-    try:
-        melee = weapon["weaponType"] in {"melee", "zaw"}
-        entries = _bundled_entries(document, weapon, target)
-        valid = document["capacityColumns"].index("valid")
-        modes = [
-            (key, row)
-            for key, row in _bundled_modes(entries, mode, melee=melee)
-            if row["capacity"][valid] is True
-        ]
-        if not modes:
-            return None
-        kinds = tuple(dict.fromkeys(row["mode"]["kind"] for _, row in modes))
-        auto = mode is None and not melee and any(kind in {"incarnon", "cycle"} for kind in kinds)
-        priority = {"cycle": 0, "incarnon": 1, "base": 2} if auto else {"base": 0}
-        selected, row = min(
-            modes,
-            key=lambda entry: (
-                priority.get(entry[1]["mode"]["kind"], len(priority)),
-                entry[1]["mode"]["index"],
-            ),
-        )
-        alternatives = tuple(kind for kind in kinds if auto and kind != row["mode"]["kind"])
-        if melee:
-            alternatives = tuple(
-                kind
-                for kind, _, other in _other_bundled_melee_modes(entries, selected)
-                if other["capacity"][valid] is True
-            )
-        capacity = dict(zip(document["capacityColumns"], row["capacity"], strict=True))
-        slots = []
-        for mod in row["mods"]:
-            if mod is None:
-                slots.append(None)
-                continue
-            values = dict(zip(document["modColumns"], mod, strict=True))
-            slots.append({**_catalog_row(document, "mods", values.pop("mod")), **values})
-        if len(slots) != 8 or len(row["without"]) != 8:
-            return None
-        equipment = {
-            name: _catalog_row(document, name, row[name]) if row[name] is not None else None
-            for name in ("exilus", "stance")
-        }
-        equipment["arcanes"] = [_catalog_row(document, "arcanes", arc) for arc in row["arcanes"]]
-        target = _bundled_target(document, row)
-        replay = {
-            "full": row["full_dps"],
-            "without": {i: dps for i, dps in enumerate(row["without"]) if dps is not None},
-            "stats": dict(zip(document["statsColumns"], row["stats"], strict=True)),
-            "capacity": {
-                "capacity": capacity["used"],
-                "capacityLimit": capacity["limit"],
-                "assignments": [
-                    {"slot": i, "drain": mod["drain"]}
-                    for i, mod in enumerate(slots)
-                    if mod is not None
-                ],
-            },
-            "equipment": equipment,
-            "has_overguard": not target["enemyEnhancements"].get("noOverguard", True),
-            "serration_slot": row["serrationSlot"],
-        }
-        result = {
-            "weapon": {**weapon, "category": "Melee" if melee else ""},
-            "fireMode": row["mode"]["index"],
-            "evaluationScenario": row["mode"].get("scenario"),
-            "evaluationTarget": target,
-        }
-        return [
-            scenario_line(result),
-            *_fixed_build_lines(
-                target, slots, {"total": capacity["forma"]}, replay, (), melee=melee, bundled=True
-            ),
-            *evolution_lines(weapon, row["incarnonChoices"], reference=True),
-            *(
-                [
-                    _bundled_mode_hint(
-                        alternatives,
-                        melee=melee,
-                        default_cycle=auto and row["mode"]["kind"] == "cycle",
-                    )
-                ]
-                if alternatives
-                else []
-            ),
-        ]
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-        return None
-
-
-def _bundled_trait_rows(document, scene, sign, roll):
-    stats = document["stats"]
-    flags = document["flags"]
-    columns = document["columns"]
-    stat_id = document["statColumns"].index("stat_id")
-    suffix = roll[0] + "1"
-    element_builds = document.get("element_builds", ())
-    element_indices = scene.get("elem_builds", {}) if sign == "positive" else {}
-    decoded = []
-    for raw in scene[sign]:
-        row = dict(zip(columns, raw, strict=True))
-        unit = document["units"][row["unit"]]
-        bits = row["flags"]
-        element_index = element_indices.get(str(row["stat"]))
-        if isinstance(element_index, list):
-            index, tagged_roll = element_index
-            element_index = index if tagged_roll == int(suffix) else None
-        decoded.append(
-            _trait_result(
-                stats[row["stat"]][stat_id],
-                row["shown" + suffix],
-                unit,
-                sum(flag for name, flag in _TRAIT_FLAGS.items() if bits & flags.get(name, 0)),
-                row["pct" + suffix] if bits & flags["modeled"] else None,
-                element_builds[element_index] if element_index is not None else None,
-            )
-        )
-    return decoded
 
 
 def _trait_result(stat, shown, unit, flags, pct, element_build):
@@ -810,7 +411,75 @@ def _trait_result(stat, shown, unit, flags, pct, element_build):
     return riven_rating._TraitResult(stat, shown, unit, flags, None, pct, None, None, element_build)
 
 
-def _bundled_trait_summary(result, scene, rows, roll, *, melee):
+def _heat_reference(build):
+    """优先看成品面板。缺少面板时只注明已装备的火焰 MOD，避开混合元素。"""
+    damage_types = (build.get("stats") or {}).get("damageTypes")
+    if damage_types is not None and not damage_types.get("DT_FIRE"):
+        return ""
+    innate = build.get("innateElement")
+    if damage_types is None and innate:
+        element = innate.get("damageType") if isinstance(innate, dict) else innate
+        if element in {"DT_FREEZE", "DT_ELECTRICITY", "DT_POISON"}:
+            return ""
+    count = 0
+    for mod in build.get("mods") or ():
+        if not mod:
+            continue
+        record = dc.find_mod_exact(mod.get("nameEn") or mod.get("nameZh") or "") or {}
+        elements = (record.get("effects") or {}).get("elements") or {}
+        if damage_types is None and elements.keys() & {"cold", "electricity", "toxin"}:
+            return ""
+        if elements.get("heat", 0) > 0:
+            count += 1
+    if count:
+        return ui("riven.traits.heat_mods", count=count)
+    return ui("riven.traits.heat_damage") if damage_types else ""
+
+
+def _trait_reference(weapon, build, rows):
+    drivers, notes = [], []
+    crit_loss = any(
+        row.stat in {"crit_chance", "critical_chance"} and row.pct is not None and row.pct <= -3
+        for row in rows.get("positive", ())
+    )
+    for arcane in build.get("arcanes") or ():
+        path = arcane.get("path")
+        name = _equipment_name(arcane) or (term(path, "name").text if path else "")
+        if name:
+            rank = arcane.get("rank")
+            drivers.append(
+                ui("riven.build.rank", name=name, rank=rank) if rank is not None else name
+            )
+            if arcane.get("uptime") == 0:
+                continue
+            identity = path or arcane.get("nameEn")
+            if crit_loss and identity in (_MELEE_DUPLICATE, "Melee Duplicate"):
+                notes.append(ui("riven.traits.duplicate_crit_loss", name=name))
+            if identity in (_MELEE_INFLUENCE, "Melee Influence"):
+                drivers.append(ui("riven.traits.influence_spread"))
+
+    if choice := (build.get("incarnonChoices") or {}).get("tier5"):
+        path = weapon.get("path")
+        perks = riven_rating.display_names().get("incarnon", {}).get(path, {})
+        if (perk := perks.get(choice)) and (zh := _NONCRIT_EVOLUTIONS.get(perk[0])):
+            name = _equipment_name(
+                {"path": _evolution_identity(path, choice), "nameZh": zh, "nameEn": perk[0]}
+            )
+            drivers.append(ui("riven.traits.noncrit_evolution", name=name, choice=choice))
+            if crit_loss:
+                notes.append(ui("riven.traits.noncrit_loss"))
+
+    duration_loss = any(
+        row.stat == "status_duration" and row.pct is not None and row.pct <= -25
+        for row in rows.get("negative", ())
+    )
+    if duration_loss and (heat := _heat_reference(build)):
+        drivers.append(heat)
+        notes.append(ui("riven.traits.short_status_ticks"))
+    return drivers, notes
+
+
+def _live_trait_summary(result, scene, rows, roll, *, melee, drivers=()):
     ammo_stats = riven_rating._INCARNON_AMMO_STATS
     pure_form = scene.get("incarnon_form")
     positive = sorted(
@@ -841,7 +510,9 @@ def _bundled_trait_summary(result, scene, rows, roll, *, melee):
     lines = [
         ui("riven.build.single_trait_simulation", roll=roll),
         "· " + scenario_line(result).removeprefix("◆ "),
-        ui("riven.build.reference_dps_kpm", dps=f"{dps:,.0f}", kpm=f"{kpm:,.2f}"),
+        " · ".join(
+            (ui("riven.build.reference_dps_kpm", dps=f"{dps:,.0f}", kpm=f"{kpm:,.2f}"), *drivers)
+        ),
     ]
     weakpoint_note = ui("riven.build.n_100_weakpoint_n")
     charge_note = ui("riven.build.v_charge_only_v")
@@ -921,102 +592,6 @@ def _trait_condition_lines(result):
     return _combat_condition_lines(options)
 
 
-def _trait_card_lines(weapon, entries, roll, *, live=False):
-    lines, matrix = [], {}
-    enhancements = entries[0][1]["evaluationTarget"]["enemyEnhancements"]
-    variant = "default"
-    if not enhancements.get("noOverguard", True):
-        variant = "overguard"
-    elif enhancements.get("shieldOverride"):
-        variant = "shield"
-    for key, result, scene, rows in entries:
-        cycle = bool((result.get("evaluationScenario") or {}).get("incarnonCycle"))
-        scene = {
-            **scene,
-            "incarnon_cycle": cycle,
-            "incarnon_form": not cycle
-            and bool(_fire_mode(weapon, result["fireMode"]).get("isIncarnonForm")),
-        }
-        lines.extend(
-            _bundled_trait_summary(result, scene, rows, roll, melee=_is_melee_weapon(weapon))
-        )
-        matrix[key] = (_scenario_mode_label(result), {**scene, **rows})
-        if live:
-            lines.extend(_trait_condition_lines(result))
-    return lines + riven_rating.trait_matrix(
-        weapon, matrix, bundled_roll=roll, bundled_variant=variant, live=live
-    )
-
-
-def bundled_trait_lines(builds, document, weapon, mode, roll, *, target=None):
-    if document is None or weapon is None:
-        return None
-    try:
-        if builds["target"] != document["target"]:
-            return None
-        scenes = document["weapons"].get(weapon["path"], {})
-        build_modes = _bundled_entries(builds, weapon, target)
-        entries = []
-        displayed = set()
-        melee = weapon["weaponType"] in {"melee", "zaw"}
-        identity = {**weapon, "category": "Melee" if melee else ""}
-        for key, build in _bundled_modes(build_modes, mode, melee=melee):
-            kind = build["mode"]["kind"]
-            if key not in scenes or (mode is None and kind in displayed):
-                continue
-            scene = scenes[key]
-            if scene["baseline_dps"] != build["full_dps"] or _bundled_headshot_chance(
-                document, scene
-            ) != _bundled_headshot_chance(builds, build):
-                return None
-            rows = {
-                sign: _bundled_trait_rows(document, scene, sign, roll)
-                for sign in ("positive", "negative")
-            }
-            if any(rows.values()):
-                if kind in _INCARNON_MODES:
-                    displayed.add(kind)
-                entries.append(
-                    (
-                        key,
-                        {
-                            "weapon": identity,
-                            "evaluationTarget": _bundled_target(builds, build),
-                            "fireMode": build["mode"]["index"],
-                            "evaluationScenario": build["mode"].get("scenario"),
-                        },
-                        scene,
-                        rows,
-                    )
-                )
-                if len(entries) == 3:
-                    break
-        if not entries:
-            return None
-        lines = _trait_card_lines(identity, entries, roll)
-        if melee:
-            alternatives = [
-                kind
-                for kind, key, build in _other_bundled_melee_modes(build_modes, entries[0][0])
-                if (scene := scenes.get(key))
-                and scene["baseline_dps"] == build["full_dps"]
-                and (scene["positive"] or scene["negative"])
-            ]
-            if alternatives:
-                lines.append(_bundled_mode_hint(alternatives, melee=True))
-        return lines
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-        return None
-
-
-async def bundled_traits(target=None, options=None):
-    variant = bundled_variant(target, options)
-    if variant is None:
-        return None
-    _, name = _BUNDLED_FILES[variant]
-    return await asyncio.to_thread(_load_bundled, name)
-
-
 def _reported_identity(reply, *, empty_is_missing=False):
     identity = damage_engine.current_portable_identity().fields()
     fields = {key: reply[key] for key in identity if key in reply}
@@ -1062,6 +637,13 @@ class _LiveEngineIdentity:
         if fields != identity:
             self.confirmed = False
         return {**reply, **fields}
+
+
+def _persistent_cache_key(port, endpoint, request):
+    payload = {"endpoint": endpoint, "request": request}
+    if isinstance(key := damage_engine.portable_endpoint_key(port), str):
+        payload["server"] = key
+    return damage_engine.portable_replay_fingerprint(payload)
 
 
 def _read_live_result(path):
@@ -1141,25 +723,14 @@ def _reference_analysis_request(mode, catalog_weapon, options, roll):
 
 async def _trait_matrix_request(port, request):
     # 只有 404 代表版本不支持。通用便携请求会把 HTTP 状态压成同一种错误。
+    response = await damage_engine.portable_response(
+        port, _TRAIT_MATRIX_ENDPOINT, request, timeout=SOLVE_TIMEOUT_S
+    )
+    if response.status_code == 404:
+        return None
     try:
-        async with httpx.AsyncClient(
-            timeout=SOLVE_TIMEOUT_S, follow_redirects=False, trust_env=False
-        ) as client:
-            response = await client.post(
-                f"http://127.0.0.1:{port}{_TRAIT_MATRIX_ENDPOINT}", json=request
-            )
-        if response.status_code == 404:
-            return None
         result = response.json()
-    except (httpx.ConnectError, httpx.ConnectTimeout):
-        raise damage_engine.EngineUnreachable(
-            ui("riven.build.the_standalone_engine_is_offline_or_unreachable")
-        ) from None
-    except httpx.TimeoutException:
-        raise damage_engine.EngineTimeout(
-            ui("riven.build.the_request_timed_out_try_again_shortly")
-        ) from None
-    except (httpx.HTTPError, ValueError):
+    except ValueError:
         raise damage_engine.EngineError(
             ui("riven.build.the_standalone_engine_returned_an_invalid_response")
         ) from None
@@ -1167,7 +738,7 @@ async def _trait_matrix_request(port, request):
         error = result.get("error") if isinstance(result, dict) else None
         detail = error.get("message") if isinstance(error, dict) else ""
         message = ui("riven.build.these_traits_could_not_be_calculated")
-        detail = " ".join(str(detail or "").split())[:120]
+        detail = damage_engine.portable_diagnostic(port, detail)
         raise damage_engine.EngineBuildError(f"{message} · {detail}" if detail else message)
     return result
 
@@ -1224,8 +795,17 @@ def _live_trait_rows(scene, roll, *, headshot_chance=0.0):
 
 def live_trait_lines(result, roll):
     if (scene := result.get("matrix")) is None:
+        baseline = result.get("baseline") or {}
+        drivers, _ = _trait_reference(
+            result["weapon"], {"arcanes": _selected_arcanes(result), **baseline}, {}
+        )
         lines = [
             f"{scenario_line(result)} · {roll}",
+            *(
+                [ui("riven.traits.reference_drivers", drivers=" · ".join(drivers))]
+                if drivers
+                else []
+            ),
             *_trait_condition_lines(result),
             *trait_lines(result),
         ]
@@ -1233,21 +813,36 @@ def live_trait_lines(result, roll):
             lines.append(ui("riven.build.the_older_engine_did_not_finish_the"))
         lines.extend(_melee_incarnon_tier1_notes(result["weapon"]))
         return lines
-    return _trait_card_lines(
-        result["weapon"],
-        [
-            (
-                result["fireMode"],
-                result,
-                scene,
-                _live_trait_rows(
-                    scene, roll, headshot_chance=result["evaluationTarget"]["headshotChance"]
-                ),
-            )
-        ],
-        roll,
-        live=True,
-    )
+    weapon = result["weapon"]
+    target = result["evaluationTarget"]
+    enhancements = target["enemyEnhancements"]
+    variant = "default"
+    if not enhancements.get("noOverguard", True):
+        variant = "overguard"
+    elif enhancements.get("shieldOverride"):
+        variant = "shield"
+    fire_mode = result["fireMode"]
+    cycle = bool((result.get("evaluationScenario") or {}).get("incarnonCycle"))
+    scene = {
+        **scene,
+        "incarnon_cycle": cycle,
+        "incarnon_form": not cycle and bool(_fire_mode(weapon, fire_mode).get("isIncarnonForm")),
+    }
+    rows = _live_trait_rows(scene, roll, headshot_chance=target["headshotChance"])
+    drivers, notes = _trait_reference(weapon, result.get("build") or {}, rows)
+    return [
+        *_live_trait_summary(
+            result, scene, rows, roll, melee=_is_melee_weapon(weapon), drivers=drivers
+        ),
+        *notes,
+        *_trait_condition_lines(result),
+        *riven_rating.trait_matrix(
+            weapon,
+            {fire_mode: (_scenario_mode_label(result), {**scene, **rows})},
+            roll=roll,
+            variant=variant,
+        ),
+    ]
 
 
 async def _reference_traits(host, event, port, mode, catalog_weapon, options, roll, on_solve):
@@ -1255,9 +850,7 @@ async def _reference_traits(host, event, port, mode, catalog_weapon, options, ro
     request = damage_engine.with_portable_analysis_options(
         {"weapon": weapon, "fireMode": fire_mode, "profile": "standard", "roll": roll}, options
     )
-    identity = damage_engine.portable_replay_fingerprint(
-        {"endpoint": _TRAIT_MATRIX_ENDPOINT, "request": request}
-    )
+    identity = _persistent_cache_key(port, _TRAIT_MATRIX_ENDPOINT, request)
     service = host.damage_engine
     path = service.root / "portable-live-cache" / f"{identity}.json"
 
@@ -1296,7 +889,7 @@ async def _reference_traits(host, event, port, mode, catalog_weapon, options, ro
         return result
 
     return await service.riven_build_cache.get_or_fetch(
-        f"portable-traits:{port}:{identity}",
+        f"portable-traits:{damage_engine.portable_endpoint_key(port)}:{identity}",
         RESULT_TTL_S,
         solve,
         cache_if=lambda result: result.get("searchWork", {}).get("limited", 0) == 0,
@@ -1342,9 +935,7 @@ async def _reference_build(host, event, port, mode, catalog_weapon, options, *, 
         request["autoArcane"] = True
     if "incarnonChoices" not in fields:
         request["autoIncarnon"] = True
-    identity = damage_engine.portable_replay_fingerprint(
-        {"endpoint": "/api/build", "request": request}
-    )
+    identity = _persistent_cache_key(port, "/api/build", request)
     service = host.damage_engine
     path = service.root / "portable-live-cache" / f"{identity}.json"
 
@@ -1372,7 +963,9 @@ async def _reference_build(host, event, port, mode, catalog_weapon, options, *, 
         return result
 
     return await service.riven_build_cache.get_or_fetch(
-        f"portable-build:{port}:{identity}", RESULT_TTL_S, solve
+        f"portable-build:{damage_engine.portable_endpoint_key(port)}:{identity}",
+        RESULT_TTL_S,
+        solve,
     )
 
 
@@ -1701,7 +1294,7 @@ async def analyze(
         }
 
     return await service.riven_build_cache.get_or_fetch(
-        f"portable-result:{port}:{identity}",
+        f"portable-result:{damage_engine.portable_endpoint_key(port)}:{identity}",
         RESULT_TTL_S,
         solve,
         cache_if=lambda result: result["searchWork"]["limited"] == 0,
@@ -1840,7 +1433,9 @@ async def build_riven(
         }
 
     return await service.riven_build_cache.get_or_fetch(
-        f"portable-riven-build:{port}:{identity}", RESULT_TTL_S, solve
+        f"portable-riven-build:{damage_engine.portable_endpoint_key(port)}:{identity}",
+        RESULT_TTL_S,
+        solve,
     )
 
 
@@ -2033,6 +1628,10 @@ def _card_basis_line(result):
     )
 
 
+def _evolution_identity(path, code):
+    return f"{path}/evolution/{code}" if path else None
+
+
 def evolution_lines(weapon, choices, *, reference=False):
     """列出本次实际采用的进化，英文按同版本的武器路径与分支取显示数据。"""
     choices = choices or {}
@@ -2065,7 +1664,7 @@ def evolution_lines(weapon, choices, *, reference=False):
             else {}
         )
         if uses_tc_pack():
-            identity = f"{path}/evolution/{code}" if path else None
+            identity = _evolution_identity(path, code)
             label = (
                 _incarnon_form_name()
                 if code == "1-1"
@@ -2187,7 +1786,12 @@ async def _mod_gains(
     service, port, request, *, baseline_request=None, persistent=False, unspecified_polarity=False
 ):
     """用完整配装和各槽留空时的同靶 DPS 作对照。"""
-    fields = [damage_engine.current_portable_identity().fields(), port, request, baseline_request]
+    fields = [
+        damage_engine.current_portable_identity().fields(),
+        damage_engine.portable_endpoint_key(port),
+        request,
+        baseline_request,
+    ]
     if unspecified_polarity:
         fields.append("unspecifiedRivenPolarity")
     identity = hashlib.sha256(json.dumps(fields, sort_keys=True).encode())
@@ -2195,9 +1799,7 @@ async def _mod_gains(
 
     async def fetch():
         if persistent:
-            disk_key = damage_engine.portable_replay_fingerprint(
-                {"endpoint": "/api/simulate", "request": request}
-            )
+            disk_key = _persistent_cache_key(port, "/api/simulate", request)
             path = service.root / "portable-live-cache" / f"{disk_key}.json"
             if (cached := await asyncio.to_thread(_read_live_result, path)) is not None:
                 try:
@@ -2642,12 +2244,9 @@ async def build_view(host, port, result, *, with_riven=False, options=None):
         or result.get("exilus")
         or "arcanes" in result
         or result.get("arcaneStates")
-        or result.get("referenceDps")
     )
     if with_riven:
         lines.append(_card_basis_line(result))
-        if not customized:
-            lines.extend(comparison_lines(result))
 
     service = host.damage_engine
     weapon = result["weapon"]
@@ -2697,13 +2296,6 @@ async def build_view(host, port, result, *, with_riven=False, options=None):
             gain = (replay["full"] / baseline - 1) * 100
             gain_line = ui(
                 "riven.build.no_riven_build_under_the_same_conditions",
-                baseline=f"{baseline:,.0f}",
-                gain=f"{gain:+.1f}",
-            )
-        elif not limited and (baseline := result.get("referenceDps", 0)) > 0 and "full" in replay:
-            gain = (replay["full"] / baseline - 1) * 100
-            gain_line = ui(
-                "riven.build.bundled_no_riven_build_under_the_same",
                 baseline=f"{baseline:,.0f}",
                 gain=f"{gain:+.1f}",
             )
@@ -2896,7 +2488,6 @@ def _fixed_build_lines(
     limited=False,
     analysis_equipment=None,
     melee=False,
-    bundled=False,
     unspecified_polarity=False,
 ):
     lines = []
@@ -2909,13 +2500,10 @@ def _fixed_build_lines(
             if replay["has_overguard"]
             else ""
         )
-        source = (
-            ui("riven.build.bundled_reference") if bundled else ui("riven.build.standalone_engine")
-        )
         lines.append(
             ui(
                 "riven.build.average_dps_over_s",
-                source=source,
+                source=ui("riven.build.standalone_engine"),
                 secs=f"{secs:g}",
                 full=f"{full:,.0f}",
                 defense=defense,
@@ -2966,8 +2554,6 @@ def _fixed_build_lines(
         index = 9 if melee else 8
         innate = original_polarities[index] if len(original_polarities) > index else None
         forms += int(exilus["slotPolarity"] != innate)
-    if bundled:
-        forms = plan["total"]
     forma = ui("riven.build.forma", forms=forms) if with_riven or replay else ""
     lines.append("◆ " + " · ".join(part for part in (heading, capacity, forma) if part))
     lines.append(ui("riven.build.slot_mod_rank_drain_polarity_dps_without"))
@@ -2984,10 +2570,10 @@ def _fixed_build_lines(
         else:
             name = _equipment_name(mod)
         used_slot = str(drains.get(index, "—"))
-        polarity = mod["slotPolarity"] if bundled else changes.get(str(index))
+        polarity = changes.get(str(index))
         if with_riven and "polarity" in plan["placement"][index]:
             polarity = plan["placement"][index]["polarity"]
-        elif not bundled and polarity is None and index < len(original_polarities):
+        elif polarity is None and index < len(original_polarities):
             polarity = original_polarities[index]
         polarity = (
             ui("riven.build.riven_polarity")
@@ -3087,185 +2673,6 @@ def _equipment_lines(equipment, *, verified):
             name += f" · {polarity}"
         lines.append(ui("riven.build.stance", name=name))
     return lines
-
-
-@lru_cache(maxsize=1)
-def _comparison_catalog():
-    try:
-        path = Path(__file__).resolve().parent / "data" / "riven_reroll_comparisons.json"
-        raw = json.loads(path.read_bytes())
-        if raw["engineFingerprint"] == FINGERPRINT and raw["metric"] == "windowedDps":
-            return {
-                (entry["weapon"], entry["fireMode"], entry["contextHash"]): entry
-                for entry in raw["entries"]
-            }
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return {}
-
-
-def prepared_replay_request(result, options):
-    """按预计算底表的实际槽位重建请求，再叠加本次指定的辅装和工况。"""
-    if result.get("engineFingerprint") != FINGERPRINT:
-        return None
-    if not isinstance(
-        options, dict
-    ) or options.keys() - damage_engine.PortableReplayOptions.__optional_keys__ - {
-        "benchmarkTarget"
-    }:
-        raise damage_engine.EngineError(ui("riven.build.engine_options_conflict_with_the_request"))
-    key = (result["weapon"]["path"], result["fireMode"], result["contextHash"])
-    view = _comparison_catalog().get(key, {}).get("noRivenBuild")
-    if view is None:
-        return None
-    if options.get("exilus") == {"mode": "auto"}:
-        return None
-    request = view.get("request")
-    if request is None:
-        request = build_replay_request(
-            {**result, "evaluationTarget": view["target"]},
-            view["weapon"]["path"],
-            view["slots"],
-            view["replay"]["polarities"],
-            view["route"],
-        )
-    if "benchmarkTarget" in options:
-        target = options["benchmarkTarget"]
-        damage_engine.validate_benchmark_target(target)
-        request = {**request, **target}
-    options = {key: value for key, value in options.items() if key != "benchmarkTarget"}
-    if isinstance(options.get("scenario"), dict):
-        request = dict(request)
-        scenario = request.pop("scenario", {})
-        options = {**options, "scenario": {**scenario, **options["scenario"]}}
-    request = damage_engine.with_portable_replay_options(request, options)
-    return damage_engine.with_gauge_charging_headshots(request)
-
-
-def prepared_traits(result, *, replay_request=None):
-    """新工况可指定原固定配装请求，仅读取具有相同请求指纹的预计算。"""
-    if result.get("engineFingerprint") != FINGERPRINT or result.get("scoreMetric") != "windowedDps":
-        return None
-    try:
-        key = (result["weapon"]["path"], result["fireMode"], result["contextHash"])
-        reference = _comparison_catalog()[key]["fixedTraitReference"]
-        if replay_request is not None:
-            required = {
-                "weapon",
-                "fireMode",
-                "enemy",
-                "level",
-                "steelPath",
-                "headshotChance",
-                "windowSeconds",
-                "metric",
-                "damageModel",
-                "mods",
-                "slotPolarities",
-                "enemyEnhancements",
-                "armourStrip",
-                "elementalArmourStrip",
-                "incarnonChoices",
-            }
-            if (
-                not required <= replay_request.keys()
-                or (replay_request["weapon"], replay_request["fireMode"]) != key[:2]
-                or reference.get("replayContextHash")
-                != damage_engine.portable_replay_fingerprint(replay_request)
-            ):
-                return None
-        baseline = reference["baselineScore"]
-        if type(baseline) not in (float, int) or not math.isfinite(baseline) or baseline <= 0:
-            return None
-        scenario = result.get("evaluationScenario") or {}
-        cycle = bool(scenario.get("incarnonCycle"))
-        mode_meta = _fire_mode(result["weapon"], result["fireMode"])
-        title = _scenario_mode_label(result)
-        rows = {"positive": [], "negative": []}
-        for line in reference["rows"]:
-            sid = TRAIT_IDS[line["code"]]
-            negative = line["negative"]
-            inverted = sid == "weapon_recoil"
-            signed = -line["value"] if negative != inverted else line["value"]
-            if sid.startswith("damage_to_"):
-                shown, unit = 1 + signed / 100, "x"
-            else:
-                shown, unit = signed, line["unit"]
-            flags = riven_rating._TRAIT_SPLICED if line["fusion"] else 0
-            score = line.get("score")
-            change = None
-            if type(score) in (float, int) and math.isfinite(score) and score >= 0:
-                change = (score / baseline - 1) * 100
-                if not math.isfinite(change):
-                    change = None
-            if change is None and (score is not None or line.get("pct") is not None):
-                flags |= riven_rating._TRAIT_REPLAY_REQUIRED
-            direction = "negative" if negative else "positive"
-            rows[direction].append((sid, shown, unit, flags, None, change, None, None))
-    except (KeyError, OverflowError, TypeError, ValueError):
-        return None
-    return title, {
-        **rows,
-        "incarnon_form": not cycle and bool(mode_meta.get("isIncarnonForm")),
-        "incarnon_cycle": cycle,
-    }
-
-
-def comparison_lines(result):
-    """展示与本次完整模拟同工况的离线候选，沿用实时计算的无卡与实卡分数。"""
-    if (
-        result.get("engineFingerprint") != FINGERPRINT
-        or result.get("scoreMetric") != "windowedDps"
-        or result.get("searchWork", {}).get("limited") != 0
-    ):
-        return []
-    try:
-        key = (result["weapon"]["path"], result["fireMode"], result["contextHash"])
-        entry = _comparison_catalog().get(key)
-        if entry is None:
-            return []
-        scores = result["scoringValues"]
-        base, actual, candidate = scores["baseline"], scores["actual"], entry["score"]
-        if any(
-            type(score) not in (float, int) or not math.isfinite(score) or score < 0
-            for score in (base, actual, candidate)
-        ):
-            return []
-        traits = []
-        for line in entry["stats"]:
-            sid = TRAIT_IDS[line["code"]]
-            label = riven_rating.stat_label(sid, melee=sid in MELEE_CODES)
-            value = line["value"]
-            direction = (
-                ui("riven.build.malus_direction")
-                if line["negative"]
-                else ui("riven.build.bonus_direction")
-            )
-            if sid.startswith("damage_to_"):
-                multiplier = 1 + (-1 if line["negative"] else 1) * value / 100
-                shown = f"×{multiplier:.2f}"
-            else:
-                unit = {
-                    "punch_through": "m",
-                    "range": "m",
-                    "combo_duration": "s",
-                    "initial_combo": "",
-                    "parry_angle": "°",
-                }.get(sid, "%")
-                shown = f"{value:.1f}{unit}"
-            traits.append(f"{direction} {label} {shown}")
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return []
-    return [
-        ui("riven.build.same_scenario_comparison"),
-        ui(
-            "riven.build.no_riven_current_riven_reference_riven_dps",
-            base=f"{base:,.0f}",
-            actual=f"{actual:,.0f}",
-            candidate=f"{candidate:,.0f}",
-        ),
-        ui("riven.build.candidate_traits_modeled_max_rolls") + " / ".join(traits),
-    ]
 
 
 def _recommendation_label(label):

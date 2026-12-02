@@ -17,65 +17,44 @@ from __future__ import annotations
 import copy
 import math
 import re
-from dataclasses import dataclass
 from statistics import median
 
 from . import base_worker as base
 from .annotation_fields import exact_annotated_name
+from .layout_candidate import (
+    _bands,
+    _bounds,
+    _has_ordered_structure,
+    _independent_title_rows,
+    _rank_anchor,
+    _rows,
+    _source,
+    exact_stat_suffix_rows,
+    footer_companions,
+    has_independent_titles,
+    has_lateral_card_fragment,
+    preview_source_ids,
+    stat_components,
+    stat_suffix_rows,
+    title_text,
+    title_weapon,
+)
 
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _LATIN_WORD = re.compile(r"[A-Za-z]{3,}")
-_SIGN = "+＋\\-−–—－"
+_SIGN = r"+＋\-−–—－\ufe63"
 # 词条起头：符号+数字，或带小数的乘数（x1.57）。「x2 for Bows」这类括注没有小数，不算。
-_VALUE_START = re.compile(rf"^[{_SIGN}]\s*\d|^[x×]\s*\d+[.,]\d")
+_VALUE_START = re.compile(rf"^[{_SIGN}]\s*\d|^[x×]\s*\d+[.,]\d", re.I)
 # 行首图标被 OCR 读成的杂字（锁形图标常读成 0 / O / @ 等），最多一个字符。
 _LEAD_NOISE = re.compile(
-    rf"^\s*(?:[0-9OoQ@&•·◆◇*#]|[^\w\s{_SIGN}x×(])?\s*(?=[{_SIGN}]\s*\d|[x×]\s*\d)"
+    rf"^\s*(?:[0-9OoQ@&•·◆◇*#]|[^\w\s{_SIGN}x×(（])?\s*(?=[{_SIGN}]\s*\d|[x×]\s*\d)",
+    re.I,
 )
 _VALUE_TOKEN = re.compile(
-    rf"^(?P<value>(?:[{_SIGN}]|[x×])\s*\d+(?:[.,]\d+)?\s*[%％]?)\s*(?P<rest>.*)$"
+    rf"^(?P<value>(?:[{_SIGN}]|[x×])\s*\d+(?:[.,]\d+)?\s*[%％]?)\s*(?P<rest>.*)$",
+    re.I,
 )
-_FOOTER = re.compile(r"^\W*(?:MR|PM|MASTERY)(?=[\s\d\W]|$)")
 _HIDDEN = re.compile(r"^[^\w?？¿]*[?？¿]\s*[?？¿i•·]*[^\w]*$")
-
-
-@dataclass(frozen=True)
-class _Row:
-    index: int
-    text: str
-    left: float
-    top: float
-    right: float
-    bottom: float
-
-    @property
-    def cx(self):
-        return (self.left + self.right) / 2
-
-    @property
-    def cy(self):
-        return (self.top + self.bottom) / 2
-
-    @property
-    def height(self):
-        return self.bottom - self.top
-
-
-def _rows(raw):
-    rows = []
-    for index, value in enumerate(raw.get("rows", [])):
-        try:
-            xs = [float(point[0]) for point in value["quad"]]
-            ys = [float(point[1]) for point in value["quad"]]
-            text = str(value.get("text", "")).strip()
-        except (KeyError, TypeError, ValueError, IndexError):
-            continue
-        if not text or not xs or not all(math.isfinite(v) for v in xs + ys):
-            continue
-        row = _Row(index, text, min(xs), min(ys), max(xs), max(ys))
-        if row.right > row.left and row.bottom > row.top:
-            rows.append(row)
-    return rows
 
 
 def _strip_lead(text):
@@ -86,39 +65,33 @@ def _is_value(text):
     return bool(_VALUE_START.match(_strip_lead(text)))
 
 
-def _is_footer(text):
-    return bool(_FOOTER.match(text)) and not _is_value(text)
+def card_languages(raw):
+    """由数值行附近的词名分流，允许同一行被元素图标切框。"""
+    rows = _rows(raw)
+    values = [row for row in rows if _is_value(row.text)]
+    if len(values) < 2:
+        return False, False
+    height = median(row.height for row in values)
+    english = chinese = 0
+    for row in values:
+        text = _strip_lead(row.text)
+        if not (_CJK.search(text) or _LATIN_WORD.search(text)):
+            for neighbor in stat_suffix_rows(
+                rows, row, height, lambda other: _is_value(other.text), _rank_anchor
+            ):
+                text += " " + neighbor.text
+                if _CJK.search(text) or _LATIN_WORD.search(text):
+                    break
+        if _CJK.search(text):
+            chinese += 1
+        elif _LATIN_WORD.search(text):
+            english += 1
+    return english >= 2, chinese >= 2
 
 
 def is_english_card(raw):
-    """卡面语言分流：中文卡的词条行全是汉字词名，图标杂字最多零星一两个汉字。"""
-    texts = [str(row.get("text", "")) for row in raw.get("rows", []) if isinstance(row, dict)]
-    if sum(len(_CJK.findall(text)) >= 2 for text in texts) >= 2:
-        return False
-    return sum(_is_value(text) and bool(_LATIN_WORD.search(text)) for text in texts) >= 2
-
-
-def _bands(rows, height):
-    groups = []
-    for row in sorted(rows, key=lambda r: (r.cy, r.left)):
-        if groups and abs(row.cy - median(r.cy for r in groups[-1])) <= 0.45 * height:
-            groups[-1].append(row)
-        else:
-            groups.append([row])
-    return [sorted(group, key=lambda r: r.left) for group in groups]
-
-
-def _source(rows):
-    return {"ids": [row.index for row in rows], "text": " ".join(row.text for row in rows)}
-
-
-def _bounds(rows):
-    return [
-        min(r.left for r in rows),
-        min(r.top for r in rows),
-        max(r.right for r in rows),
-        max(r.bottom for r in rows),
-    ]
+    english, chinese = card_languages(raw)
+    return english and not chinese
 
 
 def _empty(raw, reason, diagnostics):
@@ -145,7 +118,7 @@ def _clean_stat(text, name_ok):
         return text, None
     value, rest = match["value"], match["rest"]
     # 数值与词名之间的非字母字符只可能是元素图标杂字（词名都以字母或括号起头）。
-    junk = re.match(r"^[^A-Za-z(]*", rest).group(0)
+    junk = re.match(r"^[^\w(（+＋\-−–—－%％×]*", rest).group(0)
     name = rest[len(junk) :]
     # 元素图标偶尔被读成一个字母（可带一个标点）贴在词名前（「XImpact」「S Toxin」「C:Magnetic」），
     # 去掉后须整名命中。
@@ -154,12 +127,12 @@ def _clean_stat(text, name_ok):
         if one and name_ok(name[one.end() :]):
             junk, name = junk + one.group(0), name[one.end() :]
     junk = junk.strip()
-    if not removed and not junk:
+    if not (removed or junk) or not name_ok(name):
         return text, None
     return f"{value.strip()} {name}".strip(), {"prefix": removed or None, "icon_text": junk or None}
 
 
-def analyze(raw, exact_name):
+def analyze(raw, exact_name, *, weapon_matches=lambda _: False):
     """推断唯一英文卡区；输出字段与中文版面层一致，另带 layout_language=en。"""
 
     def name_ok(name):
@@ -185,31 +158,14 @@ def analyze(raw, exact_name):
         return _empty(raw, "insufficient_value_rows", diagnostics)
     height = median(row.height for row in values)
     diagnostics["line_height"] = height
-    anchors = [row for row in rows if _is_footer(row.text)]
+    diagnostics["upgrade_preview_ids"] = preview_source_ids(rows, height)
+    anchors = [row for row in rows if _rank_anchor(row)]
+    independent_titles = _independent_title_rows(rows, weapon_matches)
+    boundaries = anchors + independent_titles
 
     # 数值行按「同列且垂直相近」连成卡区候选；中间夹着折行也不超过 4.2 行高。
-    graph = {row.index: set() for row in values}
-    for offset, a in enumerate(values):
-        for b in values[offset + 1 :]:
-            if abs(a.cy - b.cy) <= 4.2 * height and abs(a.cx - b.cx) <= 3.0 * height:
-                graph[a.index].add(b.index)
-                graph[b.index].add(a.index)
-    by_id = {row.index: row for row in values}
-    seen, clusters = set(), []
-    for row in values:
-        if row.index in seen:
-            continue
-        pending, component = [row.index], []
-        while pending:
-            index = pending.pop()
-            if index in seen:
-                continue
-            seen.add(index)
-            component.append(by_id[index])
-            pending.extend(graph[index] - seen)
-        if len(_bands(component, height)) >= 2:
-            clusters.append(sorted(component, key=lambda r: r.cy))
-            diagnostics["candidate_regions"].append(_bounds(component))
+    clusters = list(stat_components(values, height, boundaries))
+    diagnostics["candidate_regions"] = [_bounds(cluster) for cluster in clusters]
 
     def footer_of(cluster):
         left, _, right, _ = _bounds(cluster)
@@ -223,17 +179,34 @@ def analyze(raw, exact_name):
         return min(near, key=lambda a: a.cy) if near else None
 
     if len(clusters) > 1:
-        # 拼接/洗卡整屏里还有 GAIN 栏等数值列：只认下方带段位页脚的那一列。
-        with_footer = [cluster for cluster in clusters if footer_of(cluster)]
-        if len(with_footer) == 1:
-            clusters = with_footer
+        # 排除 GAIN 等没有独立卡名的界面数值，保留各自有标题的裁边卡。
+        supported = [
+            cluster
+            for cluster in clusters
+            if _has_ordered_structure(rows, anchors, cluster, height, weapon_matches)
+        ]
+        if len(supported) == 1:
+            clusters = supported
     if len(clusters) != 1:
         if clusters:
             diagnostics["ambiguities"].append("multiple_value_columns")
         return _empty(raw, "ambiguous_regions" if clusters else "no_supported_region", diagnostics)
+    if has_lateral_card_fragment(values, clusters[0], independent_titles, height):
+        diagnostics["ambiguities"].append("multiple_value_columns")
+        return _empty(raw, "ambiguous_regions", diagnostics)
 
     cluster = clusters[0]
-    left, _, right, _ = _bounds(cluster)
+
+    def has_exact_name(parts):
+        text = _source(parts)["text"]
+        cleaned, _ = _clean_stat(text, name_ok)
+        match = _VALUE_TOKEN.match(_strip_lead(cleaned))
+        return bool(match and name_ok(match["rest"]))
+
+    suffixes = exact_stat_suffix_rows(
+        rows, cluster, height, lambda row: _is_value(row.text), _rank_anchor, has_exact_name
+    )
+    left, _, right, _ = _bounds(cluster + suffixes)
     center = median(r.cx for r in cluster)
     first_y, last_y = cluster[0].cy, cluster[-1].cy
     footer = footer_of(cluster)
@@ -243,13 +216,23 @@ def analyze(raw, exact_name):
         # 后半段离列中心很远但仍在列内；相邻卡露出的文字在范围之外。
         return left - 2 * height <= row.left and row.right <= right + 2 * height
 
-    footer_rows = (
-        [r for r in rows if abs(r.cy - footer.cy) <= 0.6 * height and r.top >= last_y]
-        if footer
-        else []
+    previous_footer = max(
+        (r.cy for r in anchors if r.cy < first_y and in_column(r)), default=-math.inf
     )
+    companion_anchors = [
+        r for r in anchors if footer and abs(r.cy - footer.cy) <= 0.45 * height and in_column(r)
+    ]
+    if footer and footer not in companion_anchors:
+        companion_anchors.append(footer)
+    companions = footer_companions(
+        [r for r in rows if in_column(r) and r not in anchors],
+        companion_anchors,
+        height,
+        max(r.bottom for r in cluster),
+    )
+    footer_rows = [r for r in rows if r in companion_anchors or r.index in companions]
     footer_ids = {r.index for r in footer_rows}
-    limit = footer.cy - 0.6 * height if footer else last_y + 4.2 * height
+    limit = footer.cy if footer else last_y + 4.2 * height
     body = [
         r
         for r in rows
@@ -258,14 +241,23 @@ def analyze(raw, exact_name):
         and r.index not in footer_ids
         and r not in anchors
     ]
-    lines, sources, unresolved = [], [], []
+    lines, sources = [], []
+    unresolved = [
+        r.index
+        for r in rows
+        if footer
+        and footer.cy <= r.cy <= footer.cy + (1.5 if _is_value(r.text) else 0.6) * height
+        and in_column(r)
+        and r not in anchors
+        and r.index not in companions
+    ]
     previous_bottom = None
     for band in _bands(body, height):
         text = " ".join(r.text for r in band)
         gap_ok = (
             previous_bottom is None or min(r.top for r in band) - previous_bottom <= 1.6 * height
         )
-        if _is_value(text):
+        if _is_value(text) or any(_is_value(row.text) for row in band):
             sources.append({"rows": list(band)})
         elif _HIDDEN.match(text) and ("?" in text or "？" in text or "¿" in text):
             sources.append({"rows": list(band), "hidden": True})
@@ -305,6 +297,7 @@ def analyze(raw, exact_name):
         for r in rows
         if in_column(r)
         and first_y - 6.0 * height <= r.cy < first_y - 0.45 * height
+        and previous_footer < r.cy
         and r not in anchors
         and not _is_value(r.text)
         # 标题框要有拉丁字母或问号，且不小于半个行高；装饰被读成的极小杂字框不进标题。
@@ -321,16 +314,12 @@ def analyze(raw, exact_name):
         title_groups.insert(0, band)
         edge = min(r.top for r in band)
     title_lines = [_source(group)["text"] for group in title_groups]
-    title_raw = None
-    for line in title_lines:
-        title_raw = (
-            line
-            if title_raw is None
-            else (title_raw + line if title_raw.endswith("-") else f"{title_raw} {line}")
-        )
+    title_raw = title_text(title_lines)
     tokens = (title_raw or "").split()
-    # 末词是紫卡名（含「???」拼接预览）；只裁掉这一个词，不校正任何字。
-    weapon = " ".join(tokens[:-1]) or None
+    weapon = title_weapon(title_lines, weapon_matches, english=True)
+    if has_independent_titles(title_lines, weapon_matches):
+        diagnostics["ambiguities"].append("multiple_independent_titles")
+        return _empty(raw, "ambiguous_regions", diagnostics)
     title = [r for group in title_groups for r in group]
 
     used = title + [r for item in sources for r in item["rows"]]
@@ -346,7 +335,7 @@ def analyze(raw, exact_name):
     diagnostics.update(
         title_raw=title_raw,
         title_lines=title_lines,
-        riven_name=tokens[-1] if tokens else None,
+        riven_name=tokens[-1] if tokens and weapon != title_raw else None,
         splice_preview=bool(tokens) and tokens[-1].strip("?？") == "",
         seed_ids=sorted(r.index for r in cluster),
         column_center=center,
@@ -375,14 +364,19 @@ def replay(payload, *, exact, weapon_catalog):
 
     validate_input(payload)
     raw = copy.deepcopy(payload["raw"])
-    analysis = analyze(raw, exact)
+    analysis = analyze(
+        raw,
+        exact,
+        weapon_matches=lambda name: (
+            weapon_catalog.get("available")
+            and base.weapon_identity.name_matches(name, weapon_catalog)
+        ),
+    )
     structured, semantics = base.project_semantics(analysis, weapon_catalog)
     geometry = base.line_geometry(raw, analysis.get("line_sources", []), structured["lines"])
     state, reasons = base.recognition_state(analysis, structured, semantics, geometry, [])
     diagnostics = analysis.get("diagnostics", {})
-    if diagnostics.get("splice_preview"):
-        state = "partial" if analysis.get("accepted_region") else "rejected"
-        reasons.append("拼接预览卡：标题或词条含 ??? 未决项，不是成品紫卡")
+    can_confirm = state == "accepted"
     if diagnostics.get("cleaned_lines") and state == "accepted":
         state = "partial"
     if diagnostics.get("cleaned_lines"):
@@ -390,8 +384,11 @@ def replay(payload, *, exact, weapon_catalog):
     parsed_count = len(semantics.get("parser_positive", [])) + len(
         semantics.get("parser_negative", [])
     )
-    if parsed_count + base_hidden(structured["lines"]) != len(structured["lines"]):
+    if not diagnostics.get("upgrade_preview_ids") and parsed_count + base_hidden(
+        structured["lines"]
+    ) != len(structured["lines"]):
         state = "partial" if analysis.get("accepted_region") else "rejected"
+        can_confirm = False
         reasons.append("解析词条数量与来源词条行数量不一致，保留缺项/重复冲突")
     return {
         "status": "ok",
@@ -405,6 +402,7 @@ def replay(payload, *, exact, weapon_catalog):
         "line_geometry": geometry,
         "recognition_state": state,
         "recognition_reasons": reasons,
+        "crop_confirmation_allowed": can_confirm,
         "prefix_recovered_lines": len(diagnostics.get("cleaned_lines", [])),
         "original_structured_before_recovery": structured,
         "action": None if state == "accepted" else "本地结果需核对，请补清晰原图或文字输入。",

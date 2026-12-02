@@ -690,6 +690,21 @@ async def group_policy_checks() -> None:
         async def send(text, group="one", admin=True):
             return [v async for v in obj.on_message(Event(text, group, admin))]
 
+        def isolated_event(text, sender, admin):
+            event = Event(text, "squad", admin)
+            event.get_platform_id = lambda: "test"
+            event.get_sender_id = lambda: sender
+            event.unified_msg_origin = f"test:GroupMessage:{sender}_squad"
+            event.message_obj = types.SimpleNamespace(session_id="squad")
+            return event
+
+        admin_event = isolated_event(".禁用 wr", "admin", True)
+        member_event = isolated_event("wr 绝路", "member", False)
+        _ = [v async for v in obj.on_message(admin_event)]
+        check(
+            "隔离群的禁用策略对同群其他成员生效",
+            not [v async for v in obj.on_message(member_event)],
+        )
         await send(".禁用 wr", admin=False)
         check("普通成员不能修改禁用列表", await send("wr 绝路") == ["route:wr 绝路"])
         await send(".禁用 wr")
@@ -715,6 +730,55 @@ async def group_policy_checks() -> None:
         )
         await send(".别名 删除 刷取路线")
         check("删除别名后停止路由", await send("刷取路线 Wisp Prime") == [])
+
+        check(
+            "管理指令的语言与文字后缀不占用参数",
+            await send(".禁用 wr -w -en") == ["Disabled: wr"]
+            and await send("wr") == ["本群已关闭该指令"],
+        )
+        await send(".启用 wr -w")
+        check(
+            "缺失的语言包先提示安装",
+            await send(".禁用 wr -tc") == [plugin.i18n.install_guide("tc")]
+            and await send("wr") == ["route:wr"],
+        )
+        check("未识别的点号指令放行", await send(".unknown wr -tc") == [])
+        for command in (".禁用 wr", ".别名 添加 查卡 wr", ".早报 开启"):
+            check(
+                f"私聊不能修改群设置 {command}",
+                await send(command, group="") == [plugin.i18n.format_ui("admin.group_only")],
+            )
+
+        umo = Event("").unified_msg_origin
+        before = obj.groups.get(umo)
+        for command in (".平台 ps extra", ".开启 推送 extra", ".语言 en extra"):
+            reply = await send(command)
+            check(f"多余参数不写群配置 {command}", bool(reply) and obj.groups.get(umo) == before)
+        with (
+            plugin.i18n.use_lang("en"),
+            patch.object(obj.groups, "_write_atomic", side_effect=OSError()),
+        ):
+            for command in (".平台 ps", ".语言 en", ".开启 推送", ".禁用 wr", ".别名 添加 查卡 wr"):
+                reply = await send(command + " -en")
+                check(
+                    f"写盘失败返回本地化提示 {command}",
+                    reply == [plugin.i18n.format_ui("admin.save_failed")]
+                    and obj.groups.get(umo) == before,
+                )
+            direct = await obj._handle_admin(Event(""), ".禁用 wr")
+            check(
+                "直接管理入口返回相同写盘错误",
+                direct.raw_text == plugin.i18n.format_ui("admin.save_failed"),
+            )
+        check("写盘失败后群设置仍可重载", GroupStore(path).get(umo) == before)
+
+        member = Event("", admin=False)
+        member.get_sender_id = lambda: "7"
+        for malformed in ("17", {"7": True}, ["17"]):
+            obj.cfg["super_admins"] = malformed
+            check(f"超管名单须整项匹配 {malformed!r}", not obj._is_admin(member))
+        obj.cfg["super_admins"] = [7]
+        check("数字超管 ID 整项匹配", obj._is_admin(member))
 
 
 async def digest_checks() -> None:

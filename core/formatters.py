@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import threading
+import unicodedata
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -60,7 +62,7 @@ def parse_iso(value: object) -> Optional[datetime]:
 
 
 def bounty_expiry(value: object) -> Optional[datetime]:
-    """赏金 oracle 返回 UTC ISO 时间或 Unix 毫秒（数字或十进制串）。"""
+    """赏金 Oracle 返回 UTC ISO 时间或 Unix 秒、毫秒。"""
     if isinstance(value, str):
         value = value.strip()
         if not value.isdecimal():
@@ -68,8 +70,8 @@ def bounty_expiry(value: object) -> Optional[datetime]:
     elif type(value) not in (int, float):
         return None
     try:
-        milliseconds = float(value)
-        if milliseconds > 0:
+        milliseconds = de_worldstate._ms(value)
+        if milliseconds is not None and milliseconds > 0:
             return datetime.fromtimestamp(milliseconds / 1000, timezone.utc)
     except (ValueError, OSError, OverflowError):
         pass
@@ -374,6 +376,8 @@ _TC_DUVIRI_MOODS = {
 
 def _cycle_display_state(key: str, cycle: dict) -> str:
     phase = (cycle.get("state") or "").casefold()
+    if phase in ("", "unknown"):
+        return ui("cycles.state_missing")
     if i18n.uses_tc_pack():
         if key == "duviri":
             return _TC_DUVIRI_MOODS.get(phase, ui("cycles.state_missing"))
@@ -443,7 +447,7 @@ def fmt_cetus(*cycles: Optional[dict]) -> tuple[str, list[str]]:
             if i18n.is_en()
             else f"· {name}{S}{state}{S}{row_remaining}"
         )
-        if key == "earth":
+        if key == "earth" and isinstance(c.get("isDay"), bool):
             plants = (EARTH_PLANTS if not i18n.is_en() else _EARTH_PLANTS_EN).get(
                 "day" if c.get("isDay") else "night", ()
             )
@@ -749,12 +753,15 @@ def fmt_fissures(
     远低于渲染层 90 行上限；万一超过，也只截到上限并显式说明，不静默丢内容。
     """
     flt = flt or (lambda f: True)
+    now_ms = int(_now().timestamp() * 1000)
     act = [
         f
         for f in fissures
-        if parse_iso(f.get("expiry", "")) and parse_iso(f["expiry"]) > _now() and flt(f)
+        if f.get("expiry")
+        and de_worldstate._in_window(f, now_ms, "activation", "expiry")
+        and flt(f)
     ]
-    act.sort(key=lambda f: (_TIER_ORDER.get(f.get("tier", ""), 99), f.get("expiry", "")))
+    act.sort(key=lambda f: (_TIER_ORDER.get(f.get("tier", ""), 99), de_worldstate._ms(f["expiry"])))
     total = len(act)
     card = semantic or CardPage("fissures", "fissure", "VOID FISSURES")
     card.total = total
@@ -1632,7 +1639,7 @@ def utc_today() -> str:
     return _now().astimezone(timezone.utc).date().isoformat()
 
 
-def rotation_window(data: dict) -> tuple[int, Optional[str]]:
+def rotation_window(data: dict, default_hours: int = 168) -> tuple[int, Optional[str]]:
     """轮换数据（rotations.json 单项）的**窗口序号**与下次换轮 ISO。
 
     ★ C4（2026-10-03）：push 的换轮点检测与卡面（rotations.py::_rotation_lines）
@@ -1642,10 +1649,13 @@ def rotation_window(data: dict) -> tuple[int, Optional[str]]:
     """
     try:
         epoch = datetime.fromisoformat(data.get("epoch") or "")
-        hours = int(data.get("period_hours") or 168)
-        passed = int((_now() - epoch).total_seconds() // 3600 // max(1, hours))
-        nxt = (epoch + timedelta(hours=(passed + 1) * hours)).isoformat()
-    except Exception:  # noqa: BLE001
+        hours = data.get("period_hours", default_hours)
+        if isinstance(hours, bool) or not isinstance(hours, (str, int)) or int(hours) <= 0:
+            return 0, None
+        period = timedelta(hours=int(hours))
+        passed = (_now() - epoch) // period
+        nxt = (epoch + (passed + 1) * period).isoformat()
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return 0, None
     return passed, nxt
 
@@ -1656,15 +1666,7 @@ def weekly_reset_info(data: dict) -> tuple[int, Optional[str]]:
     ★ 2026-10-03（A3）：碎银兑换（Palladino）用 —— 其库存常驻、**无轮换**，
     只有每周限购在周一重置；卡面倒计时与「蹲 碎银兑换」换周检测**同源此处**。
     """
-    rot = data.get("rotation") or {}
-    try:
-        epoch = datetime.fromisoformat(rot.get("epoch") or "")
-        hours = int(rot.get("period_hours") or 168)
-        n = int((_now() - epoch).total_seconds() // 3600 // max(1, hours))
-        nxt = (epoch + timedelta(hours=(n + 1) * hours)).isoformat()
-    except Exception:  # noqa: BLE001
-        return 0, None
-    return n, nxt
+    return rotation_window(data.get("rotation") if isinstance(data, dict) else {})
 
 
 def steel_rotation_index(data: dict) -> tuple[int, Optional[str]]:
@@ -2117,8 +2119,7 @@ def fmt_invasions(
         vs = inv.get("defender", {}) or {}
         at_fac = _fac(at)
         vs_fac = _fac(vs)
-        at_pct = inv.get("attacker_pct", inv.get("completion", 0)) or 0
-        vs_pct = inv.get("defender_pct", 100 - at_pct) or 0
+        at_pct = inv.get("attacker_pct", inv.get("completion"))
         lines.append(
             ui(
                 "invasions.matchup",
@@ -2127,17 +2128,21 @@ def fmt_invasions(
                 vs_fac=f"{vs_fac}",
             )
         )
-        lead = at_fac if at_pct >= vs_pct else vs_fac
-        lines.append(
-            ui(
-                "invasions.progress",
-                at_fac=f"{at_fac}",
-                at_pct=f"{at_pct:.0f}",
-                vs_pct=f"{vs_pct:.0f}",
-                vs_fac=f"{vs_fac}",
-                lead=f"{lead}",
-            )
-        )
+        if at_pct is not None:
+            vs_pct = inv.get("defender_pct", 100 - at_pct)
+            if at_pct == vs_pct:
+                lines.append(f"· {at_fac} {at_pct:.0f}% = {vs_pct:.0f}% {vs_fac}")
+            else:
+                lines.append(
+                    ui(
+                        "invasions.progress",
+                        at_fac=at_fac,
+                        at_pct=f"{at_pct:.0f}",
+                        vs_pct=f"{vs_pct:.0f}",
+                        vs_fac=vs_fac,
+                        lead=at_fac if at_pct > vs_pct else vs_fac,
+                    )
+                )
         at_items = at.get("items") or []
         vs_items = vs.get("items") or []
         if at_items:
@@ -4757,10 +4762,15 @@ def fmt_calendar(data: Optional[dict]) -> tuple[str, list[str]]:
     title = ui("calendar.title")
     if not data or not data.get("days"):
         return (title, [ui("calendar.unavailable")])
-    season = calendar_season_name(str(data.get("season") or ""))
+    season = calendar_season_name(str(data.get("season") or "")) or "?"
     year = data.get("yearIteration")
-    lines = [
+    season_line = (
         ui("calendar.season", v1=year, v2=season)
+        if year is not None
+        else ui("calendar.season_only", season=season)
+    )
+    lines = [
+        season_line
         + (
             ui("calendar.ends", remaining=_left(countdown(data["expiry"])))
             if data.get("expiry")
@@ -4780,16 +4790,19 @@ def fmt_calendar(data: Optional[dict]) -> tuple[str, list[str]]:
         if not events:
             continue
         shown += 1
-        date = day.get("date", "?")  # "1999-mm-dd"
         label = section_cn.get(events[0].get("type"), "")
-        if i18n.is_en() and not i18n.uses_tc_pack():
-            try:
-                _d = f"{_MONTH_EN[int(date[5:7]) - 1]} {date[8:10]}"
-            except (ValueError, IndexError):
-                _d = date[5:]
-            lines.append(f"◆ {shown}　{_d}　{label}")
+        try:
+            date = datetime.fromisoformat(day.get("date") or "")
+        except (TypeError, ValueError):
+            date_label = "—"
         else:
-            lines.append(f"◆ {shown}　{date[5:7]}月{date[8:10]}日　{label}")
+            month = (
+                _MONTH_EN[date.month - 1]
+                if i18n.is_en() and not i18n.uses_tc_pack()
+                else f"{date.month:02d}"
+            )
+            date_label = ui("calendar.month_day", month=month, day=f"{date.day:02d}")
+        lines.append(f"◆ {shown}　{date_label}　{label}")
         for e in events:
             name = _cal_name(e.get("name", "?"))
             kind = e.get("type")
@@ -4833,11 +4846,59 @@ _ONLINE_STATUSES = ("ingame", "online")
 _REP_RANK = {"ingame": 0, "online": 0, "offline": 1}
 
 
+def market_int(value) -> Optional[int]:
+    """市场非负整数字段，兼容十进制串并保留零。"""
+    if isinstance(value, str) and value.isdecimal():
+        try:
+            value = int(value)
+        except ValueError:
+            return None
+    return value if type(value) is int and value >= 0 else None
+
+
+def market_auctions(rows, *, riven: bool) -> list[dict]:
+    """把有效报价统一为整数；缺价或词条结构损坏的挂单不能参与筛选和密语。"""
+    result = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        buyout = market_int(row.get("buyout_price"))
+        start = market_int(row.get("starting_price"))
+        if (row.get("buyout_price") is not None and not buyout) or not (buyout or start):
+            continue
+        item, owner = row.get("item"), row.get("owner") or {}
+        if not isinstance(item, dict) or not isinstance(owner, dict):
+            continue
+        if not isinstance(owner.get("status", ""), str):
+            continue
+        if riven:
+            attrs = item.get("attributes") or []
+            if not isinstance(attrs, list) or any(
+                not isinstance(a, dict)
+                or not isinstance(a.get("url_name"), str)
+                or type(a.get("positive")) is not bool
+                or type(a.get("value")) not in (int, float)
+                or not -sys.float_info.max <= a["value"] <= sys.float_info.max
+                for a in attrs
+            ):
+                continue
+        else:
+            item = {
+                **item,
+                "damage": market_int(item.get("damage")),
+                "having_ephemera": item.get("having_ephemera") is True,
+            }
+        result.append(
+            {**row, "item": item, "owner": owner, "buyout_price": buyout, "starting_price": start}
+        )
+    return result
+
+
 def _rep_txt(rep) -> str:
     """WM 信誉值展示：``信46``。"""
     try:
         return ui("market.orders.reputation", count=int(rep or 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return ""
 
 
@@ -5004,9 +5065,9 @@ def fmt_wm_orders(
     kind = "buy" if buy else "sell"
     pool = [o for o in orders if o.get("order_type") == kind and o.get("visible", True)]
     if rank is not None and rank >= 0:
-        pool = [o for o in pool if o.get("mod_rank") == rank]
+        pool = [o for o in pool if market_int(o.get("mod_rank")) == rank]
     if quantity:
-        pool = [o for o in pool if int(o.get("quantity") or 0) >= quantity]
+        pool = [o for o in pool if (market_int(o.get("quantity", 1)) or 0) >= quantity]
     if refinement:
         pool = [o for o in pool if str(o.get("subtype") or "") == refinement]
     if moran:
@@ -5065,7 +5126,7 @@ def fmt_wm_orders(
             else ""
         )
         return (
-            f"×{o['quantity']}" if int(o.get("quantity") or 1) > 1 else "",
+            f"×{o['quantity']}" if (market_int(o.get("quantity")) or 0) > 1 else "",
             rk,
             tag,
             status_cn.get((o.get("user") or {}).get("status", ""), status_cn["offline"]),
@@ -5317,11 +5378,14 @@ def _tc_riven_stat_name(
     canon: str, riven_type: str = "", group: str = "", *, locale=None, missing=None
 ) -> str:
     """按规范词条 ID 从官方繁中键表取词条显示名。"""
-    from .parser import RIVEN_STAT_OMEGA_EN
+    from .parser import RIVEN_STAT_OMEGA_EN, RIVEN_STAT_TC
 
     lookup_id = canon
     if canon == "melee_damage" and not _is_melee_weapon(riven_type, group):
         lookup_id = "damage"
+    view = i18n.locale_view(locale)
+    if view and view.pack_id == "riven-tc" and lookup_id in RIVEN_STAT_TC:
+        return RIVEN_STAT_TC[lookup_id]
     if spec := _RIVEN_STAT_TC_KEYS.get(lookup_id):
         key, params = spec
         val = language_term(key, locale, parameters=params)
@@ -5354,16 +5418,13 @@ def _riven_stat_cn(url_name: str, riven_type: str = "", group: str = "") -> str:
     return RIVEN_STAT_ZH.get(canon, url_name.replace("_", " "))
 
 
-def _riven_rolls(a: dict) -> int:
+def _riven_rolls(a: dict) -> Optional[int]:
     """WM v1 拍卖的洗数字段是 re_rolls（不是 rerolls）——取错会导致全显示 0 洗。"""
     item = a.get("item", {}) or {}
     v = item.get("re_rolls")
     if v is None:
         v = item.get("rerolls")
-    try:
-        return int(v or 0)
-    except (TypeError, ValueError):
-        return 0
+    return market_int(v)
 
 
 def wr_sorted_auctions(
@@ -5416,12 +5477,9 @@ def fmt_wr_auctions(
 
     def age_of(a: dict) -> str:
         """挂单上架时长（WM `created`）→ 分/时/天；解析失败返回空串。"""
-        try:
-            t = datetime.fromisoformat((a.get("created") or "").replace("Z", "+00:00"))
-        except (TypeError, ValueError):
+        t = parse_iso(a.get("created"))
+        if t is None:
             return ""
-        if t.tzinfo is None:
-            t = t.replace(tzinfo=timezone.utc)
         secs = max(0.0, (datetime.now(timezone.utc) - t).total_seconds())
         # ★ 2026-10-08（用户口径）：用 s/m/h 分档、放行尾、可被渲染层右对齐；
         #   超过 100 小时不再往上加单位（显示 >100h，避免「3天12时」这种长串撑行）。
@@ -5504,6 +5562,7 @@ def fmt_wr_auctions(
                 f"{abs(at.get('value', 0)):g}"
             )
         rank = item.get("mod_rank")
+        rolls = _riven_rolls(a)
         # ★ 价格列统一写「Np」；竞价型（无买断价）写「∞（起拍价 Np）」。
         # ⚠ 不能用「♾」(U+267E)：渲染层 `_EMOJI_RE` 会把它当 emoji 剥掉，且随包子集字体
         #   没有这个字形（实测画出来是 .notdef 方框）—— 2026-10-08「无限图标没显示」的真因；
@@ -5518,9 +5577,11 @@ def fmt_wr_auctions(
                 "who": str(owner.get("ingame_name", "?")),
                 "roll": ui(
                     "riven.roll_count",
-                    count=_riven_rolls(a),
-                    plural="s" if i18n.current_lang() == "en" and _riven_rolls(a) != 1 else "",
-                ),
+                    count=rolls,
+                    plural="s" if i18n.current_lang() == "en" and rolls != 1 else "",
+                )
+                if rolls is not None
+                else "—",
                 "lv": ui("riven.rank_ratio", rank=f"{rank}", rank_max=f"{rank_max}")
                 if rank is not None
                 else "",
@@ -5633,7 +5694,8 @@ def fmt_ducat_junk(
         ("value", "name", "ducats", "value", "value"),
         ui("ducats.columns").lstrip("　").split("　"),
     )
-    for i, r in enumerate(rows, (page - 1) * len(rows) + 1 if pages else 1):
+    offset = total - len(rows) if total and page == pages else (page - 1) * len(rows)
+    for i, r in enumerate(rows, offset + 1):
         ratio = f"{r['dpp']:.1f}"
         if r.get("dpp_wa"):
             ratio += ui("ducats.weighted", v1=f"{r['dpp_wa']:.1f}")
@@ -6284,13 +6346,16 @@ def _short_t(t: str, hourly: bool) -> str:
     ``hourly`` 由**调用方按序列口径**给（不能按序列长度猜：48 小时线有 48 个点，
     比 90 天日线的点数还多，长度启发式会把小时线判成日线 —— 2026-10-23 修）。
     """
-    s = (t or "").strip()
+    s = t.strip() if isinstance(t, str) else ""
     dt = parse_iso(s)
     if dt is None:
         return s
     if not hourly:
         return dt.strftime("%m-%d")
-    local = local_datetime(dt)
+    try:
+        local = local_datetime(dt)
+    except (ValueError, OSError, OverflowError):
+        return ""
     if local.minute:
         return local.strftime("%m-%d %H:%M")
     return local.strftime(ui("trend.hour"))
@@ -7755,6 +7820,30 @@ def fmt_riven_splice(
     return (title, lines)
 
 
+def normalize_trend_stats(stats: dict) -> dict:
+    """同一组成交样本供摘要和折线使用。失效价格按既有协议记为缺点。"""
+
+    def price(value):
+        if isinstance(value, str):
+            try:
+                value = float(value)
+            except ValueError:
+                return 0
+        return value if type(value) in (int, float) and 0 < value <= sys.float_info.max else 0
+
+    return {
+        period: [
+            {
+                **row,
+                "volume": market_int(row.get("volume")) or 0,
+                **{field: price(row.get(field)) for field in ("median", "avg", "min", "max")},
+            }
+            for row in stats.get(period) or ()
+        ]
+        for period in ("h48", "d90")
+    }
+
+
 def fmt_trend(name: str, stats: dict, summary: dict) -> tuple[str, list[str]]:
     """单个物品的价格趋势（v1 统计 48h + 90d）。"""
     h48 = stats.get("h48") or []
@@ -8030,20 +8119,22 @@ def relic_en_key(name: str) -> str:
 
     常规代号为字母加一至两位数字，安魂另有 I–IV 和 Eterna。未知代号返回空串。
     """
-    raw = _REL_SUFFIX_RE.sub("", (name or "").strip().removesuffix(_TC_RELIC_SUFFIX)).strip()
+    raw = unicodedata.normalize("NFKC", name or "").strip().removesuffix(_TC_RELIC_SUFFIX)
+    raw = _REL_SUFFIX_RE.sub("", raw).strip().title()
     for tc, zh in _TC_RELIC_TIERS.items():
         if raw.startswith(tc):
             raw = zh + raw[len(tc) :]
             break
     requiem = re.fullmatch(
-        rf"(?:安魂\s*(?:Requiem\s+)?|Requiem\s+)(I{{1,3}}|IV|Eterna|永恒|{_TC_RELIC_ETERNA})",
+        rf"(?:安魂\s*(?:Requiem\s*)?|Requiem\s*)(I{{1,3}}|IV|Eterna|永恒|{_TC_RELIC_ETERNA})",
         raw,
         re.I,
     )
     if requiem:
         code = "eterna" if requiem[1] in {"永恒", _TC_RELIC_ETERNA} else requiem[1].lower()
         return f"requiem {code}"
-    toks = raw.split()
+    compact = re.fullmatch(r"([A-Za-z]+)([A-Za-z]\d{1,2})", raw)
+    toks = [compact[1].title(), compact[2]] if compact else raw.split()
     if not toks:
         return ""
     tight = _RELIC_TIGHT_RE.match(" ".join(toks))  # 「后纪A2」没有空格的写法
@@ -8363,8 +8454,8 @@ def fmt_lich_cells(auction: dict) -> list[str]:
     dmg = it.get("damage")
     dmg_s = f"{int(dmg)}%" if isinstance(dmg, (int, float)) else "?"
     status = _status_names().get(ow.get("status"), ui("lich.status_offline"))
-    rep = ow.get("reputation")
-    rep_s = ui("lich.rep_amount", count=int(rep)) if isinstance(rep, (int, float)) else ""
+    rep = market_int(ow.get("reputation"))
+    rep_s = ui("lich.rep_amount", count=rep) if rep is not None else ""
     eph = ui("lich.ephemera_present") if it.get("having_ephemera") else ""
     return [f"{price}p", elem, dmg_s, status, rep_s, eph]
 

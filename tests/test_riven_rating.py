@@ -43,14 +43,6 @@ class Plugin(RivenCommands, VisionCommands):
         return await self._h_riven_traits(parsed, None, "pc")
 
 
-def _without_bundled():
-    return patch.object(
-        portable_riven,
-        "bundled_weapons",
-        new=lambda query, choices, target, options: (choices, None, {}),
-    )
-
-
 def test_weapon_index():
     assert "slash_damage" in riven_rating.physical_evidence("crphammershield", positive=True)
     assert {
@@ -106,12 +98,37 @@ def test_related_weapon_snapshot():
     assert members() == ["braton", "braton_prime", "braton_vandal", "mk1_braton"]
 
 
+def test_mode_rank_and_optional_physical_evidence():
+    for name, expected in (
+        ("Catchmoon Primary", "pistol"),
+        ("Tombfinger Secondary", "pistol"),
+        ("Braton", "rifle"),
+    ):
+        (weapon,) = riven_rating.match_weapon(name)
+        assert riven_rating.rank_context(weapon)["cls"] == expected
+    with (
+        TemporaryDirectory() as tmp,
+        patch.object(riven_rating, "_DATA", Path(tmp)),
+        patch.object(paths, "PKG_DATA", Path(tmp)),
+    ):
+        assert not riven_rating.physical_evidence("sample", positive=True)
+        table = Path(tmp) / "riven_weapon_index.json"
+        for data in ({"range_evidence": None}, {"range_evidence": {"sample": {"positive": None}}}):
+            paths.atomic_write_text(table, json.dumps(data))
+            assert not riven_rating.physical_evidence("sample", positive=True)
+        paths.atomic_write_text(
+            table, json.dumps({"range_evidence": {"sample": {"positive": {"slash_damage": True}}}})
+        )
+        assert riven_rating.physical_evidence("sample", positive=True) == {"slash_damage": True}
+
+
 async def test_sources():
     source = riven_sale.RivenSaleSource()
     weapon = damage_calc.find_weapon_exact("雷克斯 Prime")
     urls = []
 
-    async def get(url, proxy):
+    async def get(url, proxy, *, public_only=False):
+        assert not public_only
         urls.append((url, proxy))
         if url == riven_sale.DEFAULT_URL:
             raise httpx.ConnectError("主通道断开")
@@ -132,9 +149,8 @@ async def test_sources():
         assert len(urls) == 2 and all(proxy for _, proxy in urls)
         local = await source.lookup("http://localhost:8000/ref.csv", weapon, allow_private=True)
         assert local.row.positive == "CD" and len(urls) == 3
-        with patch.object(riven_sale, "private_url_reason", return_value="内网"):
-            denied = await source.lookup("http://localhost:8000/ref.csv", weapon)
-            assert denied.status == "unavailable" and len(urls) == 3
+    denied = await source.lookup("http://127.0.0.1:8000/ref.csv", weapon)
+    assert denied.status == "unavailable" and len(urls) == 3
     schema = load_schema()["riven_sale_sheet_url"]
     assert schema["default"] == riven_sale.DEFAULT_URL
     assert coerce_setting(schema, "", key="riven_sale_sheet_url") == riven_sale.DEFAULT_URL
@@ -145,6 +161,45 @@ async def test_sources():
             pass
         else:
             raise AssertionError("非法地址被接受")
+
+
+async def test_sale_refresh_edges():
+    old = riven_sale._parse(b"weapon,positive,negative\nLex Prime,,\nLex,CC,REC\n")
+    fresh = riven_sale._parse(b"weapon,positive,negative\nLex Prime,CD,ZOOM\n")
+    source = riven_sale.RivenSaleSource()
+    url = "https://example.org/sale.csv"
+    weapon = {"name": "", "en": "Lex Prime", "category": "Secondary"}
+    clock = [0]
+    with (
+        patch.object(riven_sale, "time", SimpleNamespace(monotonic=lambda: clock[0])),
+        patch.object(
+            riven_sale,
+            "_download",
+            new=AsyncMock(side_effect=[old, httpx.InvalidURL("地址不可读"), fresh]),
+        ) as download,
+    ):
+        first = await source.lookup(url, weapon, allow_private=True)
+        assert first.status == "ok" and first.row.weapon == "Lex"
+        clock[0] += riven_sale._TTL
+        stale = await source.lookup(url, weapon, allow_private=True)
+        assert stale.status == "stale" and stale.row == first.row
+        missing = await source.lookup(url, {"name": "Strun"}, allow_private=True)
+        assert missing.status == "unavailable" and download.await_count == 2
+        clock[0] += riven_sale._RETRY
+        refreshed = await source.lookup(url, weapon, allow_private=True)
+        assert (
+            refreshed.status == "ok"
+            and refreshed.row.weapon == "Lex Prime"
+            and download.await_count == 3
+        )
+        assert (await source.lookup(url, {}, allow_private=True)).status == "missing"
+    with patch.object(
+        riven_sale, "_download", new=AsyncMock(side_effect=[OSError("主通道不可达"), fresh])
+    ) as download:
+        result = await source.lookup("", weapon)
+        assert (
+            result.status == "ok" and result.url == riven_sale._MIRROR and download.await_count == 2
+        )
 
 
 def test_sale_trait_localization():
@@ -178,11 +233,21 @@ def test_sale_trait_localization():
                 f"· Positive traits {short}",
                 f"· Negative traits {short}",
             ], short
+    sale = riven_sale.SaleResult("", "ok", riven_sale.SaleRow("Lex", "CC OR ELEMENT", "REC", ""))
+    with i18n.use_registry(i18n.riven_tc_registry(i18n.BUILTIN_REGISTRY)), i18n.use_lang("tc"):
+        from core.ui_messages import ui
+
+        _, pos, neg = riven_sale.lines(sale)
+        assert (
+            f"{formatters._stat_name('crit_chance')} {ui('riven.splice.or')} {ui('riven.build.panel_elemental')}"
+            in pos
+        )
+        assert formatters._stat_name("recoil") in neg
 
 
-@_without_bundled()
 async def test_trait_sale_source_independent():
-    async def download(url, proxy):
+    async def download(url, proxy, *, public_only=False):
+        assert not public_only
         if url.endswith("unavailable.json"):
             raise httpx.ConnectError("不可达")
         title = "代号一" if url.endswith("first.json") else "代号二"
@@ -197,7 +262,7 @@ async def test_trait_sale_source_independent():
     ):
         first = await host.query("词条推荐 安培克斯")
         assert "安培克斯" in first.title and "Amprex" not in first.title
-        assert any("启用独立引擎后可查看模拟词条推荐" in line for line in first.lines)
+        assert damage_engine.install_hint() in first.lines
         for name, text in (("second.json", "代号二"), ("unavailable.json", "暂时无法读取")):
             host.cfg["riven_sale_sheet_url"] = "https://example.org/" + name
             reply = await host.query("词条推荐 安培克斯")
@@ -218,6 +283,10 @@ def _live_catalog_weapon(name, *fire_modes):
         "fireModes": list(fire_modes),
         "rivenType": "rifle",
     }
+
+
+async def _live_health(_endpoint):
+    return {"ok": True, "schemaVersion": 3, **damage_engine.LEGACY_PORTABLE_IDENTITY.fields()}
 
 
 def _live_catalog(*weapons):
@@ -317,6 +386,138 @@ def _matrix_reply(request):
             "negative": [trait("H", "zoom", 0, neutral=True)],
         },
     }
+
+
+def magistar_trait_reply():
+    weapon = _live_catalog_weapon("Magistar", {"index": 0})
+    weapon.update(weaponType="melee", category="Melee")
+    result = _matrix_reply(
+        {
+            "weapon": weapon["path"],
+            "fireMode": 0,
+            "benchmarkTarget": precomputed.reference_target(),
+        }
+    )
+    result["weapon"] = weapon
+    result["evaluationTarget"]["enemyName"] = result["evaluationTarget"]["nameEn"]
+    result["build"].update(
+        arcanes=[
+            {
+                "path": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/ReplayLightCritHits",
+                "rank": 5,
+                "nameZh": "近战·刃影",
+                "nameEn": "Melee Duplicate",
+            }
+        ],
+        mods=[{"nameEn": "Volcanic Edge"}, {"nameEn": "Molten Impact"}],
+    )
+    matrix = result["matrix"]
+    matrix["positive"] = [
+        {
+            **matrix["positive"][0],
+            "code": "0",
+            "stat_id": "crit_chance",
+            "shown_31": 202.5,
+            "pct_31": -7.5,
+            "pct_21": -2.9,
+        }
+    ]
+    matrix["negative"] = [
+        {
+            **matrix["negative"][0],
+            "code": "3",
+            "stat_id": "status_duration",
+            "neutral": False,
+            "shown_31": -89.99,
+            "pct_31": -84.78,
+            "pct_21": 0,
+        }
+    ]
+    return result
+
+
+async def test_reference_drivers_follow_equipped_build_and_roll():
+    host = Plugin()
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
+    host.riven_sale.lookup = AsyncMock(return_value=riven_sale.SaleResult("", "unavailable"))
+    result = magistar_trait_reply()
+    choices = riven_rating.match_weapon("执法者")
+    catalog = {choices[0]["engine_id"]: result["weapon"]}
+    with (
+        patch.object(
+            portable_riven, "recommendation_weapons", AsyncMock(return_value=(choices, catalog))
+        ),
+        patch("core.commands.riven._recommendation_row", AsyncMock(return_value=result)),
+    ):
+        card = await host.query("词条推荐 执法者")
+        alternate = await host.query("词条推荐 执法者 2+1-")
+    summary = next(line for line in card.lines if line.startswith("· 参考 DPS"))
+    assert "近战·刃影（5级）" in summary and "火焰 MOD ×2" in summary
+    assert any("一阶黄暴" in line and "100%" in line for line in card.lines)
+    assert any("首跳" in line for line in card.lines)
+    for amount, pct in (("+202.5%", "-7.5%"), ("-90.0%", "-84.8%")):
+        row = next(line for line in card.lines if amount in line)
+        assert pct in row and len(row.split("　")) == 4
+    assert any("近战·刃影" in line for line in alternate.lines)
+    assert all(word not in "\n".join(alternate.lines) for word in ("黄暴", "首跳"))
+
+    result["build"]["arcanes"][0]["uptime"] = 0
+    result["build"]["innateElement"] = {"damageType": "DT_FREEZE", "value": 0.6}
+    inactive = portable_riven.live_trait_lines(result, "3+1-")
+    assert any("近战·刃影" in line for line in inactive)
+    assert all(word not in "\n".join(inactive) for word in ("黄暴", "首跳"))
+    del result["build"]["innateElement"]
+    result["build"]["mods"].append({"nameEn": "Vicious Frost"})
+    result["build"]["arcanes"] = [
+        {
+            "path": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/MeleeProcsSpread",
+            "nameEn": "Melee Influence",
+            "rank": 0,
+        }
+    ]
+    with i18n.use_lang("en"):
+        lines = portable_riven.live_trait_lines(result, "3+1-")
+        assert any(
+            "Melee Influence (rank 0)" in line and "Electric procs" in line for line in lines
+        )
+        assert all(word not in "\n".join(lines) for word in ("yellow crits", "first tick"))
+        result["build"]["stats"] = {"damageTypes": {"DT_FIRE": 20}}
+        assert any(
+            "Heat mods ×2" in line for line in portable_riven.live_trait_lines(result, "3+1-")
+        )
+        result["build"]["stats"]["damageTypes"] = {"DT_EXPLOSION": 20}
+        assert all(
+            "Heat mods" not in line for line in portable_riven.live_trait_lines(result, "3+1-")
+        )
+
+        del result["build"]
+        assert any(
+            line.endswith("KPM 10.00") for line in portable_riven.live_trait_lines(result, "3+1-")
+        )
+
+
+def test_noncrit_evolution_uses_selected_branch_per_mode():
+    with i18n.use_lang("en"):
+        for name, perk in (
+            ("Felarx", "Devastating Attrition"),
+            ("Phenmor", "Devouring Attrition"),
+            ("Laetum", "Devouring Attrition"),
+        ):
+            weapon = _live_catalog_weapon(name)
+            result = magistar_trait_reply()
+            result["weapon"] = weapon
+            result["build"] = {"incarnonChoices": {"tier5": "5-1"}}
+            lines = portable_riven.live_trait_lines(result, "3+1-")
+            assert any(perk in line and "50%" in line and "+2000%" in line for line in lines)
+            assert any("fewer non-critical hits" in line for line in lines)
+            assert not any(
+                "fewer non-critical hits" in line
+                for line in portable_riven.live_trait_lines(result, "2+1-")
+            )
+            result["build"]["incarnonChoices"]["tier5"] = "5-3"
+            assert not any(
+                "non-crit" in line for line in portable_riven.live_trait_lines(result, "3+1-")
+            )
 
 
 def _build_reply(body):
@@ -546,69 +747,6 @@ def test_unpolarized_special_slots():
                 suffix = f" · ⟦pol:universal⟧{universal}" if polarity == "AP_ANY" else ""
                 assert (lines[1], lines[3]) == tuple(label + suffix for label in labels)
                 assert not any("AP_" in line for line in lines)
-
-
-async def test_bundled_metadata_failure_falls_back_to_engine():
-    host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
-    host.riven_sale.lookup = AsyncMock(return_value=riven_sale.SaleResult("", "unavailable"))
-    weapon = _live_catalog_weapon(
-        "Burston Prime", {"index": 0}, {"index": 1, "isIncarnonForm": True}
-    )
-    calls = []
-
-    async def engine(_, endpoint, body=None, **_kwargs):
-        calls.append(endpoint)
-        if endpoint == "/api/catalog":
-            return _live_catalog(weapon)
-        if endpoint == "/api/analyze":
-            assert "_searchBudgetSeconds" not in body
-            assert [row["negative"] for row in body["stats"]] == [False, False, True]
-            assert [round(row["value"], 1) for row in body["stats"]] == [148.5, 148.5, 59.4]
-        return _build_reply(body) if endpoint == "/api/build" else _live_reply(body)
-
-    with TemporaryDirectory() as root:
-        root = Path(root)
-        seed = root / "seed"
-        seed.mkdir()
-        host.damage_engine = damage_engine.EngineService(root)
-        host.damage_engine.ensure_portable = AsyncMock()
-        with (
-            patch.object(portable_riven, "paths", SimpleNamespace(PKG_DATA=seed)),
-            patch.object(damage_engine, "portable_request", engine),
-            patch.object(portable_riven, "_trait_matrix_request", AsyncMock(return_value=None)),
-            patch.object(portable_riven, "build_view", return_value=["实时配装"]),
-        ):
-            build = await host._h_loadout_recommend(parse("配卡推荐 伯斯顿p"), None, "pc")
-            assert build.lines == ["实时配装", "※ 默认展示灵化循环，可加「主射」「灵化形态」切换。"]
-            assert calls == ["/api/catalog", "/api/build"]
-            document = {
-                "schema": 1,
-                "engineFingerprint": portable_riven.FINGERPRINT,
-                "buildLabel": damage_engine.PORTABLE_DATA,
-                "target": damage_engine.portable_target_fields(
-                    damage_calc.DEFAULT_ENEMY_PATH, damage_calc.default_target()
-                ),
-                "weapons": {},
-            }
-            for field, bad in (
-                ("schema", 2),
-                ("engineFingerprint", "old"),
-                ("buildLabel", "old"),
-                ("target", {}),
-            ):
-                (seed / portable_riven.BUNDLED_BUILDS).write_text(
-                    json.dumps({**document, field: bad})
-                )
-                assert portable_riven._load_bundled(portable_riven.BUNDLED_BUILDS) is None
-            (seed / portable_riven.BUNDLED_BUILDS).write_text("{bad JSON")
-            assert portable_riven._load_bundled(portable_riven.BUNDLED_BUILDS) is None
-            traits = await host.query("词条推荐 伯斯顿p 2+1-")
-            assert any("低影响负面" in line for line in traits.lines)
-            assert any("凶魂百夫长" in line and "2+1-" in line for line in traits.lines)
-            assert calls[-1] == "/api/analyze"
-            assert len(list((host.damage_engine.root / "portable-live-cache").glob("*.json"))) == 1
-        await host.damage_engine.close()
 
 
 async def test_trait_matrix_cache_identity():
@@ -900,7 +1038,6 @@ def test_slot_plan_matches_exhaustive_order():
     assert drain == sum(row["drain"] for row in placement) == 60
 
 
-@_without_bundled()
 async def test_live_recommendations_use_separate_routes_and_persistent_cache():
     burston = _live_catalog_weapon(
         "Burston Prime", {"index": 0}, {"index": 1, "isIncarnonForm": True}
@@ -916,11 +1053,12 @@ async def test_live_recommendations_use_separate_routes_and_persistent_cache():
     glaive = _live_catalog_weapon("Glaive Prime", {"index": 0})
     glaive.update(weaponType="melee", rivenType="melee", compatTags=["GLAIVES_STANCE"])
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     host.riven_sale.lookup = AsyncMock(return_value=riven_sale.SaleResult("", "unavailable"))
     calls = []
     notices = []
     event = SimpleNamespace(unified_msg_origin="test")
+    health = "ready"
 
     async def notice(origin, text):
         assert origin is event
@@ -948,14 +1086,14 @@ async def test_live_recommendations_use_separate_routes_and_persistent_cache():
 
     async def matrix_http(request):
         if request.url.path == "/api/health":
-            return httpx.Response(
-                200,
-                json={
-                    "ok": True,
-                    "schemaVersion": 3,
-                    **damage_engine.LEGACY_PORTABLE_IDENTITY.fields(),
-                },
-            )
+            if health == "offline":
+                raise httpx.ConnectError("fixture unavailable")
+            receipt = await _live_health(request.url)
+            if health == "obsolete":
+                receipt["schemaVersion"] = 2
+            elif health == "missing_fingerprint":
+                receipt.pop("engineFingerprint")
+            return httpx.Response(200, json=receipt)
         assert request.method == "POST" and request.url.path == "/api/trait-matrix"
         assert request.extensions["timeout"]["read"] == 600
         assert host.damage_engine.simulations.active == 1
@@ -1032,6 +1170,20 @@ async def test_live_recommendations_use_separate_routes_and_persistent_cache():
         assert (await traits_query("词条推荐 伯斯顿p 灵化形态")).lines == traits.lines
         assert len(calls) == len(notices) == 4
 
+        for health in ("offline", "obsolete", "missing_fingerprint"):
+            for reply in (
+                await build("配卡推荐 Burston Prime inc"),
+                await traits_query("词条推荐 伯斯顿p 灵化形态"),
+            ):
+                assert any(damage_engine.install_hint() in line for line in reply.lines), reply
+        invalid = await build("配卡推荐 Burston Prime inc 弱点101%")
+        assert any("弱点命中率须在 0–100% 之间" in line for line in invalid.lines), invalid
+        assert all(damage_engine.install_hint() not in line for line in invalid.lines), invalid
+        health = "ready"
+        assert (await build("配卡推荐 Burston Prime inc")).lines == incarnon.lines
+        assert (await traits_query("词条推荐 伯斯顿p 灵化形态")).lines == traits.lines
+        assert len(calls) == len(notices) == 4
+
         for entry in cache.glob("*.json"):
             payload = json.loads(entry.read_bytes())
             if payload.get("matrix"):
@@ -1098,15 +1250,14 @@ async def test_live_recommendations_use_separate_routes_and_persistent_cache():
                 assert len(calls) == prior + 1 and calls[-1][0] == "/api/analyze", locked.lines
                 assert notices[-1][0] == prior and progress in notices[-1][1]
 
-        with _without_bundled():
-            melee_build = await build("配卡推荐 执法者 平砍")
-            melee_traits = await traits_query("词条推荐 执法者 平砍")
-            slam_build = await build("配卡推荐 执法者")
-            slam_traits = await traits_query("词条推荐 执法者")
-            assert (await traits_query("词条推荐 执法者 重击震地")).lines == slam_traits.lines
-            distant_slam_traits = await traits_query("词条推荐 执法者 重击震地 距离12米")
-            glaive_build = await build("配卡推荐 Glaive Prime")
-            glaive_traits = await traits_query("词条推荐 Glaive Prime")
+        melee_build = await build("配卡推荐 执法者 平砍")
+        melee_traits = await traits_query("词条推荐 执法者 平砍")
+        slam_build = await build("配卡推荐 执法者")
+        slam_traits = await traits_query("词条推荐 执法者")
+        assert (await traits_query("词条推荐 执法者 重击震地")).lines == slam_traits.lines
+        distant_slam_traits = await traits_query("词条推荐 执法者 重击震地 距离12米")
+        glaive_build = await build("配卡推荐 Glaive Prime")
+        glaive_traits = await traits_query("词条推荐 Glaive Prime")
         combo = {"combatState": {"meleeRoute": "combo"}}
         slam = {"heavyAttack": True, "combatState": {"meleeRoute": "slamBullet"}}
         throw = {"heavyAttack": True, "combatState": {"meleeRoute": "glaive"}}
@@ -1227,17 +1378,6 @@ def test_extended_recommendation_routes():
         (catalog["path"], 1, 0.0),
         {},
     )
-    for name, index in (("Angstrum", 1), ("Stug", 2)):
-        (weapon,) = riven_rating.match_weapon(name)
-        catalog = _live_catalog_weapon(name, {"index": 0}, {"index": index, "isIncarnonForm": True})
-        assert portable_riven.recommendation_mode(
-            weapon, catalog, None, require_analysis=False
-        ) == (
-            "incarnon",
-            (catalog["path"], index, 0.0),
-            {},
-        )
-
     weapon = {"engine_id": "cast", "category": "Melee"}
     catalog = {"path": "/Cast", "fireModes": [{"index": 0}], "exalted": {"tier": "cast"}}
     assert portable_riven.recommendation_mode(weapon, catalog, "base", require_analysis=False) == (
@@ -1295,153 +1435,6 @@ def test_precompute_melee_routes():
     assert {"Shadow Clones heavy", "Shadow Clones slam"}.isdisjoint(scenes)
 
 
-def test_bundled_variant_from_command_parameters():
-    for suffix, expected in (
-        ("", "default"),
-        ("标准靶", "default"),
-        ("超宏", "overguard"),
-        ("带超宏", "overguard"),
-        ("有超宏", "overguard"),
-        ("overguard", "overguard"),
-        ("标准靶 超宏", "overguard"),
-        ("护盾", "shield"),
-        ("带盾", "shield"),
-        ("有盾", "shield"),
-        ("shield", "shield"),
-        ("标准靶 护盾", "shield"),
-        ("超宏50000", None),
-        ("超宏 护盾", None),
-        ("护盾 超宏", None),
-        ("标准靶 超宏 护盾", None),
-        ("护盾 超宏50000", None),
-        ("百夫长9999", None),
-        ("护盾 lv170", None),
-        ("护盾 lv9999", None),
-        ("护盾 爆头", "shield"),
-        ("护盾 对 重机枪手", None),
-        ("护盾 扩展槽 自动", None),
-        ("超宏 爆头", "overguard"),
-        ("超宏 对 重机枪手", None),
-        ("超宏 扩展槽 自动", None),
-    ):
-        parsed = parse(f"词条推荐 伯斯顿p {suffix}")
-        target = {}
-        name, _, _, _, options = _card_parameters(parsed.content, target=target)
-        assert name == ["伯斯顿p"], suffix
-        assert portable_riven.bundled_variant(target, options) == expected, suffix
-        assert portable_riven.standard_reference_query(target, options) == (expected is not None)
-
-
-def _bundled_example(weapon, *, variant, mode=None):
-    stat = {"code": "MA", "stat_id": "magnetic_damage", "nameEn": "Magnetic", "nameZh": "磁力"}
-    dps, gain31, gain21 = {
-        "default": (100, 3, 5),
-        "overguard": (200, 21.7, 24.5),
-        "shield": (300, 10, 11),
-    }[variant]
-    scene = precomputed.Scene(
-        precomputed.fields(weapon, precomputed.WEAPON_FIELDS),
-        {"index": 0, "kind": "base"} if mode is None else mode,
-        None,
-    )
-    document = {
-        "status": "ok",
-        "build": {
-            "full_dps": dps,
-            "mods": [],
-            "arcanes": [],
-            "stance": None,
-            "exilus": None,
-            "without": {},
-            "capacity": {"used": 0, "limit": 60, "forma": 0, "valid": True},
-            "stats": dict.fromkeys(precomputed.PANEL_FIELDS),
-        },
-        "traits": {
-            "baseline_dps": dps,
-            "baseline_kpm": 10,
-            "positive": [
-                {
-                    **stat,
-                    "unit": "%",
-                    "spliced": True,
-                    "modeled": True,
-                    "shown_31": 90,
-                    "pct_31": gain31,
-                    "shown_21": 105,
-                    "pct_21": gain21,
-                    **(
-                        {"elem_build": "magnetic", "elem_build_roll": "31"}
-                        if variant == "overguard"
-                        else {}
-                    ),
-                }
-            ],
-            "negative": [],
-        },
-    }
-    with patch.multiple(
-        precomputed,
-        TARGET=portable_riven.bundled_reference_target(variant=variant),
-        STAT_DEFS={"MA": stat},
-    ):
-        return precomputed.compact_documents([scene], {scene.filename: document})
-
-
-def test_bundled_headshot_rate_matches_each_mode():
-    weapon = _live_catalog_weapon("Dual Toxocyst")
-    weapon["weaponType"] = "pistol"
-    path = weapon["path"]
-    legacy_build, legacy_traits = _bundled_example(weapon, variant="default")
-    builds = deepcopy(legacy_build)
-    traits = deepcopy(legacy_traits)
-    for kind, index in (("base", 0), ("incarnon", 1), ("cycle", 1)):
-        mode = {"index": index, "kind": kind, "headshotChance": 1.0}
-        if kind == "cycle":
-            mode["scenario"] = {"incarnonCycle": True}
-        key = kind if kind == "cycle" else str(index)
-        new_build, new_traits = _bundled_example(weapon, variant="default", mode=mode)
-        builds["weapons"][path].update(new_build["weapons"][path])
-        traits["weapons"][path].update(new_traits["weapons"][path])
-        assert (
-            portable_riven._bundled_target(builds, builds["weapons"][path][key])["headshotChance"]
-            == 1.0
-        )
-        for lang, expected in (
-            ("zh", "弱点 100%（机制需爆头）"),
-            ("en", "Weak points 100% (headshot-triggered)"),
-        ):
-            with i18n.use_lang(lang):
-                lines = portable_riven.bundled_build_lines(builds, weapon, kind)
-                assert expected in lines[0]
-                lines = portable_riven.bundled_trait_lines(builds, traits, weapon, kind, "3+1-")
-                assert any(expected in line for line in lines)
-                for chance in (0.0, 0.5):
-                    target = {"headshot": chance}
-                    assert (
-                        portable_riven.bundled_build_lines(builds, weapon, kind, target=target)
-                        is None
-                    )
-                    assert (
-                        portable_riven.bundled_trait_lines(
-                            builds, traits, weapon, kind, "3+1-", target=target
-                        )
-                        is None
-                    )
-
-    assert portable_riven.bundled_build_lines(legacy_build, weapon, "base") is None
-    assert portable_riven.bundled_trait_lines(builds, legacy_traits, weapon, "base", "3+1-") is None
-    body = {"headshot": False}
-    assert (
-        "躯干" in portable_riven.bundled_build_lines(legacy_build, weapon, "base", target=body)[0]
-    )
-    assert any(
-        "躯干" in line
-        for line in portable_riven.bundled_trait_lines(
-            legacy_build, legacy_traits, weapon, "base", "3+1-", target=body
-        )
-    )
-
-
 def test_precomputed_headshot_weapons_and_cycle_profiles():
     from types import ModuleType
 
@@ -1469,7 +1462,7 @@ def test_precomputed_headshot_weapons_and_cycle_profiles():
         patch.multiple(
             precomputed,
             APP=SimpleNamespace(CATALOG={"weapons": [*required, torid, burston, kill_charged]}),
-            TARGET=portable_riven.bundled_reference_target(),
+            TARGET=precomputed.reference_target(),
         ),
     ):
         scenes = {scene.name: scene for scene in precomputed.list_scenes(None)}
@@ -1544,7 +1537,8 @@ def test_gauge_charging_replay_defaults_and_compact_header():
     result = {
         "fireMode": 1,
         "evaluationTarget": {
-            **portable_riven._bundled_target({"target": portable_riven.bundled_reference_target()}),
+            **precomputed.reference_target(),
+            "enemyPath": damage_calc.DEFAULT_ENEMY_PATH,
             "armourStrip": 0,
             "elementalArmourStrip": 0,
         },
@@ -1596,129 +1590,14 @@ def test_gauge_charging_replay_defaults_and_compact_header():
                     "base": ("主射", {**cycle_scene, "incarnon_cycle": False}),
                     "cycle": (long, cycle_scene),
                 },
-                bundled_roll="3+1-",
+                roll="3+1-",
             )
             assert any(f"{short} KPM" in line for line in lines)
             assert all(long not in line for line in lines)
 
 
-async def test_bundled_multimode_build_priority_and_silent_hits():
-    host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
-    host._send_progress_notice = AsyncMock()
-    host.riven_sale.lookup = AsyncMock(return_value=riven_sale.SaleResult("", "unavailable"))
-    event = SimpleNamespace(unified_msg_origin="test")
-    no_engine = AsyncMock(side_effect=AssertionError("随包路线不应请求实时目录"))
-    with patch.object(portable_riven, "recommendation_weapons", no_engine):
-        for name, default_key in (
-            ("Magistar", "slam"),
-            ("Sancti Magistar", "slam"),
-            ("Glaive Prime", "heavy"),
-            ("Nikana Prime", "0"),
-        ):
-            choices = riven_rating.match_weapon(name)
-            _, builds, catalog = portable_riven.bundled_weapons(name, choices, {}, {})
-            weapon = catalog[choices[0]["engine_id"]]
-            modes = builds["weapons"][weapon["path"]]
-            for lang, aliases, labels in (
-                ("zh", ("平砍", "重击", "震地"), ("平砍", "重击", "重击震地")),
-                ("en", ("base", "heavy", "slam"), ("Base", "Heavy attack", "Heavy slam")),
-            ):
-                with i18n.use_lang(lang):
-                    auto_build = await host._h_loadout_recommend(
-                        parse(f"配卡推荐 {name}"), event, "pc"
-                    )
-                    auto_traits = await host.query(f"词条推荐 {name}")
-                    for key, alias, label in zip(
-                        ("0", "heavy", "slam"), aliases, labels, strict=True
-                    ):
-                        if name == "Glaive Prime" and key == "heavy":
-                            label = i18n.L("重击投掷", "Glaive throw")
-                        build = await host._h_loadout_recommend(
-                            parse(f"配卡推荐 {name} {alias}"), event, "pc"
-                        )
-                        traits = await host.query(f"词条推荐 {name} {alias}")
-                        assert build.lines[0].startswith(f"◆ {label} · "), build.lines
-                        assert traits.lines[1].startswith(f"· {label} · "), traits.lines
-                        dps = f"{modes[key]['full_dps']:,.0f}"
-                        assert "DPS" in build.lines[1] and build.lines[1].endswith(dps), build.lines
-                        assert f"DPS {dps} ·" in traits.lines[2], traits.lines
-                        assert (
-                            sum(
-                                line.startswith(("◆ 单词条模拟推荐", "◆ Single-trait simulation"))
-                                for line in traits.lines
-                            )
-                            == 1
-                        )
-                        others = [item for item in aliases if item != alias]
-                        hint = i18n.L(
-                            f"※ 可加「{others[0]}」「{others[1]}」切换路线。",
-                            f'※ Add "{others[0]}", "{others[1]}" to switch routes.',
-                        )
-                        assert hint in build.lines and hint in traits.lines
-                        if key == default_key:
-                            assert auto_build.lines == build.lines
-                            assert auto_traits.lines == traits.lines
-    no_engine.assert_not_awaited()
-    host._send_progress_notice.assert_not_awaited()
-
-
-def test_bundled_incarnon_build_priority():
-    matrix = portable_riven._load_bundled(portable_riven.BUNDLED_TRAITS)
-    for name in ("Boar Prime", "Burston Prime", "Torid", "Angstrum", "Stug"):
-        choices = riven_rating.match_weapon(name)
-        _, builds, catalog = portable_riven.bundled_weapons(name, choices, {}, {})
-        weapon = catalog[choices[0]["engine_id"]]
-        path = weapon["path"]
-        modes = builds["weapons"][path]
-        lines = portable_riven.bundled_build_lines(builds, weapon, None)
-        if name in ("Angstrum", "Stug"):
-            assert modes["cycle"]["buildIssue"] == precomputed.INCARNON_CYCLE_UNAVAILABLE
-            assert lines[0].startswith("◆ 灵化形态 · ")
-            assert all("默认展示灵化循环" not in line for line in lines)
-            continue
-        assert lines[0].startswith("◆ 灵化循环")
-        assert lines[:-1] == portable_riven.bundled_build_lines(builds, weapon, "cycle")
-        assert lines[-1] == "※ 默认展示灵化循环，可加「主射」「灵化形态」切换。"
-        if name == "Burston Prime":
-            assert modes["1"]["full_dps"] > modes["cycle"]["full_dps"]
-        traits = portable_riven.bundled_trait_lines(builds, matrix, weapon, None, "3+1-")
-        assert "词条　牌面中位值　主射 KPM　灵化形态 KPM　灵化循环 KPM" in traits
-
-        with i18n.use_lang("en"):
-            reduced = {**builds, "weapons": {path: {"1": modes["1"], "cycle": modes["cycle"]}}}
-            lines = portable_riven.bundled_build_lines(reduced, weapon, None)
-            assert (
-                lines[-1] == '※ Showing Incarnon cycle by default. Add "incarnon" to switch modes.'
-            )
-        reduced = {**builds, "weapons": {path: {"0": modes["0"], "1": modes["1"]}}}
-        assert portable_riven.bundled_build_lines(reduced, weapon, None)[0].startswith("◆ 灵化形态")
-        reduced = {**builds, "weapons": {path: {"0": modes["0"]}}}
-        assert portable_riven.bundled_build_lines(reduced, weapon, None)[0].startswith("◆ 主射")
-
-
 def test_unmodeled_melee_incarnon_tier1_metadata():
-    builds = portable_riven._load_bundled(portable_riven.BUNDLED_BUILDS)
-    table = builds["catalog"]["weapons"]
-    melee_incarnons = [
-        weapon
-        for row in table["rows"]
-        if (weapon := dict(zip(table["columns"], row, strict=True)))["incarnon"]
-        and weapon["weaponType"] in {"melee", "zaw"}
-    ]
     has_gap = portable_riven._has_unmodeled_melee_incarnon_tier1
-    assert len(melee_incarnons) == 28
-    assert {weapon["nameEn"] for weapon in melee_incarnons if has_gap(weapon)} == {
-        "Magistar",
-        "Sancti Magistar",
-        "Sibear",
-        "Bo",
-        "Bo Prime",
-        "MK1-Bo",
-        "Okina",
-        "Okina Prime",
-        "Ruvox",
-    }
     complete = {"complete": True, "unsupported": []}
     gaps = ({"unsupported": ["an unmodeled effect"]}, {"complete": False})
     for identity in ({"weaponType": "melee"}, {"weaponType": "zaw"}, {"category": "Melee"}):
@@ -1738,14 +1617,15 @@ async def test_melee_incarnon_tier1_note_on_recommendation_cards():
         "Nikana Prime": False,
     }
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     host.riven_sale.lookup = AsyncMock(return_value=riven_sale.SaleResult("", "unavailable"))
     weapons = {}
-    for name in cases:
-        (choice,) = choices = riven_rating.match_weapon(name)
-        _, _, catalog = portable_riven.bundled_weapons(name, choices, {}, {})
-        weapon = catalog[choice["engine_id"]]
-        weapons[weapon["path"]] = {**weapon, "rivenType": "melee"}
+    for name, unmodeled in cases.items():
+        weapon = _live_catalog_weapon(name, {"index": 0})
+        weapon["weaponType"] = weapon["rivenType"] = "melee"
+        if unmodeled:
+            weapon["incarnon"] = [{"tier": 1, "options": [{"id": "1-1", "complete": False}]}]
+        weapons[weapon["path"]] = weapon
 
     async def check_cards(*, legacy=False):
         for lang, note in (
@@ -1783,10 +1663,6 @@ async def test_melee_incarnon_tier1_note_on_recommendation_cards():
                         evolution = i18n.L("◆ 灵化进化", "◆ Incarnon evolutions")
                         assert build.lines[build.lines.index(evolution) + 1] == note
 
-    no_engine = AsyncMock(side_effect=AssertionError("随包命中仍连接实时引擎"))
-    with patch.object(portable_riven, "recommendation_weapons", no_engine):
-        await check_cards()
-
     # 覆盖当前引擎的目录来源，以及回执单独提供元数据的情况。
     reply_only = {"Sancti Magistar", "Ceramic Dagger"}
     catalog = _live_catalog(
@@ -1802,7 +1678,7 @@ async def test_melee_incarnon_tier1_note_on_recommendation_cards():
     def with_weapon_metadata(result, body):
         weapon = weapons[body["weapon"]]
         if weapon["nameEn"] in reply_only:
-            result["weapon"]["incarnon"] = weapon["incarnon"]
+            result["weapon"]["incarnon"] = weapon.get("incarnon")
         return result
 
     async def engine(_, endpoint, body=None, **_kwargs):
@@ -1821,211 +1697,16 @@ async def test_melee_incarnon_tier1_note_on_recommendation_cards():
         )
         with (
             TemporaryDirectory() as root,
-            _without_bundled(),
             patch.object(damage_engine, "portable_request", engine),
             patch.object(portable_riven, "_trait_matrix_request", matrix),
             patch.object(portable_riven, "_mod_gains", AsyncMock(return_value={})),
         ):
             host.damage_engine = damage_engine.EngineService(Path(root))
             host.damage_engine.ensure_portable = AsyncMock()
+            host.damage_engine.external_portable_health = _live_health
             await check_cards(legacy=legacy)
             assert matrix.await_count == len(cases)
             await host.damage_engine.close()
-
-
-async def test_bundled_target_recommendations_and_live_fallback():
-    host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
-    host.riven_sale.lookup = AsyncMock(return_value=riven_sale.SaleResult("", "missing"))
-    weapon = _live_catalog_weapon("Burston Prime", {"index": 0})
-    default_builds, default_traits = _bundled_example(weapon, variant="default")
-    overguard_builds, overguard_traits = _bundled_example(weapon, variant="overguard")
-    shield_builds, shield_traits = _bundled_example(weapon, variant="shield")
-    calls = []
-
-    async def engine(_, endpoint, body=None, **_kwargs):
-        if endpoint == "/api/catalog":
-            return _live_catalog(weapon)
-        target = body["benchmarkTarget"] if endpoint == "/api/analyze" else body
-        enhancements = target["enemyEnhancements"]
-        calls.append((endpoint, enhancements["noOverguard"], enhancements.get("shieldOverride")))
-        return _build_reply(body) if endpoint == "/api/build" else _live_reply(body)
-
-    async def loadout(suffix):
-        return await host._h_loadout_recommend(parse(f"配卡推荐 伯斯顿p {suffix}"), None, "pc")
-
-    with TemporaryDirectory() as root:
-        seed = Path(root) / "seed"
-        seed.mkdir()
-        for name, document in (
-            (portable_riven.BUNDLED_BUILDS, default_builds),
-            (portable_riven.BUNDLED_TRAITS, default_traits),
-            (portable_riven.BUNDLED_BUILDS_OVERGUARD, overguard_builds),
-            (portable_riven.BUNDLED_TRAITS_OVERGUARD, overguard_traits),
-            (portable_riven.BUNDLED_BUILDS_SHIELD, shield_builds),
-            (portable_riven.BUNDLED_TRAITS_SHIELD, shield_traits),
-        ):
-            precomputed.write_json(seed / name, document)
-        host.damage_engine = damage_engine.EngineService(Path(root))
-        host.damage_engine.ensure_portable = AsyncMock()
-        with (
-            i18n.use_lang("zh"),
-            patch.object(portable_riven, "paths", SimpleNamespace(PKG_DATA=seed)),
-            patch.object(damage_engine, "portable_request", engine),
-            patch.object(portable_riven, "_trait_matrix_request", AsyncMock(return_value=None)),
-            patch.object(
-                portable_riven,
-                "build_view",
-                side_effect=lambda _, __, row: [
-                    portable_riven.scenario_line(row),
-                    "◆ 实时配装",
-                ],
-            ),
-        ):
-            assert (await portable_riven.bundled_traits())["target"] == default_traits["target"]
-            assert (await portable_riven.bundled_traits(damage_calc.target_option("护盾")))[
-                "target"
-            ] == shield_traits["target"]
-            default_header = "钢铁之路 凶魂百夫长 Lv170 · 躯干 · 去超宏 · 无盾 · 30 秒"
-            overguard_header = default_header.replace("去超宏", "带超宏")
-            shield_header = default_header.replace("无盾", "模拟有盾（基准 3600）")
-            for suffix, header, roll, gain, hint in (
-                (
-                    "",
-                    default_header,
-                    "3+1−",
-                    "+3.0%",
-                    "可加「2+1-」「超宏」「护盾」。",
-                ),
-                ("2+1-", default_header, "2+1−", "+5.0%", "默认看 3+1−，可加「超宏」「护盾」。"),
-                (
-                    "超宏",
-                    overguard_header,
-                    "3+1−",
-                    "+21.7%",
-                    "可加「2+1-」「护盾」，去「超宏」看默认。",
-                ),
-                (
-                    "超宏 2+1-",
-                    overguard_header,
-                    "2+1−",
-                    "+24.5%",
-                    "默认看 3+1−，去「超宏」看默认。",
-                ),
-                (
-                    "护盾",
-                    shield_header,
-                    "3+1−",
-                    "+10.0%",
-                    "可加「2+1-」「超宏」，去「护盾」看默认。",
-                ),
-                (
-                    "护盾 2+1-",
-                    shield_header,
-                    "2+1−",
-                    "+11.0%",
-                    "默认看 3+1−，去「护盾」看默认。",
-                ),
-            ):
-                reply = await host.query(f"词条推荐 伯斯顿p {suffix}")
-                assert header in reply.lines[1], reply.lines
-                notes = [line for line in reply.lines if line.startswith("※")]
-                assert notes == [
-                    f"※ 按满级 {roll} 中位值试算；「XX套」为对应元素配装同套对照。{hint}",
-                    "※ KPM 为每分钟击杀数。",
-                ], notes
-                (magnetic,) = [line for line in reply.lines if line.startswith("· ⟦w⟧磁力伤害")]
-                assert gain in magnetic and "带超宏" not in magnetic, magnetic
-                assert ("磁力套" in magnetic) == (suffix == "超宏"), magnetic
-
-            build = await loadout("超宏")
-            assert overguard_header in build.lines[0]
-            assert "随包参考 · 30 秒平均 DPS 200（含超宏防护）" in build.lines[1]
-            build = await loadout("护盾")
-            assert shield_header in build.lines[0]
-            assert "随包参考 · 30 秒平均 DPS 300" in build.lines[1]
-            assert default_header in (await loadout("")).lines[0]
-            with i18n.use_lang("en"):
-                for suffix, hint in (
-                    ("", 'Add "2+1-", "overguard", or "shield".'),
-                    ("2+1-", 'The default is 3+1−. Add "overguard" or "shield".'),
-                    (
-                        "overguard",
-                        'Add "2+1-" or "shield". Omit "overguard" for the default target.',
-                    ),
-                    (
-                        "overguard 2+1-",
-                        'The default is 3+1−. Omit "overguard" for the default target.',
-                    ),
-                    ("shield", 'Add "2+1-" or "overguard". Omit "shield" for the default target.'),
-                    ("shield 2+1-", 'The default is 3+1−. Omit "shield" for the default target.'),
-                ):
-                    english = await host.query(f"词条推荐 伯斯顿p {suffix}")
-                    roll = "2+1−" if "2+1-" in suffix else "3+1−"
-                    notes = [line for line in english.lines if line.startswith("※")]
-                    assert notes == [
-                        f"※ Median max-rank {roll} rolls; named element tags use a matching no-Riven build. "
-                        f"{hint}",
-                        "※ KPM means kills per minute.",
-                    ], notes
-            assert not calls
-
-            combined = await host.query("词条推荐 伯斯顿p 超宏 护盾")
-            assert "带超宏 · 模拟有盾（基准 3600）" in combined.lines[0]
-            choices = riven_rating.match_weapon("伯斯顿p")
-            for token, header, traits, build_name, trait_name in (
-                (
-                    "超宏",
-                    overguard_header,
-                    overguard_traits,
-                    portable_riven.BUNDLED_BUILDS_OVERGUARD,
-                    portable_riven.BUNDLED_TRAITS_OVERGUARD,
-                ),
-                (
-                    "护盾",
-                    shield_header,
-                    shield_traits,
-                    portable_riven.BUNDLED_BUILDS_SHIELD,
-                    portable_riven.BUNDLED_TRAITS_SHIELD,
-                ),
-            ):
-                targets = damage_calc.target_option(token)
-                _, bundle, catalog = portable_riven.bundled_weapons("伯斯顿p", choices, targets, {})
-                assert (
-                    portable_riven.bundled_trait_lines(
-                        bundle,
-                        {**traits, "target": default_traits["target"]},
-                        catalog["burston_prime"],
-                        None,
-                        "3+1-",
-                    )
-                    is None
-                )
-                precomputed.write_json(seed / trait_name, default_traits)
-                assert await portable_riven.bundled_traits(targets) is None
-                (seed / trait_name).unlink()
-                live_traits = await host.query(f"词条推荐 伯斯顿p {token}")
-                assert header in live_traits.lines[0]
-                assert any("低影响负面" in line for line in live_traits.lines)
-                assert "随包参考" in (await loadout(token)).lines[1]
-
-                precomputed.write_json(seed / build_name, default_builds)
-                assert portable_riven.bundled_weapons("伯斯顿p", choices, targets, {}) == (
-                    choices,
-                    None,
-                    {},
-                )
-                (seed / build_name).unlink()
-                live_build = await loadout(token)
-                assert header in live_build.lines[0] and live_build.lines[1] == "◆ 实时配装"
-            assert calls == [
-                ("/api/analyze", False, 3600.0),
-                ("/api/analyze", False, None),
-                ("/api/build", False, None),
-                ("/api/analyze", True, 3600.0),
-                ("/api/build", True, 3600.0),
-            ]
-        await host.damage_engine.close()
 
 
 def test_precompute_merge_targets_and_output_paths():
@@ -2068,10 +1749,6 @@ def test_precompute_merge_targets_and_output_paths():
             shield_target = precomputed.TARGET
             assert default_target["enemyEnhancements"]["noOverguard"] is True
             assert "shieldOverride" not in default_target["enemyEnhancements"]
-            for filename in (portable_riven.BUNDLED_BUILDS, portable_riven.BUNDLED_TRAITS):
-                seed = paths.PKG_DATA / filename
-                if seed.is_file():
-                    assert json.loads(seed.read_bytes())["target"] == default_target
             assert overguard_target == {
                 **default_target,
                 "enemyEnhancements": {**default_target["enemyEnhancements"], "noOverguard": False},
@@ -2083,35 +1760,32 @@ def test_precompute_merge_targets_and_output_paths():
                     "shieldOverride": 3600.0,
                 },
             }
-            for target, flags, expected in (
-                (
-                    default_target,
-                    ["--merge"],
-                    ("portable_reference_builds.json", "portable_trait_matrix.json"),
-                ),
-                (
-                    overguard_target,
-                    ["--merge-only", "--overguard"],
-                    (
-                        "portable_reference_builds_overguard.json",
-                        "portable_trait_matrix_overguard.json",
-                    ),
-                ),
-                (
-                    overguard_target,
-                    ["--merge", "--overguard", "--builds-out", str(root / "custom-builds.json")],
-                    ("custom-builds.json", "portable_trait_matrix_overguard.json"),
-                ),
-                (
-                    overguard_target,
-                    ["--merge", "--overguard", "--traits-out", str(root / "custom-traits.json")],
-                    ("portable_reference_builds_overguard.json", "custom-traits.json"),
-                ),
-                (
-                    shield_target,
-                    ["--merge", "--shield"],
-                    ("portable_reference_builds_shield.json", "portable_trait_matrix_shield.json"),
-                ),
+            outputs = [
+                "--out-builds",
+                str(root / "builds.json"),
+                "--out-traits",
+                str(root / "traits.json"),
+            ]
+            with (
+                patch.object(sys, "argv", [*cli, "--merge"]),
+                patch.object(sys, "stderr", StringIO()) as error,
+                patch.object(precomputed, "prepare_engine") as prepare,
+            ):
+                try:
+                    precomputed.main()
+                except SystemExit as exc:
+                    assert (
+                        exc.code == 2
+                        and "显式指定 --out-builds 和 --out-traits" in error.getvalue()
+                    )
+                else:
+                    raise AssertionError("合并需要明确输出路径")
+                prepare.assert_not_called()
+
+            for target, flags in (
+                (default_target, ["--merge"]),
+                (overguard_target, ["--merge-only", "--overguard"]),
+                (shield_target, ["--merge", "--shield"]),
             ):
                 document = {
                     **precomputed.identity(scene),
@@ -2124,13 +1798,13 @@ def test_precompute_merge_targets_and_output_paths():
                     scene_path, {**document, "sha256": precomputed.digest(document)}
                 )
                 with (
-                    patch.object(sys, "argv", [*cli, *flags]),
+                    patch.object(sys, "argv", [*cli, *flags, *outputs]),
                     patch.object(sys, "stdout", StringIO()),
                     patch.object(precomputed, "write_json", return_value=0) as write,
                 ):
                     precomputed.main()
                 writes = [call.args for call in write.call_args_list]
-                assert tuple(path.name for path, _ in writes) == expected
+                assert [path for path, _ in writes] == [root / "builds.json", root / "traits.json"]
                 assert all(content["target"] == target for _, content in writes)
                 assert set(writes[1][1]["flags"]) == {
                     "modeled",
@@ -2143,7 +1817,7 @@ def test_precompute_merge_targets_and_output_paths():
             unknown = root / "unknown__heavy.json"
             unknown.touch()
             with (
-                patch.object(sys, "argv", [*cli, "--merge", "--shield"]),
+                patch.object(sys, "argv", [*cli, "--merge", "--shield", *outputs]),
                 patch.object(sys, "stderr", StringIO()) as error,
                 patch.object(precomputed, "write_json") as write,
             ):
@@ -2157,7 +1831,7 @@ def test_precompute_merge_targets_and_output_paths():
             unknown.unlink()
 
             with (
-                patch.object(sys, "argv", [*cli, "--merge"]),
+                patch.object(sys, "argv", [*cli, "--merge", *outputs]),
                 patch.object(sys, "stderr", StringIO()) as error,
                 patch.object(precomputed, "write_json") as write,
             ):
@@ -2203,7 +1877,7 @@ def test_precompute_element_baselines_use_selected_target():
     scene = precomputed.Scene({"path": "/MockWeapon", "weaponType": "rifle"}, {"index": 0}, None)
     candidates = {code: code for code in ("4", "MA")}
     for variant in ("default", "overguard", "shield"):
-        target = portable_riven.bundled_reference_target(variant=variant)
+        target = precomputed.reference_target(variant=variant)
         benchmark = {"enemy_enhancements": target["enemyEnhancements"]}
         rows = [
             {"code": code, "stat_id": stat, "modeled": True, "pct_31": -5, "pct_21": -6}
@@ -2276,11 +1950,10 @@ async def test_standalone_errors():
                 raise AssertionError(f"expected {error}")
 
 
-@_without_bundled()
 async def test_legacy_view_does_not_override_live_fallback():
     braton = _live_catalog_weapon("Braton Prime", {"index": 0})
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     scope = portable_riven.MODES["braton_prime", "base"]
     braton["path"] = scope[0]
     prepared = {
@@ -2372,7 +2045,7 @@ async def test_live_traits_search_one_default_per_variant():
     ]
     calls = []
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     event = SimpleNamespace(unified_msg_origin="test")
     host._send_progress_notice = AsyncMock()
     host.riven_sale.lookup = AsyncMock(
@@ -2395,6 +2068,7 @@ async def test_live_traits_search_one_default_per_variant():
     ):
         host.damage_engine = damage_engine.EngineService(Path(root))
         host.damage_engine.ensure_portable = AsyncMock()
+        host.damage_engine.external_portable_health = _live_health
         parsed = parse("词条推荐 Catalog Rifle")
         reply = await host._h_riven_traits(parsed, event, "pc")
         assert calls == [(weapons[0]["path"], 0), (weapons[1]["path"], 2)]
@@ -2405,45 +2079,50 @@ async def test_live_traits_search_one_default_per_variant():
         await host.damage_engine.close()
 
 
-@_without_bundled()
 async def test_recommendation_requires_engine_and_preserves_sale():
     host = Plugin()
     engine = AsyncMock()
-    commands = ("词条推荐 安培克斯", "配卡推荐 安培克斯")
 
-    async def replies():
+    async def replies(weapon="安培克斯"):
         return [
-            await host.query(commands[0]),
-            await host._h_loadout_recommend(parse(commands[1]), None, "pc"),
+            await host.query(f"词条推荐 {weapon}".strip()),
+            await host._h_loadout_recommend(parse(f"配卡推荐 {weapon}".strip()), None, "pc"),
         ]
 
     with patch.object(damage_engine, "portable_request", engine):
-        traits, build = await replies()
-        assert any("启用独立引擎后可查看模拟词条推荐" in line for line in traits.lines)
-        assert any("出售参考" in line for line in traits.lines)
-        assert any("后台「伤害引擎」启用完整模拟" in line for line in build.lines)
-        with i18n.use_lang("en"):
-            traits, build = await replies()
-            assert any("Enable the standalone engine" in line for line in traits.lines)
-            assert any("Selling reference" in line for line in traits.lines)
-            assert any("Full Simulation under Damage Engine" in line for line in build.lines)
-        engine.assert_not_awaited()
+        # 单独配置本机端口但没有安装时，也保留引导与出售参考。
         host.cfg["damage_engine_portable_port"] = 8765
+        for lang in ("zh", "zh-TW", "en"):
+            with i18n.use_lang(lang):
+                traits, build = await replies()
+                for reply in (traits, build):
+                    assert any(damage_engine.install_hint() in line for line in reply.lines)
+                from core.ui_messages import ui
+
+                assert ui("riven.sale.selling_reference") in traits.lines
+                for reply in await replies(""):
+                    assert any(damage_engine.install_hint() in line for line in reply.lines)
+                    assert ui("riven.sale.selling_reference") not in reply.lines
+        engine.assert_not_awaited()
+        host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
         with TemporaryDirectory() as root:
             host.damage_engine = damage_engine.EngineService(Path(root))
             host.damage_engine.ensure_portable = AsyncMock()
+            host.damage_engine.external_portable_health = _live_health
             engine.return_value = _live_catalog()
+            empty_traits, _ = await replies("")
+            assert any("核对武器名" in line for line in empty_traits.lines)
+            assert all(damage_engine.install_hint() not in line for line in empty_traits.lines)
             for reply in await replies():
                 assert any("独立引擎暂不支持这把武器" in line for line in reply.lines)
             host.damage_engine.portable_catalog.drop_prefix("")
-            engine.side_effect = damage_engine.EngineError("连接失败")
+            engine.side_effect = damage_engine.EngineUnreachable("连接失败")
             for reply in await replies():
-                assert any("独立引擎推荐暂不可用 · 连接失败" in line for line in reply.lines)
-                assert all("旧版随包" not in line and "KPM" not in line for line in reply.lines)
+                assert any(damage_engine.install_hint() in line for line in reply.lines)
+                assert all("KPM" not in line for line in reply.lines)
             await host.damage_engine.close()
 
 
-@_without_bundled()
 async def test_trait_matrix_keeps_configured_sale_reference_without_querying_listings():
     host = Plugin()
     host.client = SimpleNamespace(wm_riven_auctions=AsyncMock())
@@ -2457,7 +2136,7 @@ async def test_trait_matrix_keeps_configured_sale_reference_without_querying_lis
         assert parsed.command == "riventraits"
         reply = await host._h_riven_traits(parsed, None, "pc")
     body = "\n".join(reply.lines)
-    assert "启用独立引擎后可查看模拟词条推荐" in body
+    assert damage_engine.install_hint() in body
     assert "市场挂牌" not in body
     assert all(label in body for label in ("出售参考", "正词条 多重", "负词条 变焦"))
     assert "出售说明" not in body and "原表备注" not in body
@@ -2492,34 +2171,16 @@ async def test_recommendation_weapon_aliases():
                 traits = await host.query(f"词条推荐 {alias}")
                 build = await host._h_loadout_recommend(parse(f"配卡推荐 {alias}"), None, "pc")
                 assert traits.title == f"词条推荐 · {label}", (alias, traits.title)
-                assert build.title == f"配卡推荐 · {label}", (alias, build.title)
+                assert any(damage_engine.install_hint() in line for line in build.lines)
         custom = await host._h_loadout_recommend(parse("配卡推荐 布莱顿p 百夫长9999"), None, "pc")
-        assert any("伤害引擎" in line for line in custom.lines)
+        assert any(damage_engine.install_hint() in line for line in custom.lines)
         assert (await host.query("词条推荐 布莱顿")).title == "词条推荐 · 布莱顿"
         assert (await host.query("词条推荐 安培克斯p")).title == "词条推荐"
 
 
-async def test_bundled_missing_traits_show_on_recommendation_cards():
-    host = Plugin()
-    host.cfg["damage_engine_mode"] = "builtin"
-    sale = riven_sale.SaleResult("", "missing")
-    with i18n.use_lang("zh"), patch.object(host.riven_sale, "lookup", return_value=sale):
-        for roll in ("3+1-", "2+1-"):
-            for weapon, labels in (
-                ("野猪 Prime", ("射速",)),
-                ("伯斯顿 Prime", ("射速",)),
-                ("侍刃 Prime", ("攻速", "切割", "滑行攻击暴击几率")),
-            ):
-                reply = await host.query(f"词条推荐 {weapon} {roll}")
-                for label in labels:
-                    rows = [line for line in reply.lines if line.startswith(f"· ⟦w⟧{label}⟦/w⟧　")]
-                    assert len(rows) == 2, (weapon, roll, label, rows)
-                    assert {line.split("　")[1][3] for line in rows} == {"+", "-"}, rows
-
-
 async def test_image_chooses_best_supported_variant():
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     image = type("Image", (), {})()
     event = SimpleNamespace(message_obj=SimpleNamespace(message=[image]))
     fields = SimpleNamespace(
@@ -2538,7 +2199,8 @@ async def test_image_chooses_best_supported_variant():
     }
 
     async def solve(_host, _event, port, mode, card, polarity, **kwargs):
-        assert port == 8765 and polarity == "madurai" and card["rank"] == 8
+        assert port == damage_engine.portable_endpoint(host.cfg)
+        assert polarity == "madurai" and card["rank"] == 8
         assert card["bonuses"][0] == {"id": "multishot", "value": 138.9}
         assert card["weapon"] in {"boar", "boar_prime"} and mode in modes.values()
         return replies[mode]
@@ -2582,7 +2244,10 @@ async def test_image_chooses_best_supported_variant():
         ]
         assert search.await_args.kwargs["options"]["scenario"]["incarnonCycle"] is True
         view.assert_awaited_once_with(
-            host, 8765, replies[modes["boar_prime", "incarnon"]], with_riven=True
+            host,
+            damage_engine.portable_endpoint(host.cfg),
+            replies[modes["boar_prime", "incarnon"]],
+            with_riven=True,
         )
         search.reset_mock()
         picked = await query("配卡推荐 野猪 Prime 主射")
@@ -2630,9 +2295,9 @@ def _portable_score(scope, score):
     }
 
 
-async def test_screenshot_reference_selects_variant_and_falls_back():
+async def test_screenshot_compares_live_variants_and_keeps_full_rank_route():
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     event = SimpleNamespace(message_obj=SimpleNamespace(message=[type("Image", (), {})()]))
     fields = SimpleNamespace(
         weapon="Burston",
@@ -2646,7 +2311,6 @@ async def test_screenshot_reference_selects_variant_and_falls_back():
     }
     prime = catalog["burston_prime"]["path"]
     normal = catalog["burston"]["path"]
-    arcane = {"path": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/PrimaryDamageOnKill", "rank": 5}
 
     async def query(suffix=""):
         return await host._h_loadout_recommend(parse(f"配卡推荐 {suffix}"), event, "pc")
@@ -2670,38 +2334,35 @@ async def test_screenshot_reference_selects_variant_and_falls_back():
         ) as view,
     ):
         for text, variant in (("", "default"), ("超宏", "overguard"), ("有盾", "shield")):
-            fast.reset_mock()
+            fallback.reset_mock()
             reply = await query(text)
-            assert reply.title == "配卡推荐 · 伯斯顿 Prime"
-            assert "同族共 2 变体" in reply.lines[1]
-            fast.assert_awaited_once()
-            assert fast.await_args.args[3][:2] == (prime, 1)
-            options = fast.await_args.kwargs["options"]
+            assert reply.title == "配卡推荐 · 伯斯顿"
+            assert "已比较 2 个变体" in reply.lines[1]
+            assert [call.args[3][:2] for call in fallback.await_args_list] == [
+                (normal, 1),
+                (prime, 1),
+            ]
+            options = fallback.await_args.kwargs["options"]
             assert options["exilus"] == {"mode": "auto"} and "arcanes" not in options
             assert options["scenario"] == {"incarnonCycle": True}
             assert "默认展示灵化循环" in reply.lines[-1]
             if variant != "default":
                 assert (
                     options["benchmarkTarget"]["enemyEnhancements"]
-                    == (
-                        portable_riven.bundled_reference_target(variant=variant)[
-                            "enemyEnhancements"
-                        ]
-                    )
+                    == precomputed.reference_target(variant)["enemyEnhancements"]
                 )
-            assert view.await_args.args[2]["referenceDps"] > 0
-        fallback.assert_not_awaited()
-
-        fast.reset_mock(side_effect=True)
-        fast.side_effect = damage_engine.EngineBuildError("build unsupported")
-        reply = await query()
-        assert reply.title == "配卡推荐 · 伯斯顿 Prime"
-        fast.assert_awaited_once()
-        fallback.assert_awaited_once()
-        assert fallback.await_args.kwargs["options"]["arcanes"] == [arcane]
-        assert fallback.await_args.kwargs["options"]["exilus"] == {"mode": "auto"}
+        fast.assert_not_awaited()
 
         fallback.reset_mock()
+        reply = await query("伯斯顿p")
+        assert reply.title == "配卡推荐 · 伯斯顿 Prime"
+        assert fast.await_args.args[3][:2] == (prime, 1)
+        fast.assert_awaited_once()
+        fallback.assert_not_awaited()
+        view.assert_awaited()
+
+        fast.reset_mock()
+        fast.side_effect = damage_engine.EngineBuildError("build unsupported")
         locked = {
             "arcanes": [{"path": "/Deadhead", "rank": 3}],
             "exilus": {"path": "/Exilus", "rank": 2},
@@ -2709,30 +2370,23 @@ async def test_screenshot_reference_selects_variant_and_falls_back():
         with patch("core.commands.riven._card_equipment", return_value=locked):
             reply = await query("伯斯顿p 赋能 主要·死首 3级 扩展槽 私法补给 2级")
         assert reply.title == "配卡推荐 · 伯斯顿 Prime"
-        assert not any("自动选" in line for line in reply.lines), reply.lines
+        fast.assert_awaited_once()
+        fallback.assert_awaited_once()
         assert all(
             fallback.await_args.kwargs["options"][key] == value for key, value in locked.items()
         )
 
         fast.reset_mock()
         fallback.reset_mock()
-        reply = await query("等级7")
+        reply = await query("伯斯顿p 等级7")
         assert reply.title == "配卡推荐 · 伯斯顿 Prime"
         assert fallback.await_args.args[4]["rank"] == 7
-        fast.assert_not_awaited()
-
-        fallback.reset_mock()
-        with patch.object(portable_riven, "loadout_references", return_value=None):
-            reply = await query()
-        assert reply.title == "配卡推荐 · 伯斯顿"
-        assert "已比较 2 个变体" in reply.lines[1]
-        assert [call.args[3][0] for call in fallback.await_args_list] == [normal, prime]
         fast.assert_not_awaited()
 
 
 async def test_loadout_with_unspecified_riven_polarity():
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     weapon = _live_catalog_weapon(
         "Burston Prime", {"index": 0}, {"index": 1, "isIncarnonForm": True}
     )
@@ -2814,6 +2468,7 @@ async def test_loadout_with_unspecified_riven_polarity():
     with TemporaryDirectory() as root:
         host.damage_engine = damage_engine.EngineService(Path(root))
         host.damage_engine.ensure_portable = AsyncMock()
+        host.damage_engine.external_portable_health = _live_health
         with (
             patch.object(damage_engine, "portable_request", engine),
             patch.object(host, "_confirmed_riven_image", return_value=(fields, observed)),
@@ -2937,9 +2592,7 @@ async def test_full_rank_riven_build_validation_and_cache():
                 await build(exilus={"path": "/Exilus", "rank": 2})
                 assert calls[-1]["exilus"] == {"path": "/Exilus", "rank": 2}
                 await build(scenario={"incarnonCycle": True, "distance": 12})
-                await build(
-                    benchmarkTarget=portable_riven.bundled_reference_target(variant="shield")
-                )
+                await build(benchmarkTarget=precomputed.reference_target(variant="shield"))
                 assert len(calls) == 7
 
                 for changed in (
@@ -2975,7 +2628,6 @@ async def test_portable_melee_card_capacity_and_replay_fallback():
         "电击伤害": "7",
         "病毒伤害": "VI",
     }
-    reference_rows = []
     for label, code in labels.items():
         sid = _STAT_LOOKUP[label]
         negative = code == "Q"
@@ -2989,14 +2641,6 @@ async def test_portable_melee_card_capacity_and_replay_fallback():
         )
         request = portable_riven.analysis_request(mode, card, "naramon")
         assert request["stats"][-1] == {"code": code, "value": 8.2, "negative": negative}
-        reference_rows.append(
-            {
-                **request["stats"][-1],
-                "unit": "flat" if code in {"B", "N", "T", "PA"} else "percent",
-                "score": 110,
-                "fusion": code in {"HC", "HD", "SL", "PA", "VI"},
-            }
-        )
 
     card = riven_rating.typed_card(
         weapon, [("damage", 140), ("attack_speed", 60)], [("combo_gain_chance", 50)], 8, "naramon"
@@ -3077,19 +2721,6 @@ async def test_portable_melee_card_capacity_and_replay_fallback():
         else:
             raise AssertionError("Invalid melee capacity passed validation")
 
-    key = (source, 0, result["contextHash"])
-    with patch.object(
-        portable_riven,
-        "_comparison_catalog",
-        return_value={key: {"fixedTraitReference": {"baselineScore": 100, "rows": reference_rows}}},
-    ):
-        _, traits = portable_riven.prepared_traits(result)
-    assert len(traits["positive"]) == len(labels) - 1
-    assert traits["positive"][1][:3] == ("melee_damage", 8.2, "percent")
-    assert traits["negative"][0][:3] == ("chance_to_gain_combo_count", -8.2, "percent")
-    heavy = next(row for row in traits["positive"] if row[0] == "melee_damage_on_heavy_attack")
-    assert heavy[3] & riven_rating._TRAIT_SPLICED
-
     host = Plugin()
     host.damage_engine = damage_engine.EngineService(Path(__file__).parent)
     try:
@@ -3134,7 +2765,7 @@ async def test_portable_melee_card_capacity_and_replay_fallback():
 
 async def test_ballistica_dynamic_loadout():
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     host.damage_engine = SimpleNamespace(ensure_portable=AsyncMock())
     event = SimpleNamespace(message_obj=SimpleNamespace(message=[type("Image", (), {})()]))
     names = ("Ballistica", "Ballistica Prime", "Rakta Ballistica", "Grimoire")
@@ -3182,7 +2813,6 @@ async def test_ballistica_dynamic_loadout():
             damage_engine, "portable_catalog", new=AsyncMock(return_value=(catalog, {}))
         ) as fetch,
         patch.object(host, "_confirmed_riven_image", return_value=(fields, observed)),
-        patch.object(portable_riven, "loadout_references", return_value=None),
         patch.object(portable_riven, "analyze", side_effect=solve) as search,
         patch.object(
             portable_riven,
@@ -3623,148 +3253,6 @@ def test_portable_optional_equipment_and_context():
             raise AssertionError(field)
 
 
-def test_offline_riven_comparison_context():
-    path = Path(portable_riven.__file__).parent / "data" / "riven_reroll_comparisons.json"
-    legacy = json.loads(path.read_bytes())
-    assert legacy["engineFingerprint"] != portable_riven.FINGERPRINT
-    portable_riven._comparison_catalog.cache_clear()
-    assert not portable_riven._comparison_catalog()
-    try:
-        with patch.object(portable_riven, "FINGERPRINT", legacy["engineFingerprint"]):
-            portable_riven._comparison_catalog.cache_clear()
-            _check_offline_riven_comparison_context()
-    finally:
-        portable_riven._comparison_catalog.cache_clear()
-
-
-def _check_offline_riven_comparison_context():
-    catalog = portable_riven._comparison_catalog()
-    assert len(catalog) == len(portable_riven.BUNDLED_BUILD_MODES) == 7
-    assert sum("fixedTraitReference" in item for item in catalog.values()) == 6
-    weapon, fire_mode, _ = portable_riven.MODES["braton_prime", "base"]
-    (context,) = [key[2] for key in catalog if key[:2] == (weapon, fire_mode)]
-    assert catalog[weapon, fire_mode, context]["replayed"] >= 2
-    result = {
-        "engineFingerprint": portable_riven.FINGERPRINT,
-        "scoreMetric": "windowedDps",
-        "weapon": {"path": weapon},
-        "fireMode": fire_mode,
-        "contextHash": context,
-        "searchWork": {"limited": 0},
-        "scoringValues": {"baseline": 54806, "actual": 45407},
-    }
-    lines = portable_riven.comparison_lines(result)
-    assert "无紫卡 54,806 / 当前紫卡 45,407 / 参考紫卡 135,831 DPS" in lines[1]
-    assert "模拟满值" in lines[2]
-    assert not portable_riven.comparison_lines({**result, "contextHash": "another-target"})
-    assert not portable_riven.comparison_lines({**result, "engineFingerprint": "old-engine"})
-    assert not portable_riven.comparison_lines({**result, "searchWork": {"limited": 1}})
-    view = result
-    prepared = portable_riven.prepared_traits(view)
-    assert prepared is not None
-    assert len(prepared[1]["positive"]) + len(prepared[1]["negative"]) == 55
-    request = portable_riven.prepared_replay_request(
-        view, {"arcanes": [], "scenario": {"distance": 17, "modelSpread": True}}
-    )
-    assert request["weapon"] == weapon and request["fireMode"] == fire_mode
-    assert request["mods"] and len(request["slotPolarities"]) == 8
-    assert portable_riven.prepared_traits(view, replay_request=request) is None
-    entry = catalog[weapon, fire_mode, context]
-    base = {**request, "scenario": {"distance": 8, "aiming": True}}
-    with patch.object(
-        portable_riven,
-        "_comparison_catalog",
-        return_value={(weapon, fire_mode, context): {"noRivenBuild": {"request": base}}},
-    ):
-        for options in (
-            {"weapon": weapon},
-            {"fireMode": 1},
-            {"enemy": "/Other"},
-            {"level": 1},
-            {"mods": []},
-            {"riven": {}},
-            {"slotPolarities": []},
-            {"scenario": {"enemy": "/Other"}},
-            {"scenario": {"modelSpread": "true"}},
-            {"scenario": []},
-        ):
-            try:
-                portable_riven.prepared_replay_request(view, options)
-            except damage_engine.EngineError:
-                pass
-            else:
-                raise AssertionError(f"Unvalidated prepared replay options: {options}")
-        merged = portable_riven.prepared_replay_request(
-            view, {"scenario": {"distance": 17, "modelSpread": True}}
-        )
-        assert merged["scenario"] == {"distance": 17, "aiming": True, "modelSpread": True}
-        assert merged["mods"] == base["mods"] and base["scenario"] == {
-            "distance": 8,
-            "aiming": True,
-        }
-    fixed = {
-        **entry["fixedTraitReference"],
-        "replayContextHash": damage_engine.portable_replay_fingerprint(request),
-    }
-    with patch.object(
-        portable_riven,
-        "_comparison_catalog",
-        return_value={(weapon, fire_mode, context): {**entry, "fixedTraitReference": fixed}},
-    ):
-        assert portable_riven.prepared_traits(view, replay_request=request) == prepared
-        for changes in (
-            {"exilus": {"path": "/Other", "rank": 0}},
-            {"scenario": {"distance": 17, "modelSpread": False}},
-            {"scenario": {"distance": 62, "modelSpread": True}},
-            {"mods": request["mods"][:-1]},
-        ):
-            assert (
-                portable_riven.prepared_traits(view, replay_request={**request, **changes}) is None
-            )
-    (entry,) = riven_rating.match_weapon("布莱顿 Prime")
-    matrix = riven_rating.trait_matrix(entry, {"base": prepared})
-    assert matrix[0] == "◆ 全词条对照"
-    assert "词条　牌面中位值　DPS 变化　备注" in matrix
-    assert not any("percent" in line or "flat" in line for line in matrix)
-    assert any("穿透" in line and " 米" in line for line in matrix)
-    assert any("⟦m⟧-" in line for line in matrix) and any("⟦y⟧+" in line for line in matrix)
-    assert any("基伤" in line and "-148.5%" in line and "-54.5%" in line for line in matrix)
-    assert not any("-101.7%" in line for line in matrix)
-    assert portable_riven.prepared_traits({**result, "contextHash": "another-target"}) is None
-    assert portable_riven.prepared_traits({**result, "engineFingerprint": "old-engine"}) is None
-
-    key = (weapon, fire_mode, context)
-    reference = catalog[key]["fixedTraitReference"]
-    (negative_damage,) = [
-        row for row in reference["rows"] if row["code"] == "D" and row["negative"]
-    ]
-    for score, expected in (
-        (0.0, -100.0),
-        (reference["baselineScore"] * 0.5, -50.0),
-        (-1.0, None),
-        (float("inf"), None),
-        (float("nan"), None),
-    ):
-        replacement = {
-            **catalog[key],
-            "fixedTraitReference": {**reference, "rows": [{**negative_damage, "score": score}]},
-        }
-        with patch.object(portable_riven, "_comparison_catalog", return_value={key: replacement}):
-            (_label, rows) = portable_riven.prepared_traits(result)
-        (values,) = rows["negative"]
-        trait = riven_rating._TraitResult(*values)
-        assert trait.pct == expected
-        assert bool(trait.flags & riven_rating._TRAIT_REPLAY_REQUIRED) is (expected is None)
-        matrix = riven_rating.trait_matrix(entry, {"base": (_label, rows)})
-        assert any(
-            (f"{expected:+.1f}%" if expected is not None else "待复算") in line for line in matrix
-        )
-    for baseline in (-1, 0, float("nan"), float("inf")):
-        row = {**catalog[key], "fixedTraitReference": {**reference, "baselineScore": baseline}}
-        with patch.object(portable_riven, "_comparison_catalog", return_value={key: row}):
-            assert portable_riven.prepared_traits(result) is None
-
-
 def test_trait_matrix_contextual_stats_show_dashes_for_both_signs():
     cases = (
         ("recoil", "看手感", "Handling"),
@@ -3802,7 +3290,7 @@ def test_trait_matrix_keeps_distance_effects_and_other_zeroes():
     }
     with i18n.use_lang("zh"):
         matrix = riven_rating.trait_matrix(
-            {"category": "Rifle"}, {"base": ("主射", scene)}, bundled_roll="3+1-"
+            {"category": "Rifle"}, {"base": ("主射", scene)}, roll="3+1-"
         )
     assert [line.split("　")[2:] for line in matrix if line.startswith("· ")] == [
         ["⟦y⟧+4.2%⟦/y⟧", "⟦n⟧—⟦/n⟧"],
@@ -3812,7 +3300,7 @@ def test_trait_matrix_keeps_distance_effects_and_other_zeroes():
     ]
 
 
-def test_prepared_trait_matrix_marks_incarnon_ammo():
+def test_live_trait_matrix_marks_incarnon_ammo():
     weapon = {
         "category": "Rifle",
         "path": "/MockWeapon",
@@ -3822,55 +3310,41 @@ def test_prepared_trait_matrix_marks_incarnon_ammo():
         ],
     }
     scores = [
-        ("L", False, 112.5),
-        ("F", False, 108),
-        ("M", False, 100),
-        ("L", True, 75),
-        ("F", True, 95),
-        ("M", True, None),
-        ("AE", False, 117),
+        ("magazine_capacity", False, 12.5),
+        ("reload_speed", False, 8),
+        ("ammo_maximum", False, 0),
+        ("magazine_capacity", True, -25),
+        ("reload_speed", True, -5),
+        ("ammo_maximum", True, None),
+        ("ammo_efficiency", False, 17),
     ]
-    fixed = [
-        {"code": code, "negative": negative, "value": 40, "unit": "%", "fusion": code == "AE"}
-        for code, negative, _ in scores
-    ]
-    catalog = {
-        (weapon["path"], mode, context): {
-            "fixedTraitReference": {
-                "baselineScore": 100,
-                "rows": [
-                    {**row, "score": 100 if context == "form" and score is not None else score}
-                    for row, (_, _, score) in zip(fixed, scores, strict=True)
-                ],
-            }
-        }
-        for mode, context in ((0, "base"), (1, "form"), (1, "cycle"))
-    }
+    scenes = {}
+    for context in ("base", "form", "cycle"):
+        rows = {"positive": [], "negative": []}
+        for stat, negative, change in scores:
+            direction = "negative" if negative else "positive"
+            flags = riven_rating._TRAIT_SPLICED if stat == "ammo_efficiency" else 0
+            rows[direction].append(
+                portable_riven._trait_result(
+                    stat,
+                    -40 if negative else 40,
+                    "%",
+                    flags,
+                    0 if context == "form" and change is not None else change,
+                    None,
+                )
+            )
+        scenes[context] = (
+            context,
+            {**rows, "incarnon_form": context == "form", "incarnon_cycle": context == "cycle"},
+        )
     cases = (
         ("zh", "灵化无效", "仅充能期", "高风险", "影响续航"),
         ("en", "Incarnon N/A", "Charge only", "High risk", "Low ammo"),
     )
     for lang, invalid, charge, risk, low_ammo in cases:
-        with (
-            i18n.use_lang(lang),
-            patch.object(portable_riven, "_comparison_catalog", return_value=catalog),
-        ):
-            scenes = {
-                context: portable_riven.prepared_traits(
-                    {
-                        "weapon": weapon,
-                        "fireMode": mode,
-                        "contextHash": context,
-                        "scoreMetric": "windowedDps",
-                        "engineFingerprint": portable_riven.FINGERPRINT,
-                        "evaluationScenario": {"incarnonCycle": context == "cycle"},
-                    }
-                )
-                for mode, context in ((0, "base"), (1, "form"), (1, "cycle"))
-            }
-            assert [
-                (meta["incarnon_form"], meta["incarnon_cycle"]) for _, meta in scenes.values()
-            ] == [(False, False), (True, False), (False, True)]
+        with i18n.use_lang(lang):
+            scenes["cycle"][1]["low_ammo"] = False
             scenes["form"][1]["low_ammo"] = True
             matrix = riven_rating.trait_matrix(weapon, scenes)
             cells = [line.split("　")[3:] for line in matrix if line.startswith("· ")]
@@ -3891,7 +3365,7 @@ def test_prepared_trait_matrix_marks_incarnon_ammo():
             assert any(line.endswith(f"⟦n⟧—⟦/n⟧　⟦m⟧{low_ammo}⟦/m⟧") for line in matrix)
 
 
-def test_bundled_trait_matrix_explains_weakpoint_scope():
+def test_live_trait_matrix_explains_weakpoint_scope():
     body_trait = riven_rating._TraitResult("critical_chance", 100, "%", 0, None, 10, None, None)
     weakpoint_trait = body_trait._replace(
         stat="weak_point_damage", flags=riven_rating._TRAIT_WEAKPOINT
@@ -3916,11 +3390,11 @@ def test_bundled_trait_matrix_explains_weakpoint_scope():
         ),
     ):
         with i18n.use_lang(lang):
-            lines = riven_rating.trait_matrix({"category": "Rifle"}, scenes, bundled_roll="3+1-")
+            lines = riven_rating.trait_matrix({"category": "Rifle"}, scenes, roll="3+1-")
         assert lines[1].startswith("※") and lines[2:4] == [scope, kpm], lines
 
 
-def test_bundled_trait_summary_marks_only_weakpoint_fusion_options():
+def test_live_trait_summary_marks_only_weakpoint_fusion_options():
     fusion = riven_rating._TRAIT_SPLICED
     weakpoint = fusion | riven_rating._TRAIT_WEAKPOINT
     corrosive = riven_rating._TraitResult(
@@ -3974,7 +3448,7 @@ def test_bundled_trait_summary_marks_only_weakpoint_fusion_options():
                         ),
                     ),
                 ):
-                    summary = portable_riven._bundled_trait_summary(
+                    summary = portable_riven._live_trait_summary(
                         {}, scene, {"positive": positive, "negative": []}, "2+1-", melee=False
                     )
                     assert summary[-1] == f"· ⟦w⟧{label}⟦/w⟧  " + " / ".join(expected), summary
@@ -4039,55 +3513,39 @@ def test_trait_matrix_hides_negative_element_bonus_gains_and_shows_matching_sets
         )
 
 
-def test_bundled_element_baselines_decode_render_and_stay_out_of_top_three():
-    document = {
-        "columns": ("stat", "unit", "flags", "shown31", "pct31", "shown21", "pct21"),
-        "statColumns": ("stat_id",),
-        "stats": [
-            (stat,)
-            for stat in (
-                "electric_damage",
-                "cold_damage",
-                "toxin_damage",
-                "multishot",
-                "blast_damage",
-                "gas_damage",
-                "viral_damage",
-                "radiation_damage",
-                "magnetic_damage",
-                "corrosive_damage",
-            )
-        ],
-        "units": ["%"],
-        "flags": {"spliced": 1, "modeled": 2, "neutral": 4},
-        "element_builds": ["corrosive", "viral", "blast", "gas"],
-    }
-    scene = {
-        "baseline_dps": 100,
-        "baseline_kpm": 10,
-        "positive": [
-            [0, 0, 2, 90, 81.2, 105, 94.3],
-            [1, 0, 2, 90, -0.05, 105, 29.4],
-            [2, 0, 2, 90, -4.6, 105, -3.7],
-            [3, 0, 2, 90, 18.3, 105, 19.4],
-            [4, 0, 3, 90, 91.2, 105, 94.2],
-            [5, 0, 3, 90, 95.4, 105, 33.1],
-            [6, 0, 3, 90, 31.5, 105, 32.5],
-            [7, 0, 3, 90, 21.6, 105, 25.3],
-            [8, 0, 3, 90, -6.4, 105, -3.7],
-            [9, 0, 3, 90, 41.4, 105, 41.8],
-        ],
-        "negative": [],
-        "elem_builds": {"0": 0, "1": [1, 31], "4": 2, "5": [3, 31]},
-    }
+def test_live_element_baselines_render_and_stay_out_of_top_three():
+    gains = (
+        ("electric_damage", 81.2, 94.3, "corrosive", "corrosive"),
+        ("cold_damage", -0.05, 29.4, "viral", None),
+        ("toxin_damage", -4.6, -3.7, None, None),
+        ("multishot", 18.3, 19.4, None, None),
+        ("blast_damage", 91.2, 94.2, "blast", "blast"),
+        ("gas_damage", 95.4, 33.1, "gas", None),
+        ("viral_damage", 31.5, 32.5, None, None),
+        ("radiation_damage", 21.6, 25.3, None, None),
+        ("magnetic_damage", -6.4, -3.7, None, None),
+        ("corrosive_damage", 41.4, 41.8, None, None),
+    )
+    scene = {"baseline_dps": 100, "baseline_kpm": 10, "negative": []}
     for roll, lang, name, tag, fallback in (
         ("3+1-", "zh", "多重", "腐蚀套", "看组合"),
         ("2+1-", "en", "Multishot", "Corrosive", "Build-specific"),
     ):
-        rows = {
-            sign: portable_riven._bundled_trait_rows(document, scene, sign, roll)
-            for sign in ("positive", "negative")
-        }
+        scene["positive"] = [
+            {
+                "stat_id": stat,
+                "unit": "%",
+                "modeled": True,
+                "spliced": index >= 4,
+                "shown_31": 90,
+                "pct_31": gain_31,
+                "shown_21": 105,
+                "pct_21": gain_21,
+                "elem_build": element_31 if roll == "3+1-" else element_21,
+            }
+            for index, (stat, gain_31, gain_21, element_31, element_21) in enumerate(gains)
+        ]
+        rows = portable_riven._live_trait_rows(scene, roll)
         assert [row.elem_build for row in rows["positive"]] == [
             "corrosive",
             "viral" if lang == "zh" else None,
@@ -4104,9 +3562,9 @@ def test_bundled_element_baselines_decode_render_and_stay_out_of_top_three():
             i18n.use_lang(lang),
             patch.object(portable_riven, "scenario_line", return_value="◆ 目标"),
         ):
-            summary = portable_riven._bundled_trait_summary({}, scene, rows, roll, melee=False)
+            summary = portable_riven._live_trait_summary({}, scene, rows, roll, melee=False)
             lines = riven_rating.trait_matrix(
-                {"category": "Rifle"}, {"base": ("主射", rows)}, bundled_roll=roll
+                {"category": "Rifle"}, {"base": ("主射", rows)}, roll=roll
             )
         bonuses, fusion_options = summary[-2:]
         assert name in bonuses and "81.2%" not in bonuses and "94.3%" not in bonuses
@@ -4260,9 +3718,10 @@ async def test_spread_and_auxiliary_replay():
 
 async def test_riven_build_uses_same_auxiliary_loadout():
     host = Plugin()
-    host.cfg["damage_engine_portable_port"] = 8765
+    host.cfg["damage_engine_url"] = "http://127.0.0.1:8765"
     service = damage_engine.EngineService(Path("."))
     service.ensure_portable = AsyncMock()
+    service.external_portable_health = _live_health
     host.damage_engine = service
     mode = portable_riven.MODES["braton_prime", "base"]
     path = mode[0]
@@ -4416,7 +3875,33 @@ async def test_riven_analysis_keeps_target_for_reference():
     assert finish.await_args.kwargs["target_args"] == ["百夫长9999", "有盾"]
 
 
-async def test_running_engine_identity_gates_bundled_data_and_request_cache():
+async def test_riven_analysis_hides_recommendation_when_globally_disabled():
+    from core.ui_messages import ui
+
+    host = Plugin()
+    host._can_send_actions = lambda _: True
+    weapon = {
+        "en": "Braton Prime",
+        "zh": "布莱顿 Prime",
+        "url_name": "braton_prime",
+        "riven_type": "rifle",
+    }
+    host.client = SimpleNamespace(resolve_riven_weapon=AsyncMock(return_value=weapon))
+    host._riven_analysis_price = AsyncMock(return_value=None)
+    parsed = parse("紫卡分析 布莱顿p 暴率178.2 多重142.2 百夫长9999 有盾")
+    for disabled in ([], ["loadoutrecommend"]):
+        host.cfg["disabled_commands"] = disabled
+        reply = await host._h_riven_analysis(parsed, None, "pc")
+        action_labels = {action.label for action in reply.actions}
+        replay = ui("riven.analysis.replay_with_selected_target")
+        assert reply.riven_splice and reply.markdown
+        assert action_labels >= {ui("button.riven_ranges"), ui("riven.analysis.disposition")}
+        assert (ui("riven.analysis.reference_build") in action_labels) == (not disabled)
+        assert any(line.startswith(replay) for line in reply.lines) == (not disabled)
+        assert ("配卡推荐 布莱顿 Prime 百夫长9999 有盾" in reply.markdown) == (not disabled)
+
+
+async def test_running_engine_identity_gates_request_cache():
     with TemporaryDirectory() as root:
         service = damage_engine.EngineService(Path(root))
         service.portable_release.mkdir(parents=True)
@@ -4427,22 +3912,19 @@ async def test_running_engine_identity_gates_bundled_data_and_request_cache():
         @damage_engine.portable_operation
         async def select(service, port, *, blocked=False):
             key = damage_engine.portable_replay_fingerprint({"weapon": "/Weapon"})
-            cached = portable_riven._load_bundled(portable_riven.BUNDLED_BUILDS)
             if blocked:
                 entered.set()
                 await release.wait()
-            return key, cached is not None
+            return key
 
-        old_key, bundled = await select(service, 8765)
-        assert bundled
+        old_key = await select(service, 8765)
         old_request = asyncio.create_task(select(service, 8765, blocked=True))
         await entered.wait()
         service.portable_generation += 1
         service.portable_identity = damage_engine.EngineIdentity(
             "fedcba0987654321", damage_engine.PORTABLE_DATA
         )
-        new_key, bundled = await select(service, 8765)
-        assert new_key != old_key and not bundled
+        assert await select(service, 8765) != old_key
         release.set()
         try:
             await old_request
@@ -4452,35 +3934,33 @@ async def test_running_engine_identity_gates_bundled_data_and_request_cache():
             raise AssertionError("切换后旧版请求仍然返回结果")
         service.portable_generation += 1
         service.portable_identity = damage_engine.LEGACY_PORTABLE_IDENTITY
-        assert await select(service, 8765) == (old_key, True)
+        assert await select(service, 8765) == old_key
 
 
 if __name__ == "__main__":
+    asyncio.run(test_reference_drivers_follow_equipped_build_and_roll())
+    test_noncrit_evolution_uses_selected_branch_per_mode()
     test_weapon_index()
     test_related_weapon_snapshot()
+    test_mode_rank_and_optional_physical_evidence()
     asyncio.run(test_sources())
+    asyncio.run(test_sale_refresh_edges())
     test_sale_trait_localization()
     asyncio.run(test_trait_sale_source_independent())
     test_mode_aliases_keep_weapon_and_target()
     test_extended_recommendation_routes()
     test_precompute_melee_routes()
-    test_bundled_variant_from_command_parameters()
-    test_bundled_headshot_rate_matches_each_mode()
     test_precomputed_headshot_weapons_and_cycle_profiles()
     test_precomputed_full_headshots_share_weakpoint_trait_baseline()
     test_gauge_charging_replay_defaults_and_compact_header()
-    asyncio.run(test_bundled_multimode_build_priority_and_silent_hits())
-    test_bundled_incarnon_build_priority()
     test_unmodeled_melee_incarnon_tier1_metadata()
     asyncio.run(test_melee_incarnon_tier1_note_on_recommendation_cards())
-    asyncio.run(test_bundled_target_recommendations_and_live_fallback())
     test_precompute_merge_targets_and_output_paths()
     test_precompute_element_baselines_use_selected_target()
     asyncio.run(test_standalone_errors())
     asyncio.run(test_reference_build_replays_auto_equipment_and_locked_options())
     test_rank_zero_set_exilus_description()
     test_unpolarized_special_slots()
-    asyncio.run(test_bundled_metadata_failure_falls_back_to_engine())
     asyncio.run(test_trait_matrix_cache_identity())
     asyncio.run(test_build_and_simulate_cache_identity())
     test_slot_plan_matches_exhaustive_order()
@@ -4490,9 +3970,8 @@ if __name__ == "__main__":
     asyncio.run(test_recommendation_requires_engine_and_preserves_sale())
     asyncio.run(test_trait_matrix_keeps_configured_sale_reference_without_querying_listings())
     asyncio.run(test_recommendation_weapon_aliases())
-    asyncio.run(test_bundled_missing_traits_show_on_recommendation_cards())
     asyncio.run(test_image_chooses_best_supported_variant())
-    asyncio.run(test_screenshot_reference_selects_variant_and_falls_back())
+    asyncio.run(test_screenshot_compares_live_variants_and_keeps_full_rank_route())
     asyncio.run(test_loadout_with_unspecified_riven_polarity())
     asyncio.run(test_full_rank_riven_build_validation_and_cache())
     asyncio.run(test_portable_melee_card_capacity_and_replay_fallback())
@@ -4504,18 +3983,18 @@ if __name__ == "__main__":
     test_portable_neutral_melee_scenario()
     test_portable_enemy_labels_and_english_evolutions()
     test_portable_optional_equipment_and_context()
-    test_offline_riven_comparison_context()
     test_trait_matrix_contextual_stats_show_dashes_for_both_signs()
     test_trait_matrix_keeps_distance_effects_and_other_zeroes()
-    test_prepared_trait_matrix_marks_incarnon_ammo()
-    test_bundled_trait_matrix_explains_weakpoint_scope()
-    test_bundled_trait_summary_marks_only_weakpoint_fusion_options()
+    test_live_trait_matrix_marks_incarnon_ammo()
+    test_live_trait_matrix_explains_weakpoint_scope()
+    test_live_trait_summary_marks_only_weakpoint_fusion_options()
     test_trait_matrix_hides_negative_element_bonus_gains_and_shows_matching_sets()
-    test_bundled_element_baselines_decode_render_and_stay_out_of_top_three()
+    test_live_element_baselines_render_and_stay_out_of_top_three()
     test_reference_overflow_fits_without_rearranging_mods()
     asyncio.run(test_reference_prefers_cheaper_equivalent_serration())
     asyncio.run(test_spread_and_auxiliary_replay())
     asyncio.run(test_riven_build_uses_same_auxiliary_loadout())
     asyncio.run(test_riven_analysis_keeps_target_for_reference())
-    asyncio.run(test_running_engine_identity_gates_bundled_data_and_request_cache())
+    asyncio.run(test_riven_analysis_hides_recommendation_when_globally_disabled())
+    asyncio.run(test_running_engine_identity_gates_request_cache())
     print("武器识别、模式别名、引擎推荐、持久缓存与实卡重搜通过")

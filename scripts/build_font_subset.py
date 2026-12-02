@@ -38,7 +38,7 @@ BUSINESS_DATA = (
     "portable_display_names.json",
 )
 EXTRA_SYMBOLS = (
-    "★☆⚠※▣◈◆◇●○▲▶▼←↑→↓↔⇄⇒≈≠≤≥∈∋∪∩√−×÷°′″～～·—–…‥“”‘’「」『』"
+    "★☆⚠※▣◈◆◇●○▲▶▼←↑→↓↔⇄⇒≈≠≤≥∈∋∪∩√−×÷°¹′″～～·—–…‥“”‘’「」『』"
     "（）【】《》〈〉〔〕、。，；：？！⏳①②③④⑤⑥⑦⑧⑨⑩"
 )
 
@@ -72,11 +72,30 @@ def _json_chars(obj):
 _NON_SC_LITERALS = {
     "core/commands/daily.py": {"_BARO_PREDICT_TC"},
     "core/commands/market.py": {"_TC_DUCAT_TIERS"},
+    "core/commands/riven.py": {"_TC_NEGATIVE_MARK"},
     "core/commands/wiki_misc.py": {"_PLAY_TC"},
     "core/de_worldstate.py": {"_EVENT_TEXT_TC"},
     "core/formatters.py": {"_TC_DUVIRI_MOODS"},
     "core/loadout_ocr.py": {"_PANEL_FIELDS_EN_TC"},
-    "core/parser.py": {"_TC_CALENDAR_WORD"},
+    "core/matching.py": {"_TC_VARIANT_TOKENS"},
+    "core/parser.py": {
+        "_TC_CALENDAR_WORD",
+        "RIVEN_STAT_TC",
+        "_TC_STAT_INPUT_ALIASES",
+        "_TC_ELEMENT_NAMES",
+        "_TC_ELEMENT_DAMAGE_SUFFIX",
+    },
+    "core/riven_analysis.py": {
+        "_FOOTER_LABEL",
+        "FOOTER_LABEL",
+        "MASTERY_LABEL",
+        "_FOOTER_UI",
+        "_OUTSIDE_CARD_LABELS",
+        "_EMBEDDED_STAT_ROWS",
+        "RIVEN_CATEGORY_LABELS",
+        "_STAT_CATEGORY_ANNOTATIONS",
+    },
+    "core/riven_ocr_reader.py": {"_PROPERTIES"},
 }
 
 

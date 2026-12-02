@@ -1,16 +1,5 @@
 # -*- coding: utf-8 -*-
-"""「识卡伤害」复算回归（python3 tests/test_scan_damage.py）
-
-背景（2026-10-09）：
-  ① `_h_scan_damage` 把 `parsed.content_str`（字符串）传给 `dc.parse_args`，
-     而后者要的是 token 列表 —— 字符串被逐字符拆开，「150级 / 爆头 / 重击」
-     全部失效，单字还进了卡面「未识别」行；
-  ② `dc.calculate` 直接往入参 spec 写 note / `_armor` / `evo_headshot`，
-     识卡缓存的 spec 每复算一次，notes 就多一份。
-
-参数/复算用显式手工配卡快照；缓存/按钮业务用已许可快照桩。
-另用未许可默认 host 验证真实 analyze 未知布局不能计算或保存。内嵌桩，不联网。
-"""
+"""识卡快照、指令参数与独立引擎回放回归。内嵌视觉和引擎回执，无需联网。"""
 
 from __future__ import annotations
 
@@ -41,6 +30,7 @@ from core.i18n import use_lang  # noqa: E402
 from core.parser import parse  # noqa: E402
 
 FAILED: list[str] = []
+FIXTURE_ENGINE_URL = "https://engine.example.test"
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -56,20 +46,34 @@ def _scan_cache(weapon: str, mods: list[dict]) -> tuple[dict, dict]:
     return an["weapon"], lo.to_damage_spec({k: v for k, v in an.items() if k != "quality"})
 
 
-def _run(weapon: dict, cached: dict, text: str) -> list[str]:
+async def _fixture_replay(_host, _endpoint, weapon, spec, _overrides):
+    return [f"{dc._zh_or_name(weapon)} {spec['level']}级"]
+
+
+async def _fixture_health(_endpoint):
+    return {"ok": True, "schemaVersion": 3, **de.LEGACY_PORTABLE_IDENTITY.fields()}
+
+
+def _run(weapon: dict, cached: dict, text: str):
     host = types.SimpleNamespace(
+        cfg={"damage_engine_url": FIXTURE_ENGINE_URL},
         _last_scan={("umo", "u1"): (time.time(), weapon, cached)},
         _safe_sender=lambda _e: "u1",
     )
     event = types.SimpleNamespace(unified_msg_origin="umo")
     parsed = parse(text)
     assert parsed.command == "scandamage", parsed.command
-    reply = asyncio.run(ScanCommands._h_scan_damage(host, parsed, event, None))
-    return list(reply.lines or [])
+    with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
+        reply = asyncio.run(ScanCommands._h_scan_damage(host, parsed, event, "pc"))
+    return reply.lines, replay.await_args.args[3]
 
 
 async def _check_experimental_help():
-    host = types.SimpleNamespace(_event_has_image=lambda _: False, _safe_sender=lambda _: "u1")
+    host = types.SimpleNamespace(
+        cfg={"damage_engine_url": FIXTURE_ENGINE_URL},
+        _event_has_image=lambda _: False,
+        _safe_sender=lambda _: "u1",
+    )
     event = types.SimpleNamespace(unified_msg_origin="umo")
     for language, terms in (
         ("zh", ("实验功能", "默认关闭")),
@@ -88,98 +92,66 @@ async def _check_experimental_help():
 asyncio.run(_check_experimental_help())
 
 
-# ---------------------------------------------------------------------------
-# ① 参数真正生效（近战：重击段才有数据）
-# ---------------------------------------------------------------------------
-print("① 识卡伤害：参数生效")
+print("识卡伤害将手填工况传给独立引擎")
 _w_mel, _c_mel = _scan_cache("迦伦提恩", [{"name": "压迫点", "drain": "9", "color": "白"}])
-_lines = _run(_w_mel, _c_mel, "识卡伤害 对 重机枪手 150级 爆头 重击")
-_target = next((ln for ln in _lines if ln.startswith("· 目标")), "")
-check("等级 150级 生效（目标行）", "150级" in _target, _target)
-check("敌人 重型机枪手 生效", any("敌人：重型机枪手" in ln for ln in _lines))
-# 「爆头期望」行恒显示；爆头开关只体现在 DoT（继承爆头倍率）上 ⇒ 对照组比 DoT 行
-_no_hs = _run(_w_mel, _c_mel, "识卡伤害 对 重机枪手 150级 重击")
-
-
-def _dot(ls: list[str]) -> str:
-    return next((ln for ln in ls if ln.startswith("· 异常 DoT")), "")
-
-
+_lines, _spec = _run(_w_mel, _c_mel, "识卡伤害 对 重机枪手 150级 爆头 重击")
 check(
-    "爆头 生效（DoT 行随爆头放大，与不带爆头的对照组不同）",
-    bool(_dot(_lines)) and _dot(_lines) != _dot(_no_hs),
-    f"{_dot(_lines)} vs {_dot(_no_hs)}",
+    "完整解析敌人、等级、爆头、重击，保留截图配卡",
+    (
+        _spec["level"] == 150
+        and _spec["enemy"]["name"] == "Heavy Gunner"
+        and _spec["headshot"]
+        and _spec["heavy"]
+        and _spec["mods"] == _c_mel["mods"]
+        and not _spec["unknown"]
+    ),
+    str(_spec),
 )
-check("重击 生效（出现重击段）", any(ln.startswith("· 重击") for ln in _lines))
+_, _plain = _run(_w_mel, _c_mel, "识卡伤害")
 check(
-    "识卡伤害重击使用命中及攻击速度措辞",
-    any(ln.startswith("◆ 单次命中") for ln in _lines)
-    and any("攻击速度" in ln for ln in _lines)
-    and not any("射速" in ln or "单发" in ln for ln in _lines),
-)
-check(
-    "无「未识别」行（不再逐字符拆分）",
-    not any("未识别" in ln for ln in _lines),
-    str([ln for ln in _lines if "未识别" in ln]),
-)
-
-# 不带参数：沿用识卡缓存里的默认标准靶
-_plain = _run(_w_mel, _c_mel, "识卡伤害")
-check(
-    "无参数 → 默认 170 级钢路百夫长去超宏无盾",
-    any(ln.startswith("· 目标") and "170级" in ln for ln in _plain)
-    and any("凶魂百夫长" in ln for ln in _plain)
-    and any("钢铁之路 · 去超宏 · 无盾" in ln for ln in _plain),
+    "默认 170 级钢路百夫长去超宏无盾",
+    (
+        _plain["level"] == 170
+        and _plain["enemy"]["name"] == "Thrax Centurion"
+        and _plain["steel_path"]
+        and _plain["overguard_mode"] == "off"
+        and _plain["shield_mode"] is None
+    ),
+    str(_plain),
 )
 
 _cached_rank, _ = dc.parse_args(["百夫长9999", "有盾", "普通"])
-_cached_rank.update(base_dmg=_c_mel["base_dmg"])
 _cached_rank["combat_options"]["distance"] = 10.0
 _before_rank = copy.deepcopy(_cached_rank)
-_reset_lines = _run(_w_mel, _cached_rank, "识卡伤害 标准靶 有超宏")
-_reset_text = "\n".join(_reset_lines)
+_, _reset = _run(_w_mel, _cached_rank, "识卡伤害 标准靶 有超宏")
 check(
-    "识卡伤害预设能用显式默认字段覆盖缓存，单项开关继续覆盖且缓存不变",
-    "170级" in _reset_text
-    and "钢铁之路 · 带超宏 · 无盾" in _reset_text
-    and "9999" not in _reset_text
-    and "（身体、含暴击期望）" in _reset_text
-    and _cached_rank == _before_rank,
+    "预设覆盖缓存，单项开关继续覆盖且缓存不变",
+    (
+        _reset["level"] == 170
+        and _reset["steel_path"]
+        and not _reset["headshot"]
+        and _reset["overguard_mode"] == "on"
+        and _reset["shield_mode"] == "off"
+        and _cached_rank == _before_rank
+    ),
+    str(_reset),
 )
-_changed = "\n".join(_run(_w_mel, _cached_rank, "识卡伤害 C系 去超宏 无盾"))
+_, _changed = _run(_w_mel, _cached_rank, "识卡伤害 C系 去超宏 无盾")
 check(
-    "识卡伤害显式派系会清除缓存的具名敌人",
-    "C系" in _changed and "凶魂百夫长" not in _changed and "去超宏 · 无盾" in _changed,
+    "显式派系清除缓存的具名敌人",
+    (
+        _changed["faction"] == "Corpus"
+        and _changed["enemy"] is None
+        and _changed["overguard_mode"] == _changed["shield_mode"] == "off"
+    ),
+    str(_changed),
 )
 
-# ---------------------------------------------------------------------------
-# ② 连续复算 notes 不累积（非近战 + 重击 → calculate 会写「没有重击数据」）
-# ---------------------------------------------------------------------------
-print("② 识卡伤害：连续两次复算，缓存不被污染")
 _w_gun, _c_gun = _scan_cache("雷克斯", [{"name": "黄蜂蛰刺", "drain": "14", "color": "白"}])
 _snap = copy.deepcopy(_c_gun)
-_l1 = _run(_w_gun, _c_gun, "识卡伤害 重击")
-_l2 = _run(_w_gun, _c_gun, "识卡伤害 重击")
-_n1 = sum("没有重击数据" in ln for ln in _l1)
-_n2 = sum("没有重击数据" in ln for ln in _l2)
-check("第一次卡面含「没有重击数据」1 次", _n1 == 1, str(_n1))
-check("第二次卡面仍只 1 次（不累积）", _n2 == 1, str(_n2))
-check("两次卡面完全一致", _l1 == _l2)
-check("识卡缓存 spec 未被改动", _c_gun == _snap, str(_c_gun.get("notes")))
-
-# ---------------------------------------------------------------------------
-# ③ calculate 不改入参（#4 根因）：note 走 res["notes"] 返回
-# ---------------------------------------------------------------------------
-print("③ calculate：入参 spec 不被改动")
-_s, _ = dc.parse_args(["重击"])
-_s_snap = copy.deepcopy(_s)
-_r1 = dc.calculate(_s, _w_gun)
-_r2 = dc.calculate(_s, _w_gun)
-check("入参 spec 前后相等", _s == _s_snap, str(sorted(k for k in _s if _s[k] != _s_snap.get(k))))
-check("不再泄漏 _armor 到入参", _s.get("_armor") == _s_snap.get("_armor"))
-check("note 经 res 返回", any("没有重击数据" in n for n in _r1["notes"]), str(_r1["notes"]))
-check("两次 res 的 notes 相同", _r1["notes"] == _r2["notes"])
-check("两次数值相同", _r1["health"] == _r2["health"] and _r1["dps"] == _r2["dps"])
+_l1, _s1 = _run(_w_gun, _c_gun, "识卡伤害 150级")
+_l2, _s2 = _run(_w_gun, _c_gun, "识卡伤害 150级")
+check("连续复算的工况与显示一致，识卡缓存未改动", _l1 == _l2 and _s1 == _s2 and _c_gun == _snap)
 
 # ④ 识卡「认不全」回显（2026-10-10 L3）：只回显白名单结构化字段并截断，
 #    视觉输出里被图中文字注入的其它字段/换行不得原样进群
@@ -203,11 +175,15 @@ class _ScanHost(ScanCommands, VisionCommands):
     """仅桩视觉输入与平台能力；识卡、参数解析、计算、格式化走真实入口。"""
 
     def __init__(self, mode="auto", buttons=True):
-        self.cfg = {"scan_detail_mode": mode, "scan_cooldown": 0}
+        self.cfg = {
+            "scan_detail_mode": mode,
+            "scan_cooldown": 0,
+            "disabled_commands": [],
+            "damage_engine_url": FIXTURE_ENGINE_URL,
+        }
         self.buttons = buttons
         self._ocr_busy = set()
         self._ocr_last = {}
-        self.detail_calls = 0
         self.verified_layout_fixture = False
         self.ocr = {
             "weapon": "雷克斯",
@@ -235,10 +211,6 @@ class _ScanHost(ScanCommands, VisionCommands):
             raise self.buttons
         return self.buttons
 
-    def _loadout_detail_lines(self, an):
-        self.detail_calls += 1
-        return super()._loadout_detail_lines(an)
-
 
 class _BusinessScanHost(_ScanHost):
     """只用于缓存/按钮业务隔离的已许可快照桩；不是布局检测证据。"""
@@ -262,17 +234,17 @@ def _event(sender="u1", umo="qq_official:GroupMessage:group"):
 
 async def _scan(host, event=None):
     if not host.verified_layout_fixture:
-        return await host._h_scan(parse("识卡"), event or _event(), None)
+        return await host._h_scan(parse("识卡"), event or _event(), "pc")
     analyze = lo.analyze
 
     def permitted_business_snapshot(*args, **kwargs):
         return _business_snapshot(analyze(*args, **kwargs))
 
     with patch.object(lo, "analyze", side_effect=permitted_business_snapshot):
-        return await host._h_scan(parse("识卡"), event or _event(), None)
+        return await host._h_scan(parse("识卡"), event or _event(), "pc")
 
 
-async def _damage(host, text="识卡伤害", event=None, *, platform=None):
+async def _damage(host, text="识卡伤害", event=None, *, platform="pc"):
     parsed = parse(text)
     assert parsed.command == "scandamage", parsed.command
     return await host._h_scan_damage(parsed, event or _event(), platform)
@@ -282,12 +254,13 @@ def _denied(reply):
     return any(line.startswith("◆ 原因：") for line in reply.lines)
 
 
+@patch.object(de, "portable_fixed_lines", new=_fixture_replay)
 async def _entry_checks():
     print("⑤ 已许可快照桩：按能力延迟详情；真实未知布局另验拒绝")
     unknown_layout = _ScanHost("lazy")
-    with patch.object(dc, "calculate", wraps=dc.calculate) as calculate:
+    with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
         rejected = await _scan(unknown_layout)
-    check("真实分析未知布局不计算", calculate.call_count == 0)
+    check("真实分析未知布局不计算", replay.await_count == 0)
     check("真实分析未知布局不发按钮或详情", not rejected.actions and not rejected.pages)
     check(
         "真实分析未知布局不写任何伤害快照",
@@ -295,7 +268,9 @@ async def _entry_checks():
         and not getattr(unknown_layout, "_scan_records", {}),
     )
     check("真实分析未知布局仍保留可见识别清单", any("黄蜂蛰刺" in line for line in rejected.lines))
-    baseline = lo.card_lines(_business_snapshot(lo.analyze(_BusinessScanHost().ocr)))
+    baseline = lo.card_lines(
+        _business_snapshot(lo.analyze(_BusinessScanHost().ocr)), simulation_ready=True
+    )
     reference_calls = {}
     modes = [
         ("auto", True, True),
@@ -311,16 +286,15 @@ async def _entry_checks():
     ]
     for mode, buttons, lazy in modes:
         host = _BusinessScanHost(mode, buttons)
-        with patch.object(dc, "calculate", wraps=dc.calculate) as calculate:
+        with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
             reply = await _scan(host)
         label = f"{mode!r}/按钮{buttons}"
-        check(label + "：详情计算次数", host.detail_calls == (0 if lazy else 1))
         check(label + "：页数", not reply.pages if lazy else len(reply.pages) == 2)
         first_lines = reply.lines if lazy else reply.pages[0][1]
         check(label + "：保留原识别首屏", first_lines[: len(baseline)] == baseline)
-        check(label + "：仅详情按需计算", calculate.call_count == (0 if lazy else 1))
+        check(label + "：仅详情按需计算", replay.await_count == (0 if lazy else 1))
         if mode in {"auto", "eager"} and buttons:
-            reference_calls[mode] = calculate.call_count
+            reference_calls[mode] = replay.await_count
         if lazy:
             check(label + "：手动详情入口", any("识卡伤害 #" in x for x in reply.lines))
             check(label + "：按钮按能力输出", len(reply.actions) == (2 if buttons else 0))
@@ -345,10 +319,11 @@ async def _entry_checks():
     check("没有按钮桥接时auto保留两页", len((await _scan(missing_bridge)).pages) == 2)
 
     changing = _BusinessScanHost("eager")
-    await _scan(changing)
-    changing.cfg["scan_detail_mode"] = "lazy"
-    changed_reply = await _scan(changing)
-    check("详情模式读取运行时配置", not changed_reply.pages and changing.detail_calls == 1)
+    with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
+        await _scan(changing)
+        changing.cfg["scan_detail_mode"] = "lazy"
+        changed_reply = await _scan(changing)
+    check("详情模式读取运行时配置", not changed_reply.pages and replay.await_count == 1)
 
     print("⑥ 缓存：完整会话+发送者隔离，按钮只读当时的卡")
     host = _BusinessScanHost("lazy")
@@ -362,13 +337,13 @@ async def _entry_checks():
     }
     second = await _scan(host)
     check("连续识卡获得独立按钮", first_command != second.actions[0].send)
-    with patch.object(dc, "calculate", wraps=dc.calculate) as calculate:
+    with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
         old_reply = await _damage(host, first_command)
-    check("旧按钮仍计算上一张卡", calculate.call_args.args[1] == first_weapon)
+    check("旧按钮仍计算上一张卡", replay.await_args.args[2] == first_weapon)
     check("旧按钮可正常查看详情", not _denied(old_reply))
-    with patch.object(dc, "calculate", wraps=dc.calculate) as calculate:
+    with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
         await _damage(host)
-    check("手输无token使用本人最新卡", calculate.call_args.args[1] == _w_mel)
+    check("手输无token使用本人最新卡", replay.await_args.args[2] == _w_mel)
     overridden = await _damage(host, first_command + " 对 重机枪手 150级 爆头")
     check("token后参数仍有效", any("150级" in line for line in overridden.lines))
 
@@ -391,9 +366,9 @@ async def _entry_checks():
         ("空会话不借用token", first_command, _event(umo="")),
     ]
     for name, command, event in denied_cases:
-        with patch.object(dc, "calculate", wraps=dc.calculate) as calculate:
+        with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
             reply = await _damage(host, command, event)
-        check(name, _denied(reply) and calculate.call_count == 0)
+        check(name, _denied(reply) and replay.await_count == 0)
     check("拒绝访问不改变有效缓存", (host._last_scan, host._scan_records) == before_denied)
     collision_a = _event("c", "a|b")
     collision_b = _event("b|c", "a")
@@ -411,14 +386,13 @@ async def _entry_checks():
 
     print("⑦ 缓存深拷贝：原识别产物与下游计算均不能污染快照")
     pristine = copy.deepcopy((host._last_scan, host._scan_records))
-    real_calculate = dc.calculate
 
-    def mutating_calculate(spec, weapon):
+    async def mutate_replay(host, endpoint, weapon, spec, overrides):
         spec.setdefault("notes", []).append("测试下游原地修改")
         weapon["_test_mutation"] = {"nested": [1]}
-        return real_calculate(spec, weapon)
+        return await _fixture_replay(host, endpoint, weapon, spec, overrides)
 
-    with patch.object(dc, "calculate", side_effect=mutating_calculate):
+    with patch.object(de, "portable_fixed_lines", side_effect=mutate_replay):
         await _damage(host, first_command)
         await _damage(host)
     check("计算器原地改动不污染两种缓存", (host._last_scan, host._scan_records) == pristine)
@@ -554,145 +528,41 @@ asyncio.run(_entry_checks())
 
 
 async def _engine_checks():
-    print("⑪ 独立引擎：从同一快照传原等级，故障不串入内置估算")
     host = _BusinessScanHost("lazy")
-    now = time.time()
-    cached = copy.deepcopy(_c_mel)
-    cached["mods"] = [
-        {"name": "Sacrificial Steel", "rank": 7, "max_rank": 10},
-        {"name": "North Wind", "rank": 1, "max_rank": 5},
-        {"name": "Enduring Affliction", "rank": 0, "max_rank": 5},
-    ]
-    cached["arcanes"] = [{"name": "Melee Exposure", "zh": "近战·暴露", "rank": 2}]
-    cached["loadout_slots"] = [{"kind": "arcane", "state": "installed", "rank": 2}]
-    event = _event()
-    host._last_scan = {(event.unified_msg_origin, event.sender): (now, _w_mel, cached)}
-    host.cfg["damage_engine_mode"] = "simulation"
-    response = {"ok": True, "dps": 125.0, "kills": 1.0}
-    with patch.object(de, "_request", AsyncMock(return_value=response)) as send:
-        reply = await _damage(host, "识卡伤害 对 重机枪手 150级")
-        args = send.await_args.args
-        check("复算调用模拟服务", args[1] == "/api/simulate")
-        check(
-            "MOD 7、1、0 级逐张传入",
-            args[2]["mods"]
-            == [
-                "sacrificial_steel@7",
-                "north_wind@1",
-                "enduring_affliction@0",
-            ],
-        )
-        check(
-            "赋能使用原等级和规范 ID",
-            args[2]["arcane_rank"] == [2] and args[2]["arcane"] == ["melee_exposure"],
-        )
-        check(
-            "模拟显示实用后端和指定目标",
-            any("完整模拟" in ln for ln in reply.lines) and any("150" in ln for ln in reply.lines),
-        )
-        status = cached["loadout_slots"][0]
-        status.update(rank=None, name="近战·暴露")
-        cached["arcanes"] = []
-        reply = await _damage(host)
-        args = send.await_args.args
-        check(
-            "未知赋能等级不发到上游的满级兜底", not args[2]["arcane"] and not args[2]["arcane_rank"]
-        )
-        check("未知赋能写在回执", any("等级未知" in ln for ln in reply.lines))
-    with (
-        patch.object(de, "_request", AsyncMock(side_effect=de.EngineError("服务超时"))),
-        patch.object(dc, "calculate", wraps=dc.calculate) as builtin,
-    ):
-        failed = await _damage(host)
-        check("完整模拟不可用时明确提示", any("服务超时" in ln for ln in failed.lines))
-        check("完整模拟故障不调用内置", builtin.call_count == 0)
     host.cfg["damage_engine_mode"] = "builtin"
-    host._last_scan[(event.unified_msg_origin, event.sender)] = (now, _w_mel, _c_mel)
-    with patch.object(de, "_request", AsyncMock()) as send:
-        estimate = await _damage(host)
+    with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
+        scan = await _scan(host)
+        command = scan.actions[0].send
+        reply = await _damage(host, command + " 对 重机枪手 150级")
+        endpoint = replay.await_args.args[1]
         check(
-            "切回内置立刻生效",
-            any("内置估算" in ln for ln in estimate.lines) and send.await_count == 0,
+            "旧 builtin 配置仍按自定义远程独立引擎端点复算",
+            (
+                endpoint == de.portable_endpoint(host.cfg)
+                and any("150级" in item for item in reply.lines)
+            ),
         )
+        host.cfg["disabled_commands"] = ["scandamage"]
+        scan = await _scan(host)
+        check(
+            "识卡伤害全局关闭，识卡首图保留装备并省略复算按钮",
+            (
+                not scan.actions
+                and any("黄蜂蛰刺" in line for line in scan.lines)
+                and replay.await_count == 1
+            ),
+        )
+    for failure, expected in (
+        (de.EngineUnreachable("远程服务离线"), ["远程服务离线", de.install_hint()]),
+        (de.EngineTimeout("等待服务超时"), ["等待服务超时"]),
+        (de.EngineBuildError("配装不受支持"), ["配装不受支持"]),
+    ):
+        with patch.object(de, "portable_fixed_lines", AsyncMock(side_effect=failure)):
+            failed = await _damage(host, command)
+        check(f"复算显示对应引擎诊断 {failure}", failed.lines == expected and not failed.actions)
 
 
 asyncio.run(_engine_checks())
-
-
-async def _engine_queue_checks():
-    print("⑫ 完整模拟队列：单路、排位、满载、取消和失败收尾")
-    host = _BusinessScanHost("lazy")
-    host.cfg["damage_engine_mode"] = "simulation"
-    levels = list(range(100, 106))
-    arrivals, notes = [], {}
-    started = {level: asyncio.Event() for level in levels}
-    finished = {level: asyncio.Event() for level in levels}
-    notified = {level: asyncio.Event() for level in levels}
-    host._last_scan = {("qq_official:GroupMessage:group", "u1"): (time.time(), _w_mel, _c_mel)}
-
-    def event_for(level):
-        async def send(text):
-            notes[level] = text
-            notified[level].set()
-
-        event = _event()
-        event.send, event.plain_result = send, lambda text: text
-        return event
-
-    async def request(cfg, path, body, *, timeout):
-        assert path == "/api/simulate" and timeout == 32
-        level = body["level"]
-        arrivals.append(level)
-        started[level].set()
-        await finished[level].wait()
-        if level == 103:
-            raise de.EngineError("测试失败")
-        return {"ok": True, "dps": 125.0, "kills": 1.0}
-
-    with TemporaryDirectory() as tmp, patch.object(de, "_request", request):
-        host.damage_engine = de.EngineService(Path(tmp))
-        jobs = {
-            level: asyncio.create_task(
-                _damage(host, f"识卡伤害 对 重机枪手 {level}级", event_for(level))
-            )
-            for level in levels
-        }
-        try:
-            for level in levels[1:5]:
-                await asyncio.wait_for(notified[level].wait(), 2)
-            check(
-                "忙时即时回复等待排位，四条排队且首条直接开始",
-                arrivals == [100]
-                and all(f"第 {level - 100} 位" in notes[level] for level in levels[1:5])
-                and 100 not in notes,
-            )
-            busy = await asyncio.wait_for(jobs[105], 2)
-            check("第五条等待请求收到队列已满", any("排队已满" in line for line in busy.lines))
-            jobs[102].cancel()
-            await asyncio.gather(jobs[102], return_exceptions=True)
-            jobs[100].cancel()
-            await asyncio.sleep(0)
-            jobs[100].cancel()
-            await asyncio.sleep(0)
-            check("运行请求取消仍等到引擎收尾", arrivals == [100] and not jobs[100].done())
-            finished[100].set()
-            for level in (101, 103, 104):
-                await asyncio.wait_for(started[level].wait(), 2)
-                finished[level].set()
-                reply = await asyncio.wait_for(jobs[level], 2)
-                expected = "测试失败" if level == 103 else "平均 DPS"
-                check(f"{level} 级的等待任务自动返回", any(expected in ln for ln in reply.lines))
-            check("先到先算且取消的等待请求没有调用引擎", arrivals == [100, 101, 103, 104])
-        finally:
-            for done in finished.values():
-                done.set()
-            for job in jobs.values():
-                job.cancel()
-            await asyncio.gather(*jobs.values(), return_exceptions=True)
-            await host.damage_engine.close()
-
-
-asyncio.run(_engine_queue_checks())
 
 
 def _confirmed_dps_scan_fixture(names=None, rank=0):
@@ -732,27 +602,21 @@ def _confirmed_dps_scan_fixture(names=None, rank=0):
     return fields
 
 
+@patch.object(de, "portable_fixed_lines", new=_fixture_replay)
 async def _confirmed_scan_effect_checks():
     comet = dc.find_mod_exact("Comet Rounds")
-    chamber = dc.find_mod_exact("Galvanized Chamber")
     rank = comet["max_rank"]
     host = _ScanHost("lazy")
     host.ocr = _confirmed_dps_scan_fixture([(comet["name"], comet["base_drain"] + rank)], rank)
     await _scan(host)
     _, weapon, cached = next(iter(host._last_scan.values()))
     expected, _ = dc.parse_args([weapon["name"], comet["name"]])
-    reference = dc.calculate(expected, weapon)
-    baseline = dc.calculate(dc.parse_args([weapon["name"]])[0], weapon)
-    with patch.object(dc, "card_lines", wraps=dc.card_lines) as card:
-        await _damage(host)
-        actual = card.call_args.args[2]
     check(
-        "十槽识卡物理转换与手填配卡的直伤和类型分布完全一致",
-        len(cached["loadout_slots"]) == 10
-        and cached["physical_convert"] == expected["physical_convert"] == {"impact": 20}
-        and actual["health"] == reference["health"]
-        and actual["per_type_health"] == reference["per_type_health"]
-        and actual["per_type_health"] != baseline["per_type_health"],
+        "识卡槽位与手填配卡使用同一物理转换数据",
+        (
+            len(cached["loadout_slots"]) == 10
+            and cached["physical_convert"] == expected["physical_convert"] == {"impact": 20}
+        ),
     )
     changed_base = {"impact": 20, "puncture": 30, "slash": 50, "total": 100}
     displayed = lo._panel_damage_types({**weapon, "damage": changed_base}, expected)
@@ -768,132 +632,49 @@ async def _confirmed_scan_effect_checks():
         and lo._panel_damage_types(derived, cached) == displayed,
     )
 
-    for rank, static, per_stack in ((0, 7.3, 2.7), (10, 80, 30)):
-        host = _ScanHost("lazy")
-        host.ocr = _confirmed_dps_scan_fixture(
-            [(chamber["name"], chamber["base_drain"] + rank)], rank
-        )
-        await _scan(host)
-        _, _, cached = next(iter(host._last_scan.values()))
-        original = copy.deepcopy(cached)
-        values = []
-        with patch.object(dc, "card_lines", wraps=dc.card_lines) as card:
-            for option, stacks in (("镀层0", 0), ("镀层2", 2), ("满镀层", 5), ("", 0)):
-                reply = await _damage(host, f"识卡伤害 {option} 基伤100")
-                assert not _denied(reply)
-                spec, result = card.call_args.args[1:3]
-                check(
-                    f"镀层膛室 {rank} 级 {stacks} 层按原等级折算并保留手填基伤",
-                    cached["loadout_slots"][0]["rank"] == rank
-                    and spec["base_dmg"] == 100
-                    and abs(result["multishot_total"] - (1 + (static + per_stack * stacks) / 100))
-                    < 1e-9
-                    and bool(result["galv_applied"]) == bool(stacks),
-                )
-                values.append((result["per_trigger_health"], result["dps"]))
-        check(
-            f"镀层膛室 {rank} 级的扳机伤害和 DPS 随层数增长，默认复算回到零层",
-            all(
-                zero < partial < full and zero == reset
-                for zero, partial, full, reset in zip(*values)
+    host = _ScanHost("lazy")
+    host.ocr = _confirmed_dps_scan_fixture()
+    with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
+        reply = await _scan(host)
+        cached = next(iter(host._last_scan.values()))[2]
+    check(
+        "延迟详情保留原图已确认装备和默认靶条件",
+        (
+            replay.await_count == 0
+            and bool(reply.actions)
+            and all(
+                name in "\n".join(reply.lines)
+                for name in ("膛线", "地狱火", "低温弹头", "弹匣增幅")
             )
-            and cached == original,
-        )
-        host.cfg["damage_engine_mode"] = "simulation"
-        with (
-            patch.object(de, "_request", AsyncMock()) as remote,
-            patch.object(dc, "card_lines", wraps=dc.card_lines) as card,
-        ):
-            reply = await _damage(host, "识卡伤害 满镀层 基伤100")
-            result = card.call_args.args[2]
-        check(
-            "外部模拟启用时，明确指定镀层仍走支持该工况的内置估算",
-            remote.await_count == 0
-            and any("内置估算" in line for line in reply.lines)
-            and (result["per_trigger_health"], result["dps"]) == values[2],
-        )
+            and cached["level"] == 170
+            and cached["steel_path"]
+            and cached["fire_seconds"] == 30
+            and cached["enemy"]["name"] == "Thrax Centurion"
+            and not cached["headshot"]
+            and [entry["rank"] for _, entry in cached["confirmed_replay_slots"]] == [0, 0, 0, 0]
+        ),
+    )
+    host.cfg["scan_detail_mode"] = "eager"
+    host.ocr["capacity"] = "41/60"
+    with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
+        reply = await _scan(host)
+    check(
+        "容量冲突时保留识别清单且不请求回放",
+        (
+            any("膛线" in line for line in reply.lines)
+            and not reply.actions
+            and not reply.pages
+            and replay.await_count == 0
+        ),
+    )
 
 
 asyncio.run(_confirmed_scan_effect_checks())
 
 
-async def _dps_comparison_checks():
-    print("⑬ 识卡首图：已确认配装逐张复算，同工况与同指标")
-    host = _ScanHost("lazy")
-    host.cfg["damage_engine_mode"] = "simulation"
-    host.ocr = _confirmed_dps_scan_fixture()
-    with (
-        patch.object(dc, "calculate", wraps=dc.calculate) as calculate,
-        patch.object(de, "_request", AsyncMock()) as remote,
-    ):
-        reply = await _scan(host)
-        cached = next(iter(host._last_scan.values()))[2]
-        calls = [call.args[0] for call in calculate.call_args_list]
-        check(
-            "完整模拟启用时首图照样用内置估算且不请求模拟服务",
-            len(calls) == 5
-            and remote.await_count == 0
-            and all(
-                s["level"] == 170
-                and s["enemy"]["name"] == "Thrax Centurion"
-                and s["steel_path"]
-                and not s["headshot"]
-                and s["fire_seconds"] == 30
-                for s in calls
-            ),
-        )
-        check(
-            "仅拆下该槽 MOD，保留其他等级并重新组合元素",
-            [(s["base_dmg"], s["singles"]) for s in calls]
-            == [
-                (15, {"heat": 15, "cold": 15}),
-                (0, {"heat": 15, "cold": 15}),
-                (15, {"cold": 15}),
-                (15, {"heat": 15}),
-                (15, {"heat": 15, "cold": 15}),
-            ]
-            and [c["_scan_magazine_pct"] for c in calls] == [5, 5, 5, 5, 0]
-            and cached["base_dmg"] == 15
-            and cached["loadout_slots"][0]["rank"] == 0,
-        )
-    serration = next((ln for ln in reply.lines if ln.startswith("· 膛线　")), "")
-    check(
-        "整套 DPS 和拆卡下降百分比回图",
-        any("整套持续 DPS" in ln for ln in reply.lines)
-        and any("拆下后 DPS / 变化" in ln for ln in reply.lines)
-        and "0/10" in serration
-        and "⟦m⟧-" in serration,
-        serration,
-    )
-    check(
-        "已确认的弹匣加成与拆卡结果一起显示，复算入口保留",
-        any(
-            ln.startswith("· 弹匣增幅　")
-            and "弹匣容量" in ln
-            and "DPS" not in ln
-            and "%" in ln
-            and not ln.endswith("⟦n⟧—⟦/n⟧")
-            for ln in reply.lines
-        )
-        and bool(reply.actions),
-    )
-
-    host.ocr["capacity"] = "41/60"
-    with patch.object(dc, "calculate", wraps=dc.calculate) as calculate:
-        reply = await _scan(host)
-    check(
-        "容量冲突时保留识卡，首图无 DPS 变化且不计算",
-        any("膛线" in ln for ln in reply.lines)
-        and not any("拆下后 DPS" in ln for ln in reply.lines)
-        and not reply.actions
-        and calculate.call_count == 0,
-    )
-
-
-asyncio.run(_dps_comparison_checks())
-
-
 def _manual_and_scan_cycle():
+    from damage_reference import calculate
+
     for with_arcane in (False, True):
         ocr = _confirmed_dps_scan_fixture([("爆发装填", 7), ("弹匣增幅", 9)], rank=5)
         args = ["卡拉克", "爆发装填", "弹匣增幅"]
@@ -901,13 +682,13 @@ def _manual_and_scan_cycle():
             ocr["_upgrade_slots"][-1].update(name="主要·无情", state="installed", rank=5)
             ocr["arcanes"] = [{"name": "主要·无情"}]
             args.extend(("赋能", "主要·无情"))
-        an = lo.analyze(ocr, calculate_reference=False)
+        an = lo.analyze(ocr)
         scan = lo.to_damage_spec(an)
         assert scan is not None and len(scan["mods"]) == 2
         manual, _ = dc.parse_args(args)
         w = an["weapon"]
-        scanned = dc.calculate(scan, w)
-        typed = dc.calculate(manual, w)
+        scanned = calculate(scan, w)
+        typed = calculate(manual, w)
         for key in ("magazine", "reload", "dps", "dps_sustained"):
             assert scanned[key] == typed[key], (key, scanned[key], typed[key])
         assert scanned["magazine"] == 39
@@ -939,8 +720,8 @@ async def _portable_scan_checks():
     ocr["arcanes"] = [{"name": arcane["name"]}]
     ocr["capacity"] = "35/60"
     ocr["panel"] = {"crit_chance": "50% > 20%", "status_chance": "20%"}
-    analysis = lo.analyze(ocr, calculate_reference=False)
-    spec = lo.to_damage_spec(analysis, simulation=True)
+    analysis = lo.analyze(ocr)
+    spec = lo.to_damage_spec(analysis)
     check(
         "普通与特殊槽分别传递，截取当前配装列",
         (
@@ -1142,42 +923,13 @@ async def _evolution_output_checks():
             ),
         )
 
-    spec = {
-        "level": 170,
-        "form": "keep",
-        "notes": [],
-        "builtin_scan_context": {
-            "form": "base",
-            "routes": [tuple(first.values()), tuple(second.values())],
-            "matched_codes": ["4-2"],
-        },
-    }
-
-    def calculate(candidate, _):
-        value = 90 if candidate["evo_keys"][0] == "2-2" else 20
-        return {"ok": True, "dps_sustained": value, "crit_exp": 1, "notes": []}
-
-    with patch.object(dc, "calculate", side_effect=calculate) as calc:
-        result = lo.calculate_bundled_scan(spec, {})
-        check(
-            "随包模型按同目标持续 DPS 选最高，保持可见进化",
-            (
-                result["_scan_evo_keys"] == tuple(second.values())
-                and any("最高 2-2" in note for note in result["notes"])
-                and all(
-                    call.args[0]["level"] == 170 and call.args[0]["form"] == "base"
-                    for call in calc.call_args_list
-                )
-            ),
-        )
-
     burston = dc.find_weapon_exact("Burston Prime")
     options, _ = dc.parse_args([])
     panel = dc._apply_panel_overrides(
         {**options, "form": "base", "evo_keys": ["2-2", "3-3", "4-2"]}, burston
     )
     check(
-        "随包数字进化使用实际分支，只加一次武器基础属性",
+        "识卡进化面板使用实际分支，只加一次武器基础属性",
         (
             abs(panel["damage"]["total"] - 88) < 1e-4
             and abs(panel["criticalChance"] - 0.40) < 1e-6
@@ -1431,6 +1183,7 @@ class _UpgradeFixtureEngine:
         }
 
     async def request(self, port, path, body=None, **_kwargs):
+        assert port == de.portable_endpoint({"damage_engine_url": FIXTURE_ENGINE_URL})
         if path == "/api/catalog":
             return self.catalog
         route = body["incarnonChoices"]
@@ -1513,8 +1266,73 @@ class _UpgradeFixtureEngine:
         return result
 
 
+async def _check_replay_queue(host, engine):
+    queue = host.damage_engine.replays
+    started, finish = asyncio.Event(), asyncio.Event()
+    arrivals = []
+
+    async def replay(port, path, body=None, **kwargs):
+        if path == "/api/simulate" and body["damageModel"] == "target":
+            level = body["level"]
+            arrivals.append(level)
+            if level == 100:
+                started.set()
+                await finish.wait()
+        return await engine.request(port, path, body, **kwargs)
+
+    async def wait_pending(count):
+        while len(queue._waiting) < count:
+            await asyncio.sleep(0)
+
+    async def run(level):
+        return await _damage(host, f"识卡伤害 {level}级")
+
+    jobs = []
+    with patch.object(de, "portable_request", new=replay):
+        try:
+            jobs.append(asyncio.create_task(run(100)))
+            await asyncio.wait_for(started.wait(), 2)
+            for count, level in enumerate((101, 102), start=1):
+                jobs.append(asyncio.create_task(run(level)))
+                await asyncio.wait_for(wait_pending(count), 2)
+            full = await asyncio.wait_for(run(103), 2)
+            check(
+                "独立识卡回放限制一条运行及两条等待",
+                (
+                    queue.active == 1
+                    and arrivals == [100]
+                    and any("排队已满" in line for line in full.lines)
+                ),
+            )
+            jobs[1].cancel()
+            await asyncio.gather(jobs[1], return_exceptions=True)
+            jobs[0].cancel()
+            await asyncio.sleep(0)
+            check(
+                "已发出的回放取消后仍占用计算槽至回执结束",
+                (not jobs[0].done() and queue.active == 1 and arrivals == [100]),
+            )
+            finish.set()
+            await asyncio.gather(jobs[0], return_exceptions=True)
+            latest = await asyncio.wait_for(jobs[2], 2)
+            check(
+                "取消的排队回放不发请求，下一张正常回到独立引擎",
+                (
+                    arrivals[1:]
+                    and set(arrivals[1:]) == {102}
+                    and any("独立引擎" in line for line in latest.lines)
+                    and queue.active == 0
+                ),
+            )
+        finally:
+            finish.set()
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+
+
 async def _upgrade_round_trips():
-    print("⑯ 伯斯顿与拉特昂升级图：实际槽位裁剪、同会话双引擎复算")
+    print("⑯ 伯斯顿与拉特昂升级图：实际槽位裁剪与同会话独立引擎复算")
     for name, focus_count, replay_count, chosen_codes in (
         ("伯斯顿", 0, 4, "2-2, 3-3"),
         ("拉特昂", 1, 2, "2-2"),
@@ -1539,27 +1357,23 @@ async def _upgrade_round_trips():
             and cached["loadout_slots"][8]["color"] == "红"
             and cached["loadout_slots"][8]["drain"] == 5,
         )
-        bundled = await _damage(host, "识卡伤害 150级")
-        check(
-            f"{name}同会话随包复算成功",
-            bool(bundled.actions)
-            and any("内置估算" in line for line in bundled.lines)
-            and any("150级" in line for line in bundled.lines),
-            str(bundled.lines),
-        )
         engine = _UpgradeFixtureEngine(name)
         host.cfg.update(damage_engine_mode="simulation", damage_engine_portable_port=18764)
         with TemporaryDirectory() as root:
             host.damage_engine = de.EngineService(Path(root))
             try:
                 with (
-                    patch.object(host.damage_engine, "ensure_portable", AsyncMock()),
+                    patch.object(
+                        host.damage_engine, "external_portable_health", new=_fixture_health
+                    ),
                     patch.object(de, "portable_request", new=engine.request),
                 ):
                     portable = await _damage(host, "识卡伤害 150级", platform="pc")
                     default_replays = engine.replays[:]
                     selected = await _damage(host, "识卡伤害 百夫长9999 有盾 去超宏", platform="pc")
                     selected_replays = engine.replays[len(default_replays) :]
+                    if name == "拉特昂":
+                        await _check_replay_queue(host, engine)
             finally:
                 await host.damage_engine.close()
         check(
@@ -1615,15 +1429,14 @@ async def _manual_portable_round_trips():
     from core.i18n import use_lang
 
     class Host(WikiMiscCommands):
-        cfg = {"damage_engine_mode": "simulation", "damage_engine_portable_port": 18764}
+        cfg = {"damage_engine_mode": "builtin", "damage_engine_url": FIXTURE_ENGINE_URL}
 
     fixtures = {}
     for name in ("Grimoire", "Amprex", "Braton Prime", "Skana"):
         weapon = dc.find_weapon_exact(name)
-        path = weapon["uniqueName"].replace("TnDoppelgangerGrimoire", "TnGrimoire")
         fixtures[name] = {
             "nameEn": name,
-            "path": path,
+            "path": weapon["uniqueName"],
             "available": True,
             "buildAvailable": True,
             "fireModes": [{"index": 0, "available": True}],
@@ -1631,7 +1444,7 @@ async def _manual_portable_round_trips():
     grimoire = fixtures["Grimoire"]
     copycat = {
         **grimoire,
-        "path": dc.find_weapon_exact("Grimoire")["uniqueName"],
+        "path": dc.find_weapon_exact("TnDoppelgangerGrimoire")["uniqueName"],
         "nameInternal": "TnDoppelgangerGrimoire",
         "fireModes": grimoire["fireModes"][:],
     }
@@ -1681,7 +1494,8 @@ async def _manual_portable_round_trips():
     }
     calls = []
 
-    async def engine(_port, endpoint, body=None, **_kwargs):
+    async def engine(port, endpoint, body=None, **_kwargs):
+        assert port == de.portable_endpoint(Host.cfg)
         if endpoint == "/api/catalog":
             return catalog
         assert endpoint == "/api/simulate"
@@ -1728,7 +1542,7 @@ async def _manual_portable_round_trips():
     with TemporaryDirectory() as tmp, patch.object(de, "portable_request", engine):
         host = Host()
         host.damage_engine = de.EngineService(Path(tmp))
-        host.damage_engine.ensure_portable = AsyncMock()
+        host.damage_engine.external_portable_health = _fixture_health
         cases = (
             ("en", "damage Grimoire vs Heavy Gunner alt fire", "Grimoire", 1, ("Alternate fire",)),
             (
@@ -1766,19 +1580,6 @@ async def _manual_portable_round_trips():
                 and "/Lotus/" not in shown,
                 shown,
             )
-            if name in {"Amprex", "Braton Prime", "Skana"}:
-                bundled = host._damage_reply(parse(command)).lines if language == "zh" else []
-                if language == "en":
-                    with use_lang("en"):
-                        bundled = host._damage_reply(parse(command)).lines
-                check(
-                    f"{name} 两个后端分别标注持续公式与独立引擎",
-                    any(
-                        ("内置估算" if language == "zh" else "Built-in estimate") in line
-                        for line in bundled
-                    )
-                    and ("独立引擎" if language == "zh" else "Standalone engine") in shown,
-                )
         for args, expected_target, expected_defense, window, labels in (
             (
                 "",
@@ -1831,10 +1632,9 @@ async def _manual_portable_round_trips():
         before = len(calls)
         invalid = await host._h_damage(parse("伤害 布莱顿p 超宏50000"), None, "pc")
         check(
-            "手填数值超宏由内置估算，独立引擎明确提示",
+            "独立引擎不接受手填数值超宏，指令明确提示",
             len(calls) == before
-            and any("超宏防护 暂不支持手动覆盖" in line for line in invalid.lines)
-            and any("超宏池 50000" in line for line in invalid.lines),
+            and any("超宏防护 暂不支持手动覆盖" in line for line in invalid.lines),
             str(invalid.lines),
         )
         check(
@@ -1849,7 +1649,7 @@ async def _manual_portable_round_trips():
         before = len(calls)
         reply = await host._h_damage(parse("伤害 布莱顿p 对 重机枪手 超宏5000"), None, "pc")
         check(
-            "自订超宏明确回退，完全不调用独立引擎",
+            "自订超宏明确报错，完全不调用独立引擎",
             before == len(calls) and "超宏防护" in reply.lines[0],
         )
         await host.damage_engine.close()
@@ -1864,6 +1664,7 @@ async def s2_english_feedback():
     from core.ui_messages import ui
 
     host = WikiMiscCommands()
+    host.cfg = {"damage_engine_url": FIXTURE_ENGINE_URL}
     with use_lang("en"):
         messages = {}
         for reason, word in (
@@ -1913,6 +1714,7 @@ async def s2_english_feedback():
                     raise AssertionError("closed manager accepted a request")
             engine = de.EngineService(Path(root))
             host.damage_engine = engine
+            engine.external_portable_health = _fixture_health
             weapon = dc.find_weapon_exact("Braton")
             spec, _ = dc.parse_args(["Braton"])
             with patch.object(
@@ -1921,7 +1723,7 @@ async def s2_english_feedback():
                 try:
                     await de.portable_fixed_lines(host, 18764, weapon, spec)
                 except de.EngineUnreachable as exc:
-                    check("S2 伤害引擎未安装英文诊断", "not installed" in str(exc))
+                    check("S2 伤害引擎保留连接失败原因", str(exc) == "offline")
                 else:
                     raise AssertionError("offline runtime accepted a request")
             with patch.object(de.httpx, "AsyncClient", side_effect=de.httpx.ReadTimeout("probe")):
@@ -1948,10 +1750,10 @@ async def s2_english_feedback():
                 raise AssertionError("simulated spawn failure accepted")
             await engine.close()
         reply = await host._h_damage(parse("damage"), None, "pc")
-        for number in (15, 20, 21, 22):
-            expected = ui(f"damage.help.extra_{number}", "en")
+        for key in ("mod_names", "standalone_replay", "engine_equipment", "incarnon_base_form"):
+            expected = ui(f"damage.help.{key}", "en")
             check(
-                f"S2 伤害帮助 extra_{number}",
+                f"S2 伤害帮助 {key}",
                 expected in reply.lines and not re.search(r"[\u3400-\u9fff]", expected),
             )
         assert len(reply.lines) == len(set(reply.lines))
@@ -1986,6 +1788,137 @@ async def s2_english_feedback():
 asyncio.run(s2_english_feedback())
 
 print()
+
+
+async def _loadout_language_matrix():
+    from core import i18n
+
+    base = i18n.BUILTIN_REGISTRY
+    assert "tc" not in base.views
+    fallback = i18n.loadout_tc_registry(base)
+    results = []
+    languages = {
+        "zh": ("逐枭", "抵近射击", "主要·无情"),
+        "en": ("Felarx", "Point Blank", "Primary Merciless"),
+        "tc": ("斐獵", "抵近射擊", "主要無情"),
+    }
+    for source in languages.values():
+        weapon, mod, arcane = source
+        for lang, (shown_weapon, shown_mod, shown_arcane) in languages.items():
+            with i18n.use_registry(fallback if lang == "tc" else base), i18n.use_lang(lang):
+                host = _ScanHost("lazy")
+                fixture = _confirmed_dps_scan_fixture([(mod, 6)], rank=2)
+                fixture["weapon"] = weapon
+                # 等级像素、主读英文名与逐槽原文是独立证据。
+                tile = {
+                    "id": "arcane",
+                    "label": "T10",
+                    "kind": "arcane",
+                    "box": [0.4, 0.3, 0.8, 0.8],
+                }
+                fixture["arcanes"] = [
+                    {
+                        "name": "Primary Merciless",
+                        "_geometry": {"x": 500, "y": 500},
+                        "_rank_evidence": {"source": "arcane_diamond_pixels", "rank": 1},
+                    }
+                ]
+                (checked,) = lo.verify_upgrade_slots(
+                    fixture,
+                    {"slots": [{"tile": "T10", "state": "installed", "name": arcane}]},
+                    [tile],
+                    None,
+                )
+                fixture["_upgrade_slots"][-1] = checked
+                fixture["arcanes"][0]["name"] = arcane
+                host.ocr = fixture
+                reply = await _scan(host)
+                body = "\n".join(reply.lines)
+                assert all(label in body for label in (shown_weapon, shown_mod, shown_arcane)), body
+                _, identified, spec = next(iter(host._last_scan.values()))
+                assert identified["name"] == "Felarx"
+                assert [(m["name"], m["rank"]) for m in spec["mods"]] == [("Point Blank", 2)]
+                assert [(a["name"], a["rank"]) for a in spec["arcanes"]] == [
+                    ("Primary Merciless", 1)
+                ]
+                with patch.object(de, "portable_fixed_lines", wraps=_fixture_replay) as replay:
+                    damage = await _damage(host, "識卡傷害")
+                    assert damage.lines
+                    prepared = replay.await_args.args[3]
+                    results.append(
+                        (
+                            tuple((m["name"], m["rank"]) for m in prepared["mods"]),
+                            tuple((a["name"], a["rank"]) for a in prepared["arcanes"]),
+                            prepared["level"],
+                        )
+                    )
+    assert len(results) == 9 and len(set(results)) == 1
+    typed = []
+    for text in (
+        "逐枭 抵近射击 赋能 主要·无情@1 进化 动能隔档",
+        "斐獵 抵近射擊 賦能 主要無情@1 進化 動能阻撓",
+        "Felarx Point Blank arcane Primary Merciless@1 evolve Kinetic Baffle",
+    ):
+        spec, terms = dc.parse_args(text.split())
+        weapon = dc.find_weapon(" ".join(terms))[0]
+        assert weapon["name"] == "Felarx" and not spec["unknown"]
+        assert [mod["name"] for mod in spec["mods"]] == ["Point Blank"]
+        assert [(a["name"], a["rank"]) for a in spec["arcanes"]] == [("Primary Merciless", 1)]
+        assert spec["evo_keys"] == ["2-2"]
+        typed.append(
+            (
+                tuple((m["name"], m.get("rank", m["max_rank"])) for m in spec["mods"]),
+                tuple((a["name"], a["rank"]) for a in spec["arcanes"]),
+                tuple(spec["evo_keys"]),
+            )
+        )
+    assert len(set(typed)) == 1
+    invalid = _confirmed_dps_scan_fixture([("膛線", 6)], rank=2)
+    invalid["weapon"] = "斐獵"
+    an = lo.analyze(invalid)
+    assert "incompatible_mod" in {r["code"] for r in an["quality"]["reasons"]}
+    assert lo.to_damage_spec(an) is None
+    assert "tc" not in base.views
+    check("未装外置语言包的三种输入与三种输出均通过逐槽核对、缓存和识卡伤害复算", True)
+
+
+asyncio.run(_loadout_language_matrix())
+
+
+async def _loadout_dispatch_languages():
+    from test_card_locale_audit import AuditHost, AuditRenderer, prepare_player_host
+    from test_message_output import Event, Plain
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        host = AuditHost(root, AuditRenderer(root / "cards", False))
+        prepare_player_host(host)
+        host.cfg.update(disabled_commands=[], damage_engine_url=FIXTURE_ENGINE_URL)
+        try:
+            assert "tc" not in (await host.locales.request()).views
+            for default, command, expected in (
+                ("zh", "辨識配裝 -tc -w", "辨識配裝"),
+                ("tc", "配裝傷害 -w", "沒有配裝辨識紀錄"),
+                ("en", "配裝傷害 -w", "scan record"),
+                ("en", "識卡 斐獵、激昂膛室、主要無情、動能阻撓、暴擊倍率 2x -w", "Kinetic Baffle"),
+                ("zh", "識卡 斐獵、主要無情 -w", "主要·无情"),
+                ("tc", "识卡 Felarx Primary Merciless -w", "主要無情"),
+            ):
+                host.cfg["default_language"] = default
+                event = Event(platform="fixture", text=command)
+                event.audit_image = False
+                results = [result async for result in host.on_message(event)]
+                body = " ".join(s.text for r in results for s in r.chain if isinstance(s, Plain))
+                assert event.stopped and expected in body, body
+            assert "tc" not in (await host.locales.request()).views
+        finally:
+            await host.asset_packs.close()
+            await host.client._http.aclose()
+    check("插件消息入口按会话默认语言及显式繁中后缀处理繁中识卡指令", True)
+
+
+asyncio.run(_loadout_dispatch_languages())
+
 if FAILED:
     print(f"✗ {len(FAILED)} 项失败：" + "、".join(FAILED))
     sys.exit(1)

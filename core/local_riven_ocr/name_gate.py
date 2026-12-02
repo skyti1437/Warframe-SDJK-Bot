@@ -9,11 +9,18 @@ def make_numeric_gate(trace, line_count, ra, *, catalog):
     negative = trace.get("parser_negative", [])
     hidden = trace.get("hidden", 0)
     values = list(positive) + list(negative)
+    diagnostics = trace.get("diagnostics", {})
     complete = (
-        trace.get("parser_legal") is True
+        trace.get("accepted_region") is True
+        and diagnostics.get("unresolved_ids") == []
+        and diagnostics.get("ambiguities") == []
+        and not diagnostics.get("splice_preview")
+        and not diagnostics.get("upgrade_preview_ids")
+        and trace.get("parser_legal") is True
         and not trace.get("notes")
         and trace.get("semantic_coverage_complete") is True
-        and len(values) + hidden == line_count
+        and hidden == 0
+        and len(values) == line_count
         and bool(values)
         and len({sid for sid, _ in values}) == len(values)
         and all(

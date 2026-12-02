@@ -132,6 +132,8 @@ def _find_bands(rowcount, min_h=ROW_MIN_H, frac=ROW_FRAC):
 def _rank_bands(rowcount, width):
     """去除顶边标题栏，再以剩余像素的峰值判定等级线。"""
     bands = _find_bands(rowcount)
+    if bands == [(0, len(rowcount) - 1)]:
+        return []
     excluded = [
         (top, bottom)
         for top, bottom in bands
@@ -475,7 +477,11 @@ def _count_in_cell(thick, cx, card_w, W):
         return 0, []
     bean_pitch = card_w * BEAN_PITCH_RATIO
     t_bean = max(3, round(card_w * 0.030))  # 豆/线分界（相对卡宽）
-    xs = [lo + i for i, v in enumerate(sig) if v >= t_bean]
+    # 刻度只占卡宽中央区域，首颗定位和后续回填都须避开边框。
+    inset = max(2, round(card_w * 0.07))
+    lo_w = max(lo, round(cx - card_w / 2) + inset)
+    hi_w = min(hi - 1, round(cx + card_w / 2) - inset)
+    xs = [x for x in range(lo_w, hi_w + 1) if thick[x] >= t_bean]
     if not xs:
         return 0, []
     grp = _contig(xs, max(2, round(card_w * 0.013)), 1)
@@ -502,8 +508,6 @@ def _count_in_cell(thick, cx, card_w, W):
     # ★ 回填范围向内收 7% 卡宽：豆子水平居中、最多铺到 ±0.4 卡宽，
     #   而卡片**边框/光晕**正好在格子边缘 —— 不收的话会把边框算成一颗豆
     #   （实测 4K：满级 5 颗被数成 6 颗）。
-    inset = max(2, round(card_w * 0.07))
-    lo_w, hi_w = lo + inset, hi - inset
     filled = [seeds[0]]
     for direction in (1, -1):
         i, miss = 1, 0
@@ -511,7 +515,7 @@ def _count_in_cell(thick, cx, card_w, W):
             pos = seeds[0] + direction * i * pitch
             if pos > hi_w or pos < lo_w:
                 break
-            a, b = max(lo, int(pos - win)), min(hi, int(pos + win) + 1)
+            a, b = max(lo_w, int(pos - win)), min(hi_w, int(pos + win)) + 1
             if b > a and max(thick[a:b]) >= t_walk:
                 filled.append(pos)
                 miss = 0
@@ -1565,6 +1569,8 @@ def count_arcane_rank(image: Image.Image, name_box: dict, *, slot_box=None) -> d
     """在名称框下或已核对的赋能槽下部读取五个菱形，轮廓不算点亮。"""
     result = {"source": "arcane_diamond_pixels", "rank": None, "reason": "unresolved"}
     width, height = image.size
+    if not width or not height:
+        return result
     try:
         if name_box:
             x, y, h, w = [float(name_box[k]) / 1000 for k in ("x", "y", "h", "w")]

@@ -346,7 +346,8 @@ async def set_parts_lookup():
     reply = await query("wm 母牛 蓝图")
     check(
         "显式部件实际查蓝图订单",
-        client.wm_orders.await_args_list[0].args == (parts[0]["url_name"], "pc")
+        client.wm_orders.await_count == 1
+        and client.wm_orders.await_args.args == (parts[0]["url_name"], "pc")
         and "蓝图" in reply.title,
     )
     for tags in (["set", ""], None, ["warframe", "", None]):
@@ -421,6 +422,94 @@ async def set_parts_lookup():
 
 
 asyncio.run(set_parts_lookup())
+
+
+def market_parameter_edges():
+    from core.commands.market import MarketCommands
+    from core.formatters import fmt_wm_orders
+
+    for args in ("Mesa barrel rank 3", "Mesa barrel 3个", "Mesa barrel 收购"):
+        q = parse_wm(args.split())
+        check(f"尾部混合修饰词保留英文部件 {args}", (q.item, q.part_id) == ("Mesa", "barrel"))
+
+    parts = [
+        {"en": "Paris Prime Upper Limb Blueprint", "url_name": "upper"},
+        {"en": "Paris Prime Blueprint", "url_name": "main"},
+    ]
+    picked = MarketCommands._pick_wm_set_part(parts, "蓝图", part_id="blueprint")
+    check("按英文名称找总图时排除多词部件蓝图", picked == parts[1])
+    orders = [
+        {"order_type": "sell", "platinum": 12, "mod_rank": 0, "quantity": 1},
+        {"order_type": "sell", "platinum": 5, "mod_rank": 0, "quantity": "unknown"},
+    ]
+    rank, _ = MarketCommands._resolve_rank_filter(-1, "满级", {"tags": ["mod"]}, orders)
+    check("最高可见品级为零时可选中零级订单", rank == 0)
+    try:
+        _, _, best, pool = fmt_wm_orders("Test", orders, quantity=1, rank=rank)
+    except (ValueError, TypeError):
+        best, pool = None, []
+    check("损坏库存不使同页有效订单消失", best == orders[0] and pool == [orders[0]])
+
+    from core.parser import parse
+
+    for raw in ('wm "blade" rank 3', 'wm "刀刃" rank 3'):
+        parsed = parse(raw)
+        q = parse_wm(parsed.content, quoted=parsed.quoted_content)
+        check(f"引号内不拆部件 {raw}", q.item == parsed.content[0] and not q.part and q.rank == 3)
+
+
+async def whole_mod_name():
+    from core.commands.market import MarketCommands
+    from core.parser import parse
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    host = MarketCommands()
+    host.page_size = 8
+    mod = {
+        "zh": "燃烧外壳",
+        "en": "Incendiary Coat",
+        "url_name": "incendiary_coat",
+        "tags": ["mod"],
+    }
+    other = {"zh": "燃烧弹头", "url_name": "combustion_rounds", "tags": ["mod"]}
+    host.client = SimpleNamespace(
+        resolve_wm_item=AsyncMock(side_effect=lambda q: mod if q == mod["zh"] else other),
+        resolve_wm_exact=AsyncMock(side_effect=lambda q: mod if q == mod["zh"] else None),
+        wm_orders=AsyncMock(return_value=([], {})),
+    )
+    reply = await host._h_wm(parse("wm 燃烧外壳 收购"), None, "pc")
+    check(
+        "整名含部件词的 MOD 精确命中先于残余词模糊匹配",
+        host.client.wm_orders.await_args.args == ("incendiary_coat", "pc")
+        and mod["zh"] in reply.title,
+    )
+    host.client.wm_orders.return_value = (
+        [
+            {"order_type": "sell", "platinum": i, "user": {"ingame_name": seller}}
+            for i, seller in enumerate(("?", None, "KnownSeller"), 1)
+        ],
+        {},
+    )
+    reply = await host._h_wm(parse("wm 燃烧外壳 -r"), None, "pc")
+    check(
+        "卖家名缺失的订单不生成密语",
+        len(reply.whisper) == 1 and "/w KnownSeller " in reply.whisper[0],
+    )
+    for raw in ("wm 合购 甲*2,乙*bad", "wm group A*0,B", "wm group *2,B"):
+        host.client.resolve_wm_item.reset_mock()
+        reply = await host._h_wm(parse(raw), None, "pc")
+        check(
+            f"异常合购不提交部分清单 {raw}",
+            "正整数" in "".join(reply.lines) and not host.client.resolve_wm_item.called,
+        )
+    check(
+        "全角合购分隔符与数量", parse_wm(["合购", "甲＊２，乙"]).group_buy == [("甲", 2), ("乙", 1)]
+    )
+
+
+market_parameter_edges()
+asyncio.run(whole_mod_name())
 
 if _fails:
     print(f"✗ {len(_fails)} 项失败: {_fails}")

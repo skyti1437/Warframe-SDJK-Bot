@@ -1,6 +1,6 @@
 """紫卡离线名称身份：同域表精确匹配，只确认紫卡家族，不选择武器模式。
 
-只读随包四个既有快照，译名只与紫卡 entries/by_name 中已有身份 join。
+只读随包快照，译名只与紫卡 entries/by_name 中已有身份连接。
 显式主要/次要后缀可以投影为家族显示名，
 同名跨家族仍拒绝。英文译名键沿用业务表的小写规范，不向物品域外扩展。
 """
@@ -12,12 +12,15 @@ import json
 import re
 from pathlib import Path
 
+from .. import matching
+
 
 SOURCE_FILES = (
     ("core/data/dispositions_rivenmirror.json", "紫卡运行期合并表的既有离线 entries，含中文名"),
     ("core/data/de/riven_families.json", "官方紫卡家族/模块名称身份"),
     ("core/data/de/name_bilingual.json", "DE 同键双语原名，仅与上述英文身份精确 join"),
     ("core/data/de/name_en_zh.json", "业务层同源官方译名；仅 join 已有紫卡身份"),
+    (matching.RIVEN_TC_NAMES_FILE, "DE 44.1.4 紫卡武器官繁原名"),
 )
 
 
@@ -53,7 +56,9 @@ def load_catalog(source_root=None):
         }
 
 
-def build_catalog(dispositions, families, bilingual, official=None, *, sources=()):
+def build_catalog(
+    dispositions, families, bilingual, official=None, traditional=None, *, sources=()
+):
     """为可重跑合成测试开放纯数据入口；生产只经 load_catalog 读既有快照。"""
     entries, by_name, pairs = (
         dispositions.get("entries"),
@@ -82,11 +87,17 @@ def build_catalog(dispositions, families, bilingual, official=None, *, sources=(
     ):
         raise ValueError("双语原名对损坏")
     records = {}
+    slug_families = {
+        (en.casefold(), entry.get("url_name")): by_name[en]
+        for en, entry in entries.items()
+        if en in by_name and entry.get("url_name")
+    }
     for en in sorted(set(entries) | set(by_name)):
         entry = entries.get(en)
         records[en] = {
             "en": en,
-            "family_key": by_name.get(en),
+            "family_key": by_name.get(en)
+            or (slug_families.get((en.casefold(), entry.get("url_name"))) if entry else None),
             "identity_scope": "riven_entry" if entry is not None else "family_or_module_only",
             "url_name": entry.get("url_name") if entry is not None else None,
             "riven_type": entry.get("riven_type") if entry is not None else None,
@@ -94,6 +105,7 @@ def build_catalog(dispositions, families, bilingual, official=None, *, sources=(
             "unverified_entries_zh": entry.get("zh") if entry is not None else None,
         }
     index = {}
+    english_index = {}
 
     def add(name, en, origin):
         if isinstance(name, str) and name:
@@ -101,6 +113,7 @@ def build_catalog(dispositions, families, bilingual, official=None, *, sources=(
 
     for en, record in records.items():
         add(en, en, "entries.en" if en in entries else "by_name.en")
+        english_index.setdefault(en.casefold(), {})[en] = ["english_casefold"]
         if en in entries:
             zh = entries[en].get("zh")
             if zh is not None and not isinstance(zh, str):
@@ -119,6 +132,19 @@ def build_catalog(dispositions, families, bilingual, official=None, *, sources=(
             raise ValueError("官方译名表结构损坏")
         for en in records:
             add(names.get(en.casefold()), en, "official_name_exact_join")
+    traditional_index = {}
+    if traditional is not None:
+        names = traditional.get("names")
+        if not isinstance(names, dict) or not all(
+            isinstance(en, str) and isinstance(tc, str) and tc for en, tc in names.items()
+        ):
+            raise ValueError("官繁译名表结构损坏")
+        for en in records.keys() & names.keys():
+            name = names[en]
+            add(name, en, "official_tc_exact_join")
+            traditional_index.setdefault(matching.normalize(name), {}).setdefault(en, []).append(
+                "official_tc_exact_join"
+            )
     # 卡面不印模块的主要/次要模式；只补同一家族的显示名，不选择模式。
     for name, identities in list(index.items()):
         base = re.sub(r"\s*[（(](?:主要|次要|Primary|Secondary)[）)]\s*$", "", name)
@@ -128,13 +154,32 @@ def build_catalog(dispositions, families, bilingual, official=None, *, sources=(
                 for origin in origins:
                     if origin in ("official_bilingual_exact_join", "official_name_exact_join"):
                         add(base, en, origin)
+    for name, identities in index.items():
+        if hits := traditional_index.get(matching.normalize(name)):
+            for en, origins in identities.items():
+                known = hits.setdefault(en, [])
+                known.extend(origin for origin in origins if origin not in known)
     return {
         "available": True,
         "sources": list(sources),
         "errors": [],
         "records": records,
         "index": index,
+        "english_index": english_index,
+        "traditional_index": traditional_index,
     }
+
+
+def name_matches(name, catalog):
+    exact = catalog["index"].get(name, {})
+    forms = matching.expand_variants(name)
+    traditional = catalog.get("traditional_index", {})
+    hits = traditional.get(forms[0], {}) if forms else {}
+    if not exact and not hits:
+        for form in forms[1:]:
+            for en, origins in traditional.get(form, {}).items():
+                hits.setdefault(en, origins)
+    return exact | hits or catalog.get("english_index", {}).get(name.casefold(), {})
 
 
 def identity_key(record):
@@ -162,7 +207,7 @@ def assess(name, catalog):
     if not isinstance(name, str) or not name:
         result["reason"] = "未提供完整原文武器名"
         return result
-    hits = catalog["index"].get(name, {})
+    hits = name_matches(name, catalog)
     if not hits:
         result["reason"] = "完整原名未在紫卡同域条目中文名/官方双语别名中精确命中"
         return result

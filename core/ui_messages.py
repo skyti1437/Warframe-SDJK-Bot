@@ -6255,6 +6255,128 @@ _MESSAGES = {
 }
 # 三语均有内置文案。旧版协议 2 语言包装载时仍校验其原有必填消息。
 _BUILTIN_MESSAGES = {
+    "ocr.setup.unsupported": (
+        "自动部署支持 Linux x86_64 / Windows x86_64（CPython 3.12）。当前平台请展开下方「高级」手动填写环境路径。",
+        "Automatic setup supports Linux x86_64 and Windows x86_64 with CPython 3.12. On this platform, open Advanced below and enter your environment paths.",
+        "自動部署支援 Linux x86_64 / Windows x86_64（CPython 3.12）。目前平台請展開下方「進階」手動填寫環境路徑。",
+    ),
+    "engine.install_hint": (
+        "请管理员前往运维面板「伤害引擎」安装并启用独立 Rust 引擎，或配置远程引擎地址，再到「指令开关」开启此功能。",
+        "Ask an administrator to install and enable the standalone Rust engine or configure a remote engine URL in the Damage Engine panel, then enable this command in Command Switches.",
+        "請管理員前往管理面板「傷害引擎」安裝並啟用獨立 Rust 引擎，或設定遠端引擎網址，再到「指令開關」啟用此功能。",
+    ),
+    "scan.help.engine_target": (
+        "· 示例　识卡伤害 C系 120级",
+        "· Example　scandamage Corpus lv120",
+        "· 範例　識卡傷害 Corpus 120級",
+    ),
+    "scan.panel.conditional_effects": (
+        "面板核验只计常驻加成，已识别的 MOD 还有条件效果。",
+        "The panel check uses permanent bonuses. Some identified mods also have conditional effects.",
+        "面板核驗只計常駐加成，已辨識的 MOD 還有條件效果。",
+    ),
+    "damage.help.engine_example": (
+        "伤害 布莱顿 Prime 膛线 标准靶",
+        "damage Braton Prime Serration benchmark",
+        "傷害計算 卡拉克 膛線",
+    ),
+    "damage.help.engine_rifle": (
+        "· 步枪　伤害 布莱顿 Prime 膛线 标准靶",
+        "· Rifle　damage Braton Prime Serration benchmark",
+        "· 步槍　傷害計算 卡拉克 膛線",
+    ),
+    "damage.help.engine_equipment": (
+        "· 赋能和 MOD 可指定等级，灵化进化可用编号。",
+        "· Specify ranks for Arcanes and mods, and use codes to select Incarnon evolutions.",
+        "· 賦能與 MOD 可指定等級，靈化進化可用編號。",
+    ),
+    "engine.unsupported_options": (
+        "独立引擎暂不支持这组手填加成或战斗条件。请调整配装或靶标参数后重试。",
+        "The standalone engine does not support these bonuses or combat conditions. Adjust the loadout or target and try again.",
+        "獨立引擎暫不支援這組手填加成或戰鬥條件。請調整配裝或靶標參數後再試。",
+    ),
+    "scan.equipment.name": ("装备　{name}", "Equipment　{name}", "裝備　{name}"),
+    "scan.text.usage": (
+        "也可直接发送「识卡 装备名、MOD、赋能、进化名或面板词条」。",
+        "You can also type scan followed by equipment, mod, arcane, evolution or stat names.",
+        "也可直接輸入「識卡 裝備名、MOD、賦能、進化名或面板屬性」。",
+    ),
+    "scan.text.title": ("配卡词条识别", "Loadout terms", "配裝詞條辨識"),
+    "scan.text.too_long": (
+        "请分开发送，每次最多 {count} 个词。",
+        "Split the text into groups of up to {count} words.",
+        "請分開傳送，每次最多 {count} 個詞。",
+    ),
+    "scan.panel_invalid.unit": (
+        "{field}的单位与面板属性不符",
+        "The unit does not match the {field} stat.",
+        "{field}的單位與面板屬性不符",
+    ),
+    "scan.panel_invalid.shape": (
+        "{field}混入了多个属性或嵌套读数",
+        "The {field} row contains multiple stats or nested values.",
+        "{field}混入了多個屬性或巢狀讀值",
+    ),
+    "scan.quality.equipment_stats_missing": (
+        "已识别装备，缺少对应的武器基础面板，无法复算伤害",
+        "Equipment identified. Damage calculation requires a matching weapon stat profile.",
+        "已辨識裝備，缺少對應的武器基礎面板，無法重算傷害",
+    ),
+    "scan.quality.mod_stats_missing": (
+        "已识别 MOD，当前伤害库缺少该卡的装备规则或效果",
+        "Mod identified. Its mounting rules or effects are missing from the damage catalog.",
+        "已辨識 MOD，目前傷害資料缺少此卡的裝備規則或效果",
+    ),
+    "scan.quality.evolution_unconfirmed": (
+        "应感进化选项与武器、层级或面板不符，请核对进化名称",
+        "Check the Incarnon evolution name against this weapon, tier and stat panel.",
+        "請核對應感進化名稱是否與這件武器、層級及面板相符",
+    ),
+    "scan.evolution.selected": ("进化　{options}", "Evolution　{options}", "進化　{options}"),
+    "market.group_buy_invalid": (
+        "合购清单中的每件物品都需要名称和正整数数量。",
+        "Each group buy item needs a name and a positive whole quantity.",
+        "合購清單中的每件物品都需要名稱和正整數數量。",
+    ),
+    "riven.ocr.possible_weapon": (
+        "疑似目标武器：{candidates}。{count} 条词条数值均与倾向 {disposition} 的范围吻合，请核对卡面名称。",
+        "Possible weapon: {candidates}. All {count} stat values fit disposition {disposition}. Please confirm the name on the card.",
+        "疑似目標武器：{candidates}。{count} 條屬性數值均符合傾向 {disposition} 的範圍，請核對卡面名稱。",
+    ),
+    "calendar.season_only": ("◆ 本季：{season}季", "◆ Season: {season}", "◆ 本季：{season}"),
+    "calendar.month_day": ("{month}月{day}日", "{month} {day}", "{month}月{day}日"),
+    "riven.traits.reference_drivers": (
+        "· 参考配装 · {drivers}",
+        "· Reference build · {drivers}",
+        "· 參考配裝 · {drivers}",
+    ),
+    "riven.traits.duplicate_crit_loss": (
+        "※ {name}只复制一阶黄暴。暴击率超过 100% 后，部分黄暴升为橙暴，可复制的命中变少。",
+        "※ {name} repeats only yellow crits. Above 100% crit chance, some turn orange and lose the extra hit.",
+        "※ {name}只複製一階黃暴。暴擊機率超過 100% 後，部分黃暴升為橙暴，可複製的命中變少。",
+    ),
+    "riven.traits.noncrit_evolution": (
+        "{name} {choice}（非暴击有 50% 几率增伤 2000%）",
+        "{name} {choice} (50% chance for +2000% damage on non-crits)",
+        "{name} {choice}（非暴擊有 50% 機率增傷 2000%）",
+    ),
+    "riven.traits.noncrit_loss": (
+        "※ 暴击率越高，能触发进化增伤的非暴击命中越少。",
+        "※ Higher crit chance leaves fewer non-critical hits that can trigger the evolution bonus.",
+        "※ 暴擊機率越高，能觸發進化增傷的非暴擊命中越少。",
+    ),
+    "riven.traits.heat_mods": ("火焰 MOD ×{count}", "Heat mods ×{count}", "火焰 MOD ×{count}"),
+    "riven.traits.heat_damage": ("火焰伤害", "Heat damage", "火焰傷害"),
+    "riven.traits.influence_spread": (
+        "电击触发可扩散元素异常",
+        "Electric procs can spread elemental status",
+        "電擊觸發可擴散元素異常",
+    ),
+    "riven.traits.short_status_ticks": (
+        "※ 缩短触发持续时间会减少持续伤害跳数。火焰触发若不足 1 秒，连首跳也会失去。",
+        "※ Shorter status duration cuts damage ticks. A Heat proc lasting less than 1 s misses its first tick.",
+        "※ 縮短狀態持續時間會減少持續傷害次數。火焰觸發若不足 1 秒，連首次持續傷害也會失去。",
+    ),
     "language.pack_install_guide": (
         "请在管理面板的语言包区恢复「{language}」。",
         "Restore {language} under Language Packs in the admin panel.",
@@ -6541,7 +6663,12 @@ def tc_help_topics():
         ],
     }
     for topic, keys in _TC_HELP_NOTE_IDS.items():
-        notes.setdefault(titles[topic], []).extend(ui("help.note." + key) for key in keys)
+        notes.setdefault(titles[topic], []).extend(
+            ui("damage.help.engine_equipment")
+            if key == "damage_modifiers"
+            else ui("help.note." + key)
+            for key in keys
+        )
     return topics, notes
 
 

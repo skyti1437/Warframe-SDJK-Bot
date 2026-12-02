@@ -5,11 +5,16 @@
 日志统一走 AstrBot 提供的日志器（``main.py`` 同样如此）。本模块把这件事
 收敛到一处，core 各模块从这里导入，避免每处各写一遍。
 
-脱离 AstrBot 运行时（离线单元测试、独立脚本）退化为静默日志 —— 既不引入
-``logging`` 依赖，也不影响模块的可导入性（本仓库的离线测试大量直接 import core）。
+脱离 AstrBot 运行时（离线单元测试、独立脚本）退化为静默日志。第三方 HTTPX
+过滤器只注册到依赖自身已有的日志器。
 """
 
 from __future__ import annotations
+
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from logging import INFO, Filter, Logger
+from threading import Lock, get_ident
 
 try:
     from astrbot.api import logger
@@ -47,7 +52,7 @@ def mask_id(s: str) -> str:
 
 def mask_umo(umo: str) -> str:
     """为日志和面板遮盖 ``平台:消息类型:会话号`` 的会话号部分。"""
-    parts = str(umo or "").split(":")
+    parts = str(umo or "").split(":", 2)
     if len(parts) >= 3:
         return ":".join(parts[:-1] + [mask_id(parts[-1])])
     return mask_id(umo)
@@ -63,10 +68,94 @@ def mask_in_text(text: object, umo: str) -> str:
     if not umo:
         return s
     s = s.replace(umo, mask_umo(umo))
-    sid = umo.split(":")[-1]
+    sid = umo.split(":", 2)[-1]
     if len(sid) >= 5:  # 太短的号（测试桩 / 非 QQ）替换易误伤正文，不动
         s = s.replace(sid, mask_id(sid))
     return s
 
 
-__all__ = ["logger", "mask_id", "mask_umo", "mask_in_text"]
+class _RedactedProxyAuth(tuple):
+    def __repr__(self):
+        return "<redacted>"
+
+
+async def redact_httpcore_trace(event, info):
+    """遮盖 HTTPcore 调试日志中的代理认证与响应原文。"""
+    # HTTPcore 在回调后记录参数，代理握手仍会解包同一认证元组。
+    if event.endswith(".started"):
+        if isinstance(auth := info.get("auth"), tuple):
+            info["auth"] = _RedactedProxyAuth(auth)
+    else:
+        info.clear()
+
+
+def _request_log_owner():
+    import asyncio
+
+    try:
+        return asyncio.current_task() or get_ident()
+    except RuntimeError:
+        return get_ident()
+
+
+class _HTTPXRequestLogFilter(Filter):
+    def __init__(self):
+        super().__init__("httpx")
+        self.owner = ContextVar("warframe_httpx_request_log_owner", default=None)
+        self.lock = Lock()
+        self.users = 0
+
+    def filter(self, record):
+        owner = self.owner.get()
+        return not (
+            owner is not None
+            and record.name == "httpx"
+            and record.levelno == INFO
+            and isinstance(record.msg, str)
+            and record.msg.startswith("HTTP Request: ")
+            and owner == _request_log_owner()
+        )
+
+
+_httpx_request_log_filter = _HTTPXRequestLogFilter()
+
+
+@contextmanager
+def suppress_httpx_request_log():
+    """仅关闭当前任务范围内含 URL 的 HTTPX 请求日志。"""
+    httpx_logger = Logger.manager.loggerDict.get("httpx")
+    if not isinstance(httpx_logger, Logger):
+        yield
+        return
+    request_filter = _httpx_request_log_filter
+    with request_filter.lock:
+        if not request_filter.users:
+            httpx_logger.addFilter(request_filter)
+        request_filter.users += 1
+    token = request_filter.owner.set(_request_log_owner())
+    try:
+        yield
+    finally:
+        request_filter.owner.reset(token)
+        with request_filter.lock:
+            request_filter.users -= 1
+            if not request_filter.users:
+                httpx_logger.removeFilter(request_filter)
+
+
+@asynccontextmanager
+async def private_httpx_stream(client, *args, **kwargs):
+    with suppress_httpx_request_log():
+        async with client.stream(*args, **kwargs) as response:
+            yield response
+
+
+__all__ = [
+    "logger",
+    "mask_id",
+    "mask_umo",
+    "mask_in_text",
+    "private_httpx_stream",
+    "redact_httpcore_trace",
+    "suppress_httpx_request_log",
+]

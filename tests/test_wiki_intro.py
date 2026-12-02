@@ -1398,6 +1398,102 @@ def _shared_official_names():
 
 _shared_official_names()
 
+
+def _wiki_field_boundaries():
+    import hashlib
+    from asset_pack_cases import fixture_view
+    from core import paths
+
+    long_count = "9" * 5000
+    rows = [
+        ["条目", [f"类型：满级 {long_count}"]],
+        ["条目", ["类型：满级 10", "属性：", " <DT_FIRE_COLOR> ", "简介：甲 & 乙"]],
+        ["膛线", ["类型：", "属性：", ""]],
+    ]
+    with fixture_view({"entries": rows, "keys": {"条目": [0, 1], "膛线": 2}}):
+        title, lines = WI.intro("条目")
+        check(
+            "超长等级字段不盖过可用档位，空属性和标签不上卡",
+            title == "条目"
+            and "◆ 简介：甲 & 乙" in lines
+            and all(line.strip() and not line.endswith("：") for line in lines),
+        )
+        check(
+            "长文只有空属性时回退随包 MOD 数值",
+            any("+165%" in line for line in WI.card_for("膛线")[1]),
+        )
+    for count in ("30", long_count):
+        lines = WI._acquire_rows(f"◆ 获取：节点甲 14%；节点乙 13%；未完…（共 {count} 处）")
+        check(
+            "截断的获取字段只展示完整地点",
+            len([line for line in lines if line.startswith("· ")]) == 2
+            and not any("未完" in line for line in lines),
+        )
+    for key, value in (
+        ("source_sha256", []),
+        ("cards", {"条目": []}),
+        ("lines", {"旧": 3}),
+        ("titles", {"标题": {}}),
+    ):
+        broken = {**json.loads(_en), key: value}
+        try:
+            WI.decode_view(_zh, json.dumps(broken).encode())
+        except ValueError:
+            rejected = True
+        else:
+            rejected = False
+        check(f"长文包无效英文字段 {key} 在加载时报告", rejected)
+    for index in (
+        {"_meta": {"schema": 3}, "keys": {"alpha": 0, "alpha prime": None}},
+        {"keys": {"alpha": ["asset"]}, "id_entries": {"asset": 1}},
+    ):
+        source = json.dumps({"entries": [["Alpha", ["类型：战甲"]]], **index}).encode()
+        en = {
+            **json.loads(_en),
+            "source_sha256": {"wiki_intro.json": hashlib.sha256(source).hexdigest()},
+        }
+        try:
+            WI.decode_view(source, json.dumps(en).encode())
+        except ValueError:
+            rejected = True
+        else:
+            rejected = False
+        check("无效的长文索引在加载时报告", rejected)
+    sparse = {"name": "Example", "category": "", "attacks": [None]}
+    check("无攻击属性的武器不产生空类别", WI._stats_card(sparse, "weapon") == ("Example", []))
+    _, lines = WI._stats_card(
+        {"name": "Example", "effects": {"base_dmg": 15, "conditional": None}}, "mod"
+    )
+    check("无等级的效果仍显示有效数值", lines == ["◆ 效果：伤害 +15%"], str(lines))
+
+    with _tempfile.TemporaryDirectory() as folder, _patch.object(paths, "_RUN", Path(folder)):
+        path = paths.write_path("drops.json")
+        for chance in (0, 25.5):
+            path.write_text(
+                json.dumps(
+                    {
+                        "items": {"example": [[1, "", chance], None, [2, "", ""]]},
+                        "places": {"1": "节点甲", "2": "节点乙"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            card = WI._drops_card("example")
+            check(
+                "掉落卡跟随当前数据，缺失几率不遮蔽有效来源",
+                bool(
+                    card
+                    and any(f"{chance}%" in line for line in card[1])
+                    and any("节点乙" in line and "%" not in line for line in card[1])
+                ),
+                str(card),
+            )
+        path.write_text("{", encoding="utf-8")
+        check("掉落副本损坏后回到种子", WI._drops_card("氩结晶") is not None)
+
+
+_wiki_field_boundaries()
+
 with WI.use_view(None):
     check("无包时仍能展示膛线结构化数值", any("+165%" in line for line in WI.card_for("膛线")[1]))
 
@@ -1500,6 +1596,8 @@ def _review_wiki_cards():
                     "Requiem IV",
                     "救赎者 Prime 刀刃",
                     "1,500 credits cache",
+                    "赤毒 布拉瑪",
+                    "九重天",
                     *warframes,
                     *exalted_weapons,
                 )
@@ -1516,6 +1614,16 @@ def _review_wiki_cards():
         check("P1-6 英文部件反查使用奖励名称", card.title == "Redeemer Prime Blade", card.title)
         body = " ".join(en["1,500 credits cache"].lines)
         check("缺口-2 英文赏金等级与地名英文化", "Level 5 - 15 Orb Vallis Bounty" in body, body)
+        for query, title, url in (
+            ("赤毒 布拉瑪", "Kuva Bramma", "Kuva_Bramma"),
+            ("九重天", "Empyrean", "Empyrean"),
+        ):
+            card = en[query]
+            check(
+                f"英文卡片 {query} 与直达页面一致",
+                card.title == title and card.extra_text.endswith("/w/" + url),
+                str((card.title, card.extra_text)),
+            )
         for name in warframes:
             card = en[name]
             check(
@@ -1612,6 +1720,24 @@ async def s2_wiki_concepts():
             await manager.close()
 
 
+async def _valence_inputs():
+    host = _WMC()
+    for command in ("融合 0", "融合 61", "融合 冰30 火61", "valence cold-30"):
+        parsed = _P.parse(command)
+        assert parsed.command == "valence"
+        reply = await host._h_valence(parsed, None, "pc")
+        check(command + " 提示有效范围", "25%" in str(reply.lines) and "60%" in str(reply.lines))
+    for command in ("武器融合 冰30 40", "融合 30 冰40"):
+        parsed = _P.parse(command)
+        assert parsed.command == "valence"
+        reply = await host._h_valence(parsed, None, "pc")
+        check(
+            command + " 保留数值且不虚构火元素",
+            "44%" in str(reply.lines) and "火焰" not in str(reply.lines),
+        )
+
+
+_aio.run(_valence_inputs())
 _aio.run(s2_wiki_concepts())
 _view_context.__exit__(None, None, None)
 if FAILED:

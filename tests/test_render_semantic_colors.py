@@ -22,9 +22,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -32,6 +34,7 @@ sys.path.insert(0, str(ROOT))
 from core import formatters as fmt  # noqa: E402
 from core import asset_packs, i18n  # noqa: E402
 from core import render as R  # noqa: E402
+from core.webpanel import _panel_sample  # noqa: E402
 from asset_pack_cases import import_pack, offline  # noqa: E402
 
 FAILED: list[str] = []
@@ -190,6 +193,33 @@ for _row in (
     )
 
 
+def check_preview_chips(renderer, locale, eras, *, fonts=None):
+    framed = {}
+    draw_tokens = renderer._draw_tokens_text
+
+    def trace(draw, text, *args, **kwargs):
+        start = chamfer.call_count
+        end = draw_tokens(draw, text, *args, **kwargs)
+        for token in re.findall(r"\[[^\]]+\]", text):
+            color = R._token_style(token)[2]
+            framed[token] = any(
+                call.kwargs.get("outline") == color for call in chamfer.call_args_list[start:]
+            )
+        return end
+
+    with (
+        i18n.use_lang(locale),
+        patch.object(R, "_chamfer", wraps=R._chamfer) as chamfer,
+        patch.object(renderer, "_draw_tokens_text", side_effect=trace),
+    ):
+        path = renderer.render(*_panel_sample(), fonts=fonts)
+    check(
+        f"{locale} 外观预览四个遗物纪元均实绘胶囊边框",
+        bool(path) and framed == {f"[{era}]": True for era in eras},
+        str(framed),
+    )
+
+
 async def check_tc_semantics(pack_dir):
     with tempfile.TemporaryDirectory(prefix="sdjk-tc-render-") as temporary, offline():
         manager = asset_packs.AssetPackManager(Path(temporary))
@@ -198,6 +228,12 @@ async def check_tc_semantics(pack_dir):
             await import_pack(manager, Path(pack_dir), "fonts-tc")
             registry = await i18n.LocaleProvider(manager).request()
             await check_help_colors(manager, registry, Path(temporary))
+            renderer = R.ImageRenderer(Path(temporary) / "preview")
+            renderer.asset_packs = manager
+            with i18n.use_registry(registry), i18n.use_lang("tc"):
+                check_preview_chips(
+                    renderer, "tc", ("古紀", "前紀", "中紀", "後紀"), fonts=renderer.locale_fonts()
+                )
         finally:
             await manager.close()
         with i18n.use_registry(registry), i18n.use_lang("tc"):
@@ -338,6 +374,11 @@ async def check_help_colors(manager, registry, root):
                     verify_help_columns(image, trace)
                 print(f"[PASS] {locale} 全量帮助双列与指令区四色像素")
 
+
+with tempfile.TemporaryDirectory(prefix="sdjk-preview-chips-") as temporary:
+    renderer = R.ImageRenderer(Path(temporary))
+    check_preview_chips(renderer, "zh", ("古纪", "前纪", "中纪", "后纪"))
+    check_preview_chips(renderer, "en", ("Lith", "Meso", "Neo", "Axi"))
 
 if pack_dir := os.environ.get("SDJK_AUDIT_PACKS"):
     asyncio.run(check_tc_semantics(pack_dir))

@@ -30,6 +30,34 @@ MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 CHECK_TIMEOUT = 20
 RECOGNIZE_TIMEOUT = 45
 MIB = 1024 * 1024
+WORKER_FAILURE_MESSAGES = {
+    "protocol_error": "本地 OCR 图片请求格式无效",
+    "invalid_image": "本地 OCR 无法读取图片，请发送清晰原图",
+    "image_pixels": "图片像素超过本地 OCR 上限",
+    "model_directory": "本地 OCR 模型目录无效",
+    "model_missing": "缺少本地 OCR 模型，请检查模型目录",
+    "model_digest": "本地 OCR 模型 SHA-256 不符，请重新检查模型",
+    "output_limit": "本地 OCR 子进程输出超限",
+}
+
+
+def _subprocess_kwargs():
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _terminate(process, *, force=False):
+    try:
+        if os.name == "posix" and type(getattr(process, "pid", None)) is int:
+            os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+        elif process.returncode is None:
+            if force:
+                process.kill()
+            else:
+                process.terminate()
+    except ProcessLookupError:
+        pass
 
 
 def decode_image_data_url(value: str) -> bytes:
@@ -81,11 +109,38 @@ def checked_models(directory: Path) -> dict[str, str]:
     return paths
 
 
+def _windows_memory():
+    import ctypes
+
+    class MemoryStatusEx(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_uint32),
+            ("dwMemoryLoad", ctypes.c_uint32),
+            ("ullTotalPhys", ctypes.c_uint64),
+            ("ullAvailPhys", ctypes.c_uint64),
+            ("ullTotalPageFile", ctypes.c_uint64),
+            ("ullAvailPageFile", ctypes.c_uint64),
+            ("ullTotalVirtual", ctypes.c_uint64),
+            ("ullAvailVirtual", ctypes.c_uint64),
+            ("ullAvailExtendedVirtual", ctypes.c_uint64),
+        ]
+
+    status = MemoryStatusEx()
+    status.dwLength = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None, 0
+    # ullAvailPageFile 是当前进程可再提交的总量，其中已包括可用物理内存。
+    ram = min(status.ullAvailPhys, status.ullAvailPageFile)
+    return ram, status.ullAvailPageFile - ram
+
+
 def resource_snapshot(proc_root: Path = Path("/proc"), cgroup_root: Path = Path("/sys/fs/cgroup")):
     """读取可用 RAM/swap；cgroup 的剩余配额进一步收紧宿主数值。
 
     swap 仅用于避免资源明显不足时启动，不能据此保证推理速度。
     """
+    if os.name == "nt":
+        return _resource_result(*_windows_memory(), cgroup_applied=False)
     memory, swap = None, 0
     try:
         entries = {}
@@ -164,6 +219,10 @@ def resource_snapshot(proc_root: Path = Path("/proc"), cgroup_root: Path = Path(
                     pass
             except (OSError, ValueError):
                 pass
+    return _resource_result(memory, swap, cgroup_applied)
+
+
+def _resource_result(memory, swap, cgroup_applied):
     ok = memory is not None and memory >= 256 * MIB and memory + swap >= 1024 * MIB
     return {
         "ok": ok,
@@ -182,13 +241,14 @@ class LocalRivenOCR:
     def __init__(self, data_dir: Path, plugin_root: Path):
         self.path = Path(data_dir) / "riven_ocr.json"
         self.plugin_root = Path(plugin_root).resolve()
-        self._busy = False
         self._closed = False
-        self._active = None
-        self._spawn_task = None
-        self._stop_lock = asyncio.Lock()
+        self._recognition = None
         self._check_tasks = set()
         self._check_cancelled = set()
+
+    @property
+    def _busy(self):
+        return self._recognition is not None
 
     @staticmethod
     def _default():
@@ -199,7 +259,7 @@ class LocalRivenOCR:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return self._default()
-        except (ValueError, UnicodeError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise ValueError("本地 OCR 配置损坏，未改写文件") from exc
         if (
             not isinstance(data, dict)
@@ -312,6 +372,8 @@ class LocalRivenOCR:
         return settings
 
     async def save(self, payload: dict) -> dict:
+        if self._closed:
+            raise ValueError("本地 OCR 管理器已关闭")
         if not isinstance(payload, dict):
             raise ValueError("本地 OCR 配置必须是对象")
         settings = self._settings(
@@ -331,7 +393,26 @@ class LocalRivenOCR:
             "message": "配置已保存，请检查通过后启用",
         }
 
-    async def check(self, engine, python, model_dir) -> dict:
+    async def save_and_check(self, payload):
+        try:
+            await self.save(payload)
+        except _OCRCheckError as exc:
+            return {
+                **self.status(),
+                **self._failure(exc.code, str(exc), exc.params),
+                "check_persisted": False,
+            }
+        checked = await self.check(
+            payload["engine"],
+            payload["python"],
+            payload["model_dir"],
+            revision=payload["revision"] + 1,
+        )
+        if not checked.get("check_persisted"):
+            raise OCRConflict("本地 OCR 配置已变化，请刷新后重试")
+        return checked
+
+    async def check(self, engine, python, model_dir, *, revision=None) -> dict:
         if self._closed:
             return {
                 **self.status(),
@@ -342,22 +423,26 @@ class LocalRivenOCR:
                 "message": "本地 OCR 已关闭",
             }
         start = self._read()
+        if revision is not None:
+            self._cas(start, revision)
         task = None
+        settings = None
         try:
             settings = self._settings(engine, python, model_dir)
             task = asyncio.create_task(self._check_settings(settings))
             self._check_tasks.add(task)
-            # 3.10 wait_for 的取消等待可以被第二次cancel打断。超时/调用方取消只
-            # 取消shield，实际检查由本层明确取消一次，并等它的finally回收完进程。
-            result = await asyncio.wait_for(asyncio.shield(task), timeout=CHECK_TIMEOUT)
+            done, _ = await asyncio.wait((task,), timeout=CHECK_TIMEOUT)
+            if not done:
+                raise asyncio.TimeoutError
+            result = task.result()
         except asyncio.TimeoutError:
             result = self._failure("check_timeout", "本地 OCR 检查超时")
         except _OCRCheckError as exc:
             result = self._failure(exc.code, str(exc), exc.params)
-        except OSError as exc:
-            result = self._failure("check_io", str(exc))
-        except ValueError as exc:
-            result = self._failure("check_failed", str(exc))
+        except OSError:
+            result = self._failure("check_io", "本地 OCR 无法读取解释器或模型")
+        except ValueError:
+            result = self._failure("check_failed", "本地 OCR 检查失败")
         finally:
             if task is not None:
                 try:
@@ -367,7 +452,9 @@ class LocalRivenOCR:
                     self._check_cancelled.discard(task)
         # 检查草稿不得把其它配置的已检查状态覆盖掉；并发保存后也不回写旧结果。
         persisted = False
-        if "settings" in locals():
+        if self._closed:
+            result = self._failure("closed", "本地 OCR 已关闭")
+        elif settings is not None:
             with self._locked():
                 data = self._read()
                 if data["revision"] == start["revision"] and all(
@@ -378,7 +465,7 @@ class LocalRivenOCR:
                         data["enabled"] = False
                     self._write(data)
                     persisted = True
-            if persisted and not result["ok"]:
+            if persisted:
                 await self._stop_active()
         result.pop("status", None)
         return {**self.status(), **result, "check_persisted": persisted}
@@ -412,7 +499,7 @@ class LocalRivenOCR:
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                start_new_session=(os.name == "posix"),
+                **_subprocess_kwargs(),
             )
         )
         process = None
@@ -435,7 +522,10 @@ class LocalRivenOCR:
         try:
             process = await asyncio.shield(spawn)
             collect = asyncio.create_task(self._collect(process))
-            output, _ = await asyncio.wait_for(asyncio.shield(collect), timeout=8)
+            done, _ = await asyncio.wait((collect,), timeout=8)
+            if not done:
+                raise asyncio.TimeoutError
+            output, _ = collect.result()
             if process.returncode != 0:
                 raise _OCRCheckError(
                     "metadata_failed",
@@ -452,7 +542,7 @@ class LocalRivenOCR:
                     or not isinstance(versions, dict)
                 ):
                     raise TypeError
-            except (KeyError, TypeError, ValueError) as exc:
+            except (KeyError, TypeError, ValueError, RecursionError) as exc:
                 raise _OCRCheckError("metadata_invalid", "本地 OCR 解释器元数据无效") from exc
             if tuple(version) < (3, 10):
                 raise _OCRCheckError(
@@ -488,12 +578,14 @@ class LocalRivenOCR:
             raise ValueError("请先保存配置并检查通过")
 
     def _switch_busy(self):
-        return bool(self._busy or self._active or self._spawn_task or self._check_tasks)
+        return bool(self._busy or self._check_tasks)
 
     def _write_enabled(self, data, enabled):
         self._write({**data, "enabled": enabled, "revision": data["revision"] + 1})
 
     async def enable(self, enabled: bool, revision: int) -> dict:
+        if self._closed:
+            raise ValueError("本地 OCR 管理器已关闭")
         if type(enabled) is not bool:
             raise ValueError("enabled 必须是布尔值")
         with self._locked():
@@ -502,8 +594,7 @@ class LocalRivenOCR:
             if enabled:
                 self._check_enable(data)
             self._write_enabled(data, enabled)
-        if not enabled:
-            await self._stop_active()
+        await self._stop_active()
         return {
             **self.status(),
             "state": "enabled" if enabled else "disabled",
@@ -512,9 +603,7 @@ class LocalRivenOCR:
             "message": "本地 OCR 已启用" if enabled else "本地 OCR 已关闭",
         }
 
-    async def _collect(self, process):
-        process._wf_collecting = True
-
+    async def _collect(self, process, send_input=None):
         async def read_limited(stream):
             chunks, size = [], 0
             while True:
@@ -527,21 +616,22 @@ class LocalRivenOCR:
                 chunks.append(chunk)
 
         tasks = [asyncio.create_task(read_limited(s)) for s in (process.stdout, process.stderr)]
+        if send_input is not None:
+            tasks.append(asyncio.create_task(send_input()))
         try:
             output = await asyncio.gather(*tasks)
             await process.wait()
-            return output
+            return output[:2]
         finally:
             for task in tasks:
                 if not task.done():
                     task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            process._wf_collecting = False
+            await self._complete_cleanup(asyncio.gather(*tasks, return_exceptions=True))
 
     @staticmethod
-    async def _complete_cleanup(coro):
+    async def _complete_cleanup(awaitable):
         """重复取消也只能在清理完成后传播，不能把模型进程留在后台。"""
-        task = asyncio.create_task(coro)
+        task = asyncio.ensure_future(awaitable)
         cancelled = False
         while not task.done():
             try:
@@ -556,50 +646,30 @@ class LocalRivenOCR:
     @staticmethod
     async def _finish_process(process):
         # 即便领进程已退出，仍清理它的会话进程组，避免残存子孙进程。
-        def send(sig):
-            try:
-                if os.name == "posix":
-                    os.killpg(process.pid, sig)
-                elif process.returncode is None:
-                    process.terminate() if sig == signal.SIGTERM else process.kill()
-            except ProcessLookupError:
-                pass
-
-        async def drain(stream):
-            if stream is not None:
-                while await stream.read(65536):
-                    pass
-
-        if process.stdin is not None:
-            process.stdin.close()
-        drains = []
-        if not getattr(process, "_wf_collecting", False):
-            # 超限/取消后的未读缓冲会暂停 pipe；丢弃残余以让 transport 真正关闭。
-            drains = [asyncio.create_task(drain(s)) for s in (process.stdout, process.stderr)]
-        send(signal.SIGTERM)
+        _terminate(process)
         try:
+            # 回收前收齐管道任务。主动关管道，使等待直系进程退出不受其它写端影响。
+            if process.stdin is not None:
+                pipe = process.stdin.transport
+                if not pipe.is_closing() or pipe.get_write_buffer_size():
+                    pipe.abort()
+            for descriptor in (1, 2):
+                pipe = process._transport.get_pipe_transport(descriptor)
+                if pipe is not None and not pipe.is_closing():
+                    pipe.close()
             await asyncio.wait_for(process.wait(), timeout=1)
         except asyncio.TimeoutError:
             pass
         finally:
-            send(signal.SIGKILL)
+            _terminate(process, force=True)
             await process.wait()
-            if drains:
-                await asyncio.gather(*drains, return_exceptions=True)
 
     async def _stop_active(self):
-        await self._complete_cleanup(self._stop_active_inner())
-
-    async def _stop_active_inner(self):
-        async with self._stop_lock:
-            if self._spawn_task is not None:
-                try:
-                    await asyncio.shield(self._spawn_task)
-                except (OSError, asyncio.CancelledError):
-                    pass
-            if self._active is not None:
-                await self._finish_process(self._active)
-                self._active = None
+        if self._recognition is not None:
+            stop, settled = self._recognition
+            if not stop.done():
+                stop.set_result(None)
+            await self._complete_cleanup(settled)
 
     @staticmethod
     def _failure(state, message, params=None):
@@ -636,6 +706,99 @@ class LocalRivenOCR:
                 return None
             raise
 
+    def _require_current(self, data):
+        try:
+            changed = self._closed or self._read() != data
+        except (ValueError, OSError) as exc:
+            raise _OCRCheckError("invalid_config", "本地 OCR 配置读取失败") from exc
+        if changed:
+            raise _OCRCheckError("disabled", "本地 OCR 配置已变化或已关闭")
+
+    async def _send_image(self, process, data, image):
+        self._require_current(data)
+        header = {"model_dir": data["model_dir"], "image_bytes": len(image)}
+        try:
+            process.stdin.write(json.dumps(header).encode() + b"\n")
+            view = memoryview(image)
+            for offset in range(0, len(view), 256 * 1024):
+                process.stdin.write(view[offset : offset + 256 * 1024])
+                await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            # 子进程可能提前返回结构化错误，仍读完它的协议回执。
+            pass
+        finally:
+            process.stdin.close()
+
+    async def _launch_worker(self, settings, data):
+        self._require_current(data)
+        return await asyncio.create_subprocess_exec(
+            settings["python"],
+            "-I",
+            "-B",
+            str(self.plugin_root / "core/local_ocr_worker.py"),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **_subprocess_kwargs(),
+        )
+
+    async def _run_recognition(self, data, image):
+        self._require_current(data)
+        run_slot = self._try_run_slot()
+        if run_slot is None:
+            return self._failure("busy", "本地 OCR 正忙，请稍后重试")
+        spawn = None
+
+        async def reap():
+            try:
+                process = await spawn
+            except (OSError, _OCRCheckError):
+                return
+            await self._finish_process(process)
+
+        try:
+            settings = self._settings(data["engine"], data["python"], data["model_dir"])
+            resources = await asyncio.to_thread(resource_snapshot)
+            if not resources["ok"]:
+                return self._failure("resources", resources["message"])
+            spawn = asyncio.create_task(self._launch_worker(settings, data))
+            process = await asyncio.shield(spawn)
+            output, _ = await self._collect(process, lambda: self._send_image(process, data, image))
+            if not output and process.returncode != 0:
+                return self._failure("worker_error", "本地 OCR 子进程异常退出")
+            result = json.loads(output.decode("utf-8"))
+            if not isinstance(result, dict):
+                raise ValueError("本地 OCR 子进程返回格式无效")
+            if process.returncode != 0 or result.get("status") == "local_error":
+                code = result.get("code") if result.get("status") == "local_error" else None
+                message = WORKER_FAILURE_MESSAGES.get(code) if isinstance(code, str) else None
+                return self._failure("worker_error", message or "本地 OCR 子进程异常退出")
+            state = result.get("recognition_state")
+            if result.get("status") != "ok" or state not in ("accepted", "partial", "rejected"):
+                raise ValueError("本地 OCR 子进程返回格式无效")
+            return {
+                **result,
+                "ok": state == "accepted",
+                "state": state,
+                "message": (
+                    "本地 OCR 识别完成"
+                    if state == "accepted"
+                    else "本地识别字段不完整，请重发清晰原图或改用文字输入"
+                ),
+            }
+        finally:
+            try:
+                if spawn is not None:
+                    await self._complete_cleanup(reap())
+            finally:
+                run_slot.close()
+
+    @staticmethod
+    async def _finish_recognition(task):
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
     async def recognize(self, image: bytes, *, expected_revision: int | None = None) -> dict:
         if self._closed:
             return self._failure("closed", "本地 OCR 已关闭")
@@ -663,88 +826,36 @@ class LocalRivenOCR:
             return failure("invalid_image", "图片不能为空且不能超过 10MiB")
         if self._busy:
             return failure("busy", "本地 OCR 正忙，请稍后重试")
-        self._busy = True
-        run_slot = None
+        loop = asyncio.get_running_loop()
+        stop, settled = loop.create_future(), loop.create_future()
+        self._recognition = (stop, settled)
+        task = asyncio.create_task(self._run_recognition(data, image))
         try:
-            run_slot = self._try_run_slot()
-            if run_slot is None:
-                return failure("busy", "本地 OCR 正忙，请稍后重试")
-            settings = self._settings(data["engine"], data["python"], data["model_dir"])
-            resources = await asyncio.to_thread(resource_snapshot)
-            if not resources["ok"]:
-                return failure("resources", resources["message"])
-
-            # 每次加载前在 worker 内再次核验模型，防止检查后权重被替换。
-            async def spawn():
-                process = await asyncio.create_subprocess_exec(
-                    settings["python"],
-                    "-I",
-                    "-B",
-                    str(self.plugin_root / "core/local_ocr_worker.py"),
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    start_new_session=(os.name == "posix"),
-                )
-                self._active = process
-                return process
-
-            if self._closed or self._read() != data:
-                return failure("disabled", "本地 OCR 配置已变化或已关闭")
-            self._spawn_task = asyncio.create_task(spawn())
-            process = await asyncio.shield(self._spawn_task)
-            if self._closed or self._read() != data:
-                return failure("disabled", "本地 OCR 配置已变化或已关闭")
-
-            async def exchange():
-                header = {"model_dir": settings["model_dir"], "image_bytes": len(image)}
-                process.stdin.write(json.dumps(header).encode() + b"\n")
-                view = memoryview(image)
-                for offset in range(0, len(view), 256 * 1024):
-                    process.stdin.write(view[offset : offset + 256 * 1024])
-                    await process.stdin.drain()
-                process.stdin.close()
-                output, _ = await self._collect(process)
-                result = json.loads(output)
-                if not isinstance(result, dict):
-                    raise ValueError("本地 OCR 子进程返回格式无效")
-                if self._closed or self._read() != data:
-                    return failure("disabled", "本地 OCR 配置已变化或已关闭")
-                if process.returncode != 0 or result.get("status") == "local_error":
-                    return {
-                        **result,
-                        **failure("worker_error", result.get("message", "本地 OCR 识别失败")),
-                    }
-                state = result.get("recognition_state", result.get("status", "partial"))
-                return {
-                    **result,
-                    "ok": result.get("status") == "ok" and state == "accepted",
-                    "state": state,
-                    "message": result.get(
-                        "message",
-                        "本地 OCR 识别完成"
-                        if state == "accepted"
-                        else "本地识别字段不完整，请重发清晰原图或改用文字输入",
-                    ),
-                    "configuration_revision": data["revision"],
-                }
-
-            return await asyncio.wait_for(exchange(), timeout=RECOGNIZE_TIMEOUT)
-        except asyncio.TimeoutError:
-            return failure("timeout", "本地 OCR 识别超时，请稍后重试或改用文字输入")
-        except (OSError, ValueError, ConnectionError) as exc:
-            return {
-                **failure("worker_error", f"本地 OCR 识别失败：{exc}"),
-                "diagnostic": str(exc)[:300],
-            }
+            done, _ = await asyncio.wait(
+                (task, stop), timeout=RECOGNIZE_TIMEOUT, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stop in done:
+                result = self._failure("disabled", "本地 OCR 配置已变化或已关闭")
+            elif task in done:
+                result = task.result()
+            else:
+                result = self._failure("timeout", "本地 OCR 识别超时，请稍后重试或改用文字输入")
+        except _OCRCheckError as exc:
+            state = exc.code if exc.code in ("disabled", "invalid_config") else "worker_error"
+            result = self._failure(state, str(exc))
+        except (OSError, ValueError, RecursionError):
+            result = self._failure("worker_error", "本地 OCR 子进程启动失败或返回无效回执")
         finally:
             try:
-                await self._stop_active()
+                await self._complete_cleanup(self._finish_recognition(task))
             finally:
-                self._spawn_task = None
-                self._busy = False
-                if run_slot is not None:
-                    run_slot.close()
+                self._recognition = None
+                settled.set_result(None)
+        try:
+            self._require_current(data)
+        except _OCRCheckError as exc:
+            return failure(exc.code, str(exc))
+        return {**result, "configuration_revision": data["revision"]}
 
     async def close(self):
         self._closed = True
@@ -754,5 +865,5 @@ class LocalRivenOCR:
         checks = list(self._check_tasks)
         for task in checks:
             self._cancel_check_once(task)
-        await asyncio.gather(*checks, return_exceptions=True)
         await self._stop_active()
+        await asyncio.gather(*checks, return_exceptions=True)

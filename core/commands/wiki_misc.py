@@ -17,7 +17,7 @@ from urllib.parse import quote as _quote
 from .. import calculators as calc
 from .. import damage_calc as dc
 from .. import damage_engine as de
-from .. import de_worldstate, i18n, matching, wiki_intro
+from .. import de_worldstate, drops, i18n, matching, wiki_intro
 from .. import formatters as fmt
 from .. import search as search_engine
 from ..api_client import WarframeAPIError
@@ -54,7 +54,7 @@ _CONCEPT_EN = {
     "虚空裂隙": "Void Fissure",
     "虚空裂缝": "Void Fissure",
     "裂缝": "Void Fissure",
-    "九重天": "Void Fissure",
+    "九重天": "Empyrean",
     "钢铁之路": "The Steel Path",
     "氏族道场": "Clan Dojo",
     "集团": "Syndicate",
@@ -166,7 +166,7 @@ def _wiki_localize(
     # 查询词本身就是官方名（「水星」「frost」）时以它为准：检索的前缀模糊 / 内部名会把它带偏到
     # 「水星棕」（库狛颜色）「低温眠者」（皮肤内部名 frost）上（2026-11-10 核对英文链接时发现）
     if is_en():
-        title = en or _en_wiki_title(query, *cands, base=base)
+        title = en or _en_wiki_title(query, *cands, page_name, base=base)
         return (title or page_name), _en_wiki_url(title, query, *cands)
     if source == "en":
         title = en or _en_wiki_title(query, page_name, *cands, base=base)
@@ -384,6 +384,7 @@ _PLAY_EN = {
     "cambion drift": "魔胎之境",
     "void storm": "虚空风暴",
     "the circuit": "无尽回廊",
+    "empyrean": "九重天",
 }
 
 
@@ -412,7 +413,7 @@ _PLAY_TC = {
 
 
 def _tc_play_term(query, english):
-    if concept := _play_term(query) or _play_term(english) or _PLAY_TC.get(query):
+    if concept := _play_term(query) or _play_term(english):
         return concept
     matches = i18n.locale_view().command_aliases.get(command_word(query))
     if matches:
@@ -437,7 +438,7 @@ def _play_terms() -> frozenset:
 
 def _play_term(query: str) -> str:
     """玩法 / 任务类型词 → 用于 wiki 的中文词；不是返回空串。"""
-    q = query.strip()
+    q = _PLAY_TC.get(query.strip(), query.strip())
     if matching.normalize_name(q) in _play_terms():
         return q
     return _PLAY_EN.get(" ".join(_CONCEPT_EN.get(q, q).lower().split()), "")
@@ -608,9 +609,17 @@ class WikiMiscCommands:
             term = _PLAY_EN.get(" ".join(query.lower().split()), query)
             huiji_url = await self.client.wiki_search_link(term)
         if i18n.uses_tc_pack():
-            english = tc_query_english(query)
+            english = await asyncio.to_thread(tc_query_english, query)
             concept = _tc_play_term(query, english)
             if concept and not want_variant:
+                route = i18n.tc_commands().get(_PLAY_ROUTES.get(concept))
+                title = (
+                    route.aliases[0]
+                    if route
+                    else next(
+                        (name for name, target in _PLAY_TC.items() if target == concept), query
+                    )
+                )
                 return await asyncio.to_thread(
                     self._wiki_local_reply,
                     concept,
@@ -619,13 +628,27 @@ class WikiMiscCommands:
                     platform,
                     note,
                     want_variant,
-                    concept_title=query,
+                    concept_title=title,
                 )
             match = await asyncio.to_thread(_wiki_tc_match, query)
             if match:
                 _, _, english = match
+                return await asyncio.to_thread(
+                    self._wiki_reply,
+                    english,
+                    _en_wiki_url(english, query),
+                    [],
+                    platform,
+                    official_match=match,
+                )
+            if card := await asyncio.to_thread(
+                wiki_intro.loot_card, english, query, format_place=drops.place_tc
+            ):
+                en_title = wiki_intro.structured_english_name(query) or _en_wiki_title(
+                    english, card[0]
+                )
                 return self._wiki_reply(
-                    english, _en_wiki_url(english, query), [], platform, official_match=match
+                    card[0], _en_wiki_url(en_title, query), [], platform, card=card
                 )
             if english != query:
                 return Reply(raw_text=ui("wiki.search_link", url=_en_wiki_url(english, query)))
@@ -704,25 +727,7 @@ class WikiMiscCommands:
                 continue
             lines: list[str] = []
             if kind == "weapon":
-                parts = [
-                    cls._wiki_tc_stat_label(x) for x in (row.get("category"), row.get("type")) if x
-                ]
-                if parts:
-                    lines.append(ui("wiki.field_category", value=" · ".join(parts)))
-                mastery = row.get("masteryReq", row.get("mastery_rank", row.get("mastery")))
-                if isinstance(mastery, (int, float)):
-                    lines.append(ui("wiki.field_mastery", value=mastery))
-                attack = next(iter(row.get("attacks") or []), {})
-                crit, mult, status, speed = (
-                    attack.get(k) for k in ("crit_chance", "crit_mult", "status_chance", "speed")
-                )
-                if crit is not None and mult is not None:
-                    lines.append(ui("wiki.field_crit", value=f"{crit:g}% ×{mult:g}"))
-                if status is not None:
-                    lines.append(ui("wiki.field_status", value=f"{status:g}%"))
-                if speed is not None and row.get("type") not in ("Melee",):
-                    lines.append(ui("wiki.field_fire_rate", value=speed))
-                return lines
+                return wiki_intro._weapon_lines(row, cls._wiki_tc_stat_label)
             rank = row.get("max_rank")
             rank_line = rank is not None
             if kind == "mod":
@@ -785,6 +790,16 @@ class WikiMiscCommands:
         name = term(entity, "name")
         description = term(entity, "description")
         lines = self._wiki_tc_structured_lines(english)
+        if not lines:
+            if official := wiki_intro._official_cards().get(wiki_intro._norm(english)):
+                lines.append(
+                    ui(
+                        "wiki.field_category",
+                        value=ui("wiki.kind_warframe" if official[2] else "wiki.kind_arcane"),
+                    )
+                )
+            elif loot := wiki_intro.loot_card(english, name.text, format_place=drops.place_tc):
+                lines = loot[1]
         if description.resolved_locale:
             lines.append(
                 ui("wiki.field_desc", value=description.text) if lines else description.text
@@ -834,6 +849,12 @@ class WikiMiscCommands:
             return self._wiki_reply(page, url, [], platform, play, query, note=note, card=card)
         if hit:
             return self._wiki_reply(page, url, [], platform, canonical, query, note=note)
+        # 官繁物品别名按同一英文身份进入简中或英文索引。
+        if not query.isascii() and not _official_item_names().get(matching.normalize_name(query)):
+            english = tc_query_english(query)
+            if english != query:
+                query = english
+                want_variant = matching.variant_intent_any(english)
         weapon = dc.find_weapon_alias(query)
         if weapon:
             english = weapon["name"]
@@ -893,7 +914,7 @@ class WikiMiscCommands:
                 card=long_card or summary,
             )
 
-        # 冷索引可能正由后台预热构建；查找与等待都留在线程里，避免阻塞消息循环。
+        # 首次检索的索引构建和并发等待均在工作线程中完成。
         found = search_engine.search(query, limit=3)
         exact = bool(found) and found[0].get("score") == 0
         # 英文原名里的 Kuva / Tenet / Coda / Prime 等词本身就是「变体意图」词：整串精确命中简介
@@ -1072,15 +1093,23 @@ class WikiMiscCommands:
         toks = parsed.content or []
         pairs: list[tuple[str, float]] = []
         for tok in toks:
-            m = _re.fullmatch(r"([^\d]*)(\d+(?:\.\d+)?)%?", tok)
+            m = _re.fullmatch(r"([^\d+-]*)([+-]?\d+(?:\.\d+)?)%?", tok)
             if m and m.group(2):
                 _el = m.group(1).strip()
                 pairs.append((_el, float(m.group(2))))
 
+        if any(not 25 <= value <= calc.VALENCE_CAP for _, value in pairs[:2]):
+            return err_card(
+                ui("valence.bonus", v1="25%–60"),
+                ui("valence.resend"),
+                ui("valence.example_pair"),
+                title=ui("valence.title"),
+            )
+
         if len(pairs) >= 2:
             (e1, p1), (e2, p2) = pairs[0], pairs[1]
             has_elem = bool(e1 or e2)
-            res = calc.valence_fusion(e1 or "火", p1, e2 or "火", p2)
+            res = calc.valence_fusion(e1 or e2 or "火", p1, e2 or e1 or "火", p2)
             if "error" in res:
                 return err_card(
                     ui("valence.unknown_element", e1=e1, e2=e2) if is_en() else res["error"],
@@ -1110,7 +1139,7 @@ class WikiMiscCommands:
                 ui("valence.result", v1=_res),
                 ui("valence.materials", labels=ui("valence.material_separator").join(labels)),
             ]
-            if has_elem:
+            if e1 and e2:
                 choices = ui("valence.element_separator").join(map(element_name, res["options"]))
                 lines.append(
                     ui(
@@ -1169,41 +1198,27 @@ class WikiMiscCommands:
         )
 
     async def _h_damage(self, parsed, event, platform) -> Reply:
-        """伤害计算器 v1：武器 + 配卡加成 → 对指定派系/等级敌人的期望伤害。
-
-        用法：伤害 <武器名> [G系/C系/I系/炽蛇军/科腐者…] [N级] [爆头]
-                  [基伤N] [多重N] [暴率N] [暴伤N] [派系N] [电/火/冰/毒N] [基甲N]
-        公式与机制基准见 core/damage_calc.py 模块注释（U36 抗性重构后）。
-        """
-        # 解析 + 计算是纯 CPU 活（整条配卡粘贴要逐词跑模糊匹配），放线程里跑，
-        # 避免长串参数在事件循环上卡住所有群
+        """解析手填配装并交给独立引擎复算。"""
+        title = ui("damage.damage_result.damage_calculator")
+        cfg = getattr(self, "cfg", None)
+        service = getattr(self, "damage_engine", None)
+        if not de.engine_ready(cfg, service):
+            return Reply(title, [de.install_hint()])
+        port = de.portable_endpoint(cfg, service)
         capability = getattr(self, "_can_send_actions", None)
         can_actions = callable(capability) and capability(event)
-        cfg, note = getattr(self, "cfg", None), ""
-        if de.full_enabled(cfg):
-            prepared = await asyncio.to_thread(
-                self._damage_reply, parsed, can_actions=can_actions, prepare_simulation=True
-            )
-            if isinstance(prepared, Reply):
-                return prepared
-            weapon, spec = prepared
-            port = de.portable_port(cfg)
-            if not port:
-                lines, ok = await de.simulation_lines(self, weapon, spec, event=event)
-                return self._damage_result(weapon, lines, "", can_actions and ok)
-            try:
-                lines = await de.portable_fixed_lines(self, port, weapon, spec)
-            except (de.EngineError, QueueUnavailable) as exc:
-                note = str(exc)
-            else:
-                footer = fmt.fmt_platform_footer(
-                    platform, ui("damage.h_damage.uses_selected_loadout")
-                )
-                return self._damage_result(weapon, lines, footer, can_actions)
-        reply = await asyncio.to_thread(self._damage_reply, parsed, can_actions=can_actions)
-        if note:
-            reply.lines.insert(0, ui("scan.scanned_damage_result.built_in_estimate", note=note))
-        return reply
+        prepared = await asyncio.to_thread(self._damage_reply, parsed, can_actions=can_actions)
+        if isinstance(prepared, Reply):
+            return prepared
+        weapon, spec = prepared
+        try:
+            lines = await de.portable_fixed_lines(self, port, weapon, spec)
+        except (de.EngineUnreachable, de.EngineVersionMismatch) as exc:
+            return Reply(title, [str(exc), de.install_hint()])
+        except (de.EngineError, QueueUnavailable) as exc:
+            return Reply(title, [str(exc)])
+        footer = fmt.fmt_platform_footer(platform, ui("damage.h_damage.uses_selected_loadout"))
+        return self._damage_result(weapon, lines, footer, can_actions)
 
     @staticmethod
     def _damage_result(weapon, lines, footer, can_actions):
@@ -1223,11 +1238,9 @@ class WikiMiscCommands:
             else [],
         )
 
-    def _damage_reply(
-        self, parsed, *, can_actions: bool = False, prepare_simulation: bool = False
-    ) -> Reply | tuple[dict, dict]:
+    def _damage_reply(self, parsed, *, can_actions: bool = False) -> Reply | tuple[dict, dict]:
         """在线程解析；独立模拟回到调用者的事件循环提交。"""
-        spec, name_tokens = dc.parse_args(parsed.content, validate_mods=not prepare_simulation)
+        spec, name_tokens = dc.parse_args(parsed.content, validate_mods=False)
         if spec["errors"]:
             return err_card(
                 ui("damage.damage_reply.value").join(spec["errors"]),
@@ -1242,44 +1255,20 @@ class WikiMiscCommands:
                     ui("damage.help.usage_damage_weapon_vs_enemy_faction_lvn_he"),
                     *dc.target_help_lines(),
                     ui("damage.help.examples"),
-                    ui("damage.help.rifle"),
+                    ui("damage.help.engine_rifle"),
                     ui("damage.help.melee"),
-                    ui("damage.help.build_the_three_styles_can_be_mixed"),
                     ui("damage.help.mod_names"),
-                    ui("damage.help.manual_bonuses"),
-                    ui("damage.help.elements"),
-                    ui("damage.help.overguardn"),
-                    ui("damage.help.enemy_name"),
-                    ui("damage.help.status_effects"),
-                    ui("damage.help.viraln_magneticn"),
-                    ui("damage.help.corrosiven_strip"),
-                    ui("damage.help.melee_2"),
-                    ui("damage.help.combon_heavy_attack_or_heavy_at_the_end_sta"),
-                    ui("damage.help.extra_15"),
                     ui("damage.help.other"),
                     ui("damage.help.standalone_replay"),
                     ui("damage.help.faction"),
                     *([ui("damage.help.english_18")] if i18n.current_lang() == "en" else []),
-                    ui("damage.help.arcane_name_rank"),
-                    ui("damage.help.extra_20"),
-                    ui("damage.help.extra_21"),
-                    ui("damage.help.extra_22"),
+                    ui("damage.help.engine_equipment"),
                     ui("damage.help.incarnon_base_form"),
-                    ui("damage.help.alt_fire_charged_uncharged_semi_auto_auto"),
-                    ui("damage.help.fire_ns"),
-                    ui("damage.help.aerial_ground"),
-                    ui("damage.help.evolve_x"),
-                    ui("damage.help.kuva_radiation60"),
-                    ui("damage.help.output"),
-                    ui("damage.help.single_hit"),
-                    ui("damage.help.dps"),
                 ],
                 actions=[
                     Action(
                         ui("damage.damage_reply.send_example"),
-                        i18n.tc_commands()["damage"].examples[-1]
-                        if i18n.uses_tc_pack()
-                        else ui("damage.damage_reply.damage_bramma_vs_heavy_gunner_serration"),
+                        ui("damage.help.engine_example"),
                         mode="fill",
                     )
                 ]
@@ -1288,7 +1277,7 @@ class WikiMiscCommands:
             )
 
         try:
-            weapon, alts = (None, []) if dc.is_variant_only(query) else dc.find_weapon(query)
+            weapon, _ = (None, []) if dc.is_variant_only(query) else dc.find_weapon(query)
             if weapon is None:
                 miss = ui("common.list_separator").join(spec.get("unknown") or []) or "—"
                 shown = query
@@ -1305,15 +1294,9 @@ class WikiMiscCommands:
                         ui("damage.damage_reply.how_to_fix_retry_full_official"),
                     ],
                 )
-            if prepare_simulation:
-                return weapon, spec
-            res = dc.calculate_for_card(spec, weapon)
-            lines = dc.card_lines(weapon, spec, res, alts)
-            return self._damage_result(
-                weapon, lines, dc.card_footer(weapon, res), can_actions and res.get("ok")
-            )
+            return weapon, spec
         except Exception as exc:  # noqa: BLE001 - 绝不静默：群聊里没输出最难查
-            logger.exception(f"[sdjk] 伤害计算失败：{exc!r}")
+            logger.error("[sdjk] 伤害计算失败：%s", type(exc).__name__)
             _mods = ui("common.list_separator").join(
                 (dc._zh_or_name(m) or "") for m in spec.get("mods") or []
             )

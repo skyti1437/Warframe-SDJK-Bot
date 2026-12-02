@@ -12,7 +12,7 @@ import re
 
 from .. import drops as drops_db
 from .. import formatters as fmt
-from .. import de_worldstate, matching
+from .. import de_worldstate, i18n, matching
 from ..formatters import relic_reward_name as _item_en
 from ..game_terms import tc_query_english
 from ..ui_messages import ui
@@ -225,7 +225,7 @@ class RelicCommands:
                     unidentified += 1
             return _VarziaRelicKeys(keys, unidentified)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[sdjk] 阿耶商店库存待确认：%s", exc)
+            logger.warning("[sdjk] 阿耶商店库存待确认：%s", type(exc).__name__)
             return None
 
     async def _h_relic(self, parsed, event, platform) -> Reply:
@@ -563,7 +563,23 @@ class RelicCommands:
         preset = getattr(parsed, "preset_id", None) or parsed.preset
         if preset:
             toks.insert(0, preset)
-        choices = [_OPEN_OPTIONS.get(token.casefold()) for token in toks]
+        options = _OPEN_OPTIONS
+        if view := i18n.legacy_chinese_view():
+            options = {
+                **options,
+                **{
+                    ui(f"relic_open.filter_{code}", view.spec.id).casefold(): code
+                    for code in ("quick", "endless", "vaulted", "unvaulted")
+                },
+            }
+            options.update(
+                {
+                    word: code
+                    for word, code in tc_filter_tokens("relic", "state").items()
+                    if code in ("vaulted", "unvaulted")
+                }
+            )
+        choices = [options.get(token.casefold()) for token in toks]
         quick_only = "quick" in choices
         endless_only = "endless" in choices
         state = next((code for code in choices if code in ("unvaulted", "vaulted")), "")
@@ -574,6 +590,8 @@ class RelicCommands:
         omnia_only = tier_filter == "全能"
         filter_relics = bool(state) or (bool(name) and not omnia_only)
         idx, _ = self._relic_db() if filter_relics else ({}, {})
+        if name and relic not in idx and (key := drops_db.relic_lookup_key(name)):
+            relic = drops_db.relic_identity_view()[0].get(key, relic)
         if name and relic not in idx and tier_filter not in _relic_tier_en():
             return err_card(
                 ui("relic_open.unknown_filter", name=name),
@@ -600,7 +618,7 @@ class RelicCommands:
             eligible = set()
             varzia = await self._varzia_relic_keys(platform) if state else set()
             for candidate in [relic] if relic in idx else idx:
-                tier = candidate.split()[0]
+                tier = fmt._tier_key(candidate.split()[0])
                 if name and not omnia_only and relic not in idx and tier != tier_filter:
                     continue
                 availability = _relic_state(candidate, droppable, varzia)
@@ -726,10 +744,6 @@ class RelicCommands:
             lines.append(ui("relic_open.storm_note"))
         if total > len(chunk):
             lines.append(ui("relic_open.limit", v1=total, v2=len(chunk)))
-        _state_key = {
-            "未入库": "relic_open.filter_unvaulted",
-            "已入库": "relic_open.filter_vaulted",
-        }.get(state)
         if state and not _varzia_stock_known(varzia):
             lines.append("※ " + _varzia_unknown())
         flt = ui("relic_open.filters_separator").join(
@@ -737,7 +751,7 @@ class RelicCommands:
             for x in [
                 ui("relic_open.filter_quick") if quick_only else "",
                 ui("relic_open.filter_endless") if endless_only else "",
-                ui(_state_key) if _state_key else state,
+                ui("relic_open.filter_" + state) if state else "",
                 name,
             ]
             if x
@@ -810,7 +824,7 @@ class RelicCommands:
             try:
                 fissures = await self.client.fissures(platform)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[sdjk] 刷取规划取裂隙失败，本次不列裂隙：%s", exc)
+                logger.warning("[sdjk] 刷取规划取裂隙失败，本次不列裂隙：%s", type(exc).__name__)
                 fissures, fissure_error = [], True
             now = datetime.now(timezone.utc)
             for f in fissures or []:

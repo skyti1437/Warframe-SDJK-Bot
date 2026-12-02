@@ -35,13 +35,11 @@ class DailyCommands:
         return getattr(data, "source", "")
 
     async def _h_cetus(self, parsed, event, platform) -> Reply:
-        res = await self._gather(
-            [
-                self.client.cycle(platform, n)
-                for n in ("cetus", "vallis", "cambion", "earth", "duviri", "zariman")
-            ]
-        )
-        cycles = [r for r in res if isinstance(r, dict)]
+        names = ("cetus", "vallis", "cambion", "earth", "duviri", "zariman")
+        res = await self._gather([self.client.cycle(platform, n) for n in names])
+        cycles = [
+            dict(r, _name=n) if isinstance(r, dict) else {"_name": n} for n, r in zip(names, res)
+        ]
         title, lines = fmt.fmt_cetus(*cycles)
         sources = dict.fromkeys(filter(None, map(self._worldstate_source, cycles)))
         return Reply(
@@ -51,18 +49,9 @@ class DailyCommands:
         )
 
     @staticmethod
-    def _rotation_expiry(data: dict) -> str:
+    def _rotation_expiry(data: dict, hours: int = 96) -> str:
         """轮换表（信条 / 终幕等）的下一次重置时间（ISO）。"""
-        from datetime import datetime, timedelta, timezone
-
-        try:
-            epoch = datetime.fromisoformat(data["epoch"])
-            period = timedelta(hours=int(data.get("period_hours", 96)))
-            now = datetime.now(timezone.utc)
-            passed = int((now - epoch) // period)
-            return (epoch + period * (passed + 1)).isoformat()
-        except (KeyError, TypeError, ValueError):
-            return ""
+        return fmt.rotation_window(data, hours)[1] or ""
 
     @staticmethod
     def _weekly_reset() -> str:
@@ -137,9 +126,12 @@ class DailyCommands:
             ("tenet", "信条元素加成"),
             ("coda", "终幕换批"),
         ):
-            exp = self._rotation_expiry(rot.get(key) or {})
-            if exp:
-                timers.append((name, {"expiry": exp}))
+            exp = (
+                self._rotation_expiry(rot.get(key), 168 if key == "incarnon" else 96)
+                if isinstance(rot, dict)
+                else ""
+            )
+            timers.append((name, {"expiry": exp} if exp else None))
         timers.append(("周常重置", {"expiry": self._weekly_reset()}))
         title, lines = fmt.fmt_timers(timers)
         sources = list(

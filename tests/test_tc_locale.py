@@ -60,22 +60,25 @@ const business = [
   segment("  const COMM =", "  const COMM_FAILURE"),
   segment("  const subsOpen =", "  // —— 设置 ——"),
   segment("  function kvRows(", "  // 复制地址："),
-  segment("  function engineTask(", "  async function engineStatus("),
-  segment('  $("engineCheck").onclick', '  $("discard").onclick'),
+  segment("  async function busy(", '  $("reload").onclick'),
+  segment("  let enginePoll =", '  $("discard").onclick'),
   segment('  const panelLocale = $("panelLocale")', "  async function choosePanelLanguage("),
   segment("  const TH = { meta:", "  function themeColors("),
   segment("  function schedulePreview(", "  function slotRow("),
   segment("  const VTASK =", "  const VNOTSENT"),
   segment("  function visionTaskText(", "  function renderLiveInfo("),
+  ...(scenario === "riven_modes" ? [
+    segment("  const vrChan =", "  function rmLocalSummary("),
+  ] : []),
   segment("  const INT_MIN =", "  // 配置说明"),
   segment("  function markDirty()", "  // 重新读取设置时"),
 ].join("\n");
-const document = { createTextNode: data => ({data}), documentElement: {}, querySelector: () => ({}) };
+const document = { createTextNode: data => ({data}), documentElement: {}, visibilityState: "visible", querySelector: () => ({}) };
 const el = (tag, attrs, ...children) => ({
   tag, attrs, children, addEventListener() {}, replaceChildren(...nodes) { this.children = nodes; },
   append(...nodes) { this.children.push(...nodes); }, removeAttribute(key) { delete this[key]; },
   setAttribute(key, value) { this[key] = value; },
-  classList: {add() {}, remove() {}, toggle() {}},
+  classList: {add() {}, remove() {}, toggle(name, force) { this[name] = force; }},
 });
 const elements = new Map();
 const $ = id => {
@@ -96,9 +99,10 @@ const armed = node => node, showErr = (error, scope) => {
   else if (error) throw error;
 };
 const png = "data:image/png;base64,fixture";
-let previewFailure = false, scheduled, cardLang;
+let previewFailure = false, scheduled, scheduledDelay, cardLang, engineFixture;
 const bridge = {
   apiGet: async route => {
+    if (route === "damage_engine_status") return {...engineFixture};
     if (route === "panel_language") {
       if (!fixture?.preference) throw new Error("temporary preference failure");
       return fixture.preference;
@@ -107,6 +111,13 @@ const bridge = {
   },
   apiPost: async (route, body) => {
     if (route === "damage_engine_action") {
+      if (body.action === "check_release") return {...engineFixture};
+      if (body.action === "install") {
+        assert.equal(body.confirmed, true);
+        engineFixture = {...engineFixture, running: true, install_stage: "download_bundle",
+          install_progress: {done: 45, total: 100} };
+        return {...engineFixture};
+      }
       assert.equal(body.action, "check");
       return {ok: true, version: "1.2.3", data_revision: "abc123"};
     }
@@ -122,11 +133,11 @@ const read = (node, localize) => {
   localize(node);
   return node.data;
 };
-const engineInitial = html.match(/id="engineDownloadHint">([^<]+)</)[1];
 vm.runInNewContext(runtime + business + `
   const find = (node, tag) => node?.tag === tag ? node :
     node?.children?.map(child => find(child, tag)).find(Boolean);
-  const thBody = () => ({}), updateThemeActions = () => {}, busy = (_, work) => work();
+  let opCount = 0;
+  const thBody = () => ({}), updateThemeActions = () => {}, memoReset = () => {};
   const labelize = () => {}, paintLanguagePacks = () => {};
   const localize = () => { for (const element of elements.values()) read(element, localeTextNode); };
   const switchTo = lang => { locale = lang; applyLocale(); };
@@ -166,7 +177,62 @@ vm.runInNewContext(runtime + business + `
         assert.equal(fieldError(field, value), id);
       return;
     }
-    if (scenario === "external_choices") {
+    if (scenario === "riven_modes") {
+      const keys = ["local", "local_fallback", "single", "dual"];
+      const revision = "a".repeat(64);
+      const snapshot = { mode: "local_fallback", revision, blocked: false,
+        reason_code: "local_fallback_selected", reason: "先使用本地 OCR，拒收后按已保存的云端偏好读取",
+        basis: {local_manager: true, local_state: "enabled", local_revision: 1,
+          single_ocr: true, local_fallback: true, isolated: true} };
+      state.settings = {groups: [{fields: [{key: "riven_single_ocr"}]}]};
+      state.orig = {riven_single_ocr: true, vision_provider_id_line: "line-fixture"};
+      state.edits = {riven_single_ocr: false};
+      state.vr = {at: 1, d: {riven_effective_mode: snapshot, routes: [
+        {route: "riven", configured_id: "primary-fixture", selected_provider_ids: ["primary-fixture"], available: true, source_mode: "explicit"},
+        {route: "line", selected_provider_ids: ["line-fixture"], available: true, source_mode: "explicit"},
+        {route: "line_recheck", available: false, source_mode: "disabled"},
+      ]}};
+      assert.equal(reviewed["vision.mode.local_fallback"], undefined);
+      RM_OPEN.local_fallback = true;
+      RM_SWITCH.pending = {mode: "local_fallback", revision};
+      const box = $("vMode");
+      for (const [lang, title, fit, saved, prompt, rejected] of [
+        ["zh", "本地优先 + 云端兜底", "平时在本机读卡", "已保存为兜底", "仅在本地拒收", "仅本地拒收后使用"],
+        ["en", "Local OCR + cloud fallback", "Read cards locally", "Saved as fallback", "only when local rejection", "Only after local rejection"],
+        ["tc", "本機優先 + 雲端備援", "平時在本機讀卡", "已儲存為備援", "僅在本機結果遭拒", "僅於本機結果遭拒後使用"],
+      ]) {
+        switchTo(lang);
+        snapshot.basis.single_ocr = true;
+        renderRivenMode();
+        const cards = findByClass(box, "rmCards").children;
+        assert.deepEqual(Array.from(cards, card => card.attrs["data-mode"]), keys);
+        assert.ok(cards[1].attrs.class.endsWith(" on"));
+        assert.ok(contents(cards[1]).includes(title) && contents(cards[1]).includes(fit));
+        assert.ok(contents(cards[2]).includes(saved));
+        assert.ok(contents($("vAdvMode")).includes(title));
+        assert.ok(contents(box).includes(rejected));
+        assert.equal(rmUses(rivenMode(), "line"), false);
+        snapshot.basis.single_ocr = false;
+        renderRivenMode();
+        assert.equal(rmUses(rivenMode(), "line"), true);
+        assert.ok(contents($("vAdvMode")).includes(prompt));
+        assert.ok(contents(box).includes(title) && contents(box).includes("primary-fixture"));
+        if (lang === "en") assert.doesNotMatch(contents(box) + contents($("vAdvMode")), /\\p{Script=Han}/u);
+        if (lang === "tc") assert.doesNotMatch(contents(box) + contents($("vAdvMode")), /[读优云设识强验进储启触词]/u);
+      }
+      RM_SWITCH.pending = null;
+      for (const mode of keys) {
+        snapshot.mode = mode;
+        renderRivenMode();
+        assert.equal(rivenMode().mode, mode);
+        assert.equal(findByClass(box, "rmCard on").attrs["data-mode"], mode);
+      }
+      snapshot.mode = "local_fallback";
+      snapshot.blocked = true;
+      snapshot.reason_code = "fallback_channel_unavailable";
+      renderRivenMode();
+      assert.match(contents(box), /備援管道無法使用/);
+    } else if (scenario === "external_choices") {
       applyChoices(fixture.initial);
       panelPreference = fixture.initial;
       paintLanguageChoices();
@@ -211,6 +277,59 @@ vm.runInNewContext(runtime + business + `
       assert.equal(matches(), 0, "TC display-name query while English is selected");
       switchTo("tc");
       assert.equal(matches(), 4, "active query re-evaluated after switching back");
+    } else if (scenario === "engine_late_status") {
+      const idle = {ok: true, backend: "portable", installed: false, running: false,
+        download_supported: true, runtime: "rust-standalone", port: 8765,
+        engine_ready: true, remote_configured: true};
+      setEngineFixture(idle);
+      engineTask(idle);
+      const get = bridge.apiGet;
+      const post = bridge.apiPost;
+      let finish, finishCheck;
+      bridge.apiGet = () => new Promise(resolve => { finish = resolve; });
+      bridge.apiPost = (route, body) => body.action === "check"
+        ? new Promise(resolve => { finishCheck = resolve; }) : post(route, body);
+      const old = engineStatus();
+      const check = $("engineCheck");
+      const oldCheck = check.onclick({currentTarget: check});
+      await $("engineInstall").onclick();
+      finish(idle);
+      finishCheck({ok: true, version: "old-check", data_revision: "old-revision"});
+      await Promise.all([old, oldCheck]);
+      const install = $("engineInstall");
+      assert.equal(install.disabled, true);
+      assert.equal(check.disabled, true);
+      assert.equal(contents($("engineCheckResult")), "");
+      for (const [lang, label, invalid, expectedText, full, conflict] of [
+        ["zh", "部署中…", "请求参数格式无效", "请输入文本", "图片草稿已满", "其他窗口已保存 python"],
+        ["en", "Deploying…", "Invalid request parameters.", "Enter text.", "Image drafts are full", "Another tab saved python"],
+        ["tc", "部署中…", "請求參數格式無效", "請輸入文字", "圖片草稿已滿", "其他視窗已儲存 python"],
+      ]) {
+        switchTo(lang);
+        assert.equal(contents(install), label);
+        assert.equal(receiptText({code: "panel.invalid_request"}), invalid);
+        assert.equal(receiptText({code: "field.expected_text"}), expectedText);
+        assert.ok(receiptText({code: "appearance.draft_capacity"}).startsWith(full));
+        assert.ok(message("ocr.draft_conflict", {fields: "python"}, lang).startsWith(conflict));
+      }
+      let reads = 0;
+      bridge.apiGet = async () => { reads++; return idle; };
+      document.visibilityState = "hidden";
+      await engineStatus();
+      assert.equal(reads, 0);
+      document.visibilityState = "visible";
+      await engineStatus();
+      assert.equal(reads, 1);
+      assert.equal(install.disabled, false);
+      const leaving = check.onclick({currentTarget: check});
+      await engineStatus();
+      assert.equal(reads, 1);
+      stopEnginePoll();
+      finishCheck({ok: true, version: "old-check", data_revision: "old-revision"});
+      await leaving;
+      assert.equal(contents($("engineCheckResult")), "");
+      bridge.apiGet = get;
+      bridge.apiPost = post;
     } else if (scenario === "engine") {
       switchTo("tc");
       await $("engineCheck").onclick({currentTarget: $("engineCheck")});
@@ -220,6 +339,75 @@ vm.runInNewContext(runtime + business + `
         switchTo(lang);
         assert.equal(contents($("engineCheckResult")), expected[lang]);
         assert.equal($("engineCheckResult").className, "result s-ok");
+      }
+      const tag = "portable-rust-5d240974ca33c5b3", version = "5d240974ca33c5b3";
+      const latest = {ok: true, backend: "portable", installed: true, started: true,
+        download_supported: true, runtime: "rust-standalone", release: version, port: 8765, engine_ready: true,
+        available_release: tag, upgrade_available: false};
+      const status = $("engineInstallState"), result = $("engineCheckResult"), install = $("engineInstall");
+      const checkRelease = () => $("engineCheckRelease").onclick({currentTarget: $("engineCheckRelease")});
+      const checkLatest = async () => {
+        for (const [lang, label, receipt] of [
+          ["zh", "已是最新", "已是最新版本（" + tag + "）"],
+          ["en", "Up to date", "Up to date (" + tag + ")"],
+          ["tc", "已是最新", "已是最新版本（" + tag + "）"],
+        ]) {
+          switchTo(lang);
+          await checkRelease();
+          assert.equal(contents(install), label);
+          assert.ok(install.disabled);
+          assert.ok(contents(status).endsWith(" · " + label));
+          assert.equal(contents(result), receipt);
+          assert.equal(find(status, "progress"), undefined);
+        }
+      };
+      setEngineFixture(latest);
+      await checkLatest();
+      setEngineFixture({...latest, upgrade_available: true, release: "previous"});
+      await checkRelease();
+      assert.equal(contents(result), "可安裝 " + tag);
+      await install.onclick();
+      assert.ok(install.disabled);
+      assert.equal(install.classList.busy, true);
+      assert.equal(install["aria-busy"], "true");
+      assert.equal(contents(result), "");
+      for (const [lang, button, stage] of [
+        ["zh", "升级中…", "下载运行包 45%"], ["en", "Updating…", "Downloading runtime 45%"],
+        ["tc", "升級中…", "下載執行套件 45%"],
+      ]) {
+        switchTo(lang);
+        assert.equal(contents(install), button);
+        assert.ok(contents(status).includes(stage));
+      }
+      assert.equal(find(status, "progress").attrs.value, 45);
+      assert.equal(find(status, "progress").attrs.max, 100);
+      assert.equal(pollDelay(), 1000);
+      setEngineFixture({...latest, running: true, install_stage: "unpack"});
+      await runScheduled();
+      assert.ok(contents(status).includes("驗證並解壓縮執行套件…"));
+      assert.equal(find(status, "progress").attrs.value, undefined);
+      setEngineFixture({...latest, running: true, install_stage: "download_inputs",
+        install_progress: {done: 18, total: 42}});
+      await runScheduled();
+      assert.ok(contents(status).includes("同步上游資料 18/42"));
+      setEngineFixture({...latest, running: true, install_stage: "probe"});
+      await runScheduled();
+      assert.ok(contents(status).includes("執行啟動檢查…"));
+      setEngineFixture(latest);
+      await runScheduled();
+      assert.equal(contents(result), "已更新至 " + version);
+      assert.equal(install.classList.busy, false);
+      assert.equal(install["aria-busy"], undefined);
+      await checkLatest();
+      for (const failed of [false, true]) {
+        setEngineFixture({...latest, installed: false, started: false, release: null});
+        await checkRelease();
+        assert.equal(contents(result), "可安裝 " + tag);
+        await install.onclick();
+        assert.equal(contents(install), "部署中…");
+        setEngineFixture(failed ? {...latest, installed: false, started: false, error: "fixture"} : latest);
+        await runScheduled();
+        assert.equal(contents(result), failed ? "" : "已部署 " + version);
       }
     } else if (scenario === "preview_stale_preference" || scenario === "preview_missing_preference") {
       const cached = scenario === "preview_stale_preference";
@@ -363,31 +551,42 @@ vm.runInNewContext(runtime + business + `
     renderSubs({total: 1, events: {"裂隙": 1}, event_names_en: {"裂隙": "Void Fissures"},
       sessions: [{key: "fixture", umo: "fixture", push: null, subs: [{event: "裂隙", until: -1}]}]});
     await loadAbout();
-    const initial = document.createTextNode(engineInitial);
-    engineTask({backend: "portable"});
-    for (const [lang, event, count, engine] of [
-      ["tc", "虛空裂縫", "2 份（正常 2）", "支援 Linux x86_64 / arm64 與 macOS arm64，無需特定 Python 版本。"],
-      ["en", "Void Fissures", "2 files (Healthy 2)", "Supports Linux x86_64 / arm64 and macOS arm64 without a Python 3.12 requirement."],
-      ["tc", "虛空裂縫", "2 份（正常 2）", "支援 Linux x86_64 / arm64 與 macOS arm64，無需特定 Python 版本。"],
+    engineTask({backend: "portable", platform: "windows-x86_64", port: 0, download_supported: true});
+    assert.equal($("engineInstall").disabled, true);
+    assert.equal($("engineCheck").disabled, true);
+    for (const [lang, event, count, platform, status] of [
+      ["tc", "虛空裂縫", "2 份（正常 2）", "支援 Linux x86_64 / arm64、macOS arm64 與 Windows x86_64", "本機引擎尚未安裝"],
+      ["en", "Void Fissures", "2 files (Healthy 2)", "Supports Linux x86_64 / arm64, macOS arm64, and Windows x86_64", "The local engine is not installed"],
+      ["zh", "裂隙", "2 份（正常 2）", "支持 Linux x86_64 / arm64、macOS arm64 和 Windows x86_64", "本机引擎未安装"],
+      ["tc", "虛空裂縫", "2 份（正常 2）", "支援 Linux x86_64 / arm64、macOS arm64 與 Windows x86_64", "本機引擎尚未安裝"],
     ]) {
       locale = lang;
       assert.deepEqual([
         read(find($("subs"), "tbody").children[0].children[0], localeTextNode),
         read(find($("aboutData"), "td"), localeTextNode),
-        read(initial, localeTextNode),
-        read($("engineDownloadHint"), localeTextNode),
-      ], [event, count, engine, engine]);
+      ], [event, count]);
+      assert.ok(read($("engineDownloadHint"), localeTextNode).startsWith(platform));
+      assert.ok(read($("engineInstallState"), localeTextNode).startsWith(status));
+      assert.match(read($("engineInstallState"), localeTextNode), /windows-x86_64/);
     }
     console.log("production renderSubs / loadAbout / engineTask DOM zh-Hant → en → zh-Hant");
   })().catch(error => { console.error(error); fail(); });
   }
 `, {assert, expected, reviewed, document, processVersion: process.version, console, el, $,
   unchanged, displayClock, state, fmtTime, armed, showErr, scenario, fixture, elements, png,
-  bridge, read, engineInitial, enginePoll: undefined, clearTimeout, Image: class { async decode() {} },
+  bridge, read, clearTimeout, curView: scenario === "riven_modes" ? "vision" : "engine", Image: class { async decode() {} },
   FIELDS: {}, fieldRejections: new Map(), SAVEBAR: {}, scopeSaves: new Map(), visionAdv: false,
   scopeOf: () => "settings", scopeEdits: () => state.edits, curVal: key => state.edits[key],
   same: Object.is, vpBadge() {}, renderVisionRoutes() {}, renderRivenMode() {}, mgObserveEdits() {},
-  setTimeout: fn => { scheduled = fn; }, runScheduled: () => scheduled(),
+  VP: { cat: {customized: []} }, V_TASKS: { riven: [] }, curGroup: () => "riven", ids: values => values.join(", "),
+  rawText: value => value,
+  vpPut: (node, ...children) => node.replaceChildren(...children),
+  findByClass: function findByClass(node, name) {
+    if (node?.attrs?.class === name) return node;
+    return node?.children?.map(child => findByClass(child, name)).find(Boolean);
+  },
+  setTimeout: (fn, ms) => { scheduled = fn; scheduledDelay = ms; }, runScheduled: () => scheduled(),
+  pollDelay: () => scheduledDelay, setEngineFixture: value => { engineFixture = value; },
   resetPreviewFailure: () => { previewFailure = false; }, failPreview: () => { previewFailure = true; },
   setCardLang: lang => { cardLang = lang; },
   fail: () => { process.exitCode = 1; }});
@@ -490,10 +689,18 @@ def direct_tc_calls(path):
 
 
 class LocaleBranchGuard(unittest.TestCase):
+    def test_pending_language_preference_survives_subscription_round_trip(self):
+        with i18n.use_registry(i18n.BUILTIN_REGISTRY):
+            for alias in ("zh-Hant", "zh-TW", "繁體中文"):
+                sub = Subscription.from_dict(
+                    {"umo": "local", "platform": "pc", "event": "仲裁", "lang": alias}
+                )
+                self.assertEqual((sub.preferred_lang(), sub.to_dict()["lang"]), ("zh", "tc"))
+
     def test_business_tc_call_sites_match_reviewed_baseline(self):
         root = PAGE.parents[2]
         expected = {
-            "main.py": (1, "1315eaba0e33d484"),
+            "main.py": (1, "dd8ceeb079a71d14"),
             "core/api_client.py": (8, "220362dd3f1e2783"),
             "core/commands/arbitration.py": (12, "2eac5cca7a292a4b"),
             "core/commands/daily.py": (2, "d5e21333a3f26b13"),
@@ -502,17 +709,17 @@ class LocaleBranchGuard(unittest.TestCase):
             "core/commands/relic.py": (1, "8ab82833e9224687"),
             "core/commands/riven.py": (21, "ff904610cf496e0e"),
             "core/commands/rotations.py": (5, "a900e14b6f3ee99d"),
-            "core/commands/scan.py": (6, "75f36a924911debf"),
-            "core/commands/wiki_misc.py": (7, "41146f3ca57bfddd"),
-            "core/damage_calc.py": (29, "569a33bb7c9fec45"),
+            "core/commands/scan.py": (3, "b59db7f5913ac0a4"),
+            "core/commands/wiki_misc.py": (6, "5f52bb9a228c6489"),
+            "core/damage_calc.py": (14, "f7f550a91f943d6e"),
             "core/damage_engine.py": (9, "4240891aec5a5a4f"),
             "core/de_worldstate.py": (37, "853614854c872117"),
             "core/drops.py": (2, "0492fa300f4f4486"),
             "core/formatters.py": (81, "fac2cc3f6600c05c"),
-            "core/loadout_ocr.py": (27, "c0051f0f2b571f47"),
+            "core/loadout_ocr.py": (20, "8e1e3aafa5cf6e30"),
             "core/messaging.py": (1, "0340de75289e5b34"),
             "core/parser.py": (1, "4cd767f9957e65fe"),
-            "core/portable_riven.py": (12, "8613d1f142770336"),
+            "core/portable_riven.py": (12, "d7902dcff002b2bb"),
             "core/push.py": (18, "36f333c315ec8b82"),
             "core/render.py": (14, "b7d5e4c8c7929995"),
             "core/riven_analysis.py": (1, "0775f8dfecc7cbc8"),
@@ -549,6 +756,16 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
     async def put(self, pack_id):
         with offline():
             return await import_pack(self.manager, Path(ASSETS), pack_id)
+
+    async def test_installed_language_labels_follow_saved_option_order(self):
+        await self.put("locale-tc")
+        registry = await self.locales.request()
+        field = WebPanel._effective_schema(registry)["default_language"]
+        self.assertIn("tc", field["options"])
+        self.assertEqual(
+            field["labels"],
+            [registry.specs[registry.configs[key]].native_name for key in field["options"]],
+        )
 
     async def test_s2_community_worldstate_display_and_market_fallback(self):
         from core import api_client, formatters, loadout_ocr
@@ -741,6 +958,10 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 part.split(" = ", 1)[0] for part in notes[titles[-1]][0].split("；")
             )
             self.assertEqual(mapped | routes(help_word) | routes(status_word), set(host._routes))
+            other = SimpleNamespace(unified_msg_origin="fixture:GroupMessage:filtered-help")
+            await host.groups.edit_option(
+                other.unified_msg_origin, "disabled", lambda _: ["temporalarchimedea"]
+            )
             for locale, topics, extra in (
                 ("zh", plugin.HELP_TOPIC.values(), ("帮助", "状态")),
                 ("en", plugin.HELP_TOPIC_EN.values(), ("wfhelp", "wfstatus")),
@@ -754,6 +975,17 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                     labels = [*extra, *(label for rows in topics for label, _ in rows)]
                     reached = set().union(*(routes(label) for label in labels))
                     self.assertEqual(len(reached), 59)
+                    for chat, temporal in ((event, True), (other, False)):
+                        help_card = await host._h_help(parse("wfhelp"), chat, "pc")
+                        listed = set().union(
+                            *(
+                                routes(line[2:].split("　", 1)[0])
+                                for line in help_card.lines
+                                if line.startswith("· ")
+                            )
+                        )
+                        self.assertIn("deeparchimedea", listed)
+                        self.assertEqual("temporalarchimedea" in listed, temporal)
                     self.assertEqual(reached, set(COMMAND_ALIASES), labels)
                     self.assertTrue(all(callable(host._routes[route]) for route in reached))
             for route, entry in i18n.localized_commands().items():
@@ -967,6 +1199,40 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn("銳捷號", text)
                     await host.subs.remove(lambda sub: sub.sid == subs[0].sid)
 
+    async def test_bounty_subscription_filter_across_languages(self):
+        from core.push import bounty_rule_hit, decoded_rule
+        from core.store import GroupStore
+
+        await self.put("locale-tc")
+        registry = await self.locales.request()
+        host = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
+        host.groups = GroupStore(self.root / "groups.json", default_platform="pc")
+        host.subs = SubscriptionStore(self.root / "subscriptions.json")
+        host.push = None
+        event = Event(platform="fixture")
+        umo = event.unified_msg_origin
+        await host.groups.set_switch(umo, "推送", True)
+        with i18n.use_registry(registry):
+            with i18n.use_lang("tc"):
+                await host._h_dun(parse("訂閱 賞金 扎日曼 高效殲滅"), event, "pc")
+                await host._h_dun(parse("訂閱 賞金 實驗室 防禦"), event, "pc")
+            with i18n.use_lang("en"):
+                first, second = host.subs.for_umo(umo)
+                rule = decoded_rule(first)
+                self.assertEqual(rule["tags"], ["ZarimanSyndicate"])
+                self.assertEqual(rule["tasks"], ["Exterminate"])
+                path = "/Lotus/Types/Challenges/ZarimanExterminateFastComplete"
+                self.assertTrue(bounty_rule_hit(rule, "ZarimanSyndicate", "", path))
+                self.assertFalse(bounty_rule_hit(rule, "HexSyndicate", "", path))
+                self.assertFalse(
+                    bounty_rule_hit(rule, "ZarimanSyndicate", "", path.replace("FastComplete", ""))
+                )
+                self.assertEqual(decoded_rule(second)["tasks"], ["Defense"])
+                await host._h_dun(
+                    parse("subscribe cancel bounty Zariman efficient exterminate"), event, "pc"
+                )
+                self.assertEqual([s.sid for s in host.subs.for_umo(umo)], [second.sid])
+
     async def test_all_incarnon_evolutions_preserve_effect_numbers(self):
         from core.portable_riven import evolution_lines
         from core.riven_rating import display_names
@@ -1078,8 +1344,117 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((selected, [row["ducats"] for row in rows]), (tier, values))
             for alias, route in (("裂罅拍賣", "wr"), ("裂罅報價", "rm"), ("源裂罅報價", "rm")):
                 self.assertEqual(parse(f"{alias} 絕路").command, route)
-            self.assertEqual(parse("1999 日曆").content, [])
+            for text in ("1999 日历 -cn", "1999 Calendar -en", "-tc 1999 日曆"):
+                parsed = parse(text)
+                self.assertEqual((parsed.command, parsed.content), ("calendar", []), text)
             self.assertEqual(parse("1999").command, "bounty")
+
+    async def test_last_ducat_page_and_openrelic_filters(self):
+        from core.commands.market import MarketCommands
+        from core.commands.relic import RelicCommands
+        from core import drops
+
+        await self.put("locale-tc")
+        market = MarketCommands()
+        market.page_size = 10
+        market.client = SimpleNamespace(
+            ducats_board=AsyncMock(
+                return_value=[
+                    {"name": "Prime", "official_en": "Prime", "ducats": 100, "plat": 10, "dpp": 10}
+                    for _ in range(22)
+                ]
+            )
+        )
+        owner = RelicCommands()
+        owner.client = SimpleNamespace(fissures=AsyncMock(return_value=[]))
+        owner._varzia_relic_keys = AsyncMock(return_value=set())
+        owner._relic_cache = ({"Lith A1": {}}, {})
+        with i18n.use_registry(await self.locales.request()), i18n.use_lang("tc"):
+            page = await market._h_ducats(parse("ducats gold -3"), None, "pc")
+            self.assertEqual(
+                [s.split("　")[0] for s in page.lines if s.startswith("· ")], ["· 21", "· 22"]
+            )
+            with patch.object(drops, "droppable_keys", return_value={"lith a1"}):
+                for token in ("出庫", "未入庫"):
+                    reply = await owner._h_openrelic(parse("開核桃 " + token), None, "pc")
+                    self.assertIn("未入庫", reply.title)
+                    owner._varzia_relic_keys.assert_awaited()
+
+    async def test_tc_font_punctuation_width(self):
+        await self.put("locale-tc")
+        await self.put("fonts-tc")
+        with i18n.use_registry(await self.locales.request()), i18n.use_lang("tc"):
+            font = self.renderer.locale_fonts().get("regular", render.FS_BODY)
+
+            def width(text):
+                return render._inline_width(render._measure_draw(), font, text) / render.SS
+
+            title = "剩餘" + "！" * 18
+            budget = width("剩餘！！")
+            parts = self.renderer._wrap(title, font, budget)
+            self.assertEqual("".join(parts), title)
+            self.assertTrue(all(width(p) <= budget for p in parts))
+
+    async def test_calendar_keeps_events_with_missing_dates_in_three_languages(self):
+        await self.put("locale-tc")
+        registry = await self.locales.request()
+        host = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
+        days = [
+            {"date": date, "events": [{"type": "Big Prize!", "reward": "Kuva"}]}
+            for date in (None, "1999-02-31", "1999-03-07")
+        ]
+        for locale, season, date in (
+            ("zh", "春季", "03月07日"),
+            ("en", "Spring", "Mar 07"),
+            ("tc", "春季", "03月07日"),
+        ):
+            with self.subTest(locale=locale), i18n.use_registry(registry), i18n.use_lang(locale):
+                data = de_worldstate.community_calendar({"season": "spring", "days": days})
+                host.client = SimpleNamespace(calendar=AsyncMock(return_value=data))
+                reply = await host._h_calendar(parse("calendar"), None, "pc")
+                self.assertIn(season, reply.lines[0])
+                self.assertNotIn("None", reply.lines[0])
+                headings = [line.split("　") for line in reply.lines if "　" in line]
+                self.assertEqual([heading[1] for heading in headings], ["—", "—", date])
+                self.assertEqual(sum(line.startswith("· ") for line in reply.lines), 3)
+                data["yearIteration"] = 0
+                reply = await host._h_calendar(parse("calendar"), None, "pc")
+                self.assertIn("0", reply.lines[0])
+
+    async def test_frozen_riven_reference_drivers(self):
+        from test_riven_rating import magistar_trait_reply
+        from core import damage_calc, portable_riven
+
+        await self.put("locale-tc")
+        with i18n.use_registry(await self.locales.request()), i18n.use_lang("tc"):
+            result = magistar_trait_reply()
+            lines = portable_riven.live_trait_lines(result, "3+1-")
+            self.assertTrue(
+                any("近戰連打（5 級）" in line and "火焰 MOD ×2" in line for line in lines)
+            )
+            self.assertTrue(any("一階黃暴" in line for line in lines))
+            self.assertTrue(any("首次持續傷害" in line for line in lines))
+            result["build"]["arcanes"] = [
+                {"path": "/Lotus/Upgrades/CosmeticEnhancers/Offensive/MeleeProcsSpread", "rank": 3}
+            ]
+            self.assertTrue(
+                any(
+                    "近戰濡染（3 級）" in line and "電擊觸發" in line
+                    for line in portable_riven.live_trait_lines(result, "3+1-")
+                )
+            )
+            for name, perk in (
+                ("Felarx", "毀滅損耗"),
+                ("Laetum", "制服損耗"),
+                ("Phenmor", "制服損耗"),
+            ):
+                result["weapon"] = {"path": damage_calc.find_weapon_exact(name)["uniqueName"]}
+                result["build"] = {"incarnonChoices": {"tier5": "5-1"}}
+                lines = portable_riven.live_trait_lines(result, "3+1-")
+                self.assertTrue(
+                    any(perk in line and "50% 機率" in line and "2000%" in line for line in lines)
+                )
+                self.assertTrue(any("非暴擊命中越少" in line for line in lines))
 
     async def test_riven_weapon_class_labels_in_three_languages(self):
         from core import formatters, riven_analysis, riven_pools, riven_rating
@@ -1703,6 +2078,52 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                                 self.assertEqual(reply.title, "wiki 直达")
                                 self.assertEqual(reply.lines[1], link)
 
+    async def test_wiki_exact_identity_across_display_languages(self):
+        from core import wiki_intro
+        from core.api_client import WarframeClient
+
+        await self.put("locale-tc")
+        registry = await self.locales.request()
+        host = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
+        host.asset_packs = self.manager
+        host.cfg = {"wiki_intro": True}
+        host.client = WarframeClient()
+        self.addAsyncCleanup(host.client.close)
+        host.client.resolve_wm_item = AsyncMock(return_value=None)
+        for installed in (False, True):
+            if installed:
+                await self.put("wiki-intro")
+            for lang, query, title, page in (
+                ("en", "膛線", "Serration", "Serration"),
+                ("en", "絕路P", "Rubico Prime", "Rubico_Prime"),
+                ("zh", "馬鈴薯", "奥罗金催化剂", "Orokin_Catalyst"),
+                ("tc", "Requiem IV", "IV", "Requiem_IV_Relic"),
+                ("tc", "前紀 V11 遺物", "V11", "Meso_V11_Relic"),
+                ("tc", "1,500 credits cache", "1,500", "1,500_Credits_Cache"),
+                ("tc", "Arbitration", "仲裁", "Arbitration"),
+                ("tc", "Void Fissure", "虛空裂縫", "Void_Fissure"),
+            ):
+                with (
+                    self.subTest(installed=installed, lang=lang, query=query),
+                    offline(),
+                    i18n.use_registry(registry),
+                    i18n.use_lang(lang),
+                ):
+                    reply = await host._h_wiki(parse("wiki " + query), None, "pc")
+                    self.assertIn(title, reply.title)
+                    self.assertIn("/w/" + page, reply.extra_text)
+                    self.assertTrue(reply.lines)
+                    if page.endswith("_Relic"):
+                        self.assertIn(i18n.format_ui("wiki.relic_rewards_head"), reply.lines)
+                        self.assertTrue(
+                            any(i18n.format_ui("relic.rarity_rare") in line for line in reply.lines)
+                        )
+            with i18n.use_registry(registry), i18n.use_lang("tc"):
+                _, origins = wiki_intro._relic_part_card("Redeemer Prime Blade", limit=1)
+                self.assertIn("古紀 D5", origins[2])
+                self.assertIn(i18n.format_ui("relic.rarity_common"), origins[2])
+        host.client.resolve_wm_item.assert_not_awaited()
+
     async def test_index_and_semantic_snapshots(self):
         self.assertEqual(list(self.reg.configs), ["cn", "en"])
         self.assertTrue(parse("fissures -tc").needs_tc_locale)
@@ -1884,6 +2305,57 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     (unbound.text, unbound.fallback_reason), ("", "missing_parameters")
                 )
+
+    async def test_market_refinement_filters_use_order_subtypes(self):
+        from core.parser import parse_wm
+
+        await self.put("locale-tc")
+        with i18n.use_registry(await self.locales.request()), i18n.use_lang("tc"):
+            for word, subtype in (
+                ("完整", "intact"),
+                ("優良", "exceptional"),
+                ("無瑕", "flawless"),
+                ("光輝", "radiant"),
+            ):
+                q = parse_wm(["Lith", "A1", word])
+                self.assertEqual(
+                    (q.item, q.refinement, q.refinement_word), ("Lith A1", subtype, word)
+                )
+
+    async def test_lich_official_input_filters_and_unknown_damage(self):
+        from core.commands.riven import RivenCommands
+        from core.api_client import WarframeClient
+        from unittest.mock import AsyncMock
+
+        await self.put("locale-tc")
+        host = RivenCommands()
+        client = host.client = WarframeClient.__new__(WarframeClient)
+        client._aliases = {"lich_items": {"Tenet Arca Plasmor": "tenet_arca_plasmor"}}
+        client.lich_weapon_info = lambda slug: {"en": "Tenet Arca Plasmor", "type": "sister"}
+        client.wm_lich_auctions = AsyncMock(
+            return_value=[
+                {
+                    "starting_price": price,
+                    "item": {"damage": damage, "element": element, "having_ephemera": eph},
+                    "owner": {"ingame_name": name, "reputation": float("inf")},
+                }
+                for name, price, damage, element, eph in (
+                    ("MatchedSeller", 250, 56, "electricity", True),
+                    ("OtherElement", 101, 59, "heat", True),
+                    ("NoEphemera", 102, 60, "electricity", False),
+                    ("UnknownEphemera", 103, 60, "electricity", "false"),
+                    ("BadDamage", 20, "?", "electricity", True),
+                )
+            ]
+        )
+        with i18n.use_registry(await self.locales.request()), i18n.use_lang("tc"):
+            reply = await host._h_xh(parse("xh 教條 弧電離子槍 電擊 ５０％ 幻紋"), None, "pc")
+            self.assertEqual(client.wm_lich_auctions.await_args.args[0], "tenet_arca_plasmor")
+            body = "\n".join(reply.lines)
+            self.assertIn("250p", body)
+            self.assertIn("56%", body)
+            for other in ("101p", "102p", "103p", "20p"):
+                self.assertNotIn(other, body)
 
     async def test_s1_de_region_and_english_reward_foundation(self):
         from core import drops, formatters
@@ -2411,6 +2883,12 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
     def test_production_engine_check(self):
         self.run_panel_node(self.panel_dictionary(), "engine")
 
+    def test_engine_late_status_and_input_receipts(self):
+        self.run_panel_node(self.panel_dictionary(), "engine_late_status")
+
+    def test_production_riven_modes_in_three_languages(self):
+        self.run_panel_node(self.panel_dictionary(), "riven_modes")
+
     def test_production_preview_cross_language_failure(self):
         self.run_panel_node(self.panel_dictionary(), "preview_cross")
 
@@ -2477,6 +2955,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             DEEP_TC_FACTS,
             AuditHost,
             AuditRenderer,
+            audit_engine_response,
             player_replay,
             prepare_player_host,
             verified_ocr,
@@ -2490,8 +2969,14 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
 
         await self.put("locale-tc")
         registry = await self.locales.request()
-        with offline(), i18n.use_registry(registry), i18n.use_lang("tc"):
+        with (
+            offline(),
+            patch.object(damage_engine, "portable_response", audit_engine_response),
+            i18n.use_registry(registry),
+            i18n.use_lang("tc"),
+        ):
             host = AuditHost(self.root, AuditRenderer(self.root / "deep-cards", True))
+            self.addAsyncCleanup(host.damage_engine.close)
             self.addAsyncCleanup(host.asset_packs.close)
             self.addAsyncCleanup(host.client._http.aclose)
             prepare_player_host(host)
@@ -2594,27 +3079,23 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                         [(arc["name"], arc["rank"]) for arc in spec["arcanes"]],
                         [("Primary Deadhead", 5)],
                     )
-                    request, _ = damage_engine.simulation_request(weapon, spec)
-                    result = damage_calc.calculate_for_card(spec, weapon)
-                    self.assertTrue(result["ok"], result)
-                    numbers = {
-                        key: value
-                        for key, value in result.items()
-                        if isinstance(value, (bool, float, int))
-                        or key in {"per_type", "per_type_health", "pools", "dots"}
-                    }
-                    results.append((request, numbers))
+                    request = damage_engine.portable_damage_request(
+                        weapon["uniqueName"],
+                        spec["enemy"]["name"],
+                        [
+                            {
+                                "slot": 0,
+                                "path": spec["mods"][0]["_source_unique_name"],
+                                "rank": spec["mods"][0]["max_rank"],
+                            }
+                        ],
+                        spec,
+                    )
+                    results.append((request, spec["singles"], spec["physical"]))
                     if locale == "tc":
-                        response = "\n".join(damage_calc.card_lines(weapon, spec, result))
-                        for token in (
-                            serration_tc,
-                            arcane_tc,
-                            "\u91cd\u578b\u6a5f\u69cd\u5175",
-                            "\u96fb\u64ca",
-                            "\u885d\u64ca",
-                        ):
-                            self.assertIn(token, response)
-                        self.assertNotIn(ui("term.missing"), response)
+                        self.assertEqual(damage_calc._zh_or_name(spec["mods"][0]), serration_tc)
+                        self.assertEqual(damage_calc._zh_or_name(spec["arcanes"][0]), arcane_tc)
+                        self.assertIn("獨立 Rust 引擎", damage_engine.install_hint())
             self.assertEqual(*results)
 
     async def test_phase1b1_player_filters_and_push_outputs(self):

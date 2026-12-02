@@ -224,6 +224,29 @@ check(
     baro.next_visit_est(now=_now, activation="2000-01-01T13:00:00Z") == _est,
 )
 _r0 = {r["name"]: r for r in baro.predict(60, extra_silent=0)}
+from unittest.mock import patch  # noqa: E402
+
+for bad_period in (0, -1, "bad", True):
+    assert (
+        baro.missed_visits(_now, history={"visits": ["2026-01-01"], "period_days": bad_period})
+        is None
+    )
+with patch.object(baro, "_DB", {"visits": ["2026-01-01"], "period_days": 999_999_999}):
+    assert baro.next_visit_est(_now) is None
+with patch.object(
+    baro,
+    "_DB",
+    {
+        "visits": [f"2026-01-{i:02}" for i in range(1, 12)],
+        "items": {
+            "good": {"t": "Mod", "v": [0, 2, 4, 6]},
+            "bad": {"t": "Mod", "v": [-1, 0, 2, 14]},
+            "empty": None,
+        },
+    },
+):
+    assert [row["name"] for row in baro.predict(extra_silent=3)] == []
+    assert [row["name"] for row in baro.predict(extra_silent=0)] == ["good"]
 _r1 = {r["name"]: r for r in baro.predict(60, extra_silent=1)}
 _both = [n for n in _r0 if n in _r1]
 check(

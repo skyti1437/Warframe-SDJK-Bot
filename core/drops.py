@@ -53,10 +53,7 @@ def relic_tables(index: dict) -> tuple[dict, dict]:
 def relic_lookup_key(name: str) -> str:
     from .formatters import relic_en_key
 
-    name = re.sub(
-        r"(?i)^([a-z]{3,8}?)([a-z]\d{1,2})(?=\s*(?:relics?|遗物)?$)", r"\1 \2", (name or "").strip()
-    )
-    return relic_en_key(name.title())
+    return relic_en_key(name)
 
 
 _TERM_IDS = "legacy_term_ids.json"
@@ -258,10 +255,16 @@ def _relic_source_data(current):
         "restriction",
     )
     locations = {}
-    for rows in _paths.table_section(current, "relic_drops").values():
+    drops = {
+        relic: [row for row in rows if isinstance(row, (list, tuple)) and len(row) == 3]
+        for relic, rows in _paths.table_section(current, "relic_drops").items()
+        if isinstance(rows, (list, tuple))
+    }
+    for rows in drops.values():
         for pid, _, _ in rows:
             key = str(pid)
-            if key in locations or not (label := current_labels.get(key)):
+            label = current_labels.get(key)
+            if key in locations or not isinstance(label, str) or not label:
                 continue
             identity = stored.get(key)
             if not identity and seed_labels.get(key) == label:
@@ -281,14 +284,18 @@ def _relic_source_data(current):
         head = replace(place, rotations=())
         groups.setdefault(head.legacy, set()).add(head)
     by_label = {label: next(iter(rows)) for label, rows in groups.items() if len(rows) == 1}
-    return current, locations, by_label
+    return {**current, "relic_drops": drops}, locations, by_label
 
 
 def relic_source_records(relic_key: str) -> list[RelicSource]:
     current, locations, _ = _relic_source_data()
     rows = _paths.table_section(current, "relic_drops").get(relic_key, ())
     notes = _paths.table_section(current, "relic_special_sources").get(relic_key) or ()
-    out = [RelicSource(parse_relic_place(note)) for note in notes]
+    out = (
+        [RelicSource(parse_relic_place(note)) for note in notes if isinstance(note, str) and note]
+        if isinstance(notes, (list, tuple))
+        else []
+    )
     for pid, rarity, chance in rows:
         if place := locations.get(str(pid)):
             out.append(RelicSource(place, rarity, chance))
@@ -532,7 +539,9 @@ def relic_best_places(relic_key: str, top: int = 2) -> list[tuple[str, str, floa
         rot = place.rotations[0] if place.rotations else ""
         try:
             pct = float(row.chance)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if isinstance(row.chance, bool) or not 0 < pct <= 100:
             continue
         score = pct * _ROT_WEIGHT.get(rot, 1.0)
         head = " · ".join(parts[:3])

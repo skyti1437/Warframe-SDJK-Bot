@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import damage_reference as reference  # noqa: E402
 from core import damage_calc as dc  # noqa: E402
 
 HIGH: list[str] = []
@@ -161,7 +162,7 @@ for key, wrec in w.items():
     for toks in SPECS:
         spec, _ = dc.parse_args(toks)
         try:
-            r = dc.calculate(spec, wrec)
+            r = reference.calculate(spec, wrec)
         except Exception as exc:  # noqa: BLE001
             crashes += 1
             hi(f"🔴 计算抛异常：{wrec.get('name')} / {toks} → {type(exc).__name__}: {exc}")
@@ -195,8 +196,8 @@ print(f"  完成：异常 {crashes} 处，非法值 {bad} 处")
 # ③ 全 MOD 扫荡（每张单独上阵）
 # ---------------------------------------------------------------------------
 print("=" * 74)
-numeric_mods = {key: mod for key, mod in mods.items() if mod.get("numeric")}
-print(f"③ 全 MOD 扫荡（{len(numeric_mods)} 张）")
+source_mods = dc._load()["_mod_source"]["mods"]
+print(f"③ 全 MOD 扫荡（来源表 {len(source_mods)} 张）")
 base_w, _ = dc.find_weapon("Soma")
 
 # 同一可控面板包含非零 IPS、触发、暴击、弹匣、重击和投掷数据。
@@ -268,7 +269,7 @@ def mod_effect_changed(field, value, spec, result, baseline):
         # 穿透只在卡面展示，单目标 DPS 不随穿透距离变动。
         return spec["punch_through"] == value and any(
             f"{value:g}" in line and "穿透" in line
-            for line in dc.card_lines(mod_weapon, spec, result)
+            for line in reference.card_lines(mod_weapon, spec, result)
         )
     if field == "note":
         # 卡诺纳德的现有 note 声明锁射速，工况额外提供了 50% 射速。
@@ -302,13 +303,17 @@ def mod_effect_changed(field, value, spec, result, baseline):
 mod_errors_before = len(HIGH)
 checked_effects = 0
 unmodeled = dict.fromkeys(UNMODELED_MOD_FIELDS, 0)
-for key, mod in numeric_mods.items():
+for key in source_mods:
+    mod = mods[key]
     effects = mod.get("effects") or {}
     if not effects:
         if key in UNMODELED_MODS:
             print(f"  未建模 {key}：{UNMODELED_MODS[key]}")
         else:
-            hi(f"MOD {key} 标为 numeric 但未声明效果")
+            hi(f"MOD {key} 的数值来源表未声明效果或未建模原因")
+        continue
+    if not mod.get("numeric"):
+        hi(f"MOD {key} 有 effects 但加载后未标记为 numeric")
         continue
     try:
         scenario = ["100级", "爆头", "重击", "异常3"]
@@ -328,7 +333,7 @@ for key, mod in numeric_mods.items():
                 variant["combo_hits"] = 40
             if "throw_max_stacks" in effects:
                 variant["throw_stacks"] = effects["throw_max_stacks"] + 1
-        result = dc.calculate(spec, mod_weapon)
+        result = reference.calculate(spec, mod_weapon)
         if not sane(result["health"]) or result["health"] <= 0:
             hi(f"MOD {key} 得到非法单发伤害：{result['health']}")
         for field, value in effects.items():
@@ -349,7 +354,7 @@ for key, mod in numeric_mods.items():
             for key_to_remove in excluded:
                 remaining.pop(key_to_remove, None)
             dc.apply_mod_effects(control, [{**mod, "effects": remaining}])
-            baseline = dc.calculate(control, mod_weapon)
+            baseline = reference.calculate(control, mod_weapon)
             if not mod_effect_changed(field, value, spec, result, baseline):
                 hi(f"MOD {key} 的 {field}={value} 未产生预期的结算或卡面变化")
     except Exception as exc:  # noqa: BLE001
@@ -366,7 +371,7 @@ print("④ 全敌人扫荡（护甲/血量随等级、上下限）")
 for name, e in enemies.items():
     spec, _ = dc.parse_args(["对", name, "150级"])
     try:
-        r = dc.calculate(spec, base_w)
+        r = reference.calculate(spec, base_w)
     except Exception as exc:  # noqa: BLE001
         hi(f"🔴 敌人 {name} 计算抛异常：{type(exc).__name__}: {exc}")
         continue
@@ -374,7 +379,7 @@ for name, e in enemies.items():
         if not (199.999 <= r["armor"] <= 2700.001):
             hi(f"🔴 敌人 {name} 护甲越界：{r['armor']}")
         s_low, _ = dc.parse_args(["对", name, "1级"])
-        r_low = dc.calculate(s_low, base_w)
+        r_low = reference.calculate(s_low, base_w)
         if r_low["armor"] > r["armor"] + 1e-6:
             hi(f"🔴 敌人 {name} 护甲随等级下降：1级={r_low['armor']} > 150级={r['armor']}")
     if not (r.get("hp") or 0) > 0:
@@ -401,15 +406,15 @@ def chk(name, cond, detail=""):
 # 敌人减伤：wiki Armor「Enemy Damage Reduction = 90%·√(Net Armor/2700)」
 chk(
     "敌人 DR 在护甲 2700 时为 90%",
-    close(dc.damage_reduction(2700), 0.90, 1e-9),
-    f"得到 {dc.damage_reduction(2700) if hasattr(dc, 'damage_reduction') else '?'}",
+    close(reference.damage_reduction(2700), 0.90, 1e-9),
+    f"得到 {reference.damage_reduction(2700) if hasattr(dc, 'damage_reduction') else '?'}",
 )
 chk(
     "敌人 DR 在护甲 200 时为 90%·√(200/2700)",
-    close(dc.damage_reduction(200), 0.9 * math.sqrt(200 / 2700), 1e-9),
-    f"得到 {dc.damage_reduction(200)}",
+    close(reference.damage_reduction(200), 0.9 * math.sqrt(200 / 2700), 1e-9),
+    f"得到 {reference.damage_reduction(200)}",
 )
-chk("敌人 DR 单调递增", dc.damage_reduction(500) < dc.damage_reduction(2000))
+chk("敌人 DR 单调递增", reference.damage_reduction(500) < reference.damage_reduction(2000))
 
 # 元素 = 总基伤百分比；物理 = 同类型基础值百分比
 w100 = {
@@ -419,7 +424,7 @@ w100 = {
     "fireRate": 1.0,
 }
 s_e, _ = dc.parse_args(["火90"])
-r_e = dc.calculate(s_e, w100)
+r_e = reference.calculate(s_e, w100)
 chk(
     "元素 MOD 按总基伤 90%（=90 火伤）", close(r_e["pools"].get("heat", 0), 90.0), str(r_e["pools"])
 )
@@ -435,7 +440,7 @@ def wiki_quantized(x: float, modded_base: float) -> float:
 
 
 s_p, _ = dc.parse_args(["切90"])
-r_p = dc.calculate(s_p, w100)
+r_p = reference.calculate(s_p, w100)
 chk(
     "物理 MOD 按同类型基础值（50×1.9=95，量化到 100/32 ⇒ 93.75）",
     close(r_p["per_type_health"]["slash"] / (1 - r_p["dr"]), wiki_quantized(50 * 1.9, 100.0), 1e-6),
@@ -444,7 +449,7 @@ chk(
 
 # 基伤 MOD 同时放大元素与物理
 s_b, _ = dc.parse_args(["基伤100", "火90"])
-r_b = dc.calculate(s_b, w100)
+r_b = reference.calculate(s_b, w100)
 chk(
     "基伤+100% 后 元素 = 90%×200 = 180（量化到 200/32 ⇒ 181.25）",
     close(r_b["pools"].get("heat", 0), 90.0)  # pools 存的是百分比
@@ -457,11 +462,11 @@ chk(
 # 异常状态数值
 chk("病毒 10 层 = ×4.25", close(1 + 1.0 + 0.25 * 9, 4.25))
 chk("腐蚀 10 层剥甲 = 80%", close(min(0.26 + 0.06 * 9, 0.80), 0.80))
-chk("火剥甲 = 50%", close(dc.HEAT_STRIP, 0.50))
+chk("火剥甲 = 50%", close(reference.HEAT_STRIP, 0.50))
 
 # DoT：切割 35% / 火 50%，按 MOD 后基伤、不含元素；派系 MOD 结算两次
 s_d, _ = dc.parse_args(["G系", "基伤100", "病毒10"])
-r_d = dc.calculate(
+r_d = reference.calculate(
     s_d,
     {
         "damage": {"total": 100.0, "slash": 100.0},
@@ -478,12 +483,12 @@ chk("切割 DoT 六秒总量", close(got, expect, 1e-6), f"got {got} expect {exp
 
 # 毒素绕盾
 s_t, _ = dc.parse_args(["毒90"])
-r_t = dc.calculate(s_t, w100)
+r_t = reference.calculate(s_t, w100)
 chk("毒素不计入对盾", close(r_t["per_type_shield"].get("toxin", 0.0), 0.0))
 
 # 多重只影响每次扳机，不影响 DoT
 s_m, _ = dc.parse_args(["多重100"])
-r_m = dc.calculate(s_m, w100)
+r_m = reference.calculate(s_m, w100)
 chk("多重 100% → 每次扳机翻倍", close(r_m["per_trigger_health"], r_m["health"] * 2, 1e-9))
 
 # ---------------------------------------------------------------------------
@@ -508,7 +513,7 @@ EDGE = [
 for toks, label in EDGE:
     try:
         spec, name = dc.parse_args(toks)
-        r = dc.calculate(spec, w100)
+        r = reference.calculate(spec, w100)
         flag = []
         if not sane(r["health"]):
             flag.append(f"health={r['health']}")
@@ -551,11 +556,11 @@ print("  [OK] 敌人名分派（Comba/Butcher/Napalm/Ballista/Scorch/Seeker：�
 
 # ② 敌人爆头倍率：Eidolon 类 head_mul=1 → 爆头不吃加成
 _sp, _ = dc.parse_args(["绝路p", "对", "Eidolon Teralyst", "100级", "爆头"])
-_r = dc.calculate(_sp, base_w)
+_r = reference.calculate(_sp, base_w)
 if not close(_r["head_mult"], 1.0, 1e-9):
     hi(f"🔴 Eidolon 爆头倍率应为 1.0，得到 {_r['head_mult']}")
 _sp2, _ = dc.parse_args(["绝路p", "对", "重型机枪手", "100级", "爆头"])
-_r2 = dc.calculate(_sp2, base_w)
+_r2 = reference.calculate(_sp2, base_w)
 # 2026-10-09 B2：人形头部 ×3（wiki Enemy_Body_Parts / wfsim MECHANICS.md:1001-1003）；
 # 重型机枪手 head_mul 3.0（wiki Module:Enemies/data，scripts/build_enemies.py）
 if not close(_r2["head_mult"], 3.0, 1e-9):
@@ -566,8 +571,8 @@ print("  [OK] 爆头倍率按敌人（Eidolon ×1 / 普通人形 ×3）")
 _s1, _ = dc.parse_args(["G系", "100级"])
 _s2 = dict(_s1)
 _s2["status_dmg"] = 90.0
-_r1 = dc.calculate(_s1, base_w)
-_r2 = dc.calculate(_s2, base_w)
+_r1 = reference.calculate(_s1, base_w)
+_r2 = reference.calculate(_s2, base_w)
 if not close(_r2["health"], _r1["health"], 1e-9):
     hi("🔴 状态伤害改动影响了直伤（应只影响 DoT）")
 if _r1["dots"] and not (_r2["dots"]["slash"] > _r1["dots"]["slash"] * 1.5):
@@ -576,16 +581,16 @@ print("  [OK] 状态伤害只放大 DoT")
 
 # ④ 护甲减伤后每类型至少 1 点
 _sp, _ = dc.parse_args(["G系", "99999级"])
-_r = dc.calculate(_sp, base_w)
+_r = reference.calculate(_sp, base_w)
 _bad = [k for k, v in _r["per_type_health"].items() if 0 < v < 1.0]
 if _bad:
     hi(f"🔴 护甲减免后仍有类型低于 1 点：{_bad}")
 print("  [OK] 护甲减免后每类型 ≥1 点")
 
 # ⑤ 持续 DPS：枪械有、近战无
-_r_gun = dc.calculate(dc.parse_args(["Soma", "G系", "100级"])[0], base_w)
+_r_gun = reference.calculate(dc.parse_args(["Soma", "G系", "100级"])[0], base_w)
 _w_melee, _ = dc.find_weapon("Skana")
-_r_melee = dc.calculate(dc.parse_args(["Skana", "G系", "100级"])[0], _w_melee)
+_r_melee = reference.calculate(dc.parse_args(["Skana", "G系", "100级"])[0], _w_melee)
 if not _r_gun.get("dps_sustained"):
     hi("🔴 枪械没有算出持续 DPS（数据里有弹匣/装填）")
 if _r_melee.get("dps_sustained") is not None:
@@ -610,16 +615,20 @@ print("=" * 74)
 print("⑧ v1.6 机制扫荡")
 
 # 状态表完整性（wiki 主表：DoT 类型必须有系数与时长）
-for _el, _cfg in dc.STATUS_TABLE.items():
+for _el, _cfg in reference.STATUS_TABLE.items():
     if not _cfg.get("dur"):
         mid(f"⚠️ 异常 {_el} 缺持续时间")
     # 每秒型 DoT 必须与 DOT_RATIO 对齐；instant（爆炸）是一次性结算，不在这张表
-    if _cfg.get("ratio") and not _cfg.get("instant") and _cfg["ratio"] not in dc.DOT_RATIO.values():
+    if (
+        _cfg.get("ratio")
+        and not _cfg.get("instant")
+        and _cfg["ratio"] not in reference.DOT_RATIO.values()
+    ):
         hi(f"🔴 {_el} 的 DoT 系数 {_cfg['ratio']} 不在 DOT_RATIO 里（两处口径不一致）")
-for _el, _r in dc.DOT_RATIO.items():
-    if not dc.STATUS_TABLE.get(_el, {}).get("ratio"):
+for _el, _r in reference.DOT_RATIO.items():
+    if not reference.STATUS_TABLE.get(_el, {}).get("ratio"):
         hi(f"🔴 DOT_RATIO 里的 {_el} 没有登记到 STATUS_TABLE")
-print(f"  [OK] 异常表 {len(dc.STATUS_TABLE)} 项，DoT 系数与 DOT_RATIO 一致")
+print(f"  [OK] 异常表 {len(reference.STATUS_TABLE)} 项，DoT 系数与 DOT_RATIO 一致")
 
 # 连击倍率单调不减 + 封顶
 _prev = (1.0, 1.0)
@@ -644,7 +653,7 @@ for _key, _w in w.items():
     for _toks in _SPECS2:
         _sp, _ = dc.parse_args(_toks)
         try:
-            _r = dc.calculate(_sp, _w)
+            _r = reference.calculate(_sp, _w)
         except Exception as exc:  # noqa: BLE001
             _bad += 1
             hi(f"🔴 新机制抛异常：{_w.get('name')} / {_toks} → {type(exc).__name__}: {exc}")
@@ -671,7 +680,7 @@ _ws, _ = dc.find_weapon("Soma")
 _prev_dps = -1.0
 for _sc in (0, 50, 100, 200, 400):
     _sp, _ = dc.parse_args(["Soma", "G系", "100级", f"触发{_sc}", "毒90", "冰90"])
-    _v = dc.calculate(_sp, _ws)["steady"]["dps_total"]
+    _v = reference.calculate(_sp, _ws)["steady"]["dps_total"]
     if _v < _prev_dps:
         hi(f"🔴 触发率 {_sc}% 时实战 DPS 反而下降（{_v:.0f} < {_prev_dps:.0f}）")
     _prev_dps = _v
@@ -680,8 +689,8 @@ print("  [OK] 触发率越高实战 DPS 单调不降")
 # 超宏：不吃护甲（同一把枪，护甲 2700 与 200 的超宏伤害应相同）
 _sp_a, _ = dc.parse_args(["Soma", "对", "重型机枪手", "100级", "超宏"])
 _sp_b, _ = dc.parse_args(["Soma", "对", "船员", "100级", "超宏"])
-_wa = dc.calculate(_sp_a, _ws)["overguard"]["damage"]
-_wb = dc.calculate(_sp_b, _ws)["overguard"]["damage"]
+_wa = reference.calculate(_sp_a, _ws)["overguard"]["damage"]
+_wb = reference.calculate(_sp_b, _ws)["overguard"]["damage"]
 if not close(_wa, _wb, 1e-6):
     hi(f"🔴 超宏伤害不该受目标护甲影响：{_wa} vs {_wb}")
 print("  [OK] 超宏伤害与目标护甲无关")

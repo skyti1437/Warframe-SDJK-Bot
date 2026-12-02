@@ -15,12 +15,15 @@ from __future__ import annotations
 import asyncio
 import copy
 import math
+import os
 import re
+import stat
 import time
 import unicodedata
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
+from pathlib import Path
 from functools import partial
 from hashlib import sha256
 from decimal import Decimal, InvalidOperation, localcontext
@@ -32,7 +35,7 @@ from .. import loadout_ocr as lo
 from .. import paths as core_paths
 from .. import pips as pips_engine
 
-from ..logging_compat import logger
+from ..logging_compat import logger, private_httpx_stream
 from ..request_queue import RequestQueue
 from .base import Reply, _num
 
@@ -127,19 +130,24 @@ async def _vision_chat(provider, **kwargs):
         raise asyncio.TimeoutError
     owner = _SLOT_CLEANUP.get()
     if owner is None:
-        return await provider.text_chat(**kwargs)
-    pending, _, channels = owner
-    provider_id = _prov_id(provider)
-    key = id(provider) if provider_id == "?" else provider_id
-    if pending and channels[key]:
-        raise asyncio.TimeoutError
-    channels[key] += 1
-    try:
-        return await provider.text_chat(**kwargs)
-    finally:
-        channels[key] -= 1
-        if not channels[key]:
-            del channels[key]
+        response = await provider.text_chat(**kwargs)
+    else:
+        pending, _, channels = owner
+        provider_id = _prov_id(provider)
+        key = id(provider) if provider_id == "?" else provider_id
+        if pending and channels[key]:
+            raise asyncio.TimeoutError
+        channels[key] += 1
+        try:
+            response = await provider.text_chat(**kwargs)
+        finally:
+            channels[key] -= 1
+            if not channels[key]:
+                del channels[key]
+    text = getattr(response, "completion_text", None)
+    if text is not None and (not isinstance(text, str) or len(text) > lo.MAX_VISION_TEXT):
+        raise ValueError("视觉响应超出文本预算")
+    return response
 
 
 async def _cancel_vision_tasks(tasks: list, *, hold_until_done=False) -> None:
@@ -191,6 +199,69 @@ _IMAGE_REJECTION_MESSAGES = {
 }
 
 
+def _file_reference_path(ref: str) -> str:
+    from urllib.parse import urlsplit
+    from urllib.request import url2pathname
+
+    parts = urlsplit(ref)
+    if re.fullmatch(r"[A-Za-z]:", parts.netloc):
+        return url2pathname(parts.netloc + parts.path)
+    if parts.netloc and parts.netloc.lower() != "localhost":
+        raise ValueError("不支持远程 file URI")
+    path = url2pathname(parts.path)
+    return path[1:] if re.match(r"^[/\\][A-Za-z]:", path) else path
+
+
+def _open_attachment(root: Path, path: Path):
+    """逐层打开宿主附件目录下的普通文件，拒绝链接和设备文件。"""
+    relative = path.absolute().relative_to(root)
+    if not relative.parts or ".." in relative.parts:
+        raise ValueError("无效的附件路径")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        current = root
+        for part in relative.parts:
+            current = current / part
+            if (
+                ":" in part
+                or current.is_reserved()
+                or current.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                raise ValueError("不支持该附件路径")
+        fd = os.open(current, flags)
+        try:
+            final_name = ctypes.windll.kernel32.GetFinalPathNameByHandleW
+            buf = ctypes.create_unicode_buffer(32768)
+            n = final_name(wintypes.HANDLE(msvcrt.get_osfhandle(fd)), buf, len(buf), 0)
+            if not 0 < n < len(buf) or Path(buf.value.removeprefix("\\\\?\\")) != current:
+                raise ValueError("附件路径已变化")
+        except BaseException:
+            os.close(fd)
+            raise
+    else:
+        dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        parent = os.open(root, dir_flags)
+        try:
+            for part in relative.parts[:-1]:
+                child = os.open(part, dir_flags, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            fd = os.open(relative.name, flags | os.O_NOFOLLOW, dir_fd=parent)
+        finally:
+            os.close(parent)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("图片不是普通文件")
+    except BaseException:
+        os.close(fd)
+        raise
+    return os.fdopen(fd, "rb")
+
+
 def _prov_id(prov) -> str:
     """provider 的配置 id（竞速日志归因用，取不到返回 "?"）。
 
@@ -234,6 +305,11 @@ def effective_vision_prompt(host, provider, task: str, original: str) -> str:
     if pid == "?":
         return original
     return store.effective(pid, task, original)
+
+
+def _route_warning(host, message, *args):
+    if not getattr(host, "_quiet_vision_routes", False):
+        logger.warning(message, *args)
 
 
 class VisionCommands:
@@ -414,9 +490,12 @@ class VisionCommands:
         if prov:
             return [prov]
         if isolated:
-            logger.warning("[sdjk] 隔离模式的紫卡主读渠道「%s」不可用，请配置有效专用渠道", want)
+            _route_warning(
+                self, "[sdjk] 隔离模式的紫卡主读渠道「%s」不可用，请配置有效专用渠道", want
+            )
             return []
-        logger.warning(
+        _route_warning(
+            self,
             "[sdjk] 配置的 vision_provider_id_riven「%s」取不到；为免紫卡截图外发到未指定的渠道，"
             "本次紫卡主读不回落其它渠道 —— 请在面板选择可用渠道，或清空该项沿用兼容主渠道",
             want,
@@ -445,10 +524,10 @@ class VisionCommands:
         if prov:
             return [prov]
         if isolated:
-            logger.warning("[sdjk] 隔离模式的紫卡窄读渠道「%s」不可用，本次窄读不回落", want)
+            _route_warning(self, "[sdjk] 隔离模式的紫卡窄读渠道「%s」不可用，本次窄读不回落", want)
             return []
-        logger.warning(
-            "[sdjk] 配置的 vision_provider_id_line「%s」取不到，窄读路回落紫卡主读渠道", want
+        _route_warning(
+            self, "[sdjk] 配置的 vision_provider_id_line「%s」取不到，窄读路回落紫卡主读渠道", want
         )
         return self._riven_vision_providers()
 
@@ -461,6 +540,7 @@ class VisionCommands:
         """
         out: list = []
         _try_get = self._try_get_provider
+        inventory = getattr(self, "_vision_inventory", None)
 
         # 面板显式指定的模型独占识卡请求，避免截图并发发给其他已配置的渠道。
         #   指定了就只用它；取不到也**不回落**（回落等于把截图发给用户没选的渠道），报错让人修配置。
@@ -469,7 +549,8 @@ class VisionCommands:
             prov = _try_get(want)
             if prov:
                 return [prov]
-            logger.warning(
+            _route_warning(
+                self,
                 "[sdjk] 配置的 vision_provider_id「%s」取不到；为免截图外发到未指定的渠道，"
                 "本次不回落其它渠道 —— 请在面板改成可用的渠道 ID，或清空该项改用内置候选",
                 want,
@@ -482,9 +563,13 @@ class VisionCommands:
                 out.append(prov)
         # ③ 兜底：扫描全部 provider 里 id 带视觉关键词的
         try:
-            allp = self.context.get_all_providers() or []
+            allp = (
+                inventory.values()
+                if inventory is not None
+                else self.context.get_all_providers() or []
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[sdjk] 枚举渠道失败：%s", type(exc).__name__)
+            _route_warning(self, "[sdjk] 枚举渠道失败：%s", type(exc).__name__)
             allp = []
         for prov in allp:
             try:
@@ -503,7 +588,8 @@ class VisionCommands:
                     ids.append(getattr(getattr(prov, "meta", lambda: None)(), "id", "") or "?")
                 except Exception:  # noqa: BLE001
                     ids.append("?")
-            logger.warning(
+            _route_warning(
+                self,
                 "[sdjk] 没有可用的视觉渠道！现有渠道 %d 个：%s",
                 len(ids),
                 "、".join(ids[:20]) or "（空）",
@@ -536,29 +622,36 @@ class VisionCommands:
     async def _read_scan_image(self, ref: str) -> str:
         """自行限量取图；不调用会先完整下载/落盘的宿主 resolver。"""
         import base64
-        import os
-        import stat
         from urllib.parse import urlsplit
-        from urllib.request import url2pathname
+
+        from ..api_client import public_url_transport
 
         import httpx
 
         limit = self.MAX_SCAN_IMAGE_BYTES
         if not isinstance(ref, str) or not ref:
             raise ValueError("图片来源为空")
+        if len(ref) > 14 * 1024 * 1024 + 128:
+            raise _ImageRejected("bytes")
         if ref.startswith(("http://", "https://")):
+            if len(ref) > 8192:
+                raise _ImageRejected("download")
+
             # 总时限同时覆盖连接、重定向和持续滴流；每次读取另有 httpx 超时。
             async def download():
                 data = bytearray()
                 cfg = getattr(self, "cfg", None) or {}
                 proxy = cfg.get("proxy") or None
                 async with httpx.AsyncClient(
-                    timeout=10.0, follow_redirects=False, proxy=proxy
+                    timeout=10.0,
+                    follow_redirects=False,
+                    transport=public_url_transport(proxy),
+                    trust_env=False,
                 ) as client:
                     url = ref
                     for hop in range(6):
-                        async with client.stream(
-                            "GET", url, headers=self._scan_image_headers(url)
+                        async with private_httpx_stream(
+                            client, "GET", url, headers=self._scan_image_headers(url)
                         ) as resp:
                             if resp.is_redirect:
                                 if hop == 5 or not resp.next_request:
@@ -591,32 +684,20 @@ class VisionCommands:
             if not separator or not header.lower().endswith(";base64"):
                 raise _ImageRejected("format")
         else:
-            path = ref
-            if ref.startswith("file:"):
-                parts = urlsplit(ref)
-                netloc = parts.netloc
-                if re.fullmatch(r"[A-Za-z]:", netloc):
-                    path = url2pathname(netloc + parts.path)
-                elif not netloc or netloc.lower() == "localhost":
-                    path = url2pathname(parts.path)
-                    if re.match(r"^[/\\][A-Za-z]:", path):
-                        path = path[1:]
-                    elif os.name != "nt" and path.startswith("//"):
-                        path = "/" + path.lstrip("/")
-                else:
-                    raise ValueError("不支持远程 file URI")
-            if ref.startswith("file:") or os.path.exists(path):
+            path = _file_reference_path(ref) if ref.startswith("file:") else ref
+            root = getattr(self, "_scan_attachment_dir", None)
+            local = None
+            if len(path) <= 4096 and not path.startswith(("//", "\\\\")) and root is not None:
+                candidate = Path(path).absolute()
+                if candidate.is_relative_to(root):
+                    local = candidate
+            if ref.startswith("file:") and local is None:
+                raise ValueError("图片不在宿主附件目录")
+            if local is not None:
 
                 def read_local():
-                    # O_NONBLOCK 避免伪装成本地文件的 FIFO 卡住工作线程。
-                    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-                    try:
-                        if not stat.S_ISREG(os.fstat(fd).st_mode):
-                            raise ValueError("图片不是普通文件")
-                        with os.fdopen(fd, "rb", closefd=False) as source:
-                            data = source.read(limit + 1)
-                    finally:
-                        os.close(fd)
+                    with _open_attachment(root, local) as source:
+                        data = source.read(limit + 1)
                     if len(data) > limit:
                         raise _ImageRejected("bytes")
                     return base64.b64encode(data).decode("ascii")
@@ -638,14 +719,21 @@ class VisionCommands:
         """从消息取第一张合格图片；坏图跳过，后续合格图片不再读取。"""
         if budget := _SCAN_BUDGET.get():
             return await budget.run(self._first_valid_image, event)
-        return await self._first_valid_image(event)
+        try:
+            return await asyncio.wait_for(self._first_valid_image(event), self.SCAN_IMAGE_TIMEOUT)
+        except asyncio.TimeoutError:
+            raise _ImageRejected("download") from None
 
     async def _first_valid_image(self, event):
         error = "download"
         chain = getattr(getattr(event, "message_obj", None), "message", None) or []
+        attempts = 0
         for c in chain:
             if type(c).__name__ != "Image":
                 continue
+            if attempts >= 6:
+                break
+            attempts += 1
             try:
                 ref = getattr(c, "url", None) or getattr(c, "file", None)
                 b64 = await self._read_scan_image(ref)
@@ -963,7 +1051,7 @@ class VisionCommands:
         )
 
     async def _extract_riven_from_image(
-        self, image_url: str, *, read_properties: bool = False
+        self, image_url: str, *, read_properties: bool = False, skip_local: bool = False
     ) -> Optional[dict]:
         """调 vision 渠道从紫卡截图提取词条，返回解析后的 dict 或 None。
 
@@ -973,7 +1061,7 @@ class VisionCommands:
         两路都失败才返回 None（调用方给「重发一次」的提示）。
         """
         local = getattr(self, "local_ocr", None)
-        if local is not None:
+        if local is not None and skip_local is not True:
             local_status = local.status()
             # 本地已选中或配置损坏时只走本地结果；失败不能落进下面两条模型渠道。
             if local_status.get("enabled") or local_status.get("ok") is not True:
@@ -989,6 +1077,20 @@ class VisionCommands:
                     **(structured if isinstance(structured, dict) else {}),
                     "_local_ocr": observed,
                 }
+                trace = observed.get("trace") or {}
+                for side, field in (
+                    ("positive", "parser_positive"),
+                    ("negative", "parser_negative"),
+                ):
+                    parsed = trace.get(field)
+                    if (
+                        isinstance(parsed, list)
+                        and isinstance(out.get(side), list)
+                        and len(parsed) == len(out[side])
+                    ):
+                        out[side] = [
+                            [sid, emitted[1]] for (sid, _), emitted in zip(parsed, out[side])
+                        ]
                 if (
                     read_properties
                     and observed.get("recognition_state", observed.get("state")) == "accepted"
@@ -1103,7 +1205,8 @@ class VisionCommands:
                 )
 
             main_signature = signature(semantic_pos, semantic_neg)
-            lp, ln, legal, _ = self._riven_lines_legal((lines or {}).get("lines", []))
+            original_lines = (lines or {}).get("lines", [])
+            lp, ln, legal, original_notes = self._riven_lines_legal(original_lines)
             # 主读残缺时不以复读替它补答案；只裁决两个完整转录间的分歧。
             raw_count = sum(
                 len(self._iter_stat_pairs(data.get(k), k)) for k in ("positive", "negative")
@@ -1127,9 +1230,11 @@ class VisionCommands:
                     task="riven_lines",
                 )
                 cp, cn, check_legal, _ = self._riven_lines_legal((checked or {}).get("lines", []))
-                observed_count = sum(
-                    bool(RA._POL_RE.match(row) or RA._HIDDEN_RE.match(row))
-                    for row in (lines or {}).get("lines", [])
+                # 无极性但未能解释的行仍是观察。只扣除解析器已确认的结构行。
+                observed_count = max(
+                    len(lp) + len(ln) + RA.hidden_line_count(original_lines),
+                    len(RA.merge_polarity_lines(original_lines))
+                    - sum(RA.is_missing_polarity_note(note) for note in original_notes),
                 )
                 adopt = (
                     check_legal
@@ -1238,23 +1343,33 @@ class VisionCommands:
         try:
             import base64 as _b64
             import io as _io
-            import time as _time
+            import tempfile
 
             from PIL import Image as _Image
 
             if not image_url.startswith("data:"):
                 return
-            _head, _b = image_url.split(",", 1)
-            img = _Image.open(_io.BytesIO(_b64.b64decode(_b)))
-            d = core_paths.write_path(f"scan_debug/{int(_time.time())}.jpg")
-            img.convert("RGB").save(d, "JPEG", quality=90)
-            files = sorted((core_paths.run_dir() / "scan_debug").glob("*.jpg"))
+            directory = core_paths.run_dir() / "scan_debug"
+            directory.mkdir(mode=0o700, exist_ok=True)
+            if directory.is_symlink():
+                return
+            _head, encoded = image_url.split(",", 1)
+            tmp = None
+            try:
+                with _Image.open(_io.BytesIO(_b64.b64decode(encoded))) as img:
+                    with tempfile.NamedTemporaryFile(
+                        dir=directory, suffix=".part", delete=False
+                    ) as out:
+                        tmp = Path(out.name)
+                        img.convert("RGB").save(out, "JPEG", quality=90)
+                tmp.replace(tmp.with_suffix(".jpg"))
+            finally:
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
+            files = sorted(directory.glob("*.jpg"), key=lambda path: path.lstat().st_mtime_ns)
             for old in files[:-keep]:
-                try:
-                    old.unlink()
-                except OSError:
-                    pass
-            logger.info("[sdjk] 已存排查用原图：%s", d)
+                old.unlink(missing_ok=True)
+            logger.info("[sdjk] 已存排查用截图")
         except Exception as exc:  # noqa: BLE001 —— 排查辅助，绝不能影响识卡
             logger.debug("[sdjk] 存排查图失败：%s", type(exc).__name__)
 
@@ -1288,6 +1403,7 @@ class VisionCommands:
                 from core.parser import RIVEN_STAT_ALIASES, RIVEN_STAT_EN_DISPLAY
             full: dict[str, str] = {}
             for sid, names in RIVEN_STAT_ALIASES.items():
+                full[sid] = sid
                 for n in names:
                     full.setdefault(n, sid)
             # 英文卡面显示写法只参与识图匹配（不影响查价等输入解析）
@@ -1301,11 +1417,16 @@ class VisionCommands:
     def _stat_id_exact(cls, name: str, rev: dict) -> "str | None":
         """只认**整名精确命中**（别名 / 全称 / 短名表），不做包含匹配与形近 ——
         给折行拼接当闸门用（2026-10-24），宽匹配会把「词条 + 图例行」拼出假词条。"""
-        name = cls._stat_key(name)
+        from ..riven_analysis import split_stat_annotation
+
+        name, required_sid, valid = split_stat_annotation(cls._stat_key(name), allow_ocr_typo=False)
+        if not valid:
+            return None
         short = {cls._stat_key(k): v for k, v in cls._STAT_ALIAS.items()}
         name = short.get(name, name)
         full = {cls._stat_key(k): v for k, v in cls._full_stat_alias().items()}
-        return full.get(name) or {cls._stat_key(k): v for k, v in rev.items()}.get(name)
+        sid = full.get(name) or {cls._stat_key(k): v for k, v in rev.items()}.get(name)
+        return sid if not required_sid or required_sid == sid else None
 
     @classmethod
     def _stat_id_from_name(
@@ -1386,7 +1507,7 @@ class VisionCommands:
     @staticmethod
     def _stat_key(name) -> str:
         """词条名比对键：去掉全部空白并转小写（中文不受影响）。"""
-        return re.sub(r"\s+", "", str(name or "")).lower()
+        return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(name or ""))).casefold()
 
     @staticmethod
     def _one_edit_apart(left: str, right: str) -> bool:
@@ -1449,14 +1570,14 @@ class VisionCommands:
 
         raw = _trailing_to_leading(raw) or raw
         match = re.fullmatch(
-            r"\s*((?:[+−-]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?:\s*(?:%|m|米|秒))?|[x×]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?))\s*(\S.*?)\s*",
+            r"\s*((?:[+−-]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?(?:\s*(?:%|m|米|公尺|秒))?|[x×]\s*\d+(?:\.\d+|,\d{1,2}(?!\d))?))\s*(\S.*?)\s*",
             raw,
         )
         if not match:
             return None
         # 无单位的数字与名称之间必须有空白，防止kg等未知单位吞入名称。
         token = match[1]
-        if not token.endswith(("%", "m", "米", "秒")) and not token.startswith(("x", "×")):
+        if not token.endswith(("%", "m", "米", "公尺", "秒")) and not token.startswith(("x", "×")):
             boundary = match.end(1)
             if boundary < len(raw) and not raw[boundary].isspace():
                 return None
@@ -1468,13 +1589,13 @@ class VisionCommands:
         if raw is None or isinstance(raw, bool):
             raise ValueError("missing numeric observation")
         match = re.fullmatch(
-            r"\s*([x×]?)\s*([+−-]?\s*\d+(?:\.\d+|,\d{1,2})?)\s*(%|m|米|秒)?\s*", str(raw)
+            r"\s*([x×]?)\s*([+−-]?\s*\d+(?:\.\d+|,\d{1,2})?)\s*(%|m|米|公尺|秒)?\s*", str(raw)
         )
         if not match:
             raise ValueError("unsupported numeric lexeme")
         value = Decimal(re.sub(r"\s+", "", match[2]).replace("−", "-").replace(",", "."))
         if sid and (
-            (match[3] in ("m", "米") and sid != "range")
+            (match[3] in ("m", "米", "公尺") and sid != "range")
             or (match[3] == "秒" and sid != "combo_duration")
         ):
             raise ValueError("unit does not belong to stat")
@@ -1539,8 +1660,14 @@ class VisionCommands:
 
             # 无单位沿用既有幅度兼容；双方显式单位必须相同（米/m等价）。
             def explicit_unit(token):
-                match = re.search(r"(%|m|米|秒)\s*$", str(token))
-                return "m" if match and match[1] in ("m", "米") else match[1] if match else None
+                match = re.search(r"(%|m|米|公尺|秒)\s*$", str(token))
+                return (
+                    "m"
+                    if match and match[1] in ("m", "米", "公尺")
+                    else match[1]
+                    if match
+                    else None
+                )
 
             left_unit, right_unit = explicit_unit(observed), explicit_unit(value)
             if left_unit and right_unit and left_unit != right_unit:

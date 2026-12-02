@@ -334,6 +334,13 @@ for label, snapshot, stale in (
         is stale,
     )
 # 两段都新鲜才该返回 fresh —— 用 any() 组合，不是遇到第一个就 return
+_next_win = _tenet_win + timedelta(hours=PERIOD)
+_next_snap = dict(ROT["tenet"], valence_snapshot=_next_win.isoformat())
+check(
+    "跨轮快照在换轮前失效、到换轮点生效",
+    WC.valence_is_stale(_next_snap, _next_win - timedelta(microseconds=1))
+    and not WC.valence_is_stale(_next_snap, _next_win),
+)
 check(
     "★ 一段过期就整体不算 fresh（旧 bug：终幕新鲜会吞掉信条）",
     any(WC.valence_is_stale(s, NOW) for s in (_tenet_stale, _coda_fresh)),

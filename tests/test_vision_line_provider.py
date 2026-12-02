@@ -538,6 +538,28 @@ async def _minimal_logs_case():
             check(f"日志最小化：{pid}结果保持", bool(result) == (pid == "ok"))
         inst.context.get_provider_by_id = lambda pid: (_ for _ in ()).throw(ValueError(secret))
         check("日志最小化：渠道获取失败保持回落", inst._try_get_provider("local") is None)
+    from core.commands import scan as scan_module
+    from unittest.mock import AsyncMock
+
+    excessive = AsyncMock(
+        return_value=types.SimpleNamespace(
+            completion_text="a" * (vision_module.lo.MAX_VISION_TEXT + 1)
+        )
+    )
+    try:
+        await vision_module._vision_chat(types.SimpleNamespace(text_chat=excessive))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("超出预算的视觉响应不应进入分区解析")
+
+    host = _RoutingHost()
+    host.cfg = {}
+    host._scan_vision_providers = lambda: [Provider("error"), Provider("invalid")]
+    with patch.object(scan_module, "logger", Log()):
+        await host._read_weapon_title("local-only")
+        await host._read_damage_rows("local-only")
+        await host._extract_loadout_from_image("local-only", Provider("error"))
     joined = "\n".join(logs)
     check(
         "日志最小化：视觉日志不含凭据或模型原文",

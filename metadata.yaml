@@ -28,4 +28,12 @@ tags:
   - query
   - market
   - push
-category: 娱乐
+category: game
+views:
+  - name: sdjk
+    target: plugin_page
+    title: SDJKBOT 运维面板
+links:
+  homepage: https://github.com/skyti1437/Warframe-SDJK-Bot
+  issues: https://github.com/skyti1437/Warframe-SDJK-Bot/issues
+changelog_url: https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/CHANGELOG.md

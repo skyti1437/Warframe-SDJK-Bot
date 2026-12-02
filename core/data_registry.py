@@ -78,7 +78,6 @@ def _e(
     risk: str = "medium",
     game_version=None,
     tracked: bool = True,
-    optional_seed: bool = False,
     oss: bool = True,
     check=None,
     note: str = "",
@@ -97,7 +96,6 @@ def _e(
         "risk": risk,
         "game_version": game_version,
         "tracked": tracked,
-        "optional_seed": optional_seed,
         # oss=False：开源 / 市场包不随附（dist/package_release.py::OSS_EXCLUDE_FILES），运行期从社区快照 / 刷新获取。
         #   缺这个文件不是「缺文件」（2026-10-17 v1.2.2 公开仓 CI 红 + 开源用户面板会误报）
         "oss": oss,
@@ -118,6 +116,13 @@ REGISTRY: dict[str, dict] = {
         risk="high",
         note="武器基础面板；--repair-weapons 为幂等离线修正（物理对调 / 主段取值）；"
         "补充条目 source 字段标明生成器，--check 可复现。",
+    ),
+    "de/loadout_tc_names.json": _e(
+        "damage",
+        "scripts/build_loadout_tc.py",
+        "DE 44.1.4 客户端同键词条、装备导出与应感进化身份",
+        readers=["core/loadout_names.py", "core/i18n.py"],
+        risk="medium",
     ),
     "mods_stats.json": _e(
         "damage",
@@ -234,69 +239,6 @@ REGISTRY: dict[str, dict] = {
         policy="manual_curated",
         readers=["core/riven_rating.py", "core/riven_pools.py"],
         note="仅含武器名称、别名、类别和词条资格证据。",
-    ),
-    "portable_reference_builds.json": _e(
-        "damage",
-        "scripts/build_portable_precomputed.py",
-        "独立引擎标准靶参考配装、武器面板与逐槽拆卡回放",
-        source_rev="engineFingerprint",
-        readers=["core/portable_riven.py"],
-        optional_seed=True,
-        note="存在时随包发布，未收录时调用独立引擎。",
-    ),
-    "portable_trait_matrix.json": _e(
-        "damage",
-        "scripts/build_portable_precomputed.py",
-        "标准靶固定配装的 3+1− 与 2+1− 满级中位词条对照",
-        source_rev="engineFingerprint",
-        readers=["core/portable_riven.py"],
-        optional_seed=True,
-        note="与随包配装同行更新，未收录时调用独立引擎。",
-    ),
-    "portable_reference_builds_overguard.json": _e(
-        "damage",
-        "scripts/build_portable_precomputed.py",
-        "独立引擎带超宏标准靶参考配装、武器面板与逐槽拆卡回放",
-        source_rev="engineFingerprint",
-        readers=["core/portable_riven.py"],
-        optional_seed=True,
-        note="存在时随包发布，未收录时调用独立引擎。",
-    ),
-    "portable_trait_matrix_overguard.json": _e(
-        "damage",
-        "scripts/build_portable_precomputed.py",
-        "带超宏标准靶固定配装的 3+1− 与 2+1− 满级中位词条对照",
-        source_rev="engineFingerprint",
-        readers=["core/portable_riven.py"],
-        optional_seed=True,
-        note="与同档随包配装同行更新，未收录时调用独立引擎。",
-    ),
-    "portable_reference_builds_shield.json": _e(
-        "damage",
-        "scripts/build_portable_precomputed.py",
-        "独立引擎带模拟护盾的标准靶参考配装、武器面板与逐槽拆卡回放",
-        source_rev="engineFingerprint",
-        readers=["core/portable_riven.py"],
-        optional_seed=True,
-        note="存在时随包发布，未收录时调用独立引擎。",
-    ),
-    "portable_trait_matrix_shield.json": _e(
-        "damage",
-        "scripts/build_portable_precomputed.py",
-        "带模拟护盾的标准靶固定配装的 3+1− 与 2+1− 满级中位词条对照",
-        source_rev="engineFingerprint",
-        readers=["core/portable_riven.py"],
-        optional_seed=True,
-        note="与同档随包配装同行更新，未收录时调用独立引擎。",
-    ),
-    "riven_reroll_comparisons.json": _e(
-        "damage",
-        "manual",
-        "完整模拟预热工况的固定配装词条试算，以及上游推荐提名后锁卡重搜的离线候选",
-        source_rev="engineFingerprint",
-        policy="manual_curated",
-        readers=["core/portable_riven.py"],
-        note="只在引擎指纹、模式、靶况和指标一致时展示，不在指令响应时搜候选。",
     ),
     "portable_display_names.json": _e(
         "damage",
@@ -676,6 +618,20 @@ REGISTRY: dict[str, dict] = {
         risk="medium",
         note="家族 = 沿 parentName 上溯；mtime 缓存护栏不等于新鲜度。",
     ),
+    "de/riven_weapons_tc.json": _e(
+        "market",
+        "scripts/build_riven_weapons_tc.py",
+        "DE 44.1.4 英文与繁中客户端同键名称、紫卡条目与家族表",
+        readers=["core/matching.py", "core/local_riven_ocr/weapon_identity.py"],
+        risk="medium",
+    ),
+    "de/riven_tc_ui.json": _e(
+        "market",
+        "scripts/build_riven_weapons_tc.py",
+        "DE 44.1.4 客户端词表与审校繁中界面文案",
+        readers=["core/i18n.py"],
+        risk="medium",
+    ),
     "de/riven_pools.json": _e(
         "market",
         "scripts/build_riven_pools.py",
@@ -765,6 +721,14 @@ REGISTRY: dict[str, dict] = {
         note="西蒙斯扫描目标出现地点表；09-11 接手基线自带的 WFCD 拷贝（格式与 warframe-worldstate-data 一致），上游变了再人工更新。",
     ),
     # ================================================== misc
+    "search_rows.tsv.gz": _e(
+        "names_zh",
+        "scripts/build_search_index.py",
+        "随包 DE 中英文名称、物品译名、别名和掉落物名称",
+        readers=["core/search.py"],
+        risk="low",
+        note="仅从包内加载；源表摘要或索引无效时从源表重建。",
+    ),
     "aliases.json": _e(
         "misc",
         "manual",
@@ -791,7 +755,7 @@ REGISTRY: dict[str, dict] = {
         policy="static_asset",
         readers=["core/local_ocr_install.py"],
         risk="medium",
-        note="Linux x86_64 / CPython 3.12 冻结 wheel 与模型的官方地址、版本和 SHA256；"
+        note="Linux x86_64 和 Windows x86_64 的 CPython 3.12 冻结 wheel 与共用模型的官方地址、版本和 SHA256；"
         "仅管理员主动确认安装时读取，不参与社区快照刷新。",
     ),
     "fonts/*": _e(
@@ -924,7 +888,8 @@ def _iter_candidates(data_dir: Path, tracked_files):
     out = []
     for raw in names:
         name = raw.replace("\\", "/")
-        if name.startswith("_cache/") or "/_cache/" in name:
+        parts = name.split("/")
+        if "_cache" in parts or any(part.startswith("._") for part in parts):
             continue
         if name in REGISTRY and not REGISTRY[name].get("tracked", True):
             continue
@@ -1170,10 +1135,14 @@ def _fields(path: Path, meta: dict) -> dict:
     """
     try:
         st = path.lstat() if path.name == asset_packs.MANIFEST else path.stat()
+        stamp = paths._file_stamp(st)
+        if path.name == "search_rows.tsv.gz":
+            from .search import _packed_rows, _source_paths
+
+            stamp = (stamp, *(paths._file_stamp(src.stat()) for src in _source_paths(path.parent)))
     except OSError as exc:
         return {"error": repr(exc), "diagnostic": repr(exc), "reason_code": "file_unreadable"}
     key = str(path)
-    stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
     hit = _FIELD_CACHE.get(key)
     if hit is not None and hit[0] == stamp:
         return hit[1]
@@ -1183,6 +1152,12 @@ def _fields(path: Path, meta: dict) -> dict:
         if path.name == asset_packs.MANIFEST:
             asset_packs.load_manifest(path.parent)
             data = {"schema": 1}
+        elif path.name == "search_rows.tsv.gz":
+            if _packed_rows(path) is None:
+                raise ValueError("检索索引无效或与源表不符")
+            out = {"type": "search_index"}
+            _FIELD_CACHE[key] = (stamp, out)
+            return out
         elif not data:
             data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -1261,7 +1236,12 @@ def _eval_one(
     wildcard = _is_wildcard(key)
     if wildcard:
         try:
-            present = bool(list(data_dir.glob(key)))
+            pattern = key + "/*" if key.endswith("/**") else key
+            present = any(
+                p.is_file()
+                and not any(part.startswith("._") for part in p.relative_to(data_dir).parts)
+                for p in data_dir.glob(pattern)
+            )
         except OSError:
             present = False
     else:
@@ -1271,12 +1251,8 @@ def _eval_one(
             "runtime_refresh",
         ):
             fpath = Path(resolve(key))  # 面板：看实际生效的那份（运行期刷新 / 社区快照优先）
-        present = fpath.exists()
+        present = fpath.is_file()
     if tracked and not present:
-        if meta.get("optional_seed"):
-            return finish(
-                "not_bundled", "当前包未随附参考表，查询时使用独立引擎", "external_engine"
-            )
         if not meta.get("oss", True):
             return finish(
                 "not_bundled",
@@ -1411,12 +1387,12 @@ def integrity_problems(rows) -> list[str]:
 # 口径：:func:`evaluate` 判的是**包内种子**该不该重建；本项判的是「插件此刻实际读到
 # 哪一份」—— 运行目录（``data/plugin_data/<插件名>/``）里的同名副本会**遮蔽**随包种子
 # （``core.paths.read_path`` 运行目录优先），而副本只按「存在」被选中：
-#   · 坏 JSON 时 ``load_json`` 返回 {}，**不会**回落种子 ⇒ 坏副本长期遮蔽种子；
+#   · 能解析但结构异常的副本仍会遮蔽种子，解析失败则回落种子；
 #   · 升级后新种子比旧副本新，也照样用旧的。
 # 本账本把这两类隐患摊开成一行行结论（只读：不改名 / 不删除 / 不写任何数据文件）。
 LEDGER_VERDICTS = (
     "seed_in_use",  # 运行目录没有副本，用随包种子（正常）
-    "seed_invalid",  # 资产清单损坏，插件拒绝加载
+    "seed_invalid",  # 生效的种子损坏
     "run_ok",  # 用运行目录副本，且不比种子旧（正常）
     "run_only",  # 运行期缓存（override=runtime_only），本就不随包（正常）
     "run_bad",  # 副本坏 / 校验不过 —— 坏 JSON 已回落种子（active=seed），校验不过仍在读它
@@ -1523,7 +1499,7 @@ def _seed_side(path: Path, meta: dict) -> tuple[dict, str | None]:
         return side, None
     side["observed"] = got.get("observed")
     kind = got.get("type")
-    if kind in ("dict", "list"):
+    if kind in ("dict", "list", "search_index"):
         side["valid"] = True
     else:
         side.update(
@@ -1535,9 +1511,9 @@ def _seed_side(path: Path, meta: dict) -> tuple[dict, str | None]:
     return side, kind
 
 
-# 运行副本校验结果按 (mtime_ns, size, 种子类型) 缓存：面板每次刷新都会调 ledger，
+# 运行副本校验结果按文件身份、修改戳和种子类型缓存：面板每次刷新都会调 ledger，
 # wm_ranks 之类的副本不小，内容没变就不重新解析。
-_RUN_CACHE: dict[str, tuple[int, int, str | None, dict]] = {}
+_RUN_CACHE: dict[str, tuple[tuple, dict]] = {}
 
 
 def _run_side(path: Path, meta: dict, key: str, seed_type: str | None) -> dict:
@@ -1547,11 +1523,12 @@ def _run_side(path: Path, meta: dict, key: str, seed_type: str | None) -> dict:
     except OSError:
         return _blank_side()
     ck = str(path)
+    stamp = (paths._file_stamp(st), seed_type)
     hit = _RUN_CACHE.get(ck)
-    if hit is not None and hit[:3] == (st.st_mtime_ns, st.st_size, seed_type):
-        return dict(hit[3])
+    if hit is not None and hit[0] == stamp:
+        return dict(hit[1])
     side = _run_side_parse(path, meta, key, seed_type, st)
-    _RUN_CACHE[ck] = (st.st_mtime_ns, st.st_size, seed_type, dict(side))
+    _RUN_CACHE[ck] = (stamp, dict(side))
     return side
 
 
@@ -1587,14 +1564,14 @@ def _run_side_parse(path: Path, meta: dict, key: str, seed_type: str | None, st)
 def _verdict(meta: dict, seed: dict, run: dict, active: str) -> tuple[str, str]:
     """按顺序取第一个命中的结论（顺序即优先级，改顺序等于改口径）。"""
     if active == "none":
-        if meta.get("optional_seed"):
-            return "not_yet", "当前包未随附参考表，查询时使用独立引擎"
         if not meta.get("oss", True):
             return "not_yet", "开源 / 市场包不随附，还没从社区快照取到：插件会自己获取，不用管"
         if meta.get("tracked", True):
             return "none", "随包种子缺失：这个文件本该随包分发，重新安装或补齐随包数据"
         return "not_yet", "还没生成过（运行期缓存）：插件用到时会自己生成，不用管"
     if active == "seed":
+        if seed["valid"] is False:
+            return "seed_invalid", seed["why"]
         return "seed_in_use", ""
     # —— 以下都是「运行目录里有副本」——
     if not run["valid"]:
@@ -1620,7 +1597,8 @@ def _verdict(meta: dict, seed: dict, run: dict, active: str) -> tuple[str, str]:
 def _ledger_one(key: str, meta: dict, run_root: Path, pkg_root: Path) -> dict:
     """单条账本行（只读；任何一步失败都只影响这一行）。"""
     seed, seed_type = _seed_side(pkg_root / key, meta)
-    if key == asset_packs.MANIFEST:
+    package_only = key in (asset_packs.MANIFEST, "search_rows.tsv.gz")
+    if package_only:
         run = _blank_side()
         run["exists"] = (run_root / key).exists()
         if run["exists"]:
@@ -1628,26 +1606,26 @@ def _ledger_one(key: str, meta: dict, run_root: Path, pkg_root: Path) -> dict:
     else:
         run = _run_side(run_root / key, meta, key, seed_type)
     active = "run" if run["exists"] else ("seed" if seed["exists"] else "none")
-    if meta.get("optional_seed") or key == asset_packs.MANIFEST:
+    if package_only:
         active = "seed" if seed["exists"] else "none"
     verdict, advice = _verdict(meta, seed, run, active)
     if key == asset_packs.MANIFEST and seed["valid"] is False:
         active, verdict, advice = "none", "seed_invalid", seed["why"]
-    if key == asset_packs.MANIFEST and run["exists"]:
+    if package_only and run["exists"]:
         advice = "运行目录同名文件已忽略" + (f"。{advice}" if advice else "")
     reason_code = verdict
     if verdict == "not_yet":
-        reason_code = (
-            "external_engine"
-            if meta.get("optional_seed")
-            else ("runtime_fetch" if not meta.get("oss", True) else "runtime_generate")
-        )
-    if verdict == "run_bad" and seed["exists"] and run["reason_code"] == "invalid_json":
+        reason_code = "runtime_fetch" if not meta.get("oss", True) else "runtime_generate"
+    if (
+        verdict == "run_bad"
+        and seed["exists"]
+        and run["reason_code"] in {"invalid_json", "file_unreadable"}
+    ):
         # 与 paths.read_path 同口径（P07）：坏 JSON 副本插件已自动回落随包种子
         active = "seed"
         reason_code = "run_json_fallback"
         advice = (
-            f"运行目录副本 JSON 损坏（{run['why']}），插件已自动回落随包种子；"
+            f"运行目录副本 JSON 无法读取（{run['why']}），插件已自动回落随包种子；"
             "建议移走该副本（下次刷新再生成）"
         )
     fault = run if verdict == "run_bad" else seed if verdict == "seed_invalid" else {}

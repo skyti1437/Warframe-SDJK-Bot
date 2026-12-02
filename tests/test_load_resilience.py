@@ -349,6 +349,26 @@ check(
 check("用法串不含非子集符号（alpha 类）", "α" not in _src_main.split("RELIC_USAGE = ")[1][:200])
 
 
+def _partial_tempfile(opened):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    original = tempfile.NamedTemporaryFile
+
+    @contextmanager
+    def failing_file(*args, **kwargs):
+        with original(*args, **kwargs) as stream:
+            opened.append(stream)
+
+            def partial_write(text):
+                stream.write(text[:5])
+                raise OSError("fixture disk full")
+
+            yield SimpleNamespace(name=stream.name, write=partial_write)
+
+    return failing_file
+
+
 # 原子写故障注入只碰 tempdir；两种失败均须保留旧件、清理半成品，随后可恢复。
 def _atomic_write_recovery():
     from unittest.mock import patch
@@ -359,15 +379,11 @@ def _atomic_write_recovery():
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "nested" / "state.json"
         atomic_write_text(target, '{"revision":1}')
-        original_write = Path.write_text
-
-        def partial_write(path, text, **kwargs):
-            original_write(path, text[:5], **kwargs)
-            raise OSError("fixture disk full")
+        partial_file = _partial_tempfile([])
 
         for mode in ("partial-write", "replace"):
             hook = (
-                patch.object(Path, "write_text", partial_write)
+                patch("core.paths.tempfile.NamedTemporaryFile", partial_file)
                 if mode == "partial-write"
                 else patch("core.paths.os.replace", side_effect=OSError("fixture replace denied"))
             )
@@ -402,26 +418,13 @@ async def _json_store_failure_recovery():
         target.write_text('{"revision":1}')
         store = JsonStore(target)
         opened = []
-        original_open = open
-
-        class PartialFile:
-            def __enter__(self):
-                self.fh = original_open(target.with_suffix(".tmp"), "w", encoding="utf-8")
-                opened.append(self.fh)
-                return self
-
-            def write(self, text):
-                self.fh.write(text[:5])
-                raise OSError("fixture disk full")
-
-            def __exit__(self, *args):
-                self.fh.close()
+        partial_file = _partial_tempfile(opened)
 
         for mode in ("partial-write", "fsync", "replace"):
             store._data = {"revision": 2}
             hooks = {
-                "partial-write": patch("core.store.open", return_value=PartialFile(), create=True),
-                "fsync": patch("core.store.os.fsync", side_effect=OSError("fixture fsync")),
+                "partial-write": patch("core.paths.tempfile.NamedTemporaryFile", partial_file),
+                "fsync": patch("core.paths.os.fsync", side_effect=OSError("fixture fsync")),
                 "replace": patch.object(Path, "replace", side_effect=OSError("fixture replace")),
             }
             try:
@@ -447,6 +450,76 @@ async def _json_store_failure_recovery():
 
 
 asyncio.run(_json_store_failure_recovery())
+
+
+async def test_json_store_preserves_neighbor_tempfile():
+    from core.store import JsonStore
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "settings.json"
+        neighbor = path.with_suffix(".tmp")
+        neighbor.write_bytes(b"reserved")
+        store = JsonStore(path)
+        store._data = {"enabled": True}
+        await store.save()
+        check(
+            "JSON 存档只替换自己的临时件，保留同名旁文件",
+            JsonStore(path)._data == {"enabled": True}
+            and neighbor.exists()
+            and neighbor.read_bytes() == b"reserved"
+            and set(path.parent.iterdir()) == {path, neighbor},
+        )
+
+
+asyncio.run(test_json_store_preserves_neighbor_tempfile())
+
+
+def _atomic_write_concurrent_private_files():
+    import json
+    import os
+    import stat
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from core.paths import atomic_write_text
+    from core.store import write_json_atomic
+
+    if os.name != "posix":
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        target = root / "state.json"
+        untouched = root / "other.json"
+        untouched.write_text("原内容", encoding="utf-8")
+        stale_paths = (root / f".state.json.{os.getpid()}.tmp", target.with_suffix(".tmp"))
+        for stale in stale_paths:
+            stale.symlink_to(untouched)
+        ready = Barrier(2)
+
+        def publish(source, destination):
+            assert stat.S_IMODE(source.stat().st_mode) == 0o600
+            ready.wait(timeout=2)
+            source.replace(destination)
+
+        text = '{"source":"text"}'
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            tasks = (
+                executor.submit(atomic_write_text, target, text, replace=publish),
+                executor.submit(write_json_atomic, target, {"source": "json"}, replace=publish),
+            )
+            for task in tasks:
+                task.result(timeout=5)
+        check(
+            "并发原子写使用独立私密临时件，并保留旧名称的符号链接和旁路文件",
+            json.loads(target.read_text(encoding="utf-8"))["source"] in {"text", "json"}
+            and stat.S_IMODE(target.stat().st_mode) == 0o600
+            and untouched.read_text(encoding="utf-8") == "原内容"
+            and all(stale.is_symlink() for stale in stale_paths)
+            and set(root.iterdir()) == {target, untouched, *stale_paths},
+        )
+
+
+_atomic_write_concurrent_private_files()
 
 
 def _shared_json_singleflight():
@@ -663,8 +736,8 @@ async def _damage_queues_keep_fast_commands_responsive():
                         quick._h_damage(parse("伤害 空刃 对 重机枪手"), None, "pc"), 2
                     )
                     check(
-                        f"{kind} 冷算和取消收尾期间，随包快速指令可返回且活动槽仍被占用",
-                        any("内置估算" in line for line in reply.lines)
+                        f"{kind} 冷算和取消收尾期间，未装引擎的伤害指令立即显示安装引导",
+                        reply.lines == [damage_engine.install_hint()]
                         and not running.done()
                         and pool.active == 1
                         and arrivals == [100],

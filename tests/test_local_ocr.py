@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib.util
+import io
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -33,15 +36,27 @@ if mode in ('sleep','descendant'):
  signal.signal(signal.SIGTERM,signal.SIG_IGN)
 publish_pid(p/'pid',os.getpid())
 if mode=='backpressure': time.sleep(30)
+if mode=='pipes-first': sys.stderr.write('x'*1048576); sys.stderr.flush()
+if mode=='oversize-stderr': sys.stderr.write('x'*3000000); sys.stderr.flush()
+if mode=='early-error':
+ print(json.dumps({'status':'local_error','code':'model_digest','message':str(p),'trace':{'image':'private-sentinel'}}))
+ sys.exit(2)
 raw=sys.stdin.buffer.read(); assert len(raw)==q['image_bytes']
 if mode=='boundary': assert len(raw)==10*1024*1024 and raw==bytes(range(256))*40960
-if mode=='descendant':
+if mode in ('descendant','orphaned-pipe'):
  child_code="import os,signal,sys,time;from pathlib import Path;signal.signal(signal.SIGTERM,signal.SIG_IGN);p=Path(sys.argv[1]);tmp=p.with_suffix('.ready');tmp.write_text(str(os.getpid()));os.replace(tmp,p);time.sleep(30)"
  c=subprocess.Popen([sys.executable,'-c',child_code,str(p/'child_pid')])
 if mode in ('sleep','descendant'):
  time.sleep(30)
 if mode=='oversize': print('x'*3000000); sys.exit()
-print(json.dumps({'status':'ok','recognition_state':mode,'structured':{'weapon':'测试'},'raw':{'rows':[]},'trace':{},'reasons':['保留原因'],'configuration_revision':99999}))
+if mode=='gated-crash':
+ while not (p/'release').exists(): time.sleep(.01)
+ os._exit(17)
+if mode=='nested-json': print('['*2000+'0'+']'*2000); sys.exit()
+if mode=='invalid-json': print(str(p)+'private-sentinel'); sys.exit()
+if mode=='invalid-state': print(json.dumps({'status':'ok','recognition_state':['accepted']})); sys.exit()
+state=mode if mode in ('accepted','partial','rejected') else 'accepted'
+print(json.dumps({'status':'ok','recognition_state':state,'structured':{'weapon':'测试'},'raw':{'rows':[]},'trace':{},'reasons':['保留原因'],'configuration_revision':99999}))
 """
 
 
@@ -237,7 +252,8 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             ) as spawn:
                 result = await self.manager.recognize(b"image", expected_revision=revision)
             self.assertEqual(spawn.call_args.args[:3], (sys.executable, "-I", "-B"))
-            self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+            for key, value in ocr._subprocess_kwargs().items():
+                self.assertEqual(spawn.call_args.kwargs[key], value)
             self.assertNotIn("env", spawn.call_args.kwargs)
             self.assertNotIn("shell", spawn.call_args.kwargs)
             self.assertEqual(result["state"], state)
@@ -323,21 +339,15 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_timeout_output_limit_disable_and_close_cleanup(self):
         await self.ready()
         (self.models / "mode").write_text("sleep")
-        real_wait_for = asyncio.wait_for
+        real_wait = asyncio.wait
 
-        async def recognize_timeout_after_ready(awaitable, timeout):
-            if timeout != ocr.RECOGNIZE_TIMEOUT:
-                return await real_wait_for(awaitable, timeout)
-            exchange = asyncio.create_task(awaitable)
-            try:
+        async def recognize_timeout_after_ready(tasks, *, timeout=None, return_when=None):
+            if timeout == ocr.RECOGNIZE_TIMEOUT:
                 await self.wait_pid()
-                return await real_wait_for(exchange, 0)
-            finally:
-                if not exchange.done():
-                    exchange.cancel()
-                await asyncio.gather(exchange, return_exceptions=True)
+                return set(), set(tasks)
+            return await real_wait(tasks, timeout=timeout, return_when=return_when)
 
-        with patch("asyncio.wait_for", new=recognize_timeout_after_ready):
+        with patch("asyncio.wait", new=recognize_timeout_after_ready):
             result = await self.manager.recognize(b"image")
         self.assertEqual(result["state"], "timeout")
         self.assertFalse(alive(await self.wait_pid()))
@@ -355,7 +365,7 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
                     await self.manager.enable(True, self.manager.status()["revision"])
                 else:
                     await self.manager.close()
-                await task
+                self.assertEqual((await task)["state"], "disabled")
                 self.assertFalse(alive(pid))
             finally:
                 if not task.done():
@@ -379,8 +389,259 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await task
-        self.assertIsNone(self.manager._active)
         self.assertFalse(self.manager._busy)
+
+    async def test_deadline_covers_spawn_and_holds_slot_until_reaped(self):
+        await self.ready()
+        real_spawn, real_wait = asyncio.create_subprocess_exec, asyncio.wait
+        spawned, timed_out, allow_handle = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        original_finish = self.manager._finish_recognition
+        processes = []
+
+        async def spawn(*args, **kwargs):
+            process = await real_spawn(*args, **kwargs)
+            processes.append(process)
+            spawned.set()
+            await allow_handle.wait()
+            return process
+
+        async def expire(tasks, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+            if timeout == ocr.RECOGNIZE_TIMEOUT:
+                await spawned.wait()
+                return set(), set(tasks)
+            return await real_wait(tasks, timeout=timeout, return_when=return_when)
+
+        async def finish(task):
+            timed_out.set()
+            await original_finish(task)
+
+        with (
+            patch("asyncio.create_subprocess_exec", new=spawn),
+            patch("asyncio.wait", new=expire),
+            patch.object(self.manager, "_finish_recognition", new=finish),
+        ):
+            task = asyncio.create_task(self.manager.recognize(b"image"))
+            try:
+                await asyncio.wait_for(timed_out.wait(), 10)
+                self.assertFalse(task.done())
+                self.assertEqual((await self.manager.recognize(b"image"))["state"], "busy")
+                self.assertFalse((self.models / "pid").exists())
+            finally:
+                allow_handle.set()
+            result = await asyncio.wait_for(task, 10)
+        self.assertEqual(result["state"], "timeout")
+        self.assertIsNotNone(processes[0].returncode)
+        self.assertFalse(alive(processes[0].pid))
+        self.assertTrue((await self.manager.recognize(b"image"))["ok"])
+
+    async def test_close_releases_an_unstarted_recognition_waiting_on_resources(self):
+        await self.ready()
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def resources(_):
+            entered.set()
+            await release.wait()
+            return ENOUGH
+
+        with (
+            patch("asyncio.to_thread", new=resources),
+            patch("asyncio.create_subprocess_exec") as spawn,
+        ):
+            task = asyncio.create_task(self.manager.recognize(b"image"))
+            try:
+                await asyncio.wait_for(entered.wait(), 10)
+                await asyncio.wait_for(self.manager.close(), 10)
+                self.assertEqual((await task)["state"], "disabled")
+                self.assertFalse(self.manager.status()["busy"])
+                spawn.assert_not_called()
+            finally:
+                release.set()
+
+    async def test_closed_manager_cannot_rewrite_configuration(self):
+        await self.ready()
+        revision = self.manager.status()["revision"]
+        config = self.manager.path.read_bytes()
+        await self.manager.close()
+        with self.assertRaises(ValueError):
+            await self.manager.save({**self.payload, "revision": revision})
+        with self.assertRaises(ValueError):
+            await self.manager.enable(False, revision)
+        self.assertEqual(self.manager.path.read_bytes(), config)
+
+    async def test_configuration_change_while_worker_handle_is_pending_never_sends_image(self):
+        await self.ready()
+        revision = self.manager.status()["revision"]
+        real_spawn = asyncio.create_subprocess_exec
+        original_stop = self.manager._stop_active
+        spawned, stopping, allow_handle = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        processes = []
+
+        async def spawn(*args, **kwargs):
+            process = await real_spawn(*args, **kwargs)
+            processes.append(process)
+            spawned.set()
+            await allow_handle.wait()
+            return process
+
+        async def stop():
+            stopping.set()
+            await original_stop()
+
+        with (
+            patch("asyncio.create_subprocess_exec", new=spawn),
+            patch.object(self.manager, "_stop_active", new=stop),
+        ):
+            recognition = asyncio.create_task(
+                self.manager.recognize(b"image", expected_revision=revision)
+            )
+            await asyncio.wait_for(spawned.wait(), 10)
+            saving = asyncio.create_task(self.manager.save({**self.payload, "revision": revision}))
+            try:
+                await asyncio.wait_for(stopping.wait(), 10)
+                self.assertFalse(saving.done())
+            finally:
+                allow_handle.set()
+            result, saved = await asyncio.wait_for(asyncio.gather(recognition, saving), 10)
+        self.assertEqual(result["state"], "disabled")
+        self.assertEqual(result["configuration_revision"], revision)
+        self.assertEqual(saved["revision"], revision + 1)
+        self.assertFalse((self.models / "pid").exists())
+        self.assertFalse(alive(processes[0].pid))
+
+    async def test_other_manager_revises_config_before_worker_crash_receipt(self):
+        await self.ready()
+        (self.models / "mode").write_text("gated-crash")
+        revision = self.manager.status()["revision"]
+        task = asyncio.create_task(self.manager.recognize(b"image", expected_revision=revision))
+        other = ocr.LocalRivenOCR(self.manager.path.parent, self.plugin)
+        try:
+            pid = await self.wait_pid()
+            await other.enable(False, revision)
+            await other.enable(True, revision + 1)
+            (self.models / "release").touch()
+            result = await asyncio.wait_for(task, 10)
+            self.assertEqual(result["state"], "disabled")
+            self.assertEqual(result["configuration_revision"], revision)
+            self.assertFalse(alive(pid))
+            (self.models / "mode").write_text("accepted")
+            result = await other.recognize(b"image", expected_revision=revision + 2)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["configuration_revision"], revision + 2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await other.close()
+
+    async def test_metadata_recheck_retires_previous_revision(self):
+        await self.ready()
+        (self.models / "mode").write_text("sleep")
+        revision = self.manager.status()["revision"]
+        task = asyncio.create_task(self.manager.recognize(b"image"))
+        try:
+            pid = await self.wait_pid()
+            with patch.object(
+                self.manager, "_check_settings", new=AsyncMock(return_value={"ok": True})
+            ):
+                result = await self.manager.check("rapidocr", sys.executable, str(self.models))
+            self.assertTrue(result["check_persisted"])
+            self.assertTrue(result["enabled"])
+            self.assertEqual(result["revision"], revision + 1)
+            self.assertFalse(alive(pid))
+            self.assertEqual((await task)["state"], "disabled")
+            (self.models / "mode").write_text("accepted")
+            self.assertTrue((await self.manager.recognize(b"image"))["ok"])
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_concurrent_cancel_disable_and_close_wait_for_one_reaper(self):
+        await self.ready()
+        (self.models / "mode").write_text("sleep")
+        revision = self.manager.status()["revision"]
+        reaping, release = asyncio.Event(), asyncio.Event()
+        original_finish = self.manager._finish_process
+        processes = []
+
+        async def finish(process):
+            processes.append(process)
+            reaping.set()
+            await release.wait()
+            await original_finish(process)
+
+        with patch.object(self.manager, "_finish_process", new=finish):
+            recognizing = asyncio.create_task(self.manager.recognize(b"image"))
+            tasks = [recognizing]
+            try:
+                pid = await self.wait_pid()
+                disabling = asyncio.create_task(self.manager.enable(False, revision))
+                tasks.append(disabling)
+                await asyncio.wait_for(reaping.wait(), 10)
+                closing = asyncio.create_task(self.manager.close())
+                tasks.append(closing)
+                recognizing.cancel()
+                disabling.cancel()
+                checkpoint = asyncio.Event()
+                asyncio.get_running_loop().call_soon(checkpoint.set)
+                await checkpoint.wait()
+                recognizing.cancel()
+                self.assertTrue(all(not task.done() for task in tasks))
+                self.assertTrue(self.manager.status()["busy"])
+            finally:
+                release.set()
+                results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 10)
+        self.assertIsInstance(results[0], asyncio.CancelledError)
+        self.assertIsInstance(results[1], asyncio.CancelledError)
+        self.assertIsNone(results[2])
+        self.assertEqual([process.pid for process in processes], [pid])
+        self.assertFalse(alive(pid))
+        self.assertFalse(self.manager.status()["busy"])
+
+    async def test_stdio_backpressure_and_errors_during_large_input(self):
+        await self.ready()
+        revision = self.manager.status()["revision"]
+        image = b"x" * ocr.MAX_IMAGE_BYTES
+        for mode, expected in (
+            ("pipes-first", "本地 OCR 识别完成"),
+            ("oversize-stderr", "输出超限"),
+            ("early-error", "SHA-256 不符"),
+            ("invalid-json", "无效回执"),
+            ("nested-json", "无效回执"),
+            ("invalid-state", "无效回执"),
+        ):
+            with self.subTest(mode=mode):
+                (self.models / "mode").write_text(mode)
+                result = await asyncio.wait_for(self.manager.recognize(image), 10)
+                self.assertEqual(result["ok"], mode == "pipes-first")
+                self.assertIn(expected, result["message"])
+                self.assertEqual(result["configuration_revision"], revision)
+                self.assertNotIn(str(self.models), str(result))
+                self.assertNotIn("private-sentinel", str(result))
+                self.assertFalse(alive(await self.wait_pid()))
+                self.assertFalse(self.manager.status()["busy"])
+
+    async def test_stop_reaps_group_when_leader_exits_before_inherited_pipes_close(self):
+        await self.ready()
+        (self.models / "mode").write_text("orphaned-pipe")
+        task = asyncio.create_task(self.manager.recognize(b"image"))
+        try:
+            pid = await self.wait_pid()
+            child = await self.wait_pid(self.models / "child_pid")
+            for _ in range(100):
+                if not alive(pid):
+                    break
+                await asyncio.sleep(0.01)
+            self.assertFalse(alive(pid))
+            self.assertFalse(task.done())
+            await asyncio.wait_for(self.manager.close(), 10)
+            self.assertEqual((await task)["state"], "disabled")
+            for _ in range(100):
+                if not alive(child):
+                    break
+                await asyncio.sleep(0.01)
+            self.assertFalse(alive(child))
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def test_check_timeout_and_cancel_reap_metadata_process(self):
         probe = self.root / "slow-python"
@@ -394,6 +655,7 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
         )
         probe.chmod(0o700)
         await self.manager.save({**self.payload, "python": str(probe)})
+        real_wait = asyncio.wait
         real_wait_for = asyncio.wait_for
         real_spawn = asyncio.create_subprocess_exec
         spawn_entered = asyncio.Event()
@@ -408,20 +670,20 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             await allow_spawn.wait()
             return await real_spawn(*args, **kwargs)
 
-        async def timeout_after_ready(awaitable, timeout):
+        async def timeout_after_ready(tasks, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
             if timeout != ocr.CHECK_TIMEOUT:
-                return await real_wait_for(awaitable, timeout)
+                return await real_wait(tasks, timeout=timeout, return_when=return_when)
             deadline_entered.set()
             await real_wait_for(ready_pid(), 10)
             # Drive exactly the outer check deadline after a live SIGTERM-ignoring
             # process acknowledges readiness. The inner eight-second collector is real.
-            raise asyncio.TimeoutError
+            return set(), set(tasks)
 
         task = None
         try:
             with (
                 patch("asyncio.create_subprocess_exec", new=delayed_spawn),
-                patch("asyncio.wait_for", new=timeout_after_ready),
+                patch("asyncio.wait", new=timeout_after_ready),
             ):
                 task = asyncio.create_task(
                     self.manager.check("rapidocr", str(probe), str(self.models))
@@ -589,7 +851,7 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
             self.assertFalse(alive(pid))
-            self.assertIsNone(self.manager._active)
+            self.assertFalse(self.manager.status()["busy"])
         finally:
             if not task.done():
                 task.cancel()
@@ -599,7 +861,7 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
         await self.ready()
         image = bytes(range(256)) * 40960
         (self.models / "mode").write_text("boundary")
-        self.assertEqual((await self.manager.recognize(image))["recognition_state"], "boundary")
+        self.assertEqual((await self.manager.recognize(image))["recognition_state"], "accepted")
         (self.models / "pid").unlink()
         (self.models / "mode").write_text("backpressure")
         task = asyncio.create_task(self.manager.recognize(image))
@@ -625,9 +887,6 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
 
 class ResourceAndWorkerTests(unittest.TestCase):
     def test_worker_protocol_lengths_and_legacy(self):
-        import io
-        import json
-
         self.assertEqual(
             worker.read_request(io.BytesIO(b'{"model_dir":"/tmp","image":"AP8="}')),
             ("/tmp", b"\x00\xff"),
@@ -646,7 +905,123 @@ class ResourceAndWorkerTests(unittest.TestCase):
             packet = json.dumps({"model_dir": "/tmp", "image_bytes": size}).encode() + b"\n" + data
             with self.assertRaises(ValueError):
                 worker.read_request(io.BytesIO(packet))
+        for model_dir in (None, False, [], "", "bad\0path"):
+            packet = json.dumps({"model_dir": model_dir, "image": "AP8="}).encode() + b"\n"
+            with self.assertRaises(ValueError):
+                worker.read_request(io.BytesIO(packet))
+        header = b'{"model_dir":"/tmp","image_bytes":2}\n'
+        with patch.object(worker, "MAX_REQUEST_BYTES", len(header) + 1):
+            with self.assertRaises(ValueError):
+                worker.read_request(io.BytesIO(header + b"xx"))
 
+    def test_worker_protocol_suppresses_exception_text_and_limits_framed_output(self):
+        code = (
+            "import importlib.util\n"
+            f"s=importlib.util.spec_from_file_location('w',{str(ROOT / 'core/local_ocr_worker.py')!r})\n"
+            "w=importlib.util.module_from_spec(s);s.loader.exec_module(w)\n"
+            "def recognize(model_dir, image):\n"
+            " if image == b'overflow': return {'text': 'x' * (w.MAX_OUTPUT_BYTES - 12)}\n"
+            " raise RuntimeError(f'{model_dir}; raw={image!r}; session=secret-value')\n"
+            "w.recognize=recognize\n"
+            "raise SystemExit(w.main())\n"
+        )
+        with tempfile.TemporaryDirectory() as model_dir:
+            for image, expected in (
+                (None, "protocol_error"),
+                ("dGVzdC1kYXRh", "worker_failed"),
+                ("b3ZlcmZsb3c=", "output_limit"),
+            ):
+                request_body = (
+                    json.dumps({"model_dir": model_dir, "image": image}).encode("utf-8")
+                    if image is not None
+                    else b"bad-secret-request"
+                )
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", "-c", code],
+                    input=request_body,
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(
+                    json.loads(result.stdout), {"status": "local_error", "code": expected}
+                )
+                self.assertEqual(result.stderr, b"")
+
+    def test_worker_composites_alpha_before_ocr_and_preserves_exif_orientation(self):
+        from PIL import Image
+
+        def prepare(image, **options):
+            output = io.BytesIO()
+            image.save(output, "PNG", **options)
+            return worker.decode_image(output.getvalue())
+
+        rgba = Image.new("RGBA", (3, 1))
+        rgba.putdata([(255, 255, 255, 0), (255, 0, 0, 128), (30, 40, 50, 255)])
+        exif = rgba.getexif()
+        exif[274] = 6
+        image, orientation = prepare(rgba, exif=exif)
+        self.assertEqual(orientation, 6)
+        self.assertEqual(image.size, (1, 3))
+        self.assertEqual(
+            [image.getpixel((0, y)) for y in range(3)], [(0, 0, 0), (128, 0, 0), (30, 40, 50)]
+        )
+
+        palette = Image.new("P", (2, 1))
+        palette.putpalette([255, 255, 255, 40, 50, 60])
+        palette.putdata([0, 1])
+        image, _ = prepare(palette, transparency=0)
+        self.assertEqual([image.getpixel((x, 0)) for x in range(2)], [(0, 0, 0), (40, 50, 60)])
+
+        rgb = Image.new("RGB", (2, 1), (255, 255, 255))
+        rgb.putpixel((1, 0), (40, 50, 60))
+        image, _ = prepare(rgb, transparency=(255, 255, 255))
+        self.assertEqual([image.getpixel((x, 0)) for x in range(2)], [(0, 0, 0), (40, 50, 60)])
+
+        with patch.object(worker, "MAX_IMAGE_PIXELS", 1):
+            with self.assertRaises(worker._WorkerError) as exc:
+                prepare(rgb)
+        self.assertEqual(exc.exception.code, "image_pixels")
+        with self.assertRaises(worker._WorkerError) as exc:
+            worker.decode_image(b"image-private-sentinel")
+        self.assertEqual(exc.exception.code, "invalid_image")
+
+    def test_windows_ram_and_commit_headroom(self):
+        import ctypes
+        from unittest.mock import Mock
+
+        kernel = Mock()
+        with (
+            patch.object(ocr, "os", wraps=os) as win_os,
+            patch.object(ctypes, "windll", create=True) as windll,
+        ):
+            win_os.name = "nt"
+            windll.kernel32 = kernel
+            for ram, commit, success, ready in (
+                (512, 1024, True, True),
+                (255, 2048, True, False),
+                (2048, 900, True, False),
+                (2048, 2048, False, False),
+            ):
+
+                def query(pointer):
+                    status = pointer._obj
+                    self.assertEqual(status.dwLength, 64)
+                    status.ullAvailPhys = ram * ocr.MIB
+                    status.ullAvailPageFile = commit * ocr.MIB
+                    return success
+
+                kernel.GlobalMemoryStatusEx.side_effect = query
+                snapshot = ocr.resource_snapshot()
+                self.assertEqual(snapshot["ok"], ready)
+                self.assertFalse(snapshot["cgroup_applied"])
+                if success:
+                    self.assertEqual(
+                        snapshot["ram_available_bytes"] + snapshot["swap_available_bytes"],
+                        commit * ocr.MIB,
+                    )
+
+    @unittest.skipUnless(os.name == "posix", "使用 Linux proc 与 cgroup 夹具")
     def test_ram_swap_and_cgroup_headroom(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -674,8 +1049,6 @@ class ResourceAndWorkerTests(unittest.TestCase):
                 worker.network_guard(event, ())
         worker.network_guard("open", ())
         # 在真实子进程中安装审计钩子，socket.connect 不会到达操作系统网络层。
-        import subprocess
-
         code = (
             "import importlib.util,socket,sys;"
             f"s=importlib.util.spec_from_file_location('w',{str(ROOT / 'core/local_ocr_worker.py')!r});"

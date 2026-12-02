@@ -832,7 +832,11 @@ async def _render_cancel_checks():
                     else:
                         check(
                             "取消后迟到异常被取回并记录",
-                            any("late render error" in repr(args) for args in warnings),
+                            any(
+                                "已取消回复的渲染任务失败" in args[0] and "RuntimeError" in args
+                                for args in warnings
+                            )
+                            and "late render error" not in repr(warnings),
                         )
                     check("正常后继图片仍保留上传缓冲", ("second.png", 120.0) in cleanups)
                 await asyncio.sleep(0)
@@ -1212,7 +1216,7 @@ async def _damage_and_riven_card_checks():
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, patch
 
-    from core import loadout_ocr, portable_riven
+    from core import damage_engine, loadout_ocr, portable_riven
     from core import riven_sale as sale_source
     from core.commands.base import Reply
     from core.commands.riven import RivenCommands
@@ -1323,8 +1327,11 @@ async def _damage_and_riven_card_checks():
                     ],
                     {"total": 0},
                     {"equipment": equipment},
-                    (),
-                    bundled=True,
+                    [
+                        *(row["slotPolarity"] for row in slots),
+                        "AP_UNIVERSAL",
+                        "AP_UNKNOWN",
+                    ],
                 )
                 joined = "\n".join(polarity_lines)
                 check(
@@ -1401,11 +1408,8 @@ async def _damage_and_riven_card_checks():
             stress_damage.title, stress_damage.lines, stress_damage.footer
         )
         check(
-            "9999 级钢路凶魂百夫长带超宏和 3600 基准模拟盾：真实指令出图不越界",
-            all(
-                word in damage_text
-                for word in ("9999级", "凶魂百夫长", "带超宏", "模拟有盾（基准 3600）")
-            )
+            "未安装引擎时复杂靶标指令显示完整安装引导",
+            damage_engine.install_hint() in damage_text
             and bool(stress_path and right_overflow(stress_path)[1] == 0),
             damage_text,
         )
@@ -1434,7 +1438,7 @@ async def _damage_and_riven_card_checks():
                             None,
                             "pc",
                         ),
-                        ("Built-in estimate", "Rank 5") if english else ("内置估算", "5 级"),
+                        (damage_engine.install_hint(),),
                     ),
                     (
                         "配卡推荐",
@@ -1447,9 +1451,7 @@ async def _damage_and_riven_card_checks():
                             None,
                             "pc",
                         ),
-                        ("Full Simulation under Damage Engine",)
-                        if english
-                        else ("后台「伤害引擎」启用完整模拟",),
+                        (damage_engine.install_hint(),),
                     ),
                     (
                         "词条推荐",
@@ -1526,533 +1528,37 @@ async def _damage_and_riven_card_checks():
 _asyncio.run(_damage_and_riven_card_checks())
 
 
-async def _bundled_reference_smoke_cards():
-    import os
-    import shutil
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock, patch
+def _live_riven_trait_smoke_cards():
+    from unittest.mock import patch
 
-    from core import damage_engine, paths, portable_riven, riven_rating
-    from core import riven_sale as sale_source
-    from core.commands.riven import RivenCommands
-    from core.commands.vision import VisionCommands
-    from core.parser import parse
+    from core import portable_riven
+    from core.ui_messages import ui
+    from test_riven_rating import magistar_trait_reply
 
-    fixture = Path(os.environ.get("SDJK_PORTABLE_SMOKE_DIR", str(paths.PKG_DATA)))
-    names = portable_riven.BUNDLED_BUILDS, portable_riven.BUNDLED_TRAITS
-    if not all((fixture / name).is_file() for name in names):
-        print("[SKIP] 缺少预计算 smoke 表，跳过随包样张")
-        return
     if R.Image is None or not probe.available:
         return
-
-    def compact_text(text):
-        return "".join(R._SEG_MARK_RE.sub("", text).split())
-
-    def render_sample(renderer, name, reply, *, expected_note=None):
-        drawn = []
-        draw_text = R.ImageDraw.ImageDraw.text
-
-        def record_text(draw, xy, text, *args, **kwargs):
-            drawn.append(text)
-            return draw_text(draw, xy, text, *args, **kwargs)
-
-        with patch.object(R.ImageDraw.ImageDraw, "text", record_text):
-            path = renderer.render(reply.title, reply.lines, reply.footer)
-
-        fusion_prefix = ("· ⟦w⟧融合选项⟦/w⟧", "· ⟦w⟧Fusion options⟦/w⟧")
-        expected = [line for line in reply.lines if line.startswith(fusion_prefix)]
-        expected.extend(
-            line for line in reply.lines if line.endswith(("切换路线。", "to switch routes."))
-        )
-        expected.append(reply.lines[-1])
-        visible = compact_text("".join(drawn))
-        check(
-            f"{name} 融合选项与正文末行完整绘制",
-            all(compact_text(line.lstrip("·※ ")) in visible for line in expected),
-            str(expected),
-        )
-        if expected_note:
-            check(
-                f"{name} 灵化近战提示完整绘制",
-                expected_note in reply.lines and compact_text(expected_note[2:]) in visible,
-            )
-        check(f"{name} 正文无溢出", bool(path and right_overflow(path)[1] == 0))
-        return path
-
-    class Host(RivenCommands, VisionCommands):
-        cfg = {}
-        damage_engine = SimpleNamespace(
-            ensure_portable=AsyncMock(side_effect=AssertionError("随包命中仍连接引擎"))
-        )
-        riven_sale = SimpleNamespace(
-            lookup=AsyncMock(
-                return_value=sale_source.SaleResult(
-                    "", "ok", sale_source.SaleRow("Burston Prime", "CC CD", "ZOOM", "仅供测试")
-                )
-            )
-        )
-
-    host = Host()
-    request = AsyncMock(side_effect=AssertionError("随包命中仍调用实时接口"))
-    cases = (
-        (
-            "zh_loadout_burston",
-            "配卡推荐 伯斯顿p",
-            (
-                "灵化循环（攒条全弱点）",
-                "随包参考 · 30 秒平均 DPS 830,907",
-                "主要·无情（5级）",
-                "私法 补给（0级，容量 2；套装特效 0 级满收益、省极化）",
-                "武器面板",
-                "灵化进化",
-                "※ 默认展示灵化循环，可加「主射」「灵化形态」切换。",
-            ),
-        ),
-        (
-            "zh_loadout_nikana",
-            "配卡推荐 侍刃p",
-            ("近战·暴露（5级）", "镀层 斩铁", "创口溃烂", "架势　无明制裁", "443,871"),
-        ),
-        (
-            "en_loadout_nikana",
-            "loadoutrecommend Nikana Prime -en",
-            (
-                "Melee Exposure (rank 5)",
-                "Galvanized Steel",
-                "Weeping Wounds",
-                "Stance　Blind Justice",
-                "443,871",
-            ),
-        ),
-        (
-            "zh_traits_boar_31",
-            "词条推荐 野猪 Prime",
-            ("主射 KPM　灵化形态 KPM", "「XX套」为对应元素配装同套对照"),
-        ),
-        (
-            "en_traits_boar_31",
-            "riventraits Boar Prime -en",
-            (
-                "Primary fire KPM　Incarnon form KPM",
-                "named element tags use a matching no-Riven build",
-            ),
-        ),
-        (
-            "zh_traits_braton_31",
-            "词条推荐 布莱顿",
-            ("主射 KPM　灵化形态 KPM", "⟦v⟧腐蚀套⟦/v⟧"),
-        ),
-        (
-            "en_traits_braton_31",
-            "riventraits Braton -en",
-            ("Primary fire KPM　Incarnon form KPM", "⟦v⟧Corrosive⟦/v⟧"),
-        ),
-        (
-            "zh_traits_burston_31",
-            "词条推荐 伯斯顿p",
-            (
-                "※ 按满级 3+1− 中位值试算；「XX套」为对应元素配装同套对照。可加「2+1-」「超宏」「护盾」。",
-                "主射 KPM　灵化形态 KPM",
-                "⟦v⟧腐蚀套⟦/v⟧",
-                "弱点命中",
-                "看手感",
-                "看弹道/衰减",
-                "看续航",
-                "按派系",
-                "未模拟",
-            ),
-        ),
-        (
-            "zh_traits_lenz_31",
-            "词条推荐 楞次弓",
-            ("满级 3+1−", "弹药最大值", "⟦m⟧影响续航⟦/m⟧"),
-        ),
-        (
-            "en_traits_lenz_31",
-            "riventraits Lenz -en",
-            ("Median max-rank 3+1−", "Ammo Maximum", "⟦m⟧Low ammo⟦/m⟧"),
-        ),
-        (
-            "en_traits_burston_31",
-            "riventraits Burston Prime -en",
-            (
-                "※ Median max-rank 3+1− rolls; named element tags use a matching no-Riven build. "
-                'Add "2+1-", "overguard", or "shield".',
-                "⟦v⟧Corrosive⟦/v⟧",
-                "Weakpoint",
-                "Handling",
-                "Ballistics",
-                "Reserve",
-            ),
-        ),
-        (
-            "zh_traits_burston_21",
-            "词条推荐 伯斯顿p 2+1-",
-            (
-                "※ 按满级 2+1− 中位值试算；「XX套」为对应元素配装同套对照。默认看 3+1−，可加「超宏」「护盾」。",
-                "主射 KPM　灵化形态 KPM",
-                "弱点命中",
-                "看组合",
-                "低影响",
-                "需权衡",
-                "高风险",
-                "弱点暴 ⟦v⟧+57.1%⟦/v⟧⟦n⟧（100%弱点）⟦/n⟧",
-            ),
-        ),
-        (
-            "en_traits_burston_21",
-            "riventraits Burston Prime 2+1- -en",
-            (
-                "※ Median max-rank 2+1− rolls; named element tags use a matching no-Riven build. "
-                'The default is 3+1−. Add "overguard" or "shield".',
-                "Primary fire KPM　Incarnon form KPM",
-                "Steel Path Thrax Centurion Lv170",
-                "Fusion traits",
-                "Weak Point Critical Chance ⟦v⟧+57.1%⟦/v⟧ ⟦n⟧(100% weakpoint)⟦/n⟧",
-            ),
-        ),
-        (
-            "zh_traits_akarius_21",
-            "词条推荐 阿利乌双枪 Prime 2+1-",
-            (
-                "· ⟦w⟧融合选项⟦/w⟧  腐蚀 ⟦v⟧+39.8%⟦/v⟧ / "
-                "弱点伤 ⟦v⟧+39.1%⟦/v⟧⟦n⟧（100%弱点）⟦/n⟧ / 弹效 ⟦v⟧+19.8%⟦/v⟧",
-            ),
-        ),
-        (
-            "en_traits_akarius_21",
-            "riventraits Akarius Prime 2+1- -en",
-            (
-                "· ⟦w⟧Fusion options⟦/w⟧  Corrosive ⟦v⟧+39.8%⟦/v⟧ / "
-                "Weak Point Damage ⟦v⟧+39.1%⟦/v⟧ ⟦n⟧(100% weakpoint)⟦/n⟧ / Ammo Efficiency ⟦v⟧+19.8%⟦/v⟧",
-            ),
-        ),
-        (
-            "en_loadout_burston",
-            "loadoutrecommend Burston Prime -en",
-            (
-                "Primary Merciless (rank 5)",
-                "Vigilante Supplies (rank 0, drain 2; full set bonus at rank 0, saves Forma)",
-            ),
-        ),
-    )
-    burston_notes = {
-        "zh": [
-            "※ 弱点边界：仅「弱点伤害/弱点暴击几率」按同套配装 100% 弱点命中单独试算，"
-            "代表满弱点上限，不与躯干词条直比；不含弱点专属换卡/赋能，无弱点攻击（如范围爆炸）不生效。",
-            "※ KPM 为每分钟击杀数。",
-        ],
-        "en": [
-            "※ Weakpoint scope: only Weak Point Damage/Critical Chance use 100% weakpoint hits "
-            "on the same build (upper bound; not directly comparable to body-hit traits); "
-            "excludes weakpoint mod/arcane swaps, and hits without weakpoints (e.g., AoE blasts) gain 0%.",
-            "※ KPM means kills per minute.",
-        ],
-    }
-    output = os.environ.get("SDJK_PORTABLE_VISUAL_DIR")
-    with (
-        tempfile.TemporaryDirectory(prefix="wf-bundled-reference-") as folder,
-        patch.object(portable_riven, "paths", SimpleNamespace(PKG_DATA=fixture)),
-        patch.object(damage_engine, "portable_request", request),
-    ):
+    with tempfile.TemporaryDirectory(prefix="wf-live-trait-") as folder:
         renderer = R.ImageRenderer(Path(folder))
-        for filename, command, labels in cases:
-            lang = filename.split("_")[0]
+        for lang, weapon in (("zh", "执法者"), ("zh-TW", "執法者"), ("en", "Magistar")):
             with _i18n.use_lang(lang):
-                parsed = parse(command)
-                if "loadout" in filename:
-                    reply = await host._h_loadout_recommend(parsed, None, "pc")
-                    numbers = tuple(f"· {i:02d}　" for i in range(1, 9))
-                    slots = [line.split("　") for line in reply.lines if line.startswith(numbers)]
-                    check(
-                        f"{filename} 8/8 槽均有拆卡 DPS",
-                        len(slots) == 8
-                        and all(
-                            len(slot) == 7 and slot[-2].replace(",", "").isdigit() for slot in slots
-                        ),
-                        str(slots),
-                    )
-                else:
-                    reply = await host._h_riven_traits(parsed, None, "pc")
-                    mode_count = 1 if any(name in filename for name in ("lenz", "akarius")) else 3
-                    if "traits_burston" in filename:
-                        notes = [line for line in reply.lines if line.startswith("※")]
-                        check(
-                            f"{filename} 试算口径、弱点边界与 KPM 注释准确",
-                            notes == [labels[0], *burston_notes[lang]],
-                            str(notes),
-                        )
-                    headers = (
-                        ("正词条", "负词条", "融合词条")
-                        if filename.startswith("zh")
-                        else ("Bonuses", "Maluses", "Fusion traits")
-                    )
-                    check(
-                        f"{filename} 场景摘要、三组表和出售参考",
-                        sum(
-                            line.startswith(("◆ 单词条模拟推荐 · ", "◆ Single-trait simulation · "))
-                            for line in reply.lines
-                        )
-                        == mode_count
-                        and all(
-                            any(
-                                line.startswith("◆ ") and f"⟧{label}⟦/" in line
-                                for line in reply.lines
-                            )
-                            for label in headers
-                        )
-                        and reply.lines[-3] in {"◆ 出售参考", "◆ Selling reference"},
-                    )
-                    summaries = [
-                        line
-                        for line in reply.lines
-                        if "⟦w⟧低影响负词条" in line or "⟦w⟧Low-impact maluses" in line
-                    ]
-                    check(
-                        f"{filename} 手感、弹道与备弹词条不进入低影响摘要",
-                        all(
-                            term.casefold() not in line.casefold()
-                            for term in (
-                                "后坐力",
-                                "投射物速度",
-                                "弹药最大值",
-                                "Recoil",
-                                "Projectile",
-                                "Ammo",
-                            )
-                            for line in summaries
-                        ),
-                    )
-                body = "\n".join(reply.lines)
-                check(
-                    f"{filename} 随包内容准确且无空白行",
-                    all(label in body for label in labels)
-                    and all(R._strip_emoji(line)[0].strip("· 　") for line in reply.lines)
-                    and "仅供测试" not in body,
-                    body[:1900],
-                )
+                title = ui("riven.recommend.riven_reroll_suggestions") + " · " + weapon
+                lines = portable_riven.live_trait_lines(magistar_trait_reply(), "3+1-")
                 with patch.object(
                     renderer, "_draw_build_cells", wraps=renderer._draw_build_cells
                 ) as draw_cells:
-                    path = render_sample(renderer, filename, reply)
-                if "traits" in filename:
-                    rows = [call.args[1] for call in draw_cells.call_args_list]
-                    separators = mode_count + 1 if mode_count > 1 else 3
-                    check(
-                        f"{filename} 三组使用同一列坐标且每条词条均分列绘制",
-                        bool(rows)
-                        and len(rows) == sum(line.count("　") == separators for line in reply.lines)
-                        and sum(row["thead"] for row in rows) == 3
-                        and all(row["build_columns"] == rows[0]["build_columns"] for row in rows),
-                    )
-                    lang_index = int(filename.startswith("en"))
-                    if any(name in filename for name in ("boar", "burston")):
-                        invalid = ("灵化无效", "Incarnon N/A")[lang_index]
-                        reserve = ("看续航", "Reserve")[lang_index]
-                        charge = ("仅充能期", "Charge only")[lang_index]
-                        for stat, expected_count in (
-                            ("magazine_capacity", 2),
-                            ("reload_speed", 2),
-                            ("ammo_efficiency", 1),
-                            ("ammo_max", 2),
-                        ):
-                            label = f"⟦w⟧{riven_rating.stat_label(stat, full=True)}⟦/w⟧"
-                            cells = [row["cells"][2:] for row in rows if row["cells"][0] == label]
-                            check(
-                                f"{filename} {stat} 三种模式显示各自的弹药影响",
-                                len(cells) == expected_count
-                                and all(
-                                    incarnon == f"⟦n⟧—⟦/n⟧ ⟦n⟧{invalid}⟦/n⟧"
-                                    and (
-                                        base == f"⟦n⟧—⟦/n⟧ ⟦v⟧{reserve}⟦/v⟧"
-                                        if stat == "ammo_max"
-                                        else base.startswith(("⟦y⟧+", "⟦m⟧-")) and "%⟦/" in base
-                                    )
-                                    and charge in cycle
-                                    for base, incarnon, cycle in cells
-                                ),
-                                str(cells),
-                            )
-                    if any(name in filename for name in ("boar", "braton", "burston")):
-                        tags = tuple(
-                            f"⟦v⟧{label[lang_index]}⟦/v⟧"
-                            for label in riven_rating._ELEMENT_BUILD_LABELS.values()
-                        )
-                        tagged = [
-                            parts
-                            for row in rows
-                            for cell, parts in zip(row["cells"], row["build_cells"], strict=True)
-                            if any(tag in cell for tag in tags)
-                        ]
-                        check(
-                            f"{filename} 元素套标签单行显示",
-                            bool(tagged) and all(len(parts) == 1 for parts in tagged),
-                        )
-                    if "boar" in filename:
-                        compounds = ("corrosive", "viral", "blast", "gas", "magnetic", "radiation")
-                        fusion_tags = {
-                            f"⟦w⟧{riven_rating.stat_label(f'{element}_damage', full=True)}⟦/w⟧": (
-                                f"⟦v⟧{riven_rating._ELEMENT_BUILD_LABELS[element][lang_index]}⟦/v⟧"
-                            )
-                            for element in compounds
-                        }
-                        fusion_rows = [
-                            row["cells"] for row in rows if row["cells"][0] in fusion_tags
-                        ]
-                        check(
-                            f"{filename} 六种复合元素无红色负值且灵化形态有同套标签",
-                            len(fusion_rows) == len(compounds)
-                            and all("⟦m⟧" not in cell for row in fusion_rows for cell in row[2:])
-                            and any(fusion_tags[row[0]] in row[3] for row in fusion_rows),
-                            str(fusion_rows),
-                        )
-                if path and output:
-                    destination = Path(output)
-                    destination.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(path, destination / f"{filename}.png")
-        host.cfg = {"damage_engine_mode": "simulation", "damage_engine_portable_port": 8765}
-        primary = await host._h_riven_traits(parse("词条推荐 伯斯顿p 主射 3+1"), None, "pc")
-        rubico = await host._h_riven_traits(parse("词条推荐 绝路p 2+1"), None, "pc")
-        check(
-            "显式模式和构型短写只显示目标模式，配置引擎也无实时请求",
-            sum("单词条模拟推荐" in line for line in primary.lines) == 1
-            and "词条　牌面中位值　KPM 变化　备注" in primary.lines
-            and not any("灵化" in line for line in primary.lines)
-            and any("2+1−" in line for line in rubico.lines)
-            and not request.await_count
-            and not host.damage_engine.ensure_portable.await_count,
-        )
-        with patch.object(
-            portable_riven, "recommendation_weapons", AsyncMock(return_value=((), {}))
-        ) as live:
-            for option, target in (
-                ("超宏", "带超宏 · 无盾"),
-                ("有盾", "去超宏 · 模拟有盾（基准 3600）"),
-            ):
-                command = f"词条推荐 伯斯顿p 2+1- {option}"
-                reply = await host._h_riven_traits(parse(command), None, "pc")
+                    image = renderer.render(title, lines, "")
+                rows = [call.args[1] for call in draw_cells.call_args_list]
                 check(
-                    f"{command} 命中对应随包表且零实时调用",
-                    any(target in line for line in reply.lines)
-                    and any(line.startswith("※ 按满级 2+1−") for line in reply.lines)
-                    and not live.call_count
-                    and not request.call_count
-                    and not host.damage_engine.ensure_portable.call_count,
+                    f"{lang} 实时词条卡各组共享列坐标，正文完整",
+                    bool(image and right_overflow(image)[1] == 0)
+                    and len(rows) == sum(line.count("　") == 3 for line in lines)
+                    and bool(rows)
+                    and sum(row["thead"] for row in rows) == 2
+                    and all(row["build_columns"] == rows[0]["build_columns"] for row in rows),
                 )
-                render_sample(renderer, command, reply)
-            await host._h_riven_traits(parse("词条推荐 伯斯顿p 2+1- 超宏 护盾"), None, "pc")
-            await host._h_loadout_recommend(parse("配卡推荐 伯斯顿p 百夫长9999"), None, "pc")
-            await host._h_loadout_recommend(
-                parse("配卡推荐 伯斯顿p 赋能 主要·无情 5级"), None, "pc"
-            )
-            await host._h_riven_traits(parse("词条推荐 楞次弓 灵化循环"), None, "pc")
-            check("自定义靶标、辅装和未收录模式进入实时目录", live.await_count == 4)
-        for lang in ("zh", "en"):
-            with _i18n.use_lang(lang):
-                result = {
-                    "evaluationScenario": {"incarnonCycle": True},
-                    "recommendedPositiveTiers": [
-                        {"stats": [{"label": "Reload Speed", "code": "F", "gain": 6.5}]}
-                    ],
-                    "recommendedNegative": [],
-                    "fatalNegative": [],
-                    "fatalNegativeAbove": {},
-                }
-                reply = SimpleNamespace(
-                    title=_i18n.L(
-                        "词条推荐 · 伯斯顿 Prime", "Riven Reroll Suggestions · Burston Prime"
-                    ),
-                    lines=portable_riven.trait_lines(result),
-                    footer="",
-                )
-                note = _i18n.L("仅充能期", "Charge only")
-                check(
-                    f"{lang} 灵化循环保留装填收益并标注充能期",
-                    any("⟦y⟧+6.5%⟦/y⟧" in line for line in reply.lines)
-                    and any(f"⟦v⟧{note}⟦/v⟧" in line for line in reply.lines),
-                )
-                render_sample(renderer, f"{lang}_traits_burston_cycle", reply)
-
-        for lang, labels in (
-            ("zh", ("主射", "灵化形态", "灵化循环")),
-            ("en", ("Primary fire", "Incarnon form", "Incarnon cycle")),
-        ):
-            with _i18n.use_lang(lang):
-                reply = await host._h_riven_traits(parse("词条推荐 Burston Prime"), None, "pc")
-                headings = [line for line in reply.lines if line.startswith(("词条　", "Trait　"))]
-                expected_modes = [f"{label} KPM" for label in labels]
-                check(
-                    f"{lang} Burston Prime 三模式表头使用五列",
-                    bool(headings)
-                    and all(line.split("　")[2:] == expected_modes for line in headings),
-                    str(headings),
-                )
-                for table in ("随包", "实时"):
-                    if table == "实时":
-                        bundled = _i18n.L(
-                            "◆ 随包参考配装 · 全词条", "◆ Bundled reference builds · All traits"
-                        )
-                        live = _i18n.L(
-                            "◆ 实时参考配装 · 全词条", "◆ Live reference builds · All traits"
-                        )
-                        reply.lines[reply.lines.index(bundled)] = live
-                    name = f"{lang} Burston Prime {table}三模式"
-                    with patch.object(R, "MAX_BODY_LINES", 30):
-                        image = render_sample(renderer, name, reply)
-                    with R.Image.open(image) as card:
-                        check(
-                            f"{name} 宽卡在专用上限内",
-                            R.CARD_W_MIN <= card.width <= R.CARD_W_TRAITS_MAX,
-                            str(card.size),
-                        )
-
-        for name, labels in (
-            ("Magistar", ("重击震地", "Heavy slam")),
-            ("Sancti Magistar", ("重击震地", "Heavy slam")),
-            ("Glaive Prime", ("重击投掷", "Glaive throw")),
-            ("Nikana Prime", ("平砍", "Base")),
-        ):
-            for lang, label in zip(("zh", "en"), labels, strict=True):
-                with _i18n.use_lang(lang):
-                    traits = await host._h_riven_traits(parse(f"词条推荐 {name}"), None, "pc")
-                    build = await host._h_loadout_recommend(parse(f"配卡推荐 {name}"), None, "pc")
-                    heading = _i18n.L(
-                        "词条　牌面中位值　KPM 变化　备注", "Trait　Median roll　KPM change　Notes"
-                    )
-                    check(
-                        f"{lang} {name} 默认词条与配卡只显示 {label}",
-                        traits.lines[1].startswith(f"· {label} · ")
-                        and build.lines[0].startswith(f"◆ {label} · ")
-                        and sum(
-                            line.startswith(("◆ 单词条模拟推荐", "◆ Single-trait simulation"))
-                            for line in traits.lines
-                        )
-                        == 1
-                        and heading in traits.lines,
-                    )
-                    note = next(
-                        line
-                        for line in traits.lines
-                        if line.endswith(("切换路线。", "to switch routes."))
-                    )
-                    check(f"{lang} {name} 两张卡均有路线切换注释", note in build.lines)
-                    expected_note = None
-                    if name == "Magistar":
-                        expected_note = _i18n.L(
-                            "※ 灵化近战提示：已计入进化 2–4，进化 1 灵化变身期间的临时加成上游尚未建模，未计入当前数值。",
-                            "※ Incarnon Melee note: Tier 2–4 evolutions are modeled; "
-                            "temporary Tier 1 Incarnon form bonuses are not yet modeled upstream.",
-                        )
-                    render_sample(
-                        renderer, f"{lang} {name} 默认词条", traits, expected_note=expected_note
-                    )
-                    render_sample(
-                        renderer, f"{lang} {name} 默认配卡", build, expected_note=expected_note
-                    )
 
 
-_asyncio.run(_bundled_reference_smoke_cards())
+_live_riven_trait_smoke_cards()
 
 
 with tempfile.TemporaryDirectory(prefix="wf-render-png-lifetime-") as _folder:
@@ -2283,6 +1789,53 @@ def _structured_row_layout():
 
 if R.Image is not None and probe.available:
     _structured_row_layout()
+
+    for lang, label in (("zh", "剩余"), ("en", "Left")):
+        with _i18n.use_lang(lang):
+            value = label + "！" * 18
+            width = text_width(label + "！！")
+            parts = probe._wrap(value, font, width)
+            check(
+                f"{lang} 连续标点保持完整并收在正文宽度内",
+                "".join(parts) == value and all(text_width(part) <= width for part in parts),
+                str(parts),
+            )
+
+    for role, cell in (("value", "1234567890" * 12), ("chip", "[古纪] " * 30)):
+        spec = probe._measure_table(
+            (role,), None, [(0, [cell], "", False)], R._measure_draw(), font, font, font
+        )
+        probe._wrap_cache = {}
+        budget = 2 * text_width("[古纪] ") + 1 if role == "chip" else 180
+        row = probe._plan_card_tables([spec], budget, font, font)[0][0]
+        pieces = row["table_lines"][0]
+        check(
+            f"单独一列仍然超宽时保留并折行 {role}",
+            "".join(pieces).replace(" ", "") == cell.replace(" ", "")
+            and all(text_width(piece) <= budget for piece in pieces)
+            and (
+                role != "chip"
+                or all(
+                    piece.replace("[古纪]", "").strip() == ""
+                    and probe._table_chip_width(R._measure_draw(), font, piece) <= budget
+                    for piece in pieces
+                )
+            ),
+        )
+
+    from unittest.mock import patch
+
+    with R.Image.new("RGB", (64, 32)) as canvas, R.Image.new("RGB", (16, 16), "red") as source:
+        with patch.object(R.Image, "blend", wraps=R.Image.blend) as blend:
+            result = R._with_bg_image(canvas, source, 0)
+            check(
+                "底色不透明度为零时直接交付独立背景层",
+                not blend.called
+                and result.getpixel((63, 31)) == (255, 0, 0)
+                and canvas.getpixel((0, 0)) == (0, 0, 0)
+                and result is not source,
+            )
+            result.close()
 
 if FAILED:
     print(f"FAILED {len(FAILED)}: " + ", ".join(FAILED))

@@ -24,6 +24,8 @@ import sys
 from hashlib import sha256
 import types
 from pathlib import Path
+from random import Random
+from unittest.mock import AsyncMock
 
 from PIL import Image as _PILImage, ImageDraw as _ImageDraw
 
@@ -1112,6 +1114,106 @@ def _rec_obj(vision: dict):
     return o
 
 
+def official_near_name_hints():
+    from core.local_riven_ocr.base_worker import project_semantics
+    from core.commands.riven import _tc_weapon_hint, _RivenInput
+    from core import riven_ocr_reader
+    from unittest.mock import patch
+    import json
+
+    import base64
+    from io import BytesIO
+    from PIL import Image as PILImage
+
+    with PILImage.new("RGB", (240, 320)) as card, BytesIO() as stream:
+        card.save(stream, format="PNG")
+        image_url = "data:image/png;base64," + base64.b64encode(stream.getvalue()).decode()
+
+    names = ("暴击伤害", "多重射击", "毒素伤害")
+    stats = []
+    for sid in ("crit_damage", "multishot", "toxin_damage"):
+        lo, hi = RA.stat_range(sid, "pistol", RA.UNIFIED_DISPOSITION, 3, 0)
+        stats.append((sid, round((lo + hi) / 2, 1)))
+    for raw in ("攬孢", "携孢"):
+        lines = [f"+{value}% {name}" for name, (_, value) in zip(names, stats)]
+        for local in (False, True):
+            data = {
+                "weapon": raw,
+                "lines": lines,
+                "positive": list(zip(names, (v for _, v in stats))),
+                "negative": [],
+            }
+            if local:
+                data, trace = project_semantics({"weapon": raw, "lines": lines})
+                data["_local_ocr"] = {"state": "partial", "trace": trace}
+            host = _rec_obj(data)
+            host.client.resolve_riven_weapon = AsyncMock(return_value=dict(_RecClient._weapon))
+            host._riven_analysis_price = AsyncMock(side_effect=AssertionError("未确认武器不能估价"))
+            result = asyncio.run(
+                host._h_riven_analysis(_FatParsed("紫卡分析"), _FakeImageEvent(), "pc")
+            )
+            body = _txt(result)
+            check(
+                f"{'本地' if local else '云端'}保留 {raw} 并提示数值吻合的官繁候选",
+                all(word in body for word in (raw, "疑似目标武器", "攙孢", "Sporelacer"))
+                and not host.client.resolve_riven_weapon.called
+                and not host._riven_analysis_price.called
+                and not result.actions,
+                body[:180],
+            )
+        typed = _RivenInput("", [], [], 0, None, [])
+        search = asyncio.run(
+            host._finish_riven_analysis(
+                typed,
+                {"weapon": raw, "lines": lines},
+                "pc",
+                False,
+                0,
+                check_only=True,
+                for_search=True,
+            )
+        )
+        check("以图配卡也只提示候选 " + raw, "疑似目标武器" in _txt(search) and not search.actions)
+        single = _rec_obj({})
+        single._image_data_urls = AsyncMock(return_value=[image_url])
+        single.cfg = {"riven_single_ocr": True}
+        single._vision_route_value = lambda key: "fixture"
+        single._try_get_provider = lambda key: object()
+        observation = json.dumps(
+            {"weapon": raw + " Visi-critapha", "stat_lines": lines}, ensure_ascii=False
+        )
+        with patch.object(
+            riven_ocr_reader, "transcribe", AsyncMock(return_value=observation)
+        ) as read:
+            reply = asyncio.run(
+                single._h_riven_analysis(_FatParsed("紫卡分析"), _FakeImageEvent(), "pc")
+            )
+        check(
+            "单渠道保留完整转录并提示官繁候选 " + raw,
+            read.await_count == 1 and "疑似目标武器" in _txt(reply) and not single.client.queries,
+        )
+    # 攻速虽有手枪基值，手枪实际词池只允许射速。
+    wrong_pool = [
+        *stats[:2],
+        (
+            "attack_speed",
+            sum(RA.stat_range("attack_speed", "pistol", RA.UNIFIED_DISPOSITION, 3, 0)) / 2,
+        ),
+    ]
+    check("数值吻合但词条不在类别词池中也不提示", not _tc_weapon_hint("携孢", wrong_pool, []))
+    bad = {
+        "weapon": "攬孢",
+        "positive": [["暴击伤害", 9999], ["多重射击", 100], ["毒素伤害", 80]],
+        "negative": [],
+    }
+    host = _rec_obj(bad)
+    result = asyncio.run(host._h_riven_analysis(_FatParsed("紫卡分析"), _FakeImageEvent(), "pc"))
+    check("一字近名但数值冲突不提示吻合", "疑似目标武器" not in _txt(result))
+
+
+official_near_name_hints()
+
+
 for malformed in (["冰凇"], {"name": "冰凇"}, ""):
     observed = {**_iceq_vision_ok, "weapon": malformed, "lines": _iceq_vision_ok["lines"][1:]}
     for typed in ("", " 冰凇"):
@@ -2102,9 +2204,11 @@ class _OfflineAcceptedWorker:
         }
 
 
-async def _local_worker_handler():
+async def _local_worker_handler(*, fallback=False):
     obj = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
     obj.cfg = {"vision_routes_isolated": True, "scan_cooldown": 0}
+    if fallback:
+        obj.cfg.update(riven_local_cloud_fallback=True, riven_single_ocr=True)
     obj.client = _FakeRivenClient()
     obj.page_size = 12
     obj.local_ocr = _OfflineAcceptedWorker()
@@ -2119,16 +2223,19 @@ async def _local_worker_handler():
 
     obj._image_data_urls = image_urls
     obj._riven_analysis_price = no_price
-    reply = await obj._h_riven_analysis(_FatParsed("紫卡分析"), _FakeImageEvent(), "pc")
+    with _log_patch("core.riven_ocr_reader.read", new=AsyncMock()) as cloud:
+        reply = await obj._h_riven_analysis(_FatParsed("紫卡分析"), _FakeImageEvent(), "pc")
+        cloud.assert_not_awaited()
     return reply, captured
 
 
-_local_reply, _local_saved = asyncio.run(_local_worker_handler())
-check(
-    "本地已接受worker的真实structured.lines保留分析路径",
-    bool(_local_reply.lines) and not _local_reply.raw_text and _local_saved["price_calls"] == 1,
-    _txt(_local_reply),
-)
+for _fallback in (False, True):
+    _local_reply, _local_saved = asyncio.run(_local_worker_handler(fallback=_fallback))
+    check(
+        f"本地已接受 worker 的真实 structured.lines 通过分析，兜底设置={_fallback}",
+        bool(_local_reply.lines) and not _local_reply.raw_text and _local_saved["price_calls"] == 1,
+        _txt(_local_reply),
+    )
 
 
 # 结构修订：页脚只借明确数值元数据锚点；不凭数值或截图位置猜字段。
@@ -2546,6 +2653,40 @@ for _text in ("+73.6% 暴击几率（重击时x2)", "+73.6% 暴击几率(重击�
     check("混用全半角闭合括号保持主体数值", _np == [("crit_chance", 73.6)] and not _nn)
 check("派系名中排版空白可归一", _lookup("对 Grineer 的伤害", _rev) == "damage_vs_grineer")
 
+for _wrap_prefix in ("", "6 ", "🔒", "("):
+    for _wrap_parts, _wrap_op in (
+        (["+221.4% 暴击几率（重", "击时 x2）"], "join_existing_known_annotation"),
+        (["-92.2% 的几率来获得连击", "数"], "join_wrapped_exact_stat_name"),
+    ):
+        _wrapped = [_wrap_prefix + _wrap_parts[0], _wrap_parts[1]]
+        _decoded = RA.decode_riven_lines(
+            _wrapped, lambda name: plugin.WarframeSDJK._stat_id_exact(name, _rev)
+        )
+        check(
+            f"折行精确合并保留前缀、原文及行号：{_wrapped}",
+            _decoded["lines"] == ["".join(_wrapped)]
+            and _decoded["rows"][0]["source_lines"] == [1, 2]
+            and _decoded["rows"][0]["raw_lines"] == _wrapped
+            and _decoded["rows"][0]["operations"] == [_wrap_op],
+            str(_decoded),
+        )
+for _wrapped in (
+    ["6 +221.4% 暴击伤害（重", "击时 x2）"],
+    ["6 -92.2% 的几率来获得连击", "量"],
+    ["6 -92.2% 的几率来获得连击", "数1"],
+    ["6 -92.2% 的几率来获得连击", "（数）"],
+    ["6 +14.8 初始连击", "数"],
+    ["66 -92.2% 的几率来获得连击", "数"],
+):
+    _decoded = RA.decode_riven_lines(
+        _wrapped, lambda name: plugin.WarframeSDJK._stat_id_exact(name, _rev)
+    )
+    check(
+        f"未知整名、已知主体或非单字符前缀保持分行：{_wrapped}",
+        _decoded["lines"] == _wrapped and not any(row["operations"] for row in _decoded["rows"]),
+        str(_decoded),
+    )
+
 
 _outside = _column_base + "\n180,470,24,70,90,未知面板文字"
 _outside_read = plugin.WarframeSDJK._parse_riven_lines_text(_outside)
@@ -2779,6 +2920,32 @@ check(
     not _retry_bad.lines
     and not _retry_bad_saved["parsed"]["_recognition"]["line_recheck"]["adopted"],
 )
+for _extra in ("未知的完整字段", "92.7% 武器后坐力"):
+    _reply, _saved, _ = asyncio.run(
+        _cloud_handler(
+            _cloud_complete, _full_line_text + "\n" + _extra, recheck_text=_full_line_text
+        )
+    )
+    _trace = _saved["parsed"]["_recognition"]["line_recheck"]
+    check(
+        f"独立复读不可抹去额外无符号观察：{_extra}",
+        _trace["original_observed_stat_rows"] == 5
+        and not _trace["adopted"]
+        and not _reply.lines
+        and _saved["price_calls"] == 0,
+    )
+_framed_conflict = "\n".join(("盗贼 Acri-testa", _conflict_text, "精通段位 13"))
+_framed_clean = "\n".join(("盗贼 Acri-testa", _full_line_text, "精通段位 13"))
+_framed_reply, _framed_saved, _ = asyncio.run(
+    _cloud_handler(_cloud_complete, _framed_conflict, recheck_text=_framed_clean)
+)
+_framed_trace = _framed_saved["parsed"]["_recognition"]["line_recheck"]
+check(
+    "独立复读保留正常卡名、段位页脚及四条词条",
+    _framed_trace["adopted"]
+    and _framed_trace["original_observed_stat_rows"] == 4
+    and bool(_framed_reply.lines),
+)
 _retry_conflict, _retry_conflict_saved, _ = asyncio.run(
     _cloud_handler(_cloud_complete, _conflict_text, recheck_text=_conflict_text)
 )
@@ -2991,35 +3158,52 @@ async def _single_ocr_sign_cases():
     title = "赤毒·布拉玛 Acri-testa"
     traits = ["+146.2% 多重射击", "+189.4% 暴击几率", "-92.6% 武器后坐力", "-35.3% 弹匣容量"]
     unsigned = [*traits[:2], "92.6%武器后坐力", traits[3]]
-    buffer = io.BytesIO()
-    _PILImage.new("RGB", (245, 306)).save(buffer, format="PNG")
-    original = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+    color = (124, 42, 192)
+    jpeg_prefix = "data:image/jpeg;base64,"
+    max_jpeg_bytes = 450 * 1024
 
-    def card_text(lines):
-        return "\n".join([title, *lines, "精通段位 13"])
+    def image_url(image, fmt="PNG", **options):
+        with io.BytesIO() as buffer:
+            image.save(buffer, format=fmt, **options)
+            return (
+                f"data:image/{fmt.lower()};base64," + base64.b64encode(buffer.getvalue()).decode()
+            )
+
+    original = image_url(_PILImage.new("RGB", (245, 306), color))
+
+    def card_text(lines, name=title):
+        return "\n".join([name, *lines, "精通段位 13"])
 
     async def validate(data):
-        positive, negative, legal, _ = plugin.WarframeSDJK._riven_lines_legal(data["lines"])
-        return reader.Fields(positive, negative, 0) if legal else None
+        positive, negative, legal, notes = plugin.WarframeSDJK._riven_lines_legal(data["lines"])
+        return reader.Fields(positive, negative, 0) if legal and not notes else None
 
-    async def read_views(first, *, clean=traits, accept=validate):
+    async def read_views(
+        first, *, clean=traits, coords=None, accept=validate, source=original, name=title
+    ):
         captured = []
-        coordinates = "\n".join(
-            f"500,{y},700,35,0,{line}"
-            for y, line in zip((300, 400, 450, 500, 550, 700), (title, *clean, "精通段位 13"))
+        coordinates = (
+            coords
+            if isinstance(coords, str)
+            else "\n".join(
+                f"500,{y},700,35,0,{line}"
+                for y, line in zip(
+                    (300, 400, 450, 500, 550, 700), (name, *(coords or clean), "精通段位 13")
+                )
+            )
         )
-        responses = iter((first, card_text(clean), coordinates))
+        responses = iter((first, card_text(clean, name), coordinates))
 
         async def transcribe(_provider, url, prompt):
             with _PILImage.open(io.BytesIO(reader.decode_image_data_url(url))) as image:
-                captured.append((url, prompt, image.size))
+                captured.append((url, prompt, image.size, image.mode, image.getpixel((0, 0))))
             return next(responses)
 
         with (
             _log_patch.object(reader, "transcribe", side_effect=transcribe),
             _log_patch.object(reader, "analyze_raw", wraps=reader.analyze_raw) as geometry,
         ):
-            data, error = await reader.read(object(), original, accept, "坐标回读")
+            data, error = await reader.read(object(), source, accept, "坐标回读")
         return data, error, captured, geometry
 
     data, error, sent, geometry = await read_views(card_text(unsigned))
@@ -3033,6 +3217,180 @@ async def _single_ocr_sign_cases():
         and not geometry.called,
         str(error or data),
     )
+    check(
+        "245×306 小图首读发送 735×918 彩色 JPEG，增强图发送同尺寸灰度 JPEG",
+        len(sent) == 2
+        and sent[0][0].startswith(jpeg_prefix)
+        and sent[0][1:4] == ("", (735, 918), "RGB")
+        and all(abs(actual - expected) <= 3 for actual, expected in zip(sent[0][4], color))
+        and sent[1][0].startswith(jpeg_prefix)
+        and sent[1][1:4] == ("", (735, 918), "L")
+        and sent[0][0] != sent[1][0],
+    )
+
+    for size in ((500, 700), (720, 900)):
+        full_size = image_url(_PILImage.new("RGB", size, color), "JPEG")
+        data, error, sent, _ = await read_views(card_text(traits), source=full_size)
+        check(
+            f"{size[0]}×{size[1]} 图首读直接发送原始 JPEG",
+            bool(data)
+            and not error
+            and data["_recognition"]["selected_view"] == "original"
+            and len(sent) == 1
+            and sent[0][:4] == (full_size, "", size, "RGB"),
+        )
+
+    small = image_url(_PILImage.new("RGB", (450, 600), color))
+    data, error, sent, _ = await read_views(card_text(traits), source=small)
+    check(
+        "小图首读等比放大后长边上限为 1200",
+        bool(data) and not error and len(sent) == 1 and sent[0][2] == (900, 1200),
+    )
+
+    oversized = image_url(_PILImage.new("RGB", (2400, 1800), color))
+    data, error, sent, _ = await read_views(card_text(traits), source=oversized)
+    check(
+        "2400×1800 首读等比缩至 1800×1350 彩色 JPEG",
+        bool(data)
+        and not error
+        and len(sent) == 1
+        and sent[0][0].startswith(jpeg_prefix)
+        and sent[0][2:4] == ((1800, 1350), "RGB"),
+    )
+
+    noisy = _PILImage.frombytes("L", (840, 840), Random(0).randbytes(840 * 840))
+    large = image_url(noisy)
+    data, error, sent, _ = await read_views(card_text(traits), source=large)
+    check(
+        "840×840 大体积 PNG 首读转为 450 KiB 以内的同尺寸彩色 JPEG",
+        len(reader.decode_image_data_url(large)) > max_jpeg_bytes
+        and bool(data)
+        and not error
+        and len(sent) == 1
+        and sent[0][0].startswith(jpeg_prefix)
+        and sent[0][2:4] == ((840, 840), "RGB")
+        and len(reader.decode_image_data_url(sent[0][0])) <= max_jpeg_bytes,
+    )
+
+    rotated = _PILImage.new("RGB", (720, 900), color)
+    rotated.paste("white", (0, 700, 200, 900))
+    exif = rotated.getexif()
+    exif[274] = 6
+    oriented = image_url(rotated, "JPEG", exif=exif)
+    data, error, sent, _ = await read_views(card_text(unsigned), source=oriented)
+    check(
+        "EXIF 方向为 6 时首读和增强图均顺时针扶正后发送 JPEG",
+        len(reader.decode_image_data_url(oriented)) <= max_jpeg_bytes
+        and bool(data)
+        and not error
+        and len(sent) == 2
+        and sent[0][0].startswith(jpeg_prefix)
+        and sent[0][2:4] == ((900, 720), "RGB")
+        and min(sent[0][4]) >= 250
+        and sent[1][0].startswith(jpeg_prefix)
+        and sent[1][2:4] == ((1800, 1440), "L")
+        and sent[1][4] >= 250,
+    )
+
+    for original_size, expected_size in (((1, 2400), (1, 1800)), ((8000, 1), (1800, 1))):
+        narrow = image_url(_PILImage.new("RGB", original_size, color))
+        image_input_ok = plugin.WarframeSDJK._image_pixels_ok(narrow.split(",", 1)[1])
+        data, error, sent, _ = await read_views(card_text(unsigned), source=narrow)
+        check(
+            f"正常入口接收极窄图 {original_size}，首读和增强保留一个像素的短边",
+            image_input_ok
+            and bool(data)
+            and not error
+            and [view[2] for view in sent] == [expected_size, expected_size],
+        )
+
+    overwide = image_url(_PILImage.new("RGB", (10001, 1), color))
+    data, error, sent, _ = await read_views(card_text(traits), source=overwide)
+    check(
+        "超过收图尺寸上限的极宽图无法进入云端",
+        not plugin.WarframeSDJK._image_pixels_ok(overwide.split(",", 1)[1])
+        and not data
+        and error == "read_failed"
+        and not sent,
+    )
+
+    for invalid in (
+        "https://fake.invalid/?signature=SECRET",
+        "data:image/png;base64,@@@",
+        "data:image/png;base64," + base64.b64encode(b"not an image").decode(),
+    ):
+        with _log_patch.object(reader, "transcribe", return_value=card_text(traits)) as transcribe:
+            data, error = await reader.read(object(), invalid, validate, "坐标回读")
+        check(
+            "不可解码的图片输入在渠道调用前拒绝",
+            not data and error == "read_failed" and not transcribe.called,
+        )
+
+    noise_side = 1800
+    large_noise = _PILImage.frombytes(
+        "L", (noise_side, noise_side), Random(1).randbytes(noise_side * noise_side)
+    )
+    large_url = image_url(large_noise)
+    data, error, sent, geometry = await read_views("", source=large_url)
+    raw = geometry.call_args.args[0] if geometry.called else {}
+    check(
+        "高熵图超体积时重新缩放 RGB 与灰度版本，坐标跟随最终 JPEG 像素",
+        len(reader.decode_image_data_url(image_url(large_noise, "JPEG", quality=75)))
+        > max_jpeg_bytes
+        and bool(data)
+        and not error
+        and len(sent) == 3
+        and all(len(reader.decode_image_data_url(view[0])) <= max_jpeg_bytes for view in sent)
+        and [view[3] for view in sent] == ["RGB", "L", "L"]
+        and all(max(view[2]) < noise_side for view in sent)
+        and (raw.get("width"), raw.get("height")) == sent[2][2],
+        repr([view[2] for view in sent]),
+    )
+
+    transparent = _PILImage.new("RGBA", (720, 900), (255, 0, 0, 0))
+    transparent.paste((255, 255, 255, 255), (200, 300, 520, 600))
+    palette = _PILImage.new("P", (720, 900), 0)
+    palette.putpalette([255, 0, 0, 255, 255, 255])
+    palette.paste(1, (200, 300, 520, 600))
+    for source in (image_url(transparent), image_url(palette, transparency=0)):
+        data, error, sent, _ = await read_views(card_text(unsigned), source=source)
+        check(
+            "透明真彩与调色板 PNG 首读丢弃隐藏颜色，增强图沿用合成底色",
+            bool(data)
+            and not error
+            and len(sent) == 2
+            and sent[0][0].startswith(jpeg_prefix)
+            and sent[0][3:] == ("RGB", (32, 32, 32))
+            and sent[1][3:] == ("L", 0),
+            str([(view[3], view[4]) for view in sent]),
+        )
+
+    cmyk = image_url(_PILImage.new("CMYK", (720, 900), (0, 255, 255, 0)), "JPEG")
+    data, error, sent, _ = await read_views(card_text(traits), source=cmyk)
+    check(
+        "CMYK JPEG 首读转为标准 RGB，保留色彩和尺寸",
+        bool(data)
+        and not error
+        and len(sent) == 1
+        and sent[0][0] != cmyk
+        and sent[0][2:4] == ((720, 900), "RGB")
+        and sent[0][4][0] >= 250
+        and max(sent[0][4][1:]) <= 3,
+    )
+
+    broken_exif = image_url(rotated, "JPEG", exif=b"Exif\x00\x00invalid")
+    data, error, sent, _ = await read_views(card_text(unsigned), source=broken_exif)
+    with _PILImage.open(io.BytesIO(reader.decode_image_data_url(sent[0][0]))) as normalized:
+        check(
+            "方向元数据损坏时保留可解码像素，发送兼容 JPEG 并继续复读",
+            bool(data)
+            and not error
+            and len(sent) == 2
+            and sent[0][0] != broken_exif
+            and "exif" not in normalized.info
+            and normalized.size == (720, 900)
+            and sent[1][2] == (1440, 1800),
+        )
 
     short = ["+60.5% Toxin Damage", traits[1]]
     data, error, sent, _ = await read_views(
@@ -3042,16 +3400,44 @@ async def _single_ocr_sign_cases():
         "两词条卡只漏正号，精确识别英文词条后两次确认", bool(data) and not error and len(sent) == 2
     )
 
+    positive_recoil = [*traits[:2], "+92.6% 武器后坐力", "+35.4% 弹匣容量"]
+    data, error, sent, geometry = await read_views(
+        card_text([*traits[:2], "6+92.6% 武器后坐力", positive_recoil[3]]), clean=positive_recoil
+    )
+    check(
+        "首读把锁图标抄成 6 时，干净增强图通过业务校验后两次确认",
+        bool(data)
+        and not error
+        and data["lines"] == positive_recoil
+        and data["_recognition"]["selected_view"] == "enhanced"
+        and len(sent) == 2
+        and not geometry.called,
+        str(error or data),
+    )
+
+    for first in (
+        [*traits[:2], "6-92.6% 武器后坐力", positive_recoil[3]],
+        [*traits[:2], "6+92.6% 武器后坐力", "-35.4% 弹匣容量"],
+    ):
+        data, error, _, geometry = await read_views(card_text(first), clean=positive_recoil)
+        check(
+            f"首读与复读极性冲突仍拒收 {first[2:]}",
+            not data and error == "unconfirmed" and geometry.called,
+        )
+
     cases = {
         "数值不同": [*unsigned[:2], "92.7%武器后坐力", unsigned[3]],
         "精确数值不同": [*unsigned[:2], "92.600000000000000001%武器后坐力", unsigned[3]],
         "名称不同": [*unsigned[:2], "92.6%武器后坐离", unsigned[3]],
         "另一条带符号的词条名不同": ["+146.2% 多重射机", *unsigned[1:]],
         "词条 ID 不同": [*unsigned[:2], "92.6% 触发几率", unsigned[3]],
-        "少一条": unsigned[:3],
         "只读到一条": traits[:1],
         "只读到标题和段位": [],
-        "多出无符号数字": [*unsigned, "42"],
+        "少一条并混入孤立数字": [*unsigned[:3], "42"],
+        "多出两条孤立数字": [*unsigned, "10", "42"],
+        "多出带百分号的数字": [*unsigned, "10%"],
+        "多出带符号的数字": [*unsigned, "+10"],
+        "多出独立词条名": [*unsigned, "触发几率"],
         "多出未识别数字行": [*unsigned, "123.4 不明词条"],
         "重复词条": [*unsigned, unsigned[2]],
         "明确符号冲突": [*traits[:2], "+ 92.6% 武器后坐力", traits[3]],
@@ -3060,6 +3446,142 @@ async def _single_ocr_sign_cases():
         data, error, _, geometry = await read_views(card_text(first))
         check(f"首读{label}时增强和坐标一致仍拒收", not data and bool(error) and geometry.called)
 
+    data, error, _, geometry = await read_views(card_text(unsigned[:3], "苏普拉 Acri-testa"))
+    check("首读武器标题不同时仍拒收", not data and bool(error) and geometry.called)
+
+    burston, prime = "伯斯顿 Acri-testa", "伯斯顿 Prime Acri-testa"
+    data, error, _, geometry = await read_views(card_text(unsigned, prime), name=burston)
+    check(
+        "同族 Prime 与基础武器标题分歧时待核对",
+        not data and error == "unconfirmed" and geometry.called,
+    )
+    check(
+        "复读保留具体模式，已知中英文名仍可对齐",
+        not reader._same_title(
+            reader.Observation({"weapon": "Catchmoon (Primary)"}),
+            reader.Observation({"weapon": "Catchmoon (Secondary)"}),
+        )
+        and reader._same_title(
+            reader.Observation({"weapon": prime}),
+            reader.Observation({"weapon": "Burston Prime"}),
+        ),
+    )
+
+    for first in (
+        card_text(traits) + "\n" + "\n".join((burston, *traits)),
+        "\n".join((burston, *traits)) + "\n" + card_text(traits),
+    ):
+        data, error, sent, _ = await read_views(first)
+        check(
+            "文字首读出现缺页脚的第二个卡名时阻止采信",
+            not data and error == "multiple_cards" and len(sent) == 1,
+        )
+
+    english_traits = ["+100% Critical Damage", "+120% Multishot"]
+    english_card = "\n".join(("Strun Acri-cron", *english_traits, "MR 9"))
+    english_wrap = "\n".join(("BURSTON Acri-", "testa", *english_traits, "MR 9"))
+    long_english_wrap = "\n".join(("Kuva", "Bramma Acri-", "cron", *english_traits, "MR 9"))
+    for first in (
+        card_text(traits) + "\n" + english_card,
+        card_text(traits) + "\n" + english_card.rsplit("\n", 1)[0],
+        english_wrap + "\n" + long_english_wrap,
+    ):
+        data, error, sent, _ = await read_views(first)
+        check(
+            "中英混排或英文折行的两张卡都在首读拒收",
+            not data and error == "multiple_cards" and len(sent) == 1,
+        )
+    data, error, sent, _ = await read_views(english_wrap)
+    check(
+        "单张英文卡的多行标题单独成立",
+        bool(data) and data.get("weapon_id") == "Burston" and not error and len(sent) == 1,
+        repr(data),
+    )
+
+    for variant in ("海克 Prime Acri-testa", "Hek Prime Acri-testa"):
+        observed = reader.decode_text(card_text(traits, variant))
+        data, error, _, _ = await read_views(card_text(traits, variant), name="海克 Acri-testa")
+        check(
+            "目录缺少明示变体时保留整名，复读基础武器不采信",
+            bool(observed.data)
+            and observed.incomplete_frame
+            and observed.data["weapon"] == variant
+            and "weapon_id" not in observed.data
+            and not data
+            and error == "unconfirmed",
+            repr(observed),
+        )
+
+    for footer in ((), ("精通段位 13",)):
+        coords = "\n".join(
+            f"{x},{y},290,35,0,{line}"
+            for x, card in (
+                (250, (title, *traits, "精通段位 13")),
+                (750, (burston, *traits, *footer)),
+            )
+            for y, line in zip((330, 400, 445, 490, 535, 630), card)
+        )
+        data, error, sent, geometry = await read_views("", coords=coords)
+        check(
+            f"坐标读图报告两张卡，第二张段位页脚存在={bool(footer)}",
+            not data and error == "multiple_cards" and len(sent) == 3 and geometry.called,
+        )
+
+    for first, expected_reason in (
+        (traits, ""),
+        ([*traits[:3], "-35.4% 弹匣容量"], "unconfirmed"),
+    ):
+        data, error, _, _ = await read_views("\n".join((title, *first)))
+        check(
+            "缺页脚的原图仍保留能与增强图核对的文字证据",
+            error == expected_reason
+            and (
+                (not data)
+                if expected_reason
+                else data["_recognition"]["selected_view"] == "enhanced"
+            ),
+        )
+
+    # 首读的 2 正 1 负可通过条数检查，模拟业务进一步核对数值区间后要求复读。
+    async def require_full_card(data):
+        accepted = await validate(data)
+        return accepted if accepted and accepted.signature().total() == 4 else None
+
+    for label, first, accept in (
+        ("漏读带锁的一行", [*traits[:2], traits[3]], require_full_card),
+        ("仅读到两条有效词条", traits[:2], require_full_card),
+        ("漏看符号和一行词条", unsigned[:3], validate),
+        ("四条齐全但夹入边角数字", [*traits, "10"], validate),
+    ):
+        data, error, sent, geometry = await read_views(card_text(first), accept=accept)
+        check(
+            f"首读{label}时两路完整复读一致，采信增强图",
+            not error
+            and bool(data)
+            and data["lines"] == traits
+            and data["_recognition"]["selected_view"] == "enhanced"
+            and len(sent) == 3
+            and sent[0][1:4] == ("", (735, 918), "RGB")
+            and geometry.called,
+            str(error or data),
+        )
+
+    for label, clean, coords in (
+        ("增强和坐标数值不同", traits, [*traits[:3], "-35.4% 弹匣容量"]),
+        ("增强图本身未通过校验", unsigned, traits),
+    ):
+        data, error, _, geometry = await read_views(
+            card_text(unsigned[:3]), clean=clean, coords=coords
+        )
+        check(f"首读少一条且{label}时拒收", not data and bool(error) and geometry.called)
+
+    data, error, _, geometry = await read_views(
+        card_text(unsigned), clean=[*traits, "123.4 不明词条"], coords=traits
+    )
+    check(
+        "增强图有未知词条时完整首读也不能佐证坐标结果", not data and bool(error) and geometry.called
+    )
+
     data, error, sent, geometry = await read_views("")
     raw = geometry.call_args.args[0] if geometry.called else {}
     check(
@@ -3067,9 +3589,9 @@ async def _single_ocr_sign_cases():
         bool(data)
         and not error
         and len(sent) == 3
-        and sent[0] == (original, "", (245, 306))
-        and sent[1][0] == sent[2][0] != original
-        and sent[2][1:] == ("坐标回读", (735, 918))
+        and sent[0][1:4] == ("", (735, 918), "RGB")
+        and sent[1][0] == sent[2][0] != sent[0][0]
+        and sent[2][1:4] == ("坐标回读", (735, 918), "L")
         and (raw["width"], raw["height"]) == (735, 918)
         and raw["rows"][0]["quad"]
         == [
@@ -3086,6 +3608,93 @@ async def _single_ocr_sign_cases():
 
     data, error, _, _ = await read_views(card_text(unsigned), accept=reject)
     check("无通过业务校验的结果时漏符号仍拒收", not data and bool(error))
+
+    from core.parser import parse
+
+    secret = "Authorization: Bearer PRIVATE_TOKEN https://fake.invalid/?signature=SECRET"
+    obj = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
+    obj.cfg = {
+        "riven_single_ocr": True,
+        "vision_provider_id_riven": "offline/single",
+        "vision_routes_isolated": True,
+    }
+    obj._try_get_provider = lambda _: object()
+    obj._image_data_urls = AsyncMock(return_value=[original])
+    obj._safe_sender = lambda _: "online-test-user"
+    obj.client = _FakeRivenClient()
+    obj._riven_analysis_price = AsyncMock()
+    for phase in ("请求", "业务校验"):
+        provider_error = RuntimeError(secret) if phase == "请求" else None
+        obj.client.wm_riven_weapons = AsyncMock(side_effect=RuntimeError(secret))
+        with (
+            _log_patch.object(reader.logger, "warning") as warning,
+            _log_patch.object(
+                reader, "transcribe", return_value=card_text(traits), side_effect=provider_error
+            ) as transcribe,
+        ):
+            reply = await obj._h_riven_analysis(parse("紫卡分析"), _FakeImageEvent(), "pc")
+        check(
+            f"单路{phase}异常走实际指令的脱敏回退并返还冷却",
+            reply.raw_text == reader.reason_message("read_failed")
+            and warning.call_args.args[1:] == ("original", "RuntimeError")
+            and not warning.call_args.kwargs
+            and secret not in repr(warning.call_args_list)
+            and transcribe.await_count == 1
+            and not obj._vision_last("riven")
+            and obj._riven_analysis_price.await_count == 0,
+        )
+
+    rifle = {**_FakeRivenClient._weapon, "riven_type": "rifle", "group": "primary"}
+    base_entry = {**rifle, "zh": "伯斯顿", "en": "Burston", "url_name": "burston"}
+    prime_entry = {
+        **rifle,
+        "zh": "伯斯顿 Prime",
+        "en": "Burston Prime",
+        "url_name": "burston_prime",
+    }
+    obj.client.wm_riven_weapons = AsyncMock(return_value=[base_entry, prime_entry])
+    obj.client.resolve_riven_weapon = AsyncMock(
+        side_effect=lambda name: prime_entry if name == "Burston Prime" else base_entry
+    )
+    obj._riven_analysis_price.return_value = None
+    prime_text = card_text(["+178.2% 暴击几率", "+106.9% 多重射击"], prime)
+    with _log_patch.object(reader, "transcribe", return_value=prime_text) as transcribe:
+        await obj._h_riven_analysis(parse("紫卡分析"), _FakeImageEvent(), "pc")
+    check(
+        "单路首读已确认的 Prime 身份经真实指令传给武器解析",
+        transcribe.await_count == 1
+        and [call.args[0] for call in obj.client.resolve_riven_weapon.await_args_list]
+        == ["Burston Prime", "Burston Prime"],
+        repr(obj.client.resolve_riven_weapon.await_args_list),
+    )
+
+    obj.client.resolve_riven_weapon.reset_mock()
+    obj._riven_analysis_price.reset_mock()
+    typed = obj._riven_text_input(parse("紫卡分析"))
+    card_stats = ["+178.2% 暴击几率", "+106.9% 多重射击"]
+    for title in ("伯斯顿 Prlme Acri-cron", "伯斯顿Prlme Acri-cron", "伯斯顿 Prlme"):
+        single = reader.decode_text(card_text(card_stats, title))
+        dual = {
+            "weapon": title,
+            "positive": [["暴击几率", 178.2], ["多重射击", 106.9]],
+            "lines": card_stats,
+            "_line_decode": {"rows": [{"text": title}]},
+        }
+        for label, observation in (
+            ("单路", single.data),
+            ("双路", dual),
+            ("双路窄读", {**dual, "weapon": "伯斯顿"}),
+        ):
+            reply = await obj._finish_riven_analysis(typed, observation, "pc", False, 0)
+            check(
+                f"{label}保留未知标题片段 {title} 并待核对",
+                single.incomplete_frame
+                and bool(single.data)
+                and single.data["weapon"] == title
+                and "待核对" in reply.raw_text
+                and obj.client.resolve_riven_weapon.await_count == 0
+                and obj._riven_analysis_price.await_count == 0,
+            )
 
 
 asyncio.run(_single_ocr_sign_cases())
@@ -3136,13 +3745,16 @@ async def _upgrade_preview_cases():
         "riven_single_ocr": True,
         "vision_provider_id_riven": "offline/single",
         "scan_cooldown": 0,
-        "damage_engine_mode": "simulation",
-        "damage_engine_portable_port": 8765,
+        "damage_engine_url": "https://engine.example.test",
     }
     obj._try_get_provider = lambda _: object()
 
+    with io.BytesIO() as buffer:
+        _PILImage.new("RGB", (4, 4), "purple").save(buffer, format="PNG")
+        test_image = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
     async def image_urls(_event):
-        return ["mock-image"]
+        return [test_image]
 
     obj._image_data_urls = image_urls
     event = _FakeImageEvent()
@@ -3162,8 +3774,22 @@ async def _upgrade_preview_cases():
         )
 
     obj.cfg["riven_single_ocr"] = False
+    unordered = {"rows": [{"text": text} for text in ("▶", "18", "10")]}
     for observed in (
         {"_local_ocr": {"state": "partial", "raw": {"rows": [{"text": "10 ▶ 18"}]}}},
+        {
+            "_local_ocr": {
+                "state": "partial",
+                "raw": unordered,
+                "trace": {"diagnostics": {"upgrade_preview_ids": [0, 1, 2]}},
+            }
+        },
+        {
+            "_local_ocr": {
+                "state": "partial",
+                "local_verification": {"raw": unordered, "upgrade_preview_ids": [0, 1, 2]},
+            }
+        },
         {
             **payload,
             "lines": traits,
@@ -3177,8 +3803,10 @@ async def _upgrade_preview_cases():
     ):
         with _log_patch.object(obj, "_extract_riven_from_image", return_value=observed):
             build = await obj._h_loadout_recommend(parse("配卡推荐"), event, "pc")
+            scan = await obj._h_riven_analysis(parse("紫卡分析"), event, "pc")
         check(
-            "本地原文或被复读替换的箭头仍阻止配卡", build.raw_text == RA.UPGRADE_PREVIEW_MESSAGE[0]
+            "本地布局、卡区复读或云端行读的箭头仍阻止配卡与紫卡分析",
+            build.raw_text == scan.raw_text == RA.UPGRADE_PREVIEW_MESSAGE[0],
         )
 
     scan = await obj._h_riven_analysis(parse("紫卡分析 伯斯顿 10 -> 18"), None, "pc")
@@ -3190,6 +3818,43 @@ async def _upgrade_preview_cases():
 
 
 asyncio.run(_upgrade_preview_cases())
+
+from core.commands.vision import VisionCommands  # noqa: E402
+from core.riven_ocr_reader import decode_text  # noqa: E402
+from test_local_riven_ocr import TC_CARD_CASES  # noqa: E402
+
+for _id, _title, _stats, _positive_ids, _negative_ids, _companion in TC_CARD_CASES:
+    _observation = decode_text(
+        "\n".join((*_title, *_stats, f"精通段位13 {_companion}", "內融 5000", "循環次數 8", "確認"))
+    )
+    _data = _observation.data or {}
+    _positive, _negative, _legal, _notes = VisionCommands._riven_lines_legal(_data.get("lines", []))
+    check(
+        f"官繁雲端讀卡 {_id} 的英文身份、詞條與頁腳",
+        _data.get("weapon_id") == _id
+        and _data.get("mastery_rank") == 13
+        and _legal
+        and not _notes
+        and tuple(sid for sid, _ in _positive) == _positive_ids
+        and tuple(sid for sid, _ in _negative) == _negative_ids,
+        repr((_data, _positive, _negative, _notes)),
+    )
+
+_structured_tc = decode_text(
+    json.dumps(
+        {
+            "weapon": "勾瘩 孢索肢囊 Sati-\ncaritis",
+            "stat_lines": ["+82% 裝填速度", "+55% 彈藥效率", "精通段位10", "09 G", "極性", "確認"],
+        }
+    )
+)
+check(
+    "官繁 JSON 保留雙行標題並去除段位和循環號",
+    _structured_tc.data is not None
+    and _structured_tc.data["weapon_id"] == "Coda Bassocyst"
+    and _structured_tc.data["lines"] == ["+82% 裝填速度", "+55% 彈藥效率"],
+    repr(_structured_tc),
+)
 
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")

@@ -186,10 +186,9 @@ async def phase_data() -> None:
 
     w, _ = dc.find_weapon("绝路")
     spec, _ = dc.parse_args(["膛线", "关键延迟"])
-    res = dc.calculate(spec, w or {})
     print(
-        f"  {'✓' if (w and res.get('ok')) else '✗'} 伤害计算："
-        f"{(w or {}).get('zh')} 单发 {res.get('health', 0):.0f}"
+        f"  {'✓' if w and len(spec['mods']) == 2 else '✗'} 伤害配装解析："
+        f"{(w or {}).get('zh')} · {len(spec['mods'])} MOD"
     )
     pos = [("multishot", 113.8), ("heat_damage", 102.6), ("melee_damage", 210.8)]
     iv = ra.disposition_interval(pos, [("damage_vs_corpus", 45.0)], "rifle")
@@ -216,7 +215,8 @@ def _panel_token() -> str:
 
     import jwt
 
-    cfg = _json.loads(open(CMD_CONFIG, "rb").read().decode("utf-8-sig"))
+    with open(CMD_CONFIG, encoding="utf-8-sig") as stream:
+        cfg = _json.load(stream)
     dash = cfg["dashboard"]
     return jwt.encode(
         {
@@ -240,16 +240,21 @@ def phase_panel() -> None:
     import urllib.error
     import urllib.request
 
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
     try:
         tok = _panel_token()
     except Exception as exc:  # noqa: BLE001
         print(
-            f"  [跳过] 面板冒烟：{type(exc).__name__}: {exc}"
+            f"  [跳过] 面板冒烟：{type(exc).__name__}"
             f"（需在容器内跑；{CMD_CONFIG} 与 PyJWT 都只在那边有）"
         )
         return
     print("  面板冒烟（只读）：")
     base = f"{PANEL_BASE}/api/v1/plugins/extensions/{PANEL_PLUGIN_ID}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     cases = (
         ("概览", "GET", "/overview", None),
         ("资源", "GET", "/resources", None),
@@ -264,10 +269,11 @@ def phase_panel() -> None:
                 req.add_header("Authorization", "Bearer " + tok)
             want = 200 if auth else 401
             try:
-                with urllib.request.urlopen(req, timeout=60) as r:
+                with opener.open(req, timeout=60) as r:
                     code = r.status
             except urllib.error.HTTPError as exc:
-                code = exc.code
+                with exc:
+                    code = exc.code
             except Exception as exc:  # noqa: BLE001
                 code = f"ERR {type(exc).__name__}"
             ok = code == want

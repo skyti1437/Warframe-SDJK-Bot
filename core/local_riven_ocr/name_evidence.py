@@ -7,16 +7,30 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
+from .. import riven_analysis
+from ..riven_analysis import embedded_stat_row
 from .annotation_fields import exact_annotated_name
 
 
 _NUMBER = r"\d+(?:[.,]\d+)?"
-_UNIT = r"[%\uff05米秒ms]?"
+_UNIT = r"(?:公尺|[%％米秒°]|(?:ms|m|s)(?![a-z]))?"
 # 证据层不猜测任意前导符号是不是图标：解释不了的前缀交给 partial。
 _DECORATION = r"\s*"
 _POLARITY = r"[+＋\-−–—－]|负|[x×]"
 _SIGN = r"[+＋\-−–—－]"
+_PERCENT_STATS = riven_analysis._PCT_IDS | riven_analysis._PCT_UNIT_ONLY
+_UNIT_STATS = {
+    "公尺": ("range", "punch_through"),
+    "米": ("range", "punch_through"),
+    "m": ("range", "punch_through"),
+    "秒": ("combo_duration",),
+    "s": ("combo_duration",),
+    "°": ("melee_parry_angle",),
+    "%": _PERCENT_STATS,
+    "％": _PERCENT_STATS,
+}
 _LEADING = re.compile(
     rf"^(?P<decoration>{_DECORATION})(?P<polarity>{_POLARITY})\s*"
     rf"(?P<number>{_NUMBER})\s*(?P<unit>{_UNIT})\s*(?P<name>\S.*?)\s*$",
@@ -38,6 +52,10 @@ def _extract(line):
     """只取数值边界之外的完整原文片段；失败时保留 unknown。"""
     if not isinstance(line, str):
         return None, None, "unknown"
+    if embedded_stat_row(line):
+        start = len(line) - len(line.lstrip())
+        end = len(line.rstrip())
+        return line[start:end], [start, end], "embedded_stat_numeric"
     for label, pattern in (
         ("leading_numeric", _LEADING),
         ("trailing_numeric", _TRAILING),
@@ -73,6 +91,12 @@ def _source(source, line):
 def _lookup(name, exact, fuzzy):
     if name is None:
         return "unknown", None, None, None
+    if embedded := embedded_stat_row(name):
+        required_sid, match = embedded
+        base = re.sub(r"\s+", "", match["first"] + match["last"])
+        if exact(base) == required_sid:
+            return "exact", required_sid, base, "embedded_stat_numeric"
+        return "unknown", None, name, None
     annotation, annotated_sid, base_name = exact_annotated_name(name, exact)
     if annotation["present"]:
         if annotated_sid:
@@ -88,6 +112,34 @@ def _lookup(name, exact, fuzzy):
                 return "exact", sid, candidate, normalization
     sid = fuzzy(name)
     return ("fuzzy", sid, name, "none") if sid else ("unknown", None, name, "none")
+
+
+def _numeric_matches(line, span, extraction, sid, side, value):
+    """把显示的单位、符号和数值直接与槽位对拍，防止宽松业务解析替换原读数。"""
+    if extraction == "embedded_stat_numeric":
+        token = embedded_stat_row(line)[1]["value"]
+    else:
+        token = line[: span[0]] if extraction == "leading_numeric" else line[span[1] :]
+    token = re.sub(r"\s+", "", token).casefold()
+    if multiplier := re.fullmatch(rf"(?:[x×]({_NUMBER})|({_NUMBER})[x×])", token):
+        factor = float((multiplier[1] or multiplier[2]).replace(",", "."))
+        if not sid.startswith("damage_vs_") or not riven_analysis.is_faction_mult(factor):
+            return False
+        magnitude, negative = riven_analysis.faction_mult_to_mag(factor)
+    else:
+        match = re.fullmatch(rf"({_SIGN}|负)({_NUMBER})({_UNIT})", token)
+        if not match:
+            return False
+        sign, number, unit = match.groups()
+        if unit and sid not in _UNIT_STATS.get(unit, ()):
+            return False
+        magnitude = Decimal(number.replace(",", "."))
+        negative = sign not in ("+", "＋")
+    if riven_analysis.is_negative_only(sid):
+        negative = True
+    elif riven_analysis.is_inverted(sid):
+        negative = not negative
+    return (side == "negative") == negative and Decimal(str(magnitude)) == Decimal(str(value))
 
 
 def assess_lines(lines, line_sources, semantics, *, exact, fuzzy, parse, render, one_edit=None):
@@ -118,10 +170,43 @@ def assess_lines(lines, line_sources, semantics, *, exact, fuzzy, parse, render,
         )
         name, span, extraction = _extract(line)
         status, sid, lookup_name, normalization = _lookup(name, exact, fuzzy)
+        if (
+            status != "exact"
+            and name
+            and name.startswith("米")
+            and extraction == "leading_numeric"
+            and re.search(r"[%％]\s*$", line[: span[0]])
+            and (element := exact(name[1:].lstrip()))
+            and element.endswith("_damage")
+            and element.split("_", 1)[0]
+            in {
+                "slash",
+                "impact",
+                "puncture",
+                "heat",
+                "cold",
+                "toxin",
+                "electric",
+                "gas",
+                "corrosive",
+                "viral",
+                "radiation",
+                "blast",
+                "magnetic",
+            }
+        ):
+            status, sid = "normalized", element
+            lookup_name, normalization = name[1:].lstrip(), "element_icon_after_percent"
         name_match = None
         if status == "fuzzy" and one_edit is not None:
             name_match = one_edit(name)
-            if name_match.get("method") == "one_edit" and name_match.get("sid") == sid:
+            # 数字、符号和多余的单位可能来自第二个读数或页脚，不可当成词名错字。
+            if (
+                name_match.get("method") == "one_edit"
+                and name_match.get("sid") == sid
+                and all(ch.isalpha() or ch.isspace() for ch in name)
+                and not re.search(r"^(?:米|秒|公尺)|(?:米|秒|公尺)$", name)
+            ):
                 status, normalization = "normalized", "unique_one_edit"
                 lookup_name = name_match["matched_name"]
         parsed_positive, parsed_negative, notes = parse(line)
@@ -142,6 +227,7 @@ def assess_lines(lines, line_sources, semantics, *, exact, fuzzy, parse, render,
                 pair = [side, parsed_sid, value]
                 semantic_matched = (
                     sid == parsed_sid
+                    and _numeric_matches(line, span, extraction, sid, side, value)
                     and position < len(expected[side])
                     and list(expected[side][position]) == [parsed_sid, value]
                 )

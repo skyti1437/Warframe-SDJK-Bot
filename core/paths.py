@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 from functools import lru_cache, wraps
 from pathlib import Path
@@ -145,10 +146,10 @@ def _cached_json(path, *, validate=False, share_data=True):
             return data
 
 
-def load_json(path, *, required: bool = False) -> Any:
-    """按文件身份与修改戳缓存只读 JSON，同一版本的读者共享一个对象。"""
+def load_json(path, *, required: bool = False, retain: bool = True) -> Any:
+    """共享同版只读 JSON；仅取投影的读者可跳过冷读后的整表驻留。"""
     try:
-        return _cached_json(path)
+        return _cached_json(path, share_data=retain)
     except (OSError, ValueError):
         if required:
             raise
@@ -194,22 +195,37 @@ def table_index(*names: str):
     return decorate
 
 
-def atomic_write_text(path, text: str, encoding: str = "utf-8") -> None:
-    """原子写文本：同目录临时文件写完再 ``os.replace``（写一半崩溃不会留下半截 JSON）。
-
-    临时名带 pid，避免同进程外的并发写撞名；失败时清掉临时文件并原样抛出。
-    """
+def atomic_write_text(
+    path, text: str, encoding: str = "utf-8", *, sync=False, replace=None
+) -> None:
+    """通过同目录独占临时文件提交文本；失败时保留旧件。"""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    tmp = None
     try:
-        tmp.write_text(text, encoding=encoding)
-        os.replace(tmp, p)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding=encoding,
+            dir=p.parent,
+            prefix=f".{p.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            tmp = Path(stream.name)
+            stream.write(text)
+            if sync:
+                stream.flush()
+                os.fsync(stream.fileno())
+        if replace is None:
+            tmp.replace(p)
+        else:
+            replace(tmp, p)
     except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
         raise
 
 

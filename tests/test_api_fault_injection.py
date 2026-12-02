@@ -3,12 +3,13 @@
 
 模拟上游数据源各类故障（超时 / 断网 / 非标准 JSON / 空数据 / 限速），
 验证插件的容错重试、单飞缓存与降级提示是否符合预期。
-所有 Mock 只打在系统边界（client._http.get），不碰内部实现。
+所有 Mock 只打在系统边界（HTTP 响应），不碰内部实现。
 """
 
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import sys
 from pathlib import Path
@@ -35,22 +36,23 @@ def check(name: str, cond: bool, detail: str = ""):
         FAILED.append(name)
 
 
-class FakeResponse:
-    """模拟 httpx.Response 的最小替身。"""
-
+class FakeResponse(httpx.Response):
     def __init__(self, status: int = 200, payload=None, bad_json: bool = False):
-        self.status_code = status
-        self._payload = payload
-        self._bad_json = bad_json
+        super().__init__(
+            status, content=b"<html>503</html>" if bad_json else json.dumps(payload).encode()
+        )
 
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise httpx.HTTPStatusError(f"{self.status_code}", request=None, response=None)
 
-    def json(self):
-        if self._bad_json:
-            raise json.JSONDecodeError("Expecting value", "<html>503</html>", 0)
-        return self._payload
+def mock_get(client, handler):
+    client.get = handler
+
+    @asynccontextmanager
+    async def stream(method, url, **kwargs):
+        response = await client.get(url, **kwargs)
+        response.request = httpx.Request(method, url)
+        yield response
+
+    client.stream = stream
 
 
 def make_client(**kw) -> WarframeClient:
@@ -66,7 +68,7 @@ async def t_timeout():
         raise httpx.ReadTimeout("read timed out")
 
     c = make_client()
-    c._http.get = boom
+    mock_get(c._http, boom)
     try:
         await c._fetch_json("https://x.test/ws", ttl=30, retries=2)
         check("超时最终抛 WarframeAPIError", False, "未抛出")
@@ -85,7 +87,7 @@ async def t_connect_error():
         raise httpx.ConnectError("connection refused")
 
     c = make_client()
-    c._http.get = boom
+    mock_get(c._http, boom)
     try:
         await c._fetch_json("https://x.test/ws", ttl=30, retries=1)
         check("断网最终抛 WarframeAPIError", False, "未抛出")
@@ -104,7 +106,7 @@ async def t_bad_json():
         return FakeResponse(200, bad_json=True)
 
     c = make_client()
-    c._http.get = bad
+    mock_get(c._http, bad)
     try:
         await c._fetch_json("https://x.test/ws", ttl=30, retries=2)
         check("非标准 JSON 最终抛 WarframeAPIError", False, "未抛出")
@@ -123,7 +125,7 @@ async def t_404_no_retry():
         return FakeResponse(404)
 
     c = make_client()
-    c._http.get = nf
+    mock_get(c._http, nf)
     try:
         await c._fetch_json("https://x.test/gone", ttl=30, retries=2)
         check("404 抛 WarframeAPIError", False, "未抛出")
@@ -145,7 +147,7 @@ async def t_429_then_ok():
         return FakeResponse(200, payload={"ok": True})
 
     c = make_client()
-    c._http.get = limited
+    mock_get(c._http, limited)
     data = await c._fetch_json("https://x.test/wm", ttl=30, retries=2)
     check("429×2 后成功返回数据", data == {"ok": True}, str(data))
     check("429 路径共尝试 3 次", calls["n"] == 3, f"实际 {calls['n']}")
@@ -172,7 +174,7 @@ async def t_empty_data():
         return FakeResponse(200, payload={})
 
     c = make_client()
-    c._http.get = empty_dict
+    mock_get(c._http, empty_dict)
     try:
         await c._de_bundle()
         check("DE 源返回空 dict → 抛降级提示", False, "未抛出")
@@ -184,7 +186,7 @@ async def t_empty_data():
     async def empty_fissures(*a, **k):
         return FakeResponse(200, payload=community_payload())
 
-    c2._http.get = empty_fissures
+    mock_get(c2._http, empty_fissures)
     data = await c2.worldstate("pc", "fissures")
     check("warframestat 有效整包的空裂隙列表保留来源", data == [] and "warframestat" in data.source)
     await c.close()
@@ -215,7 +217,7 @@ async def t_community_contract_guard():
                 else community_payload(),
             )
 
-        client.http.get = respond
+        mock_get(client.http, respond)
         try:
             with patch("core.api_client.asyncio.sleep", new=AsyncMock()):
                 sections = _WORLDSTATE_BUNDLE_SECTIONS if fault != "missing" else ("calendar",)
@@ -259,7 +261,7 @@ async def t_singleflight_failure():
         raise httpx.ConnectError("down")
 
     c = make_client()
-    c._http.get = boom
+    mock_get(c._http, boom)
     results = await asyncio.gather(
         *[c._fetch_json("https://x.test/ws", ttl=30, retries=0) for _ in range(10)],
         return_exceptions=True,
@@ -288,7 +290,7 @@ async def t_cache_hit():
         return FakeResponse(200, payload={"v": 1})
 
     c = make_client()
-    c._http.get = ok
+    mock_get(c._http, ok)
     a = await c._fetch_json("https://x.test/cache", ttl=30)
     b = await c._fetch_json("https://x.test/cache", ttl=30)
     check("TTL 内第二次走缓存", calls["n"] == 1 and a == b, f"calls={calls['n']}")
@@ -321,7 +323,7 @@ async def t_future_exception_consumed():
             await asyncio.sleep(0)
             raise httpx.ConnectError("down")
 
-        c._http.get = boom
+        mock_get(c._http, boom)
         try:
             await c._fetch_json("https://x.test/fut", ttl=30, retries=0)
         except WarframeAPIError:
@@ -375,7 +377,7 @@ async def t_wm_retry_pacing():
         return FakeResponse(429)
 
     c = make_client()
-    c._http.get = always_429
+    mock_get(c._http, always_429)
     try:
         await c._fetch_json("https://x.test/wm429", ttl=30, retries=2, wm_rate_limit=True)
         check("WM 429 抛出", False, "未抛出")
@@ -393,7 +395,7 @@ async def t_wm_retry_pacing():
         return FakeResponse(429)
 
     c2 = make_client()
-    c2._http.get = raw_429
+    mock_get(c2._http, raw_429)
     try:
         await c2._fetch_json("https://x.test/raw429", ttl=30, retries=2)
         check("非 WM 429 抛出", False, "未抛出")
@@ -410,7 +412,7 @@ async def t_wm_retry_pacing():
 
     c3 = make_client()
     c3.WM_RETRY_BACKOFF_S = 0.01
-    c3._http.get = boom
+    mock_get(c3._http, boom)
     try:
         await c3._fetch_json("https://x.test/wmto", ttl=30, retries=2, wm_rate_limit=True)
         check("WM 超时抛出", False, "未抛出")
@@ -482,6 +484,17 @@ def t_public_error_text():
             "http" not in got and "172.17" not in got and "8191" not in got,
             got,
         )
+    from core.i18n import use_lang
+
+    for lang in ("zh", "en", "zh-tw"):
+        with use_lang(lang):
+            text = public_error_text(
+                RuntimeError("credential=TOKEN_FIXTURE user=USER_FIXTURE path=runtime-fixture.txt")
+            )
+            check(
+                f"{lang} 未知异常使用安全默认提示",
+                bool(text) and "FIXTURE" not in text and "runtime-fixture.txt" not in text,
+            )
 
 
 class VirtualWMClock:
@@ -504,11 +517,13 @@ async def virtual_wm_test(test):
     from unittest.mock import patch
 
     clock = VirtualWMClock()
-    real_get = httpx.AsyncClient.get
+    real_stream = httpx.AsyncClient.stream
 
-    async def virtual_http_get(client, *args, **kwargs):
+    @asynccontextmanager
+    async def virtual_http_stream(client, *args, **kwargs):
         try:
-            return await real_get(client, *args, **kwargs)
+            async with real_stream(client, *args, **kwargs) as response:
+                yield response
         finally:
             # 假HTTP保留1ms往返耗时，避免连续成功拍卖成为零RTT的15秒边界。
             clock.value += 0.001
@@ -516,7 +531,7 @@ async def virtual_wm_test(test):
     with (
         patch("core.api_client.time", SimpleNamespace(monotonic=clock.monotonic, time=time.time)),
         patch("core.api_client.asyncio.sleep", clock.sleep),
-        patch.object(httpx.AsyncClient, "get", virtual_http_get),
+        patch.object(httpx.AsyncClient, "stream", virtual_http_stream),
     ):
         await test()
 
@@ -723,16 +738,19 @@ async def t_bounty_bad_cycle():
         ),
     ]
     c = make_client()
-    c.http.get = AsyncMock(
-        side_effect=[
-            *(
-                httpx.Response(
-                    200, content=body, request=httpx.Request("GET", "https://oracle.test")
-                )
-                for body in bad
-            ),
-            FakeResponse(payload=good),
-        ]
+    mock_get(
+        c.http,
+        AsyncMock(
+            side_effect=[
+                *(
+                    httpx.Response(
+                        200, content=body, request=httpx.Request("GET", "https://oracle.test")
+                    )
+                    for body in bad
+                ),
+                FakeResponse(payload=good),
+            ]
+        ),
     )
     try:
         for index, _ in enumerate(bad, 1):
@@ -815,13 +833,16 @@ async def t_bounty_baseline_recovery():
     expiry = int((time() + 3600) * 1000)
     first = {"expiry": expiry, "bounties": BOUNTY_GROUPS}
     later = {**first, "expiry": expiry + 900000}
-    c.http.get = AsyncMock(
-        side_effect=[
-            FakeResponse(payload=first),
-            FakeResponse(payload={**later, "bounties": {}}),
-            FakeResponse(payload={**later, "expiry": float("inf")}),
-            FakeResponse(payload=later),
-        ]
+    mock_get(
+        c.http,
+        AsyncMock(
+            side_effect=[
+                FakeResponse(payload=first),
+                FakeResponse(payload={**later, "bounties": {}}),
+                FakeResponse(payload={**later, "expiry": float("inf")}),
+                FakeResponse(payload=later),
+            ]
+        ),
     )
     try:
         with TemporaryDirectory() as tmp:
@@ -871,11 +892,14 @@ async def t_wm_item_rows():
     ]
     c = make_client()
     c.WM_MIN_INTERVAL_S = 0
-    c.http.get = AsyncMock(
-        side_effect=[
-            *(FakeResponse(payload={"data": data}) for data in ({}, [], bad_rows)),
-            FakeResponse(payload={"data": [*bad_rows, good]}),
-        ]
+    mock_get(
+        c.http,
+        AsyncMock(
+            side_effect=[
+                *(FakeResponse(payload={"data": data}) for data in ({}, [], bad_rows)),
+                FakeResponse(payload={"data": [*bad_rows, good]}),
+            ]
+        ),
     )
     try:
         for _ in range(3):
@@ -921,7 +945,7 @@ async def t_wm_set_parts_refresh():
 
         c = make_client()
         c.WM_MIN_INTERVAL_S = 0
-        c.http.get = AsyncMock(side_effect=get)
+        mock_get(c.http, AsyncMock(side_effect=get))
         try:
             with use_lang("en"):
                 english = await c.wm_items()
@@ -950,6 +974,25 @@ async def t_wm_set_parts_refresh():
 
 
 async def main():
+    await t_rank_snapshot_io()
+    await t_rank_checkpoint_recovery()
+    await t_closing_fences_weekly_disk_write()
+    await t_large_json_and_invalid_encoding()
+    await t_de_timestamp_formats()
+    await t_close_drains_worldstate_workers()
+    await t_close_cancels_manual_crawls()
+    await t_community_history_is_bounded()
+    await t_de_mirror_history_follows_configuration()
+    await t_wm_partial_detail_and_riven_table()
+    await t_wm_statistics_numeric_fields()
+    await t_lich_category_recovers()
+    await t_weekly_refresh_preserves_valid_snapshot()
+    await t_weekly_concurrent_refresh()
+    await t_de_cached_cycle_crosses_phase()
+    await t_public_source_transport()
+    await t_public_source_shutdown()
+    await t_httpx_request_log_isolation()
+    await t_bounded_json_response()
     await t_zariman_community_oracle()
     await t_zariman_de_skips_oracle()
     await t_bounty_expiry_cache()
@@ -1176,7 +1219,9 @@ async def t_custom_de_generation():
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     try:
         with (
-            patch("core.api_client.private_url_reason", return_value=""),
+            patch(
+                "core.api_client.public_url_transport", return_value=httpx.MockTransport(respond)
+            ),
             patch.object(
                 de_worldstate, "parse_worldstate", wraps=de_worldstate.parse_worldstate
             ) as parse,
@@ -1222,7 +1267,7 @@ async def t_community_sortie_and_assaults():
             {"description": "Razorback Armada", "victimNode": "Unknown node", "health": "invalid"},
         ],
     )
-    client.http.get = AsyncMock(return_value=FakeResponse(payload=payload))
+    mock_get(client.http, AsyncMock(return_value=FakeResponse(payload=payload)))
     try:
         for lang in ("zh", "en"):
             with i18n.use_lang(lang):
@@ -1272,7 +1317,7 @@ async def t_cancelled_worldstate_parsing():
         else:
             raw = {"ActiveMissions": [{"_id": {"$oid": "fixture"}}]}
             owner, method = de_worldstate, "parse_worldstate"
-        c.http.get = AsyncMock(return_value=FakeResponse(payload=raw))
+        mock_get(c.http, AsyncMock(return_value=FakeResponse(payload=raw)))
         convert = getattr(owner, method)
         fetch = c._fetch_json
         loop = asyncio.get_running_loop()
@@ -1498,14 +1543,16 @@ async def t_close_during_request_wait():
             return httpx.Response(429, json={}, request=request)
 
         c._http = httpx.AsyncClient(transport=httpx.MockTransport(transport))
-        original_get = c._http.get
+        original_stream = c._http.stream
 
-        async def counted_get(*args, **kwargs):
+        @asynccontextmanager
+        async def counted_stream(*args, **kwargs):
             nonlocal sends
             sends += 1
-            return await original_get(*args, **kwargs)
+            async with original_stream(*args, **kwargs) as response:
+                yield response
 
-        c._http.get = counted_get
+        c._http.stream = counted_stream
         if mode == "wm-throttle":
             c._wm_last = time.monotonic()
 
@@ -2225,7 +2272,7 @@ async def t_de_community_fallback():
     custom = {k: v for k, v in payload.items() if k != "vaultTrader"}
     custom["primeVault"] = {"items": [{"name": "custom relic"}]}
     c = make_client(worldsource="warframestat", worldstate_base="https://community.test")
-    c.http.get = AsyncMock(return_value=FakeResponse(payload=custom))
+    mock_get(c.http, AsyncMock(return_value=FakeResponse(payload=custom)))
     try:
         rows = await c.fissures("pc")
         vault = await c.prime_vault("pc")
@@ -2679,8 +2726,6 @@ async def t_de_mirror_failover():
     mirror = "https://de.test:8443/mirror-private-path/worldState.php?key=secret"
     private = "http://127.0.0.1:8080/worldState.php"
     raw = json.loads((Path(__file__).parent / "fixtures" / "de_worldstate.json").read_text())
-    raw["Time"] = int(time.time())
-
     for fault in (403, 429, "timeout", "bad-json", {}, {"ActiveMissions": "bad"}, "stale"):
         first, second = (official, mirror) if fault in (403, 429, "timeout") else (mirror, official)
         calls = []
@@ -2706,7 +2751,13 @@ async def t_de_mirror_failover():
         await c._http.aclose()
         c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
         try:
-            with patch("core.api_client.private_url_reason", return_value="") as guard:
+            with (
+                patch("time.time", return_value=raw["Time"]),
+                patch(
+                    "core.api_client.public_url_transport",
+                    return_value=httpx.MockTransport(respond),
+                ) as guard,
+            ):
                 check("DE 地址混合分隔、去重、首地址兼容", c.de_worldstate_url == first)
                 bundle = await c._resilient_de_bundle("pc")
                 check(
@@ -2720,8 +2771,7 @@ async def t_de_mirror_failover():
                 check(
                     f"DE 首地址故障 {fault}：严格按序请求，冷却仅命中故障地址",
                     calls == [first, second]
-                    and guard.await_count == 1
-                    and guard.await_args.args == (mirror,)
+                    and guard.call_count == 1
                     and c._de_url_retry_at[first] > time.monotonic()
                     and second not in c._de_url_retry_at,
                 )
@@ -2730,6 +2780,7 @@ async def t_de_mirror_failover():
 
     calls = []
     statuses = {official: 403, mirror: 503}
+    raw["Time"] = int(time.time())
 
     def respond(request):
         url = str(request.url)
@@ -2744,7 +2795,10 @@ async def t_de_mirror_failover():
     await c._http.aclose()
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     try:
-        with patch("core.api_client.private_url_reason", return_value=""):
+        with patch(
+            "core.api_client.public_url_transport",
+            side_effect=lambda *_: httpx.MockTransport(respond),
+        ):
             bundle = await c._resilient_de_bundle("pc")
             await c._resilient_de_bundle("pc")
             check(
@@ -2813,7 +2867,9 @@ async def t_de_mirror_failover():
 
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(redirect), follow_redirects=True)
     try:
-        with patch("core.api_client.private_url_reason", return_value=""):
+        with patch(
+            "core.api_client.public_url_transport", return_value=httpx.MockTransport(redirect)
+        ):
             try:
                 await c._de_raw()
             except WarframeAPIError as exc:
@@ -3525,13 +3581,17 @@ async def t_data_source_probe():
         c.de_worldstate_url = f"{mirror},\n {DEFAULT_DE_WORLDSTATE}, {private}"
         from core import api_client
 
-        reason = api_client.private_url_reason
-
-        async def public_fixture(url):
-            return "" if url == mirror else await reason(url)
+        def public_fixture(request):
+            if str(request.url) == mirror:
+                return success(request)
+            raise api_client.PublicURLRejected("fixture private", request=request)
 
         calls.clear()
-        with patch.object(api_client, "private_url_reason", side_effect=public_fixture):
+        with patch.object(
+            api_client,
+            "public_url_transport",
+            side_effect=lambda *_: httpx.MockTransport(public_fixture),
+        ):
             result = await c.probe_data_source("worldstate")
         check(
             "DE 探测逐条列出结果，公开镜像仅回传 origin，回环地址跳过",
@@ -3747,6 +3807,910 @@ async def t_data_source_probe():
         check("FS探测post前检查关闭闸门", closed and not calls)
     finally:
         await c.close()
+
+
+async def t_close_drains_worldstate_workers():
+    import threading
+    from unittest.mock import AsyncMock, patch
+    from core import de_worldstate
+
+    c = make_client()
+    mock_get(c.http, AsyncMock(return_value=FakeResponse(payload={"ActiveMissions": []})))
+    loop = asyncio.get_running_loop()
+    started, release = asyncio.Event(), threading.Event()
+
+    def parse(raw):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return {"fissures": []}
+
+    with patch.object(de_worldstate, "parse_worldstate", side_effect=parse):
+        query = asyncio.create_task(c.fissures("pc"))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            query.cancel()
+            await asyncio.gather(query, return_exceptions=True)
+            closing = asyncio.create_task(c.close())
+            await asyncio.sleep(0)
+            check("客户端关闭等待已无调用方的世界状态解析", not closing.done())
+        finally:
+            release.set()
+            await c.close()
+        await closing
+        (result,) = await asyncio.gather(c.fissures("pc"), return_exceptions=True)
+        check(
+            "关闭后解析已退出且不发布旧代结果",
+            not c._ws_parse_tasks and not c._ws_parsed and isinstance(result, WarframeAPIError),
+        )
+
+
+async def t_community_history_is_bounded():
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock
+
+    c = make_client(worldsource="warframestat", allow_private_urls=True)
+    c.WS_CACHE_LIMIT = 3
+    payload = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "fissures": [],
+        "sortie": {},
+        "nightwave": {},
+        "voidTrader": {},
+        "constructionProgress": {"fomorianProgress": 0, "razorbackProgress": 0},
+    }
+    mock_get(c.http, AsyncMock())
+    try:
+        for i in range(8):
+            c.worldstate_base = f"https://community.test/{i}"
+            c.http.get.return_value = FakeResponse(payload=payload)
+            assert await c.fissures("pc") == []
+            c.http.get.return_value = FakeResponse(payload={})
+            (failure,) = await asyncio.gather(c.fissures("ps4"), return_exceptions=True)
+            assert isinstance(failure, WarframeAPIError)
+        last_calls = c.http.get.await_count
+        assert await c.fissures("pc") == []
+        (failure,) = await asyncio.gather(c.fissures("ps4"), return_exceptions=True)
+        check(
+            "社区源变更后成功快照、转换结果和失败冷却有界，近期结果仍复用",
+            max(len(c._ws_last_good), len(c._ws_failure_until), len(c._ws_parsed))
+            <= c.WS_CACHE_LIMIT
+            and isinstance(failure, WarframeAPIError)
+            and c.http.get.await_count == last_calls,
+        )
+    finally:
+        await c.close()
+
+
+async def t_close_cancels_manual_crawls():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    from core import paths
+
+    c = make_client()
+    entered = [asyncio.Event(), asyncio.Event()]
+
+    async def block(started):
+        started.set()
+        await asyncio.Event().wait()
+
+    with TemporaryDirectory() as folder, patch.object(paths, "_RUN", Path(folder)):
+        c.crawl_wm_ranks = lambda: block(entered[0])
+        c.crawl_riven_realtime = lambda: block(entered[1])
+        c.start_rank_crawl()
+        c.start_riven_rt_crawl()
+        tasks = (c._rank_crawl_task, c._riven_rt_crawl_task)
+        try:
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in entered)), 2)
+            await c.close()
+            check("关闭连接池时两类手动抓取均已取消并退出", all(task.cancelled() for task in tasks))
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await c.close()
+
+
+async def t_wm_partial_detail_and_riven_table():
+    from unittest.mock import AsyncMock
+
+    for kind, bad, good in (
+        ("detail", [], {"slug": "part", "setRoot": False}),
+        ("detail", {"message": "partial"}, {"slug": "part"}),
+        ("detail", {"slug": "part", "setRoot": "false"}, {"slug": "part", "setRoot": False}),
+        (
+            "detail",
+            {"slug": "part", "setRoot": True, "setParts": "bp"},
+            {"slug": "part", "setRoot": True, "setParts": ["bp"]},
+        ),
+        ("weapons", {"message": "partial"}, [{"slug": "vectis"}]),
+        ("weapons", [{"slug": "vectis"}, None], [{"slug": "vectis"}]),
+    ):
+        c = make_client()
+        c.WM_MIN_INTERVAL_S = 0
+        mock_get(
+            c.http,
+            AsyncMock(side_effect=[FakeResponse(payload={"data": value}) for value in (bad, good)]),
+        )
+
+        def call():
+            return c.wm_item_detail("part") if kind == "detail" else c.wm_riven_weapon_slugs()
+
+        try:
+            (error,) = await asyncio.gather(call(), return_exceptions=True)
+            check(
+                f"WM {kind} 残缺响应进入统一错误且不缓存",
+                isinstance(error, WarframeAPIError) and not c.cache._store,
+            )
+            (recovered,) = await asyncio.gather(call(), return_exceptions=True)
+            expected = (
+                recovered.get("set_parts") == good.get("setParts", [])
+                if kind == "detail" and isinstance(recovered, dict)
+                else recovered == {"vectis"}
+            )
+            check(
+                f"WM {kind} 下次请求可在上游恢复后取到正常数据",
+                expected and c.http.get.await_count == 2,
+            )
+        finally:
+            await c.close()
+
+
+async def t_weekly_refresh_preserves_valid_snapshot():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import AsyncMock, patch
+    from core import api_client as api, paths
+
+    c = make_client()
+    good = [{"itemType": "Rifle Riven Mod", "compatibility": "Vectis", "median": 30}]
+    req = httpx.Request("GET", "https://weekly.test")
+    mock_get(c.http, AsyncMock())
+    try:
+        with TemporaryDirectory() as folder, patch.object(paths, "_RUN", Path(folder)):
+            c.http.get.return_value = httpx.Response(200, json=good, request=req)
+            assert (await c.de_weekly_rivens("pc", force=True))["entries"] == good
+            path = paths.write_path(api.RIVEN_WEEKLY_NAME)
+            original = path.read_bytes()
+            for bad in (
+                [],
+                {"error": "unavailable"},
+                [good[0], None],
+                [{}],
+                [{**good[0], "pop": "broken"}],
+                [{**good[0], "itemType": []}],
+                [{"compatibility": None}],
+            ):
+                c.http.get.return_value = httpx.Response(200, json=bad, request=req)
+                (error,) = await asyncio.gather(
+                    c.de_weekly_rivens("pc", force=True), return_exceptions=True
+                )
+                check(
+                    "DE 周报坏响应保留上次完整文件",
+                    isinstance(error, WarframeAPIError) and path.read_bytes() == original,
+                )
+            c.http.get.return_value = httpx.Response(200, json=good, request=req)
+            old = json.loads(original)
+            path.write_text(json.dumps({**old, "entries": [None]}))
+            c.http.get.reset_mock()
+            result = await c.de_weekly_rivens()
+            check(
+                "已有残缺缓存回源修复后才命中",
+                result["entries"] == good
+                and await c.de_weekly_rivens() == result
+                and c.http.get.await_count == 1,
+            )
+    finally:
+        await c.close()
+
+
+async def t_weekly_concurrent_refresh():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import AsyncMock, patch
+    from core import paths
+
+    c = make_client()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def respond(url):
+        entered.set()
+        await release.wait()
+        return httpx.Response(
+            200, json=[{"compatibility": "Vectis", "median": 30}], request=httpx.Request("GET", url)
+        )
+
+    mock_get(c.http, AsyncMock(side_effect=respond))
+    try:
+        with TemporaryDirectory() as folder, patch.object(paths, "_RUN", Path(folder)):
+            first = asyncio.create_task(c.de_weekly_rivens("ps", force=True))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                reader = asyncio.create_task(c.de_weekly_rivens("ps4"))
+                await asyncio.sleep(0)
+            finally:
+                release.set()
+            a, b = await asyncio.gather(first, reader)
+            check(
+                "同平台冷缓存读取复用在途刷新，别名不重复请求或落盘",
+                a == b and c.http.get.await_count == 1,
+            )
+    finally:
+        await c.close()
+
+
+async def t_de_cached_cycle_crosses_phase():
+    from unittest.mock import AsyncMock, patch
+    from core import de_worldstate as dw
+
+    c = make_client()
+    end = 1789193984656
+    now = end - 3_001_000
+    raw = {"SyndicateMissions": [{"Tag": "CetusSyndicate", "Expiry": end}]}
+    mock_get(c.http, AsyncMock(return_value=FakeResponse(payload=raw)))
+    parse = dw.parse_worldstate
+    try:
+        with (
+            patch.object(dw, "parse_worldstate", side_effect=lambda data: parse(data, now_ms=now)),
+            patch("core.api_client.time.time", side_effect=lambda: now / 1000),
+        ):
+            assert (await c.cycle("pc", "cetus"))["state"] == "day"
+            now += 1000
+            after = await c.cycle("pc", "cetus")
+            check(
+                "DE 原包仍在缓存时按轮换时刻切换夜间",
+                after["state"] == "night"
+                and after["expiry"] == dw._iso(end)
+                and c.http.get.await_count == 1,
+            )
+    finally:
+        await c.close()
+
+
+async def t_rank_snapshot_io():
+    import threading
+    from tempfile import TemporaryDirectory
+    from unittest.mock import AsyncMock, patch
+    from core import api_client as api, paths
+
+    c = make_client()
+    loop_thread = threading.get_ident()
+    on_loop = set()
+
+    def observe(fn):
+        def record(path, *args):
+            if threading.get_ident() == loop_thread:
+                on_loop.add((Path(path).name, fn.__name__))
+            return fn(path, *args)
+
+        return record
+
+    weekly = [{"compatibility": "Vectis", "median": 10}]
+    mock_get(
+        c.http,
+        AsyncMock(
+            return_value=httpx.Response(
+                200, json=weekly, request=httpx.Request("GET", "https://weekly.test")
+            )
+        ),
+    )
+    c.wm_items = AsyncMock(return_value=[{"url_name": "vectis", "tags": ["weapon"]}])
+    c.wm_statistics = AsyncMock(return_value={"h48": [{"median": 10}], "d90": []})
+    c.wm_riven_weapons = AsyncMock(
+        return_value=[{"url_name": "vectis", "en": "Vectis", "game_ref": "Vectis"}]
+    )
+    c.wm_riven_auctions = AsyncMock(return_value=[{"buyout_price": 10}])
+    c.RIVEN_RT_GAP_S = 0
+    try:
+        with (
+            TemporaryDirectory() as folder,
+            patch.object(paths, "_RUN", Path(folder)),
+            patch.object(paths, "PKG_DATA", Path(folder) / "package"),
+            patch.object(c, "_load_json_file", side_effect=observe(c._load_json_file)),
+            patch.object(c, "_save_json_file", side_effect=observe(c._save_json_file)),
+        ):
+            seed = paths.PKG_DATA / api.RIVEN_RT_NAME
+            seed.parent.mkdir()
+            seed.write_bytes(b"{}\n")
+            assert await c.crawl_wm_ranks() == 1
+            await c.de_weekly_rivens()
+            with patch.object(api, "riven_realtime_targets", return_value=["vectis"]):
+                assert await c.crawl_riven_realtime() == 1
+            check("从种子启动紫卡排行时只写运行副本", seed.read_bytes() == b"{}\n")
+            assert all(
+                (Path(folder) / name).is_file()
+                for name in (api.RANKS_NAME, api.RIVEN_RT_NAME, api.RIVEN_WEEKLY_NAME)
+            )
+            check("两类榜单与 DE 周报在工作线程读写检查点", not on_loop, str(on_loop))
+    finally:
+        await c.close()
+
+
+async def t_large_json_and_invalid_encoding():
+    import threading
+    from unittest.mock import AsyncMock
+
+    loop_thread = threading.get_ident()
+    decoded = []
+
+    from unittest.mock import patch
+
+    decode = json.loads
+
+    def observed(body):
+        decoded.append(threading.get_ident())
+        return decode(body)
+
+    c = make_client()
+    url = "https://fixture.test/table"
+    req = httpx.Request("GET", url)
+    bad = httpx.Response(200, content=b'["\xff"]', request=req)
+    good = httpx.Response(200, json={"table": "x" * 512_000}, request=req)
+    mock_get(c.http, AsyncMock(side_effect=[bad, good]))
+    try:
+        (failure,) = await asyncio.gather(
+            c._fetch_json(url, ttl=60, retries=0), return_exceptions=True
+        )
+        check(
+            "无效编码统一上报并保留解码根因",
+            isinstance(failure, WarframeAPIError)
+            and isinstance(failure.__cause__, UnicodeDecodeError),
+        )
+        with patch.object(json, "loads", observed):
+            result = await c._fetch_json(url, ttl=60)
+        check(
+            "大响应在工作线程解码一次，正常结果命中缓存",
+            len(result["table"]) == 512_000
+            and await c._fetch_json(url, ttl=60) is result
+            and len(decoded) == 1
+            and decoded[0] != loop_thread,
+        )
+    finally:
+        await c.close()
+
+
+async def t_rank_checkpoint_recovery():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import AsyncMock, patch
+    from core import api_client as api, paths
+
+    c = make_client()
+    c.RIVEN_RT_GAP_S = 0
+    c.wm_items = AsyncMock(return_value=[{"url_name": "vectis", "tags": ["weapon"]}])
+    c.wm_statistics = AsyncMock(return_value={"h48": [{"median": 10}], "d90": []})
+    c.de_weekly_rivens = AsyncMock(return_value={"entries": []})
+    c.wm_riven_weapons = AsyncMock(return_value=[])
+    c.wm_riven_auctions = AsyncMock(return_value=[{"buyout_price": 10}])
+    try:
+        with (
+            TemporaryDirectory() as folder,
+            patch.object(paths, "_RUN", Path(folder)),
+            patch.object(api, "riven_realtime_targets", return_value=["vectis"]),
+        ):
+            for name, crawl in (
+                (api.RANKS_NAME, c.crawl_wm_ranks),
+                (api.RIVEN_RT_NAME, c.crawl_riven_realtime),
+            ):
+                path = paths.write_path(name)
+                for bad in (
+                    ["partial"],
+                    {"rows": [None], "cursor": "broken"},
+                    {"rows": {"bad": None}, "cursor": -10, "retry": [{}], "round_failed": 2},
+                ):
+                    path.write_text(json.dumps(bad))
+                    (result,) = await asyncio.gather(crawl(), return_exceptions=True)
+                    check(
+                        f"{name} 可从损坏的断点继续并写入完整行情",
+                        result == 1 and "vectis" in json.loads(path.read_text())["rows"],
+                        str(result),
+                    )
+            check(
+                "两类行情的读取入口均返回恢复后的记录",
+                c.rank_rows()[0]["slug"] == "vectis"
+                and "vectis" in c.riven_realtime_rows()["rows"],
+            )
+    finally:
+        await c.close()
+
+
+async def t_de_timestamp_formats():
+    import time
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock
+
+    now = int(time.time())
+    for stamp, ok in (
+        (str(now - 601), False),
+        ({"$date": {"$numberLong": str((now - 601) * 1000)}}, False),
+        ("invalid", False),
+        (True, False),
+        (str(now), True),
+        (datetime.fromtimestamp(now, timezone.utc).isoformat(), True),
+    ):
+        c = make_client()
+        raw = {"Time": stamp, "ActiveMissions": []}
+        mock_get(c.http, AsyncMock(return_value=FakeResponse(payload=raw)))
+        try:
+            (result,) = await asyncio.gather(c._de_raw(), return_exceptions=True)
+            check(
+                f"DE 快照时间校验 {stamp}",
+                result == raw
+                if ok
+                else isinstance(result, WarframeAPIError) and not c.cache._store,
+            )
+        finally:
+            await c.close()
+
+
+async def t_wm_statistics_numeric_fields():
+    from unittest.mock import AsyncMock
+
+    c = make_client()
+    c.WM_MIN_INTERVAL_S = 0
+    row = {"median": 12.5, "volume": 0, "min_price": None}
+    mock_get(c.http, AsyncMock())
+    try:
+        for bad in ({"volume": "two"}, {"median": "12p"}, {"avg_price": float("nan")}):
+            result = {"statistics_closed": {"48hours": [{**row, **bad}]}}
+            c.http.get.return_value = FakeResponse(payload={"payload": result})
+            (error,) = await asyncio.gather(c.wm_statistics("vectis"), return_exceptions=True)
+            check(
+                "异常成交数值在写缓存前拒绝",
+                isinstance(error, WarframeAPIError) and not c.cache._store,
+            )
+        c.http.get.return_value = FakeResponse(
+            payload={"payload": {"statistics_closed": {"48hours": [row]}}}
+        )
+        good = c.http.get.return_value
+        c.http.get.return_value = FakeResponse(
+            payload={"payload": {"statistics_closed": {"48hours": [row, {**row, "median": "?"}]}}}
+        )
+        partial = await c.wm_statistics("vectis", for_trend=True)
+        check(
+            "趋势可取局部损坏的一批成交，后续行情请求仍须回源",
+            len(partial["h48"]) == 2 and partial["h48"][0]["median"] == 12.5 and not c.cache._store,
+        )
+        c.http.get.return_value = good
+        stats = await c.wm_statistics("vectis")
+        check("合法成交数值立即恢复并可用于价格汇总", c.summarize_stats(stats)["median48"] == 12.5)
+    finally:
+        await c.close()
+
+
+async def t_lich_category_recovers():
+    from unittest.mock import AsyncMock
+
+    c = make_client()
+    c.LICH_CATEGORY_LIMIT = 3
+    c.WM_MIN_INTERVAL_S = 0
+    c.WM_AUCTION_REFILL_S = 0.001
+    req = httpx.Request("GET", "https://market.test/auctions")
+    mock_get(c.http, AsyncMock(return_value=httpx.Response(400, request=req)))
+    try:
+        for i in range(6):
+            assert await c.wm_lich_auctions(f"item-{i}") == []
+        check(
+            "玄骸类目只保留近期查询",
+            not c.lich_unsupported("item-0") and c.lich_unsupported("item-5"),
+        )
+        c.http.get.return_value = httpx.Response(
+            200, json={"payload": {"auctions": []}}, request=req
+        )
+        check(
+            "类目恢复后真实空挂单清除旧的无类目标记",
+            await c.wm_lich_auctions("item-5") == [] and not c.lich_unsupported("item-5"),
+        )
+    finally:
+        await c.close()
+
+
+async def t_de_mirror_history_follows_configuration():
+    from unittest.mock import patch
+    from core.api_client import DEFAULT_DE_WORLDSTATE
+
+    c = make_client()
+    calls = []
+
+    def respond(request):
+        calls.append(str(request.url))
+        if calls[-1] == DEFAULT_DE_WORLDSTATE:
+            return httpx.Response(200, json={"ActiveMissions": []})
+        return httpx.Response(503)
+
+    await c.http.aclose()
+    c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    try:
+        with patch(
+            "core.api_client.public_url_transport",
+            side_effect=lambda *_: httpx.MockTransport(respond),
+        ):
+            for i in range(6):
+                mirror = f"https://mirror.test/worldstate-{i}"
+                c.de_worldstate_url = f"{mirror},{DEFAULT_DE_WORLDSTATE}"
+                assert await c.fissures("pc") == []
+            before = len(calls)
+            assert await c.fissures("pc") == []
+            check(
+                "移除的 DE 镜像释放退避记录，现用镜像保留冷却",
+                set(c._de_url_retry_at) == {mirror} and len(calls) == before,
+            )
+    finally:
+        await c.close()
+
+
+async def t_closing_fences_weekly_disk_write():
+    import os
+    import threading
+    from tempfile import TemporaryDirectory
+    from unittest.mock import AsyncMock, patch
+    from core import api_client as api, paths
+
+    old, new = make_client(), make_client()
+    entered, release = asyncio.Event(), threading.Event()
+    req = httpx.Request("GET", "https://weekly.test")
+    loop, fsync = asyncio.get_running_loop(), os.fsync
+
+    def slow_fsync(fd):
+        if not entered.is_set():
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+        fsync(fd)
+
+    old.http.get = AsyncMock(
+        return_value=httpx.Response(200, json=[{"compatibility": "Old"}], request=req)
+    )
+    new.http.get = AsyncMock(
+        return_value=httpx.Response(200, json=[{"compatibility": "New"}], request=req)
+    )
+    with (
+        TemporaryDirectory() as folder,
+        patch.object(paths, "_RUN", Path(folder)),
+        patch.object(os, "fsync", side_effect=slow_fsync),
+    ):
+        reader = asyncio.create_task(old.de_weekly_rivens(force=True))
+        waiting = asyncio.create_task(entered.wait())
+        try:
+            await asyncio.wait((reader, waiting), timeout=2, return_when=asyncio.FIRST_COMPLETED)
+            await old.close()
+            current = await new.de_weekly_rivens(force=True)
+            release.set()
+            (error,) = await asyncio.gather(reader, return_exceptions=True)
+            check(
+                "关闭时正在刷盘的旧周报不能替换新实例的快照",
+                entered.is_set()
+                and isinstance(error, WarframeAPIError)
+                and json.loads(paths.read_path(api.RIVEN_WEEKLY_NAME).read_text()) == current,
+            )
+        finally:
+            release.set()
+            waiting.cancel()
+            await asyncio.gather(reader, waiting, return_exceptions=True)
+            await old.close()
+            await new.close()
+
+
+async def t_public_source_transport():
+    from collections import deque
+    from unittest.mock import patch
+
+    import httpcore
+
+    from core import api_client, riven_sale
+
+    address = "8.8.8.8"
+    public = "data-source.example"
+    mixed = "mixed-source.example"
+    dns_calls, connections, tls_names, sent = [], [], [], []
+    responses = deque(
+        json.dumps(payload).encode()
+        for payload in (
+            {"WorldSeed": 1},
+            {},
+            {"fixture": "community"},
+            [{"weapon": "Lex", "positive": "CC"}],
+        )
+    )
+
+    class Wire(httpcore.AsyncNetworkStream):
+        async def write(self, buffer, timeout=None):
+            sent.append(buffer)
+
+        async def read(self, max_bytes, timeout=None):
+            payload = responses.popleft()
+            return f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n".encode() + payload
+
+        async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            tls_names.append(server_hostname)
+            return self
+
+        async def aclose(self):
+            pass
+
+        def get_extra_info(self, info):
+            return None
+
+    class Backend(httpcore.AsyncNetworkBackend):
+        async def connect_tcp(self, host, port, **kwargs):
+            connections.append((host, port))
+            return Wire()
+
+    async def dns(host, port, **kwargs):
+        dns_calls.append((host, port))
+        ips = [address] if host == public else [address, "127.0.0.1"]
+        return [(None, None, None, None, (ip, port)) for ip in ips]
+
+    source = f"https://{public}:8443"
+    client = make_client(de_worldstate_url=f"{source}/worldstate", community_base=source)
+    original_transport = api_client.public_url_transport
+
+    def test_transport(_proxy, **kwargs):
+        return original_transport("", network_backend=Backend(), **kwargs)
+
+    try:
+        with (
+            patch.object(asyncio.get_running_loop(), "getaddrinfo", dns),
+            patch.object(api_client, "public_url_transport", test_transport),
+            patch.object(riven_sale, "public_url_transport", test_transport),
+        ):
+            assert await client._de_raw() == {"WorldSeed": 1}
+            assert (await client.probe_data_source("worldstate"))["ok"]
+            assert await client._community_json(("https://fixture.invalid/custom.json",)) == {
+                "fixture": "community"
+            }
+            sale = await riven_sale.RivenSaleSource().lookup(
+                f"{source}/sale", {"name": "Lex", "category": "secondary"}
+            )
+            assert sale.row.positive == "CC"
+            assert not responses
+            assert dns_calls == [(public, 8443)] * 4
+            assert connections == [(address, 8443)] * 4
+            assert tls_names == [public] * 4
+            assert b"".join(sent).lower().count(f"host: {public}:8443".encode()) == 4
+
+            client.de_worldstate_url = f"https://{mixed}/worldstate"
+            blocked = (await client.probe_data_source("worldstate"))["attempts"][0]
+            assert blocked["skipped_reason"] == "private_url" and not blocked["url"]
+            client.community_base = f"https://{mixed}"
+            assert await client._community_json(("https://fixture.invalid/custom.json",)) is None
+            assert dns_calls[-2:] == [(mixed, 443)] * 2 and len(connections) == 4
+
+        await client._http.aclose()
+        private_requests = []
+
+        def private_response(request):
+            private_requests.append(request.url.host)
+            return httpx.Response(200, json={"fixture": "private"})
+
+        client._http = httpx.AsyncClient(transport=httpx.MockTransport(private_response))
+        client.community_base = "http://127.0.0.1"
+        client.allow_private_urls = True
+        urls = ("https://fixture.invalid/custom.json",)
+        assert await client._community_json(urls) == {"fixture": "private"}
+        client.allow_private_urls = False
+        assert await client._community_json(urls) is None
+        assert private_requests == ["127.0.0.1"]
+    finally:
+        await client.close()
+    check("运行数据源仅连接单次校验的公网 IP，并保留域名语义与私网设置隔离", True)
+
+
+async def t_bounded_json_response():
+    from unittest.mock import patch
+
+    from core import api_client
+
+    class Body(httpx.AsyncByteStream):
+        def __init__(self, blocks):
+            self.blocks = blocks
+            self.reads = 0
+            self.closed = False
+
+        async def __aiter__(self):
+            for block in self.blocks:
+                self.reads += 1
+                yield block
+
+        async def aclose(self):
+            self.closed = True
+
+    class SlowBody(Body):
+        async def __aiter__(self):
+            yield b"{"
+            await asyncio.Event().wait()
+
+    too_large = Body([b"x" * 6] * 3)
+    promised = Body([b"unused"])
+    encoded = Body([b"unused"])
+    redirect = Body([b"unused"])
+    good = Body([b"{}", b" " * 8])
+    slow = SlowBody([])
+    responses = iter(
+        [
+            httpx.Response(200, stream=too_large),
+            httpx.Response(200, headers={"Content-Length": "11"}, stream=promised),
+            httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=encoded),
+            httpx.Response(302, headers={"Location": "/final"}, stream=redirect),
+            httpx.Response(200, stream=good),
+            httpx.Response(200, stream=slow),
+        ]
+    )
+
+    async def respond(request):
+        assert request.headers["Accept-Encoding"] == "identity"
+        auth = (b"PROXY_USER_FIXTURE", b"PROXY_TOKEN_FIXTURE")
+        info = {"auth": auth}
+        await request.extensions["trace"]("setup_socks5_connection.started", info)
+        assert info["auth"] == auth and "FIXTURE" not in repr(info["auth"])
+        return next(responses)
+
+    client = make_client()
+    await client._http.aclose()
+    client._http = httpx.AsyncClient(transport=httpx.MockTransport(respond), follow_redirects=True)
+    try:
+        with patch.object(api_client, "_MAX_JSON_RESPONSE_BYTES", 10):
+            for path in ("stream", "length", "encoding"):
+                result = await asyncio.gather(
+                    client._fetch_json(f"https://source.example/{path}", ttl=0),
+                    return_exceptions=True,
+                )
+                assert isinstance(result[0], WarframeAPIError)
+            assert await client._fetch_json("https://source.example/valid", ttl=0) == {}
+        assert [body.reads for body in (too_large, promised, encoded, redirect, good)] == [
+            2,
+            0,
+            0,
+            0,
+            2,
+        ]
+        assert all(body.closed for body in (too_large, promised, encoded, redirect, good))
+        client.de_worldstate_url = "https://fixture.example/drip"
+        client.allow_private_urls = True
+        result = await asyncio.wait_for(
+            asyncio.gather(
+                client._fetch_json(client.de_worldstate_url, ttl=0, timeout=0.01, retries=0),
+                return_exceptions=True,
+            ),
+            timeout=1,
+        )
+        assert isinstance(result[0].__cause__, httpx.ReadTimeout) and slow.closed
+    finally:
+        await client.close()
+    check("JSON 请求拒绝超限和未协商编码，释放响应并保留上限内结果", True)
+
+
+async def t_public_source_shutdown():
+    from unittest.mock import AsyncMock, patch
+
+    from core import api_client
+
+    entered, stopped = asyncio.Event(), asyncio.Event()
+    client = make_client(de_worldstate_url="https://mirror.example/state", proxy=None)
+
+    async def pending_dns(_url):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    with patch.object(api_client, "resolve_public_url", pending_dns):
+        request = asyncio.create_task(client._de_raw())
+        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.wait_for(client.close(), 1)
+        result = await asyncio.gather(request, return_exceptions=True)
+        assert isinstance(result[0], asyncio.CancelledError)
+        assert stopped.is_set() and not client._public_clients and not client.cache._store
+
+    entered.clear()
+    release = asyncio.Event()
+    client = make_client(de_worldstate_url="https://mirror.example/state")
+
+    async def late_response(_request):
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json={"WorldSeed": 1})
+
+    transport = httpx.MockTransport(late_response)
+    transport.aclose = AsyncMock()
+    with patch.object(api_client, "public_url_transport", return_value=transport):
+        request = asyncio.create_task(client._de_raw())
+        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.wait_for(client.close(), 1)
+        transport.aclose.assert_awaited_once()
+        release.set()
+        result = await asyncio.gather(request, return_exceptions=True)
+        assert isinstance(result[0], WarframeAPIError)
+        assert not client._public_clients and not client.cache._store
+        transport.aclose.assert_awaited_once()
+    check("关闭客户端收回公网镜像连接，DNS 取消且迟到响应不发布缓存", True)
+
+
+async def t_httpx_request_log_isolation():
+    import logging
+    from unittest import TestCase
+    from unittest.mock import patch
+
+    from core import api_client, riven_sale
+    from core.logging_compat import suppress_httpx_request_log
+
+    public = "https://mirror.example/state?signature=SIGNED_PUBLIC_FIXTURE"
+    private = "http://127.0.0.1/state?signature=SIGNED_PRIVATE_FIXTURE"
+    sale = "https://sales.example/sale?signature=SIGNED_SALE_FIXTURE"
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+    httpx_logger = logging.getLogger("httpx")
+    original_filters = tuple(httpx_logger.filters)
+
+    def plain_response(_request):
+        return httpx.Response(200, json={"ok": True})
+
+    http_client = httpx.AsyncClient
+    async with http_client(transport=httpx.MockTransport(plain_response)) as other:
+
+        async def respond(request):
+            calls.append(str(request.url))
+            if len(calls) == 1:
+                entered.set()
+                await asyncio.create_task(other.get("https://other.example/nested"))
+                httpx_logger.info("非请求诊断保留")
+                await release.wait()
+            payload = (
+                {"weapons": [{"weapon": "Lex", "positive": "CC"}]}
+                if request.url.path == "/sale"
+                else {"WorldSeed": 1}
+            )
+            return httpx.Response(
+                200, json=payload, extensions={"reason_phrase": b"SIGNED_REASON_FIXTURE"}
+            )
+
+        async def independent_request():
+            await entered.wait()
+            with suppress_httpx_request_log():
+                await other.get("https://mirror.example/second?signature=SIGNED_CONCURRENT_FIXTURE")
+            await other.get("https://other.example/parallel")
+            release.set()
+
+        client = make_client(de_worldstate_url=public)
+        await client._http.aclose()
+        client._http = http_client(transport=httpx.MockTransport(respond))
+
+        async def plugin_requests():
+            assert await client._de_raw() == {"WorldSeed": 1}
+            assert (await client.probe_data_source("worldstate"))["ok"]
+            client.de_worldstate_url = private
+            client.allow_private_urls = True
+            assert await client._de_raw() == {"WorldSeed": 1}
+            assert (await client.probe_data_source("worldstate"))["ok"]
+
+        try:
+            with (
+                patch.object(
+                    api_client,
+                    "public_url_transport",
+                    side_effect=lambda *_: httpx.MockTransport(respond),
+                ),
+                TestCase().assertLogs("httpx", level="INFO") as records,
+            ):
+                await asyncio.wait_for(
+                    asyncio.gather(plugin_requests(), independent_request()), timeout=2
+                )
+                with patch.object(
+                    riven_sale,
+                    "public_url_transport",
+                    return_value=httpx.MockTransport(respond),
+                ):
+                    result = await riven_sale.RivenSaleSource().lookup(
+                        sale, {"name": "Lex", "category": "secondary"}
+                    )
+                    assert result.row.positive == "CC"
+                await other.get("https://other.example/after")
+            assert calls == [public, public, private, private, sale]
+            output = "\n".join(records.output)
+            assert "SIGNED_" not in output
+            assert all(
+                line in output for line in ("/nested", "/parallel", "/after", "非请求诊断保留")
+            )
+            assert tuple(httpx_logger.filters) == original_filters
+        finally:
+            await client.close()
+    check("HTTPX 标准日志隐藏签名源地址，保留其他并发请求与诊断", True)
 
 
 if __name__ == "__main__":

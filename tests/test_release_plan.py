@@ -19,7 +19,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "release_plan.py"
@@ -28,8 +30,13 @@ if not (ROOT / "dist" / "sync_opensource.py").is_file():
     print("[SKIP] dist/sync_opensource.py 不在当前副本内（开源包），跳过")
     sys.exit(0)
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "dist"))
 
+import make_market_zip as market  # noqa: E402
+import package_release as package  # noqa: E402
+import package_reverse_searcher_sdjk as reverse_package  # noqa: E402
 import release_plan as RP  # noqa: E402
+from sync_opensource import stage_files  # noqa: E402
 
 FAILED: list[str] = []
 
@@ -386,6 +393,81 @@ check(
 )
 
 shutil.rmtree(_out, ignore_errors=True)
+
+with tempfile.TemporaryDirectory() as tmp:
+    base = Path(tmp)
+    source = base / "source"
+    stage = base / "stage"
+    out = base / "release.zip"
+    _write(source, "main.py", "pass\n")
+    _write(stage, "old.py", "pass\n")
+    _write(stage, ".git/config", "test config\n")
+    original = base / "example.txt"
+    original.write_text("example", encoding="utf-8")
+    link = source / "example.txt"
+    link.symlink_to(original)
+    with patch.multiple(package, ROOT=source, STAGE=stage, OUT=out, _OSS_MODE=False):
+        try:
+            package.copy_clean()
+        except RuntimeError as exc:
+            rejected = "符号链接" in str(exc)
+        else:
+            rejected = False
+        check("源目录链接使打包中止且保留上次目录", rejected and (stage / "old.py").is_file())
+        check("打包失败清理临时目录", not list(base.glob("stage.new-*")))
+        link.unlink()
+        (source / ".git").symlink_to(original)
+        package.copy_clean()
+        check(
+            "打包跳过排除项且保留 stage 元数据",
+            stage_files(stage) == {"main.py": b"pass\n"} and (stage / ".git/config").is_file(),
+        )
+        package.make_zip()
+        with zipfile.ZipFile(out) as archive:
+            check("分发 ZIP 保留普通文件且排除元数据", archive.namelist() == ["stage/main.py"])
+        before = out.read_bytes()
+        with patch.object(zipfile.ZipFile, "write", side_effect=OSError):
+            try:
+                package.make_zip()
+            except OSError:
+                pass
+        check("写 ZIP 失败保留上次产物", out.read_bytes() == before)
+
+    (stage / "example.txt").symlink_to(original)
+    try:
+        stage_files(stage, skip_bytecode=True)
+    except RuntimeError as exc:
+        rejected = "符号链接" in str(exc)
+    else:
+        rejected = False
+    check("平铺市场入口拒绝读取 stage 内的链接", rejected)
+
+    reverse_stage = base / "reverse-stage"
+    reverse_out = base / "reverse.zip"
+    link.symlink_to(original)
+    try:
+        reverse_package.copy_clean(source, reverse_stage)
+    except RuntimeError as exc:
+        rejected = "符号链接" in str(exc)
+    else:
+        rejected = False
+    check("反搜包拒绝复制源目录中的链接", rejected)
+    link.unlink()
+    reverse_package.copy_clean(source, reverse_stage)
+    reverse_package.make_zip(reverse_stage, reverse_out)
+    with zipfile.ZipFile(reverse_out) as archive:
+        check(
+            "反搜包保留插件根目录和普通文件",
+            archive.namelist() == [f"{reverse_package.PKG_NAME}/main.py"],
+        )
+
+    try:
+        market.market_files({"core//main.py": b"pass\n"})
+    except ValueError as exc:
+        rejected = "非法归档路径" in str(exc)
+    else:
+        rejected = False
+    check("市场清单拒绝空路径分段", rejected)
 
 print()
 if FAILED:

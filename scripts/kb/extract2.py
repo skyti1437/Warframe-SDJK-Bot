@@ -5,18 +5,19 @@
 WF_KB_SRC=数据包 zip 所在目录；两者缺一即报错退出。
 """
 
-import zipfile
 import os
-from kb_lib import kb_data_dir, find_zip, zip_root
+import zipfile
+
+from kb_lib import extract_zip_members, find_zip, kb_data_dir, zip_root
 
 BASE = kb_data_dir()
 ZI = find_zip("warframe-items")
-zi = zipfile.ZipFile(ZI)
-R = zip_root(ZI)
-os.makedirs(os.path.join(BASE, "cfg"), exist_ok=True)
-for n in zi.namelist():
-    if n.startswith(R + "config/") and n.endswith(".json"):
-        out = os.path.join(BASE, "cfg", os.path.basename(n))
-        with zi.open(n) as s, open(out, "wb") as d:
-            d.write(s.read())
+with zipfile.ZipFile(ZI) as archive:
+    prefix = zip_root(archive) + "config/"
+    members = (
+        (info, info.filename.rsplit("/", 1)[-1])
+        for info in archive.infolist()
+        if info.filename.startswith(prefix) and info.filename.endswith(".json")
+    )
+    extract_zip_members(archive, BASE, "cfg", members)
 print("cfg:", os.listdir(os.path.join(BASE, "cfg")))

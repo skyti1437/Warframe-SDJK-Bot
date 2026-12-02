@@ -17,12 +17,15 @@
 
 from __future__ import annotations
 
+import importlib
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 EXTRACT = ROOT / "scripts" / "kb" / "extract.py"
@@ -103,6 +106,67 @@ check(
     loaded == ["Enemy.json", "Mods.json"],
     f"实际 {loaded}",
 )
+
+with patch.dict(os.environ, env):
+    kb = importlib.import_module("kb_lib")
+
+
+def rejects(operation, expected: str) -> bool:
+    try:
+        operation()
+    except ValueError as exc:
+        return expected in str(exc)
+    return False
+
+
+check("成员路径拒绝父级分段", rejects(lambda: kb._zip_parts(os.pardir), "无效路径"))
+check("成员路径拒绝空分段", rejects(lambda: kb._zip_parts("items//Mods.json"), "无效路径"))
+
+with zipfile.ZipFile(src / "warframe-items-master.zip") as archive:
+    info = archive.getinfo("warframe-items-master/data/json/Mods.json")
+    selected = [(info, "Mods.json")]
+    extract = kb.extract_zip_members
+    previous = (items / "Mods.json").read_bytes()
+    with patch.object(kb, "MAX_ZIP_MEMBER_BYTES", info.file_size - 1):
+        check(
+            "超限成员拒绝解包",
+            rejects(lambda: extract(archive, data, "items", selected), "大小上限"),
+        )
+    with patch.object(kb, "MAX_ZIP_TOTAL_BYTES", info.file_size):
+        check(
+            "累计大小超过上限拒绝解包",
+            rejects(
+                lambda: extract(archive, data, "items", [*selected, (info, "Another.json")]),
+                "大小上限",
+            ),
+        )
+    check(
+        "拒绝大小写冲突的输出路径",
+        rejects(
+            lambda: extract(archive, data, "items", [*selected, (info, "mods.json")]),
+            "冲突的输出路径",
+        ),
+    )
+    with patch.object(archive, "open", return_value=io.BytesIO(b"")):
+        check(
+            "不完整成员拒绝写入",
+            rejects(lambda: extract(archive, data, "items", selected), "短于声明"),
+        )
+    check("解包失败保留既有文件", (items / "Mods.json").read_bytes() == previous)
+    check(
+        "解包失败清理临时文件",
+        sorted(p.name for p in items.iterdir()) == ["Enemy.json", "Mods.json", "i18n"],
+    )
+
+    mirror = tmp / "mirror"
+    mirror.mkdir()
+    link = data / "mirror"
+    link.symlink_to(mirror, target_is_directory=True)
+    check(
+        "输出目录拒绝符号链接",
+        rejects(lambda: extract(archive, data, "mirror", selected), "符号链接"),
+    )
+    check("链接所指目录保持空目录", not any(mirror.iterdir()))
 
 print()
 if FAILED:

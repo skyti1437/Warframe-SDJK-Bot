@@ -11,9 +11,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -112,21 +115,37 @@ check(
     mn or "缺 name 字段",
 )
 check("显示名放 display_name，不占用 name 字段", "display_name:" in meta, "缺 display_name")
-# ★ 2026-10-16：市场（cloud.astrbot.app）分类读 metadata 的 category 字段，缺省落「其他」。
-#   取值必须是市场已有分类名（三方集成 / 生活 / 工具 / 长期记忆 / 知识库 / 娱乐 / 其他）。
-MARKET_CATEGORIES = ("三方集成", "生活", "工具", "长期记忆", "知识库", "娱乐", "其他")
 
 
-def _meta_category(text: str) -> str:
-    m = re.search(r"^category:\s*(\S+)\s*$", text, re.M)
-    return m.group(1) if m else ""
+def check_panel_metadata(text, root):
+    data = yaml.safe_load(text)
+    repo = "https://github.com/skyti1437/Warframe-SDJK-Bot"
+    check("宿主最低版本范围", data.get("astrbot_version") == ">=4.0.0")
+    check("市场分类为游戏 slug", data["category"] == "game")
+    check(
+        "声明可访问的 sdjk 运维面板",
+        data["views"] == [{"name": "sdjk", "target": "plugin_page", "title": "SDJKBOT 运维面板"}]
+        and (root / "pages/sdjk/index.html").is_file(),
+    )
+    for locale in (root / ".astrbot-plugin/i18n").glob("*.json"):
+        catalog = json.loads(locale.read_text(encoding="utf-8"))
+        view = catalog["views"]["sdjk"]
+        check(
+            f"{locale.stem} 新旧面板标题与简介相同",
+            view == catalog["pages"]["sdjk"]
+            and all(
+                isinstance(view.get(k), str) and view[k].strip() for k in ("title", "description")
+            ),
+        )
+    check("公开主页与问题跟踪链接", data["links"] == {"homepage": repo, "issues": repo + "/issues"})
+    check(
+        "更新日志指向公开原始 Markdown",
+        data["changelog_url"]
+        == "https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/CHANGELOG.md",
+    )
 
 
-check(
-    "metadata.yaml 的 category 是市场已有分类且不是「其他」",
-    _meta_category(meta) in MARKET_CATEGORIES and _meta_category(meta) != "其他",
-    _meta_category(meta) or "缺 category 字段",
-)
+check_panel_metadata(meta, ROOT)
 
 # 开源包那份（由 dist/package_release.py 生成）同样要合法
 oss_meta = ROOT / "dist" / "opensource" / "astrbot_plugin_warframe_sdjkbot" / "metadata.yaml"
@@ -149,12 +168,7 @@ if oss_meta.exists():
         ),
         "开源包展示名未跟随品牌（改 dist/package_release.py::_oss_metadata）",
     )
-    check(
-        "开源包 metadata.yaml 的 category == 源 metadata.yaml",
-        _meta_category(om) == _meta_category(meta) != "",
-        "%s vs %s（改 dist/package_release.py::_oss_metadata）"
-        % (_meta_category(om), _meta_category(meta)),
-    )
+    check_panel_metadata(om, oss_meta.parent)
     omm = re.search(r"^version:\s*v?([\d.]+)\s*$", om, re.M)
     # ★ 2026-10-04（v1.1.4 发版实测）：原先只比「主次版本」，补丁号漂移抓不住 ——
     #   `_oss_metadata()` 把版本写死成 v1.1.3，抬到 v1.1.4 后 stage/metadata.yaml
@@ -341,7 +355,9 @@ if _PKG.exists():
         "_command_count()" in _PKG.read_text(encoding="utf-8"),
         "desc 未引用 _command_count()",
     )
-    _desc_n = _num(_P._oss_metadata(), r"\*\*(\d+) 个主指令\*\*")
+    generated_metadata = _P._oss_metadata()
+    check_panel_metadata(generated_metadata, ROOT)
+    _desc_n = _num(generated_metadata, r"\*\*(\d+) 个主指令\*\*")
     check(f"★ _oss_metadata() 渲染出的主指令数 == {_N_CMD}", _desc_n == _N_CMD, str(_desc_n))
 else:
     print("[SKIP] dist/package_release.py 不在当前副本内（开源包不带 dist/）")

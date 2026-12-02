@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import damage_reference as reference  # noqa: E402
 from core import damage_calc as dc  # noqa: E402
 from core.parser import parse  # noqa: E402
 
@@ -42,7 +43,7 @@ def _card(text: str) -> tuple[dict, list[str]]:
     spec, wt = dc.parse_args(p.content)
     w, alts = dc.find_weapon(" ".join(wt))
     assert w, f"武器没找到：{wt}"
-    return spec, dc.card_lines(w, spec, dc.calculate(spec, w), alts)
+    return spec, reference.card_lines(w, spec, reference.calculate(spec, w), alts)
 
 
 def _safe(fn, *a):
@@ -75,14 +76,14 @@ _bad_shape, _crash = [], {}
 for _mode in ([], ["空战"], ["基础形态"], ["灵化"]):
     for _w in dc._load()["weapons"].values():
         _s, _ = dc.parse_args(list(_mode))
-        _res, _e = _safe(dc.calculate, _s, _w)
+        _res, _e = _safe(reference.calculate, _s, _w)
         if _e:
             _crash[(_w.get("name"), tuple(_mode))] = _e
             continue
         for _m in _res.get("modes") or []:
             if _m.get("falloff") is not None and not isinstance(_m["falloff"], dict):
                 _bad_shape.append((_w.get("name"), _m.get("name"), _m["falloff"]))
-        _, _e = _safe(dc.card_lines, _w, _s, _res, [])
+        _, _e = _safe(reference.card_lines, _w, _s, _res, [])
         if _e:
             _crash[(_w.get("name"), tuple(_mode))] = _e
 _n_w = len(dc._load()["weapons"])
@@ -96,7 +97,7 @@ check("modes[*].falloff 形状统一为 None 或 dict", not _bad_shape, str(_bad
 # card_lines 读取兜底：段结构里出现裸数字也按衰减比例读，不崩
 _w_k, _ = dc.find_weapon("Kuva Ayanga")
 _s_k, _ = dc.parse_args([])
-_res_k = dc.calculate(_s_k, _w_k)
+_res_k = reference.calculate(_s_k, _w_k)
 _res_k["modes"] = [dict(m, falloff=0.3) for m in _res_k["modes"]] or [
     {
         "name": "x",
@@ -107,7 +108,7 @@ _res_k["modes"] = [dict(m, falloff=0.3) for m in _res_k["modes"]] or [
         "falloff": 0.3,
     }
 ]
-_lines, _err = _safe(dc.card_lines, _w_k, _s_k, _res_k, [])
+_lines, _err = _safe(reference.card_lines, _w_k, _s_k, _res_k, [])
 check(
     "card_lines 兜底：裸数字 falloff 不崩且按比例显示",
     _err is None and any(ln.startswith("· ") and ln.endswith("　30%") for ln in _lines or []),

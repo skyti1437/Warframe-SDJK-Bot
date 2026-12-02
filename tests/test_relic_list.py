@@ -1455,6 +1455,40 @@ def s1_legacy_source_identity():
 
 s1_legacy_source_identity()
 
+
+def damaged_source_rows():
+    from core import paths
+
+    key = "lith a1 relic"
+    places = {str(i): f"地球 · Node{i} · 捕获" for i in range(7)}
+    rates = (20, 0, -2, "NaN", 101, "1e9999", None)
+    data = {
+        "places": places,
+        "relic_drops": {
+            key: [[i, "Rare", rate] for i, rate in enumerate(rates)],
+            "meso a1 relic": [None, [0], [0, "Rare", 10]],
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp, _patch.object(paths, "_RUN", Path(tmp)):
+        paths.write_path("drops.json").write_text(json.dumps(data))
+        assert drops_db.relic_best_places(key, top=8) == [(places["0"], "", 20)]
+        assert places["6"] in drops_db.relic_source_lines(key)
+        assert drops_db.droppable_keys() == {"lith a1", "meso a1"}
+    print("[PASS] 单条损坏不影响其它遗物，异常概率不参与刷取排序")
+
+
+damaged_source_rows()
+
+for raw, expected in (
+    ("ＬｉｔｈＡ１ 遺物", "lith a1"),
+    ("後紀Ａ１２遺物", "axi a12"),
+    ("requiemIV relic", "requiem iv"),
+    ("鎮魂 永恆 遺物", "requiem eterna"),
+    ("AxiA123 遺物", ""),
+    ("AxiA12 Prime", ""),
+):
+    check(f"完整遗物代号跨语种归一 {raw}", drops_db.relic_lookup_key(raw) == expected)
+
 if FAILED:
     print(f"✗ {len(FAILED)} 项失败：" + "、".join(FAILED))
     sys.exit(1)

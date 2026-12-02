@@ -7,6 +7,14 @@
       "de",
       "warframestat"
     ],
+    "labels": [
+      "DE 官方",
+      "WarframeStat 社区"
+    ],
+    "subtitles": [
+      "官方直连，不含赤毒、仲裁和钢铁轮换。",
+      "含完整端点，部分网络环境可能无法访问。"
+    ],
     "option_message_keys": {
       "de": "field.worldsource.option.de"
     }
@@ -24,6 +32,10 @@
     "options": [
       "cn",
       "en"
+    ],
+    "labels": [
+      "简体中文",
+      "English"
     ],
     "hint": "在管理面板安装繁体中文语言包后可选择 tc，也可用 -tc 临时切换单条回复。"
   },
@@ -43,6 +55,9 @@
     "description": "后台全局关闭的指令列表（由控制台「指令开关」管理）",
     "type": "list",
     "default": [
+      "damage",
+      "loadoutrecommend",
+      "riventraits",
       "scan",
       "scandamage"
     ],
@@ -109,6 +124,12 @@
       "ps",
       "xb",
       "sw"
+    ],
+    "labels": [
+      "PC",
+      "PlayStation",
+      "Xbox",
+      "Nintendo Switch"
     ]
   },
   "render_mode": {
@@ -119,6 +140,16 @@
       "image",
       "auto",
       "text"
+    ],
+    "labels": [
+      "图片卡片",
+      "自动",
+      "纯文字"
+    ],
+    "subtitles": [
+      "默认用图片展示，可用 -w 临时转文字。",
+      "仅将长内容转成图片。",
+      "默认用文字展示。"
     ],
     "option_message_keys": {
       "image": "field.render_mode.option.image",
@@ -187,6 +218,12 @@
     "type": "bool",
     "default": false,
     "hint": "启用后，紫卡首读只向指定的紫卡主读渠道提交原图。业务校验需要时，同渠道再读增强图，仍有疑问时按位置复读。建议选择千问视觉 OCR 等兼容图像对话接口的渠道。本地紫卡 OCR 已启用时优先使用本地。"
+  },
+  "riven_local_cloud_fallback": {
+    "description": "本地紫卡 OCR 拒收时使用云端兜底",
+    "type": "bool",
+    "default": false,
+    "hint": "本地 OCR 已启用时先在本机读取，结果未通过校验才按已保存的云端偏好提交截图。强化预览和本地配置损坏时会停止识别。"
   },
   "vision_provider_id_riven": {
     "description": "紫卡主读专用多模态模型 id（留空：迁移前沿用兼容主渠道，迁移确认后停止）",
@@ -285,6 +322,10 @@
       "en",
       "huiji"
     ],
+    "labels": [
+      "英文官方 Wiki",
+      "灰机中文 Wiki"
+    ],
     "option_message_keys": {
       "en": "field.wiki_link_source.option.en",
       "huiji": "field.wiki_link_source.option.huiji"
@@ -294,28 +335,32 @@
   "damage_engine_mode": {
     "description": "伤害计算模式",
     "type": "string",
-    "default": "builtin",
+    "default": "simulation",
     "options": [
-      "builtin",
       "simulation"
     ],
+    "labels": [
+      "独立引擎"
+    ],
+    "subtitles": [
+      "连接独立引擎进行战斗模拟和配卡搜索。"
+    ],
     "option_message_keys": {
-      "builtin": "field.damage_engine_mode.option.builtin",
       "simulation": "field.damage_engine_mode.option.simulation"
     },
-    "hint": "内置估算使用基础公式。完整模拟连接独立引擎，支持战斗模拟、配卡搜索、词条推荐与紫卡评估。"
+    "hint": "连接独立引擎，支持战斗模拟、配卡搜索、词条推荐与紫卡评估。"
   },
   "damage_engine_url": {
-    "description": "完整模拟服务地址",
+    "description": "远程引擎地址",
     "type": "string",
     "default": "http://127.0.0.1:8788",
-    "hint": "已有兼容服务时，填写 AstrBot 运行环境可访问的地址。本机新版部署使用下方本机端口。"
+    "hint": "已有兼容服务时，填写 AstrBot 运行环境可访问的自定义地址。使用自定义地址时优先连接远程服务。"
   },
   "damage_engine_portable_port": {
-    "description": "新版完整模拟本机端口",
+    "description": "本机引擎端口",
     "type": "int",
     "default": 0,
-    "hint": "完整模拟模式下填写一个空闲端口（例如 8765），保存后即可下载并部署。已有本机新版服务时填其端口。填 0 使用上方服务地址。"
+    "hint": "填写一个空闲端口（例如 8765），保存后即可下载并部署本机引擎。"
   },
   "damage_engine_portable_bundle_sha256": {
     "description": "手动导入包 SHA-256（选填）",
@@ -324,7 +369,8 @@
     "hint": "仅在插件数据目录的 damage-engine/ 手动放入 portable-runtime.zip 时填写。自动下载时按发布校验值核对。"
   },
   "damage_engine_token": {
-    "description": "完整模拟服务令牌（选填）",
+    "description": "远程引擎令牌（选填）",
+    "secret": true,
     "type": "string",
     "default": "",
     "hint": "服务启用了 Bearer 令牌时填写。"
@@ -344,12 +390,22 @@
       "lazy",
       "eager"
     ],
+    "labels": [
+      "按平台自动选择",
+      "按需查看",
+      "直接显示"
+    ],
+    "subtitles": [
+      "支持按钮时按需计算，其余情况随回复计算。",
+      "先显示识别结果，可用按钮或指令计算详情。",
+      "配装通过核验后随回复计算。"
+    ],
     "option_message_keys": {
       "auto": "field.scan_detail_mode.option.auto",
       "lazy": "field.scan_detail_mode.option.lazy",
       "eager": "field.scan_detail_mode.option.eager"
     },
-    "hint": "auto＝当前平台能使用按钮时先出识别结果，再按需查看详情；无按钮时照旧两页。lazy＝总是按需查看，无按钮时提供手动指令。eager＝总是直接出两页。延迟省的是详情页再次计算、第二张图渲染和上传，第一页参考伤害及视觉识别照常计算。"
+    "hint": "首张识卡只显示识别结果与面板核验。开启识卡伤害且引擎就绪后，按所选方式提供独立引擎计算的伤害详情。"
   },
   "scan_cooldown": {
     "description": "识图冷却秒数（同一人两次识图的最小间隔，配卡「识卡」与紫卡截图共用此设置；迁移确认后两类分别计时，0=不限制）",

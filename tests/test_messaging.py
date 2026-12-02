@@ -209,6 +209,7 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
         await self.click_tg(token, thread=73)
         delivered = self.adapter.events[0]
         self.assertEqual(delivered.message_obj.sender.user_id, "other")
+        self.assertEqual(delivered.message_obj.group_id, "42")
         self.assertEqual(delivered.message_obj.session_id, "42#73")
         self.assertEqual(delivered.message_obj.message_str, ".状态")
         self.assertEqual(delivered.role, "member")
@@ -921,6 +922,8 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
                 send_text=AsyncMock(),
                 get_channel=lambda _id: NS(send=AsyncMock()),
             )
+            if platform == "slack":
+                module("astrbot.core.platform.message_session", MessageSession=Session)
             self.adapter.meta = lambda platform=platform: NS(name=platform)
             created = []
 
@@ -946,6 +949,7 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
         self.adapter.meta = lambda: NS(name="qq_official")
         self.assertFalse(await self.bridge.send_proactive("bot-a:group:42", "不尝试QQ主动"))
         self.assertFalse(await self.bridge.send_proactive("unknown:group:42", "无此实例"))
+        self.assertFalse(await self.bridge.send_proactive("unparsed", "沿用宿主投递"))
 
     async def test_confirmed_delivery_independent_of_stalled_history(self):
         event = self.telegram()

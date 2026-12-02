@@ -25,11 +25,13 @@ import math
 from dataclasses import dataclass
 from decimal import Decimal
 import re
+import sys
 from typing import Optional
 import unicodedata
 
 from .i18n import uses_tc_pack
 from .logging_compat import logger
+from .matching import riven_card_name, riven_tc_ids
 from .ui_messages import ui
 
 # ★ 2026-10 DE 取消紫卡倾向（Dev Workshop「Ammo Efficiency Changes & Riven Disposition
@@ -289,9 +291,15 @@ def kitgun_mode_class(name: str, base_cls: str, base_riven_type: str) -> str:
     函数保留签名是因为调用方（riven.py 家族候选三元组）按候选传参；
     非 kitgun 原样返回母行类别。
     """
-    if (base_riven_type or "").lower() != "kitgun":
-        return base_cls
-    return "pistol"
+    if (base_riven_type or "").lower() == "kitgun":
+        return "pistol"
+    if not base_riven_type:
+        from .api_client import _KITGUN_CHAMBER_ZH
+
+        chamber = _MODE_SUFFIX_RE.sub("", name).strip().casefold()
+        if chamber in _KITGUN_CHAMBER_ZH:
+            return "pistol"
+    return base_cls
 
 
 def count_candidates(n_pos: int, n_neg: int, hidden: int = 0) -> list:
@@ -312,9 +320,9 @@ def count_candidates(n_pos: int, n_neg: int, hidden: int = 0) -> list:
     return out
 
 
-def factor_for(n_pos: int, n_neg: int) -> tuple[float, Optional[float]]:
+def factor_for(n_pos: int, n_neg: int) -> tuple[Optional[float], Optional[float]]:
     """词条数系数：(正词条数, 负词条数) → (正系数, 负系数 magnitude)。"""
-    return FACTOR.get((n_pos, n_neg), (0.9375, 0.75))
+    return FACTOR.get((n_pos, n_neg), (None, None))
 
 
 # 武器机制数据；与 OCR 名称修正和提示词无关。仅终幕·噬轮的物理三项 ×6。
@@ -365,16 +373,14 @@ def stat_range(
         基值缺失返回 (None, None)。
     """
     stat_id = stat_id_for_class(stat_id, cls)
-    base = _BASE.get(stat_id)
-    if not base:
-        return (None, None)
-    idx = {"rifle": 0, "shotgun": 1, "pistol": 2, "archgun": 3, "melee": 4}[cls]
-    b = base[idx]
-    if b is None:
-        return (None, None)
+    b = _base_value(stat_id, cls)
     pos_f, neg_f = factor_for(n_pos, n_neg)
     f = neg_f if negative else pos_f
+    if b is None or f is None or (is_negative_only(stat_id) and not negative):
+        return (None, None)
     mid = b * disposition * f * _stat_multiplier(stat_id, stat_multipliers)
+    if mid <= 0 or not math.isfinite(mid * 1.1):
+        return (None, None)
     return (round(mid * 0.9, 2), round(mid * 1.1, 2))
 
 
@@ -390,7 +396,11 @@ def range_position(value: float, lo: float, hi: float) -> int:
     """数值在区间里的位置百分位（0=贴下限，100=贴上限）。"""
     if not lo or not hi or hi <= lo:
         return 50
-    return max(0, min(100, round((value - lo) / (hi - lo) * 100)))
+    if value <= lo:
+        return 0
+    if value >= hi:
+        return 100
+    return round((value - lo) / (hi - lo) * 100)
 
 
 def fmt_value(stat_id: str, v: float) -> str:
@@ -535,7 +545,7 @@ def splice_preview(
         return stop("incomplete", *reasons)
     if not isinstance(cls, str) or cls not in _CLASS_IDX:
         return stop("unsupported", "unsupported_class")
-    if pool is None:
+    if not pool:
         return stop("unsupported", "pool_unavailable")
     try:
         layout = tuple(actual_counts if counts is None else counts)
@@ -681,7 +691,7 @@ def _stat_entries(stats_pos, stats_neg) -> list:
 def _fit_dev(
     entries,
     cls: str,
-    pos_f: float,
+    pos_f: Optional[float],
     neg_f: Optional[float],
     disp: float,
     tol_fn,
@@ -703,12 +713,14 @@ def _fit_dev(
     for sid, v, neg in entries:
         b = _base_value(sid, cls)
         f = neg_f if neg else pos_f
-        if not b or not f or v <= 0 or disp <= 0:
-            continue
+        if not b or not f or not math.isfinite(v) or v <= 0 or (not neg and is_negative_only(sid)):
+            return None
         t = tol_fn(sid, v)
         denom = b * f * disp * _stat_multiplier(sid, stat_multipliers)
+        if not math.isfinite(denom) or denom <= 0:
+            return None
         # 该词条反推的 U 区间必须与 [0.9, 1.1] 有交集
-        if (v + t) / denom < 0.9 or (v - t) / denom > 1.1:
+        if (v + t) / denom < 0.9 - 1e-12 or (v - t) / denom > 1.1 + 1e-12:
             return None
         worst = max(worst, abs(v / denom - 1.0))
         used += 1
@@ -738,8 +750,16 @@ def disposition_interval(
         if b is not None:
             b *= _stat_multiplier(sid, stat_multipliers)
         f = neg_f if neg else pos_f
-        if not b or not f or v <= 0:
-            continue
+        if (
+            not b
+            or not math.isfinite(b)
+            or b <= 0
+            or not f
+            or not math.isfinite(v)
+            or v <= 0
+            or (not neg and is_negative_only(sid))
+        ):
+            return (None, None)
         t = tol_fn(sid, v)
         lo = max(lo, (v - t) / (b * f * 1.1))
         hi = min(hi, (v + t) / (b * f * 0.9))
@@ -769,6 +789,33 @@ def disp_feasible(
             stat_multipliers,
         )
         is not None
+    )
+
+
+def observed_stats_fit(stats_pos, stats_neg, cls, weapon, *, counts=None) -> bool:
+    """名称提示要求每个实读词条均有该类别的基值，并能同时落入显示区间。"""
+    from .riven_pools import class_pool
+
+    pool = class_pool(cls)
+    stats = [*stats_pos, *stats_neg]
+    return (
+        len({sid for sid, _ in stats}) == len(stats)
+        and all(pool.get(sid, {}).get("bonus") for sid, _ in stats_pos)
+        and all(pool.get(sid, {}).get("malus") for sid, _ in stats_neg)
+        and all(
+            _base_value(sid, cls)
+            and type(value) in (int, float)
+            and 0 < value <= sys.float_info.max
+            for sid, value in stats
+        )
+        and disp_feasible(
+            stats_pos,
+            stats_neg,
+            cls,
+            UNIFIED_DISPOSITION,
+            counts=counts,
+            stat_multipliers=weapon_stat_multipliers(weapon),
+        )
     )
 
 
@@ -883,7 +930,7 @@ def infer_riven_rank(
     entries = [
         (sid, value, neg)
         for sid, value, neg in _stat_entries(stats_pos, stats_neg)
-        if _base_value(sid, cls) and math.isfinite(value) and value > 0
+        if _base_value(sid, cls) is not None
     ]
     candidates = [(rank, None) for rank in sorted(ranks)]
     if entries:
@@ -996,9 +1043,64 @@ def is_negative_only(sid: str) -> bool:
 #   被读成 2+1（玩家报障：+91.1%暴伤 / x1.51对Infested / +29.6初始连击 /
 #   -115.7%处决 只认了三行，区间系数从 0.9375 错成 1.2375，整卡数值全不吻合）。
 _POL_RE = re.compile(r"^[^\w]*([+＋\-−–—－]|负|[x×])\s*(.*)$", re.I)
+_LOCK_PREFIX_RE = re.compile(r"^[^\s+\-−±×x]\s*(?=[+＋\-−－]\s*\d)")
 _NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_FOOTER_LABEL = r"(?:精通段位|段位|等级需求|等級需求|[内內]融值?|循[环環]次[数數]|容量|[极極]性)"
+FOOTER_LABEL = re.compile(rf"^{_FOOTER_LABEL}|^[确確][认認]|^取消")
+MASTERY_LABEL = r"(?:精通段位|段位|等级需求|等級需求)"
+MASTERY_ROW = re.compile(rf"{MASTERY_LABEL}\s*[:：]?\s*(\d+)\s*(.*)")
+FOOTER_COMPANION = re.compile(r"(?=[A-Za-z0-9\s]*\d)[A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)*")
+_FOOTER_VALUE = re.compile(rf"{_FOOTER_LABEL}\s*[:：]?\s*\d+(?:,\d{{3}})*(?:\s+\d+)*")
+_FOOTER_UI = re.compile(
+    r"(?:[确確][认認]|取消|用\s*\d+(?:,\d{3})*\s*来循环|剩余赤毒\s*[:：]\s*\d+(?:,\d{3})*)"
+)
+_OUTSIDE_CARD_LABELS = {"所有", "等级", "等級", "确认", "確認", "取消"}
+_SIGNED_PERCENT = r"(?P<value>[+＋\-−–—－]\s*\d+(?:[.,]\d+)?\s*[%％])"
+_EMBEDDED_STAT_ROWS = (
+    (
+        "slide_crit",
+        re.compile(
+            rf"(?P<first>滑行\s*攻[击擊])\s*{_SIGNED_PERCENT}\s*(?P<last>暴[击擊]\s*(?:几率|機率))"
+        ),
+    ),
+    (
+        "melee_heavy_attack_damage",
+        re.compile(rf"(?P<first>重擊時\s*[,，]?)\s*{_SIGNED_PERCENT}\s*(?P<last>近戰傷害)"),
+    ),
+)
+
+
+def is_mastery_row(text: str) -> bool:
+    match = MASTERY_ROW.fullmatch(text)
+    return bool(match and (not match[2] or FOOTER_COMPANION.fullmatch(match[2])))
+
+
+def embedded_stat_row(text: str):
+    for sid, pattern in _EMBEDDED_STAT_ROWS:
+        if match := pattern.fullmatch(text.strip()):
+            return sid, match
+    return None
+
+
 RIVEN_CATEGORY_LABELS = frozenset(
-    {"步枪", "霰弹枪", "手枪", "近战", "空战枪械", "空战近战", "组合枪", "自制近战"}
+    {
+        "步枪",
+        "霰弹枪",
+        "手枪",
+        "近战",
+        "空战枪械",
+        "空战近战",
+        "组合枪",
+        "自制近战",
+        "步槍",
+        "霰彈槍",
+        "手槍",
+        "近戰",
+        "空戰槍械",
+        "空戰近戰",
+        "組合槍",
+        "自製近戰",
+    }
 )
 _RIVEN_TITLE_RE = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fff\s·]*\s*[A-Za-z]+(?:[\s-]+[A-Za-z]+)*")
 # 全角 % 用 \uff05 转义写：它只在**输入匹配**里用到（永远不渲染到卡面），
@@ -1014,7 +1116,10 @@ _MULT_RE = re.compile(r"[x×]\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*[x×]", re
 #   （条数判据仍合法，整卡区间/评级全错）。同类：`+150.0% 连击持续时间 x2`。
 _STAT_CATEGORY_ANNOTATIONS = {
     "重击时x2": "crit_chance",
+    "重擊x2": "crit_chance",
+    "重擊時x2": "crit_chance",
     "弓类武器效果加倍": "fire_rate",
+    "弓類武器效果加倍": "fire_rate",
     # 英文客户端卡面（比较前已去空白、casefold）：「(x2 for Heavy Attacks)」「(x2 for Bows)」
     "x2forheavyattacks": "crit_chance",
     "x2forbows": "fire_rate",
@@ -1052,7 +1157,7 @@ def faction_mult_to_mag(k: float) -> tuple:
 #   剩 2 正 1 负照样判合法，词条系数按 2+1 算（实为 3+1）⇒ 整卡区间全错。
 _TRAIL_RE = re.compile(
     r"^[^\w]*(?P<name>[^\d+＋\-−–—－]*?[^\W\d_])\s*(?P<sign>[+＋\-−–—－])\s*"
-    r"(?P<num>\d+(?:[.,]\d+)?)\s*(?P<unit>[%\uff05米秒m]?)\s*$",
+    r"(?P<num>\d+(?:[.,]\d+)?)\s*(?P<unit>公尺|[%\uff05米秒m]?)\s*$",
     re.I,
 )
 # 折行的半截词条名：去掉行首图标后**纯中文、无数字**（武器名行带拉丁自命名，天然排除）
@@ -1061,6 +1166,9 @@ _FRAG_RE = re.compile(r"^[^\w]*[\u4e00-\u9fff]+$")
 
 def _trailing_to_leading(t: str):
     """「词条名 +数值」→「+数值 词条名」；不是这种写法返回 None。"""
+    if embedded := embedded_stat_row(t):
+        _, match = embedded
+        return f"{match['value']} {match['first']}{match['last']}"
     m = _TRAIL_RE.match(t)
     if not m:
         return None
@@ -1135,7 +1243,7 @@ def hidden_line_count(lines) -> int:
     return sum(1 for t in (lines or []) if _HIDDEN_RE.match(str(t or "").strip()))
 
 
-def split_stat_annotation(text: str) -> tuple[str, Optional[str], bool]:
+def split_stat_annotation(text: str, *, allow_ocr_typo=True) -> tuple[str, Optional[str], bool]:
     """只拆完整、单层、同型的已知领域尾注，返回主体、限定 SID 与合法性。
 
     已知尾注允许一个汉字 OCR 替换，数字、倍率、括号结构必须完整一致。
@@ -1153,7 +1261,7 @@ def split_stat_annotation(text: str) -> tuple[str, Optional[str], bool]:
     annotation = re.sub(r"\s+", "", match["ascii"] or match["cjk"] or "").casefold()
     annotation = annotation.replace("×", "x")
     sid = _STAT_CATEGORY_ANNOTATIONS.get(annotation)
-    if sid is None:
+    if sid is None and allow_ocr_typo:
         candidates = set()
         for known, target in _STAT_CATEGORY_ANNOTATIONS.items():
             if len(annotation) != len(known):
@@ -1177,7 +1285,7 @@ def _strip_name(body: str) -> str:
     name = _NUM_RE.sub(" ", name)
     name = re.sub(r"[%\uff05x×\s　·、:：]", "", name, flags=re.I)
     # 单位只剥两端；词条「收起武器时弹匣每秒自动装填」的「秒」属于名称。
-    name = re.sub(r"^[米秒]+|[米秒]+$", "", name)
+    name = re.sub(r"^(?:公尺|[米秒])+|(?:公尺|[米秒])+$", "", name)
     return name + annotation
 
 
@@ -1200,7 +1308,8 @@ def _dedup_pairs(pairs: list) -> list:
 
 def _is_riven_title(text: str, resolve=None) -> bool:
     if not _RIVEN_TITLE_RE.fullmatch(text):
-        return False
+        name = riven_card_name(text, riven_tc_ids)
+        return bool(name and name != text.strip(" ·?？"))
     first_latin = re.search(r"[A-Za-z]", text).start()
     name, suffix = text[:first_latin].strip(), text[first_latin:].casefold()
     # 协议空值/未知状态不是拉丁自命名；类别字段和损坏词条也不能获得标题角色。
@@ -1218,13 +1327,11 @@ def _riven_row_roles(rows: list, resolve=None) -> dict:
     data = [
         i
         for i, r in enumerate(active)
-        if _POL_RE.match(r["text"]) or _MULT_RE.search(_strip_parens(r["text"]))
+        if _POL_RE.match(r["text"])
+        or _MULT_RE.search(_strip_parens(r["text"]))
+        or embedded_stat_row(r["text"])
     ]
-    footers = [
-        i
-        for i, r in enumerate(active)
-        if re.fullmatch(r"(?:段位|精通段位|等级需求)\s*[:：]?\s*\d+(?:\s+\d+)*", r["text"])
-    ]
+    footers = [i for i, r in enumerate(active) if is_mastery_row(r["text"])]
     context = {"title_count": len(titles), "title_lines": [], "data_lines": [], "footer_lines": []}
     if len(titles) != 1 or len(data) < 2 or not footers:
         return context
@@ -1253,7 +1360,7 @@ def _riven_row_roles(rows: list, resolve=None) -> dict:
     bottom = max(active[i]["position"][1] + active[i]["position"][2] / 2 for i in data)
     for row in active:
         position = row.get("position")
-        if row["text"] not in {"所有", "等级", "确认", "取消"} or not position:
+        if row["text"] not in _OUTSIDE_CARD_LABELS or not position:
             continue
         x, y, h, w, _angle = position
         if y - h / 2 > bottom and (x + w / 2 < left or x - w / 2 > right):
@@ -1273,9 +1380,7 @@ def _mark_spatial_riven_region(rows: list, resolve=None) -> None:
             continue
         tx, ty, th, tw, _ = title["position"]
         for footer in rows:
-            if not footer.get("position") or not re.fullmatch(
-                r"(?:段位|精通段位|等级需求)\s*[:：]?\s*\d+(?:\s+\d+)*", footer["text"]
-            ):
+            if not footer.get("position") or not is_mastery_row(footer["text"]):
                 continue
             fx, fy, fh, fw, _ = footer["position"]
             if fy <= ty or abs(fx - tx) > max(tw, 150):
@@ -1286,7 +1391,11 @@ def _mark_spatial_riven_region(rows: list, resolve=None) -> None:
                 if row.get("position")
                 and ty < row["position"][1] < fy
                 and abs(row["position"][0] - tx) <= max(tw / 2, th * 2)
-                and (_POL_RE.match(row["text"]) or _MULT_RE.search(_strip_parens(row["text"])))
+                and (
+                    _POL_RE.match(row["text"])
+                    or _MULT_RE.search(_strip_parens(row["text"]))
+                    or embedded_stat_row(row["text"])
+                )
             ]
             if not 2 <= len(stats) <= 4:
                 continue
@@ -1331,7 +1440,7 @@ def _mark_spatial_riven_region(rows: list, resolve=None) -> None:
             continue
         x, y, h, _w, _angle = position
         if (
-            re.fullmatch(r"\d+", row["text"])
+            FOOTER_COMPANION.fullmatch(row["text"])
             and fx < x <= frame["right"]
             and abs(y - fy) <= max(h, fh) / 2
         ):
@@ -1348,6 +1457,7 @@ def _mark_spatial_riven_region(rows: list, resolve=None) -> None:
         # 或已知属性名的行仍保留，防止漏读的词条被错误底栏吞掉。
         below_footer = y - h / 2 > frame["bottom"] and not (
             _POL_RE.match(row["text"])
+            or embedded_stat_row(row["text"])
             or _MULT_RE.search(_strip_parens(row["text"]))
             or _HIDDEN_RE.match(row["text"])
             or (resolve and resolve(row["text"]))
@@ -1390,7 +1500,7 @@ def decode_riven_lines(lines, exact=None, *, resolve=None) -> dict:
             row["structural"] = "markdown_fence"
         rows.append(row)
     _mark_spatial_riven_region(rows, resolve)
-    # 只连接已有字符。括号闭合且完整名称精确命中才允许尾注跨行。
+    # 只连接已有字符，以完整词条的精确匹配确认折行。
     joined = []
     i = 0
     data_seen = False
@@ -1412,14 +1522,11 @@ def decode_riven_lines(lines, exact=None, *, resolve=None) -> dict:
             operation is None
             and not data_seen
             and i + 1 < len(rows)
-            and re.fullmatch(r"[\u4e00-\u9fff][\u4e00-\u9fff\s·]*", text)
+            and (re.fullmatch(r"[\u4e00-\u9fff][\u4e00-\u9fff\s·]*", text) or riven_tc_ids(text))
             and not ((resolve or exact) and (resolve or exact)(text.replace(" ", "")))
             and re.fullmatch(r"[A-Za-z]+(?:-[A-Za-z]+)*", rows[i + 1]["text"])
             and _is_riven_title(text + " " + rows[i + 1]["text"], resolve)
-            and any(
-                re.fullmatch(r"(?:段位|精通段位|等级需求)\s*[:：]?\s*\d+(?:\s+\d+)*", r["text"])
-                for r in rows
-            )
+            and any(is_mastery_row(r["text"]) for r in rows)
             and any(_POL_RE.match(r["text"]) for r in rows[i + 2 :])
         ):
             # 中/拉丁两部分属于标题的语法候选；只加分隔空白，不补字母/词条。
@@ -1442,8 +1549,17 @@ def decode_riven_lines(lines, exact=None, *, resolve=None) -> dict:
             text += " " + rows[i + 1]["text"]
             end, operation = i + 1, "join_spatial_title_continuation"
         if exact and not row.get("structural") and operation is None:
-            pure_value = re.fullmatch(r"[+＋\-−\ufe63×xX]\s*\d+(?:[.,]\d+)?\s*[%％米秒ms]?", text)
-            opened = text.count("(") + text.count("（") - text.count(")") - text.count("）")
+            stat_text = _LOCK_PREFIX_RE.sub("", text)
+            signed = _POL_RE.match(stat_text)
+            pure_value = re.fullmatch(
+                r"[+＋\-−\ufe63×xX]\s*\d+(?:[.,]\d+)?\s*(?:公尺|[%％米秒ms])?", text
+            )
+            opened = (
+                stat_text.count("(")
+                + stat_text.count("（")
+                - stat_text.count(")")
+                - stat_text.count("）")
+            )
             if (
                 pure_value
                 and i + 1 < len(rows)
@@ -1452,14 +1568,18 @@ def decode_riven_lines(lines, exact=None, *, resolve=None) -> dict:
             ):
                 text += " " + rows[i + 1]["text"]
                 end, operation = i + 1, "join_signed_value_and_exact_name"
-            elif opened == 1 and _POL_RE.match(text):
+            elif opened == 1 and signed:
                 candidate = text
                 for stop in range(i + 1, min(i + 4, len(rows))):
                     nxt = rows[stop]["text"]
-                    if rows[stop].get("structural") or re.match(r"^[+＋\-−\ufe63]\s*\d", nxt):
+                    if rows[stop].get("structural") or re.match(
+                        r"^[+＋\-−－\ufe63]\s*\d", _LOCK_PREFIX_RE.sub("", nxt)
+                    ):
                         break
                     candidate += nxt
-                    base, annotation, valid = split_stat_annotation(candidate)
+                    base, annotation, valid = split_stat_annotation(
+                        _LOCK_PREFIX_RE.sub("", candidate)
+                    )
                     if (
                         valid
                         and annotation
@@ -1469,6 +1589,17 @@ def decode_riven_lines(lines, exact=None, *, resolve=None) -> dict:
                         break
                     if any(c in nxt for c in ")）"):
                         break
+            elif signed and opened == 0 and i + 1 < len(rows):
+                nxt = rows[i + 1]
+                if (
+                    not nxt.get("structural")
+                    and re.fullmatch(r"[\u3400-\u9fffA-Za-z ,，]{1,24}", nxt["text"])
+                    and not FOOTER_LABEL.match(nxt["text"])
+                    and not exact(_strip_name(signed[2]))
+                    and exact(_strip_name(signed[2] + nxt["text"]))
+                ):
+                    text += nxt["text"]
+                    end, operation = i + 1, "join_wrapped_exact_stat_name"
         merged = {**row, "text": text}
         if operation:
             merged["source_lines"] = [n for part in rows[i : end + 1] for n in part["source_lines"]]
@@ -1490,7 +1621,10 @@ def decode_riven_lines(lines, exact=None, *, resolve=None) -> dict:
                     0,
                 ]
         joined.append(merged)
-        data_seen |= bool(not row.get("structural") and _POL_RE.match(text))
+        data_seen |= bool(
+            not row.get("structural")
+            and (_POL_RE.match(_LOCK_PREFIX_RE.sub("", text)) or embedded_stat_row(text))
+        )
         i = end + 1
     # 先沿原文合并折行，再排序，避免跨列文字夹进同一卡的标题续行。
     positioned = [r for r in joined if not r.get("structural")]
@@ -1616,13 +1750,7 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
                 # 跳过（与旧行为一致）；上面主路径的同类出界按普通数值读。
             # 无符号也可能是整行损坏的数据。仅明确的结构格式可作杂行；
             # 不能由“未知名称且没有数字”反推出这行无需核对。
-            metadata = bool(
-                re.fullmatch(
-                    r"(?:段位|精通段位|等级需求|内融值|循环次数)\s*[:：]?\s*"
-                    r"\d+(?:,\d{3})*(?:\s+\d+)*",
-                    raw,
-                )
-            )
+            metadata = bool(is_mastery_row(raw) or _FOOTER_VALUE.fullmatch(raw))
             heading = bool(
                 re.fullmatch(r"(?:以下是)?(?:卡面)?(?:正面|负面)?(?:词条|属性)(?:行)?[:：]?", raw)
             )
@@ -1635,9 +1763,10 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
             footer_integer = (
                 seen_footer
                 and bool(pos or neg)
-                and bool(re.fullmatch(r"\d+", raw))
+                and bool(FOOTER_COMPANION.fullmatch(raw))
                 and not any(
                     _POL_RE.match(line)
+                    or embedded_stat_row(line)
                     or _HIDDEN_RE.match(line)
                     or _MULT_RE.search(_strip_parens(line))
                     for line in merged[i + 1 :]
@@ -1648,15 +1777,7 @@ def parse_riven_lines(lines, resolve, exact=None, *, role_resolve=None) -> tuple
             if _HIDDEN_RE.match(raw):
                 continue
             # 明确段位底栏之后的循环按钮、费用和余额属于界面，不是词条。
-            footer_ui = bool(
-                seen_footer
-                and (pos or neg)
-                and re.fullmatch(
-                    r"(?:确认|取消|用\s*\d+(?:,\d{3})*\s*来循环|"
-                    r"剩余赤毒\s*[:：]\s*\d+(?:,\d{3})*)",
-                    raw,
-                )
-            )
+            footer_ui = bool(seen_footer and (pos or neg) and _FOOTER_UI.fullmatch(raw))
             structural = metadata or footer_integer or heading or legend or title or footer_ui
             notes.append(
                 _source_note(

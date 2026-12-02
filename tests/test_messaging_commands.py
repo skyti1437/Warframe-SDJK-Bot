@@ -18,7 +18,7 @@ import httpx
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from core import api_client, formatters as fmt, riven_analysis as RA  # noqa: E402
+from core import api_client, damage_engine, formatters as fmt, riven_analysis as RA  # noqa: E402
 from core.commands.market import MarketCommands  # noqa: E402
 from core.commands.riven import RivenCommands  # noqa: E402
 from core.commands.vision import VisionCommands  # noqa: E402
@@ -62,7 +62,7 @@ class _Host(MarketCommands, RivenCommands, WikiMiscCommands, VisionCommands):
     def __init__(self, client, buttons):
         self.client = client
         self.buttons = buttons
-        self.cfg = {}
+        self.cfg = {"disabled_commands": []}
         self.page_size = 4
         self.inverse = {"绝路 Prime 枪管": [{"relic": "后纪 Axi A1", "rarity": "常见"}]}
 
@@ -829,16 +829,30 @@ async def main(clock):
         )
         decimal = (await call("紫卡分析 绝路 基伤1856 触发962 暴伤1485 负变焦540")).riven_splice
         check("修正小数点后使用最终实际词条做预测", decimal == preview)
-        damage = await call("伤害 布拉玛 爆头")
-        check(
-            "伤害fill使用已解析武器名",
-            len(damage.actions) == 1
-            and damage.actions[0].send == "伤害 赤毒·布拉玛 对 "
-            and damage.actions[0].mode == "fill",
-        )
-        changed = await call(damage.actions[0].send + "重机枪手 150级")
-        check("伤害fill补全后可真实复算", any("150级" in line for line in changed.lines))
-        plain_damage = await call("伤害 布拉玛 爆头", buttons=False)
+        host.cfg["damage_engine_url"] = "https://engine.example.test"
+
+        async def replay(_host, _endpoint, _weapon, spec):
+            return [f"测试回放 {spec['level']}级"]
+
+        with patch.object(damage_engine, "portable_fixed_lines", wraps=replay) as send:
+            damage = await call("伤害 布莱顿p 爆头")
+            check(
+                "伤害fill使用已解析武器名",
+                len(damage.actions) == 1
+                and damage.actions[0].send == "伤害 布莱顿 Prime 对 "
+                and damage.actions[0].mode == "fill",
+            )
+            changed = await call(damage.actions[0].send + "重机枪手 150级")
+            _, endpoint, weapon, spec = send.await_args.args
+            check(
+                "伤害fill补全后将解析出的武器和新目标传给独立引擎",
+                endpoint == damage_engine.portable_endpoint(host.cfg)
+                and weapon["name"] == "Braton Prime"
+                and spec["enemy"]["name"] == "Heavy Gunner"
+                and spec["level"] == 150
+                and changed.lines == ["测试回放 150级"],
+            )
+            plain_damage = await call("伤害 布莱顿p 爆头", buttons=False)
         check(
             "伤害无按钮平台原样输出",
             _body(damage) == _body(plain_damage) and not plain_damage.actions,

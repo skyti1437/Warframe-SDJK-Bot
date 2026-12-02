@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import damage_reference as reference  # noqa: E402
 from core import damage_calc as dc  # noqa: E402
 
 FAILED: list[str] = []
@@ -35,7 +36,7 @@ def run(toks: str):
     spec, name = dc.parse_args(toks.split())
     w, alts = dc.find_weapon(" ".join(name))
     assert w is not None, f"武器没找到：{toks}"
-    return w, spec, dc.calculate(spec, w), alts
+    return w, spec, reference.calculate(spec, w), alts
 
 
 print("=" * 76)
@@ -220,7 +221,7 @@ for name, attack in (("Amprex", ""), ("Braton Prime", ""), ("Skana", "重击 连
     check(
         f"{name} 随包卡标明内置估算",
         normal["dps"] > 0
-        and any("内置估算" in line for line in dc.card_lines(w, spec, normal, alts)),
+        and any("内置估算" in line for line in reference.card_lines(w, spec, normal, alts)),
     )
     for percentage in (-100, -155):
         _, negative, result, _ = run(
@@ -233,6 +234,94 @@ for name, attack in (("Amprex", ""), ("Braton Prime", ""), ("Skana", "重击 连
             and (result["dps_sustained"] or 0) == 0
             and ((result["steady"] or {}).get("dps_total") or 0) == 0,
         )
+
+for _mod in ("Amalgam Furax Body Count", "Fortifying Fire", "Stinging Truth"):
+    _record = dc.find_mod_exact(_mod)
+    _spec, _ = dc.parse_args([_mod], validate_mods=False)
+    check(
+        f"{_mod} 可识别并保留等级，未声明伤害效果",
+        _record in _spec["mods"] and bool(_record["levels"]) and not _record["numeric"],
+    )
+check("膛线仍按数值 MOD 加成", dc.find_mod_exact("Serration")["numeric"])
+
+for name, puncture, slash in (
+    ("AX-52", 40, 0),
+    ("Gotva Prime", 25, 0),
+    ("Higasa", 15.6, 10.4),
+    ("EFV-5 Jupiter", 31, 23),
+    ("EFV-8 Mars", 55, 0),
+    ("Argo & Vel", 0, 240),
+    ("Coda Caustacyst", 75, 70),
+    ("Coda Pathocyst", 55, 65),
+    ("Slaytra", 93.24, 166.5),
+    ("TnDoppelgangerGrimoire", 7.5, 0),
+):
+    weapon = dc.find_weapon_exact(name)
+    base = dict(weapon["damage"])
+    spec, _ = dc.parse_args([])
+    effective = reference.calculate(spec, weapon)["weapon_eff"]["damage"]
+    check(
+        f"{name} 默认开火的穿刺与切割",
+        close(effective["puncture"], puncture)
+        and close(effective["slash"], slash)
+        and close(effective["total"], base["total"])
+        and weapon["damage"] == base,
+    )
+weapon = dc.find_weapon_exact("AX-52")
+for fresh in ({"puncture": 40, "slash": 0}, {"puncture": 10, "slash": 30}):
+    check("已修正或重新平衡的面板保留原值", dc.panel_damage({**weapon, "damage": fresh}) is fresh)
+check(
+    "新增攻击段已有独立数据时保留输入",
+    dc.panel_damage({**weapon, "attacks": [{"name": "Normal Attack"}]}) is weapon["damage"],
+)
+for name in ("魔典", "Grimoire"):
+    weapon, _, result, _ = run(name)
+    check(
+        f"{name} 同名查询命中玩家魔典的电击主段",
+        dc.find_weapon_exact(name) is weapon
+        and weapon["uniqueName"].endswith("/TnGrimoire")
+        and result["weapon_eff"]["damage"]["electricity"] == 100,
+    )
+
+for _tokens in ("病毒0 腐蚀0 磁力0", "viral0 corrosive0 magnetic0"):
+    _, _, _zero, _ = run("Acrid G系 " + _tokens)
+    check(
+        "零层等于未施加状态 " + _tokens,
+        (_zero["strip"], _zero["viral_mult"], _zero["mag_mult"]) == (0, 1, 1),
+    )
+for _tokens, _strip in (("", 0), ("火剥甲", 0.5), ("腐蚀10", 0.8), ("腐蚀10 火剥甲", 0.9)):
+    _, _, _hit, _ = run(f"Acrid G系 病毒10 磁力10 {_tokens}")
+    _ss = _hit["steady"]
+    check(
+        "稳态沿用目标指定层数 " + _tokens,
+        close(_ss["strip"], _strip)
+        and close(_ss["dr"], _hit["dr"])
+        and _ss["viral_mult"] == _ss["mag_mult"] == 4.25,
+    )
+    check(
+        "纯毒直击按同一护甲结算 " + _tokens,
+        close(_ss["dps_direct"], _hit["dps"] * _hit["crit_exp"]),
+    )
+_, _, _heat, _ = run("Ignis G系 火剥甲")
+check("已有火异常的目标只剥一次火甲", close(_heat["steady"]["strip"], 0.5))
+_, _, _cor, _ = run("Synapse G系 腐蚀10")
+check(
+    "自身触发与指定腐蚀共用十层上限",
+    _cor["steady"]["corrosive_stacks"] == 10 and close(_cor["steady"]["strip"], 0.8),
+)
+
+
+def _status_dps(element, armor):
+    return reference.steady_state_dps(
+        {element: 100}, 100, 1, {}, "Grineer", 1, 1, 0, 1, 1, 1, 1, {"_armor": armor}
+    )["dots_detail"][element]
+
+
+for _el, _ratio in (("blast", 0.1), ("slash", 1.0)):
+    check(
+        f"{_el} 异常按自身无视护甲标记结算",
+        close(_status_dps(_el, 2700), _status_dps(_el, 0) * _ratio),
+    )
 
 print()
 if FAILED:

@@ -13,10 +13,11 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core import damage_calc, i18n  # noqa: E402
+from core import damage_calc, damage_engine, i18n  # noqa: E402
 from core.commands.wiki_misc import WikiMiscCommands, _dmg_en_toks  # noqa: E402
 from core.parser import (  # noqa: E402
     ALIAS_TO_COMMAND,
@@ -116,14 +117,23 @@ check(
 
 # ---------------------------------------------------------------- 英文伤害入口
 with i18n.use_lang("en"):
+    host = WikiMiscCommands()
+    host.cfg = {"damage_engine_url": "https://engine.example.test"}
     for mode in ("heavy", "heavy attack"):
         parsed = parse(f"damage Ruvox incarnon {mode} -en")
-        reply = asyncio.run(WikiMiscCommands()._h_damage(parsed, None, "pc"))
-        body = reply.raw_text or "\n".join(reply.lines)
+        with patch.object(
+            damage_engine, "portable_fixed_lines", AsyncMock(return_value=["Fixture replay"])
+        ) as replay:
+            reply = asyncio.run(host._h_damage(parsed, None, "pc"))
+        _, endpoint, weapon, spec = replay.await_args.args
         check(
-            f"伤害入口识别 {mode}，不按普通攻击误算古声灵化",
-            "Ruvox's Incarnon form currently supports normal attacks only" in body,
-            body.splitlines()[0],
+            f"伤害入口将古声灵化 {mode} 作为重击传给独立引擎",
+            endpoint == damage_engine.portable_endpoint(host.cfg)
+            and weapon["name"] == "Ruvox"
+            and spec["form"] == "incarnon"
+            and spec["heavy"] is True
+            and reply.lines == ["Fixture replay"],
+            str(reply.lines),
         )
     enemy_spec, _ = damage_calc.parse_args(
         _dmg_en_toks(parse("damage Soma vs Heavy Gunner").content)
@@ -484,7 +494,7 @@ _ds = {
         {"index": 2, "type": "x", "typeKey": "DT_CAPTURE", "challengeKey": "SecuritySpin"},
     ],
 }
-_ds_out = W.community_descendia(_ds, 1794000000000)
+_ds_out = W.community_descendia(_ds, W._ms(_ds["activation"]))
 _ds_card = "\n".join(fmt.fmt_descendia(_ds_out)[1])
 check(
     "社区沉沦之地：类型代码规整，卡面无拆字母",

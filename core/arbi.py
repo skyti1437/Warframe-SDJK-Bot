@@ -52,7 +52,8 @@ def load_measured() -> dict:
         try:
             # ★ 2026-10-16：走 paths.read_path —— 社区快照（bot-data）刷新后写在运行目录，优先于包内种子
             p = paths.read_path(MEASURED_FILE)
-            _MEASURED = json.loads(p.read_text(encoding="utf-8")).get("nodes") or {}
+            rows = json.loads(p.read_text(encoding="utf-8")).get("nodes")
+            _MEASURED = {k: v for k, v in rows.items() if isinstance(v, dict)}
         except Exception:  # noqa: BLE001 - 种子缺失不致命
             _MEASURED = {}
     return _MEASURED
@@ -324,7 +325,14 @@ async def fetch_tables(client) -> tuple[dict, dict, dict]:
         tier = await client._fetch_json(BASE + "tierlist.default.json", ttl=86400)
     except Exception:  # noqa: BLE001 - 评级表缺了不影响排期
         tier = {}
-    tier_of = {nk: tv for tv, lst in (tier.get("tierBuckets") or {}).items() for nk in lst}
+    buckets = tier.get("tierBuckets") if isinstance(tier, dict) else None
+    tier_of = {
+        node: grade
+        for grade, entries in (buckets.items() if isinstance(buckets, dict) else ())
+        if isinstance(entries, list)
+        for node in entries
+        if isinstance(node, str) and node
+    }
     _ARBI_ONLY.clear()
     _ARBI_ONLY.update(tier_of)  # 供 tier_source() 区分「官方 / 实测」
     return sched, nodes, merge_measured_tiers(tier_of)
@@ -554,5 +562,5 @@ def match_rule(rule: str | dict, sl: dict) -> bool:
 
 
 def rule_supported(event: str) -> bool:
-    """该蹲类型是否支持筛选规则（裂隙走 FissureFilter，仲裁走本模块）。"""
-    return event in ("裂隙", "仲裁")
+    """裂隙、仲裁和赏金各自按事件规则筛选推送。"""
+    return event in ("裂隙", "仲裁", "赏金")
