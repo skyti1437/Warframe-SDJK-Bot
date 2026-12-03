@@ -6,6 +6,23 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.0
+
+**AstrBot v4.30 interactive player views, 4-platform Local Riven OCR, QQ private price card prototype, and security hardening**
+
+- **AstrBot v4.30 interactive player views**:
+  - Added the **Fissure Filter & One-Click Watch** view (`fissure-watch`): filter active fissures by T1–T6 / Normal / Steel Path / Void Storm in supported ChatUI clients, auto-hide expired rows, refresh live data, and create watch subscriptions in one click while showing the equivalent copyable command for QQ groups; legacy hosts and non-interactive platforms continue receiving the standard card output.
+  - Added the **Loadout Compare Workbench** (`loadout-compare`): launched from `damage` or `scandamage` results with your confirmed build as A, letting you edit B's 8 standard Mod slots and re-simulate both sides under identical conditions on the standalone engine to compare per-shot damage, window damage, and window DPS deltas, with optional on-demand AI explanation and cancellation.
+  - Shipped synchronized `views/sdjk/index.html` and `pages/sdjk/index.html` admin panel entrypoints so both AstrBot v4.30 and legacy hosts open the admin panel reliably.
+- **4-platform Local Riven OCR auto-deploy**:
+  - Added locked wheel manifests for **macOS 14+ Apple Silicon (`darwin-arm64`)** and **Linux ARM64 (`glibc 2.28+`)**, completing 4-platform 64-bit CPython 3.12 one-click deployment alongside Linux x86_64 and Windows x86_64 (25 wheels + 3 shared models per platform with size & SHA-256 verification).
+- **Standalone Rust engine v1.4.0 support (`portable-rust-9bc35f7acbe6f2d9`)**:
+  - Admins can upgrade directly from the **Damage Engine** panel to the new 4-platform Rust release featuring Battacor / Trumna / Trumna Prime kill-charge alt-fire, Simulor / Synoid Simulor / Mutalist Quanta orb mechanics, Zymos explicit child-spore contact mode, deterministic multi-threaded optimization (`WF_OPTIMIZE_THREADS`), and request cancellation.
+- **QQ private price card prototype**:
+  - Added `wm 私览 <query>` to send price quotes via native QQ private rich cards once allowlisted HTTPS detail and cover URLs (`qq_price_detail_url` / `qq_price_cover_url`) are configured, safely falling back to private plain text when unconfigured without affecting standard `wm` flows.
+- **Security & reliability hardening**:
+  - Added atomic subscription upsert deduplication and per-user (5) / per-group (60) quotas, proxy redaction, engine network policy validation, and concurrency guards across scan/compare tasks.
+
 ## v1.3.9
 
 **Cross-platform standalone Rust engine (Windows added), opt-in damage commands, Traditional Chinese OCR upgrade, and AstrBot v4.30 alignment**
