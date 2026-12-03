@@ -33,6 +33,22 @@ views:
   - name: sdjk
     target: plugin_page
     title: SDJKBOT 运维面板
+  - name: fissure-watch
+    target: chat_message
+    version: 1
+    title: 裂隙与蹲点
+    actions:
+      - astrbot_plugin_warframe_sdjkbot:fissure_filter
+      - astrbot_plugin_warframe_sdjkbot:fissure_refresh
+      - astrbot_plugin_warframe_sdjkbot:fissure_confirm
+  - name: loadout-compare
+    target: chat_workbench
+    version: 1
+    title: 配卡对比
+    actions:
+      - astrbot_plugin_warframe_sdjkbot:loadout_compare
+      - astrbot_plugin_warframe_sdjkbot:loadout_explain
+      - astrbot_plugin_warframe_sdjkbot:loadout_cancel
 links:
   homepage: https://github.com/skyti1437/Warframe-SDJK-Bot
   issues: https://github.com/skyti1437/Warframe-SDJK-Bot/issues

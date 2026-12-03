@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 import json
 import sys
 from pathlib import Path
@@ -252,20 +252,36 @@ async def t_community_contract_guard():
 # ---------------------------------------------------------------- 7. 并发单飞：失败也共享
 async def t_singleflight_failure():
     calls = {"n": 0}
+    fetching, joined = asyncio.Event(), asyncio.Event()
+    followers = 0
 
     async def boom(*a, **k):
-        # 必须真正 yield：真实网络 I/O 会让出事件循环，单飞窗口由此产生；
-        # 同步抛异常的 mock 会串行执行，测不出单飞语义（2026-09-18 实测）
-        await asyncio.sleep(0.01)
+        fetching.set()
+        await asyncio.wait_for(joined.wait(), 10)
         calls["n"] += 1
         raise httpx.ConnectError("down")
 
     c = make_client()
     mock_get(c._http, boom)
-    results = await asyncio.gather(
-        *[c._fetch_json("https://x.test/ws", ttl=30, retries=0) for _ in range(10)],
-        return_exceptions=True,
-    )
+    get_or_fetch = c.cache.get_or_fetch
+
+    async def observe(key, *args, **kwargs):
+        nonlocal followers
+        if key in c.cache._inflight:
+            followers += 1
+            if followers == 9:
+                joined.set()
+        return await get_or_fetch(key, *args, **kwargs)
+
+    c.cache.get_or_fetch = observe
+
+    def request():
+        return c._fetch_json("https://x.test/ws", ttl=30, retries=0)
+
+    first = asyncio.create_task(request())
+    await asyncio.wait_for(fetching.wait(), 10)
+    results = await asyncio.gather(first, *(request() for _ in range(9)), return_exceptions=True)
+    assert joined.is_set() and followers == 9
     check(
         "10 并发失败全部拿到 WarframeAPIError",
         all(isinstance(r, WarframeAPIError) for r in results),
@@ -331,7 +347,7 @@ async def t_future_exception_consumed():
         await c.close()
         for _ in range(3):  # 让 GC 有机会回收 future 并触发 handler
             gc.collect()
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
         hits = [x for x in captured if "never retrieved" in str(x.get("message", ""))]
         check("单飞失败无 never-retrieved 警告（BUG-1 回归）", not hits, str(hits[:1]))
     finally:
@@ -988,8 +1004,10 @@ async def main():
     await t_lich_category_recovers()
     await t_weekly_refresh_preserves_valid_snapshot()
     await t_weekly_concurrent_refresh()
+    await t_weekly_fallback_and_completion_clock()
     await t_de_cached_cycle_crosses_phase()
     await t_public_source_transport()
+    await t_builtin_public_hops()
     await t_public_source_shutdown()
     await t_httpx_request_log_isolation()
     await t_bounded_json_response()
@@ -1421,18 +1439,22 @@ async def t_loopback_fault_recovery():
         server, base = None, "http://127.0.0.1"
         transport = httpx.AsyncHTTPTransport(limits=limits, trust_env=False)
         transport._pool._network_backend = LocalSocketPair()
-    c = make_client()
+    c = make_client(allow_private_urls=True)
     await c._http.aclose()
     c._http = httpx.AsyncClient(timeout=1, trust_env=False, limits=limits, transport=transport)
     try:
         for path in ("/timeout", "/bad-json", "/limited"):
             try:
-                await c._fetch_json(base + path, ttl=30, retries=0, timeout=0.05)
+                await c._fetch_json(
+                    base + path, community_mirror=True, ttl=30, retries=0, timeout=0.05
+                )
                 check(f"真实HTTP {path} 首次故障有明确异常", False)
             except WarframeAPIError:
                 check(f"真实HTTP {path} 首次故障有明确异常", True)
-            recovered = await asyncio.wait_for(c._fetch_json(base + path, ttl=30, retries=0), 2)
-            cached = await c._fetch_json(base + path, ttl=30, retries=0)
+            recovered = await asyncio.wait_for(
+                c._fetch_json(base + path, community_mirror=True, ttl=30, retries=0), 2
+            )
+            cached = await c._fetch_json(base + path, community_mirror=True, ttl=30, retries=0)
             check(
                 f"真实HTTP {path} 后同客户端恢复并缓存，未占死连接池",
                 recovered == cached == {"ok": True} and calls[path] == 2,
@@ -1441,7 +1463,9 @@ async def t_loopback_fault_recovery():
         check("真实读超时后服务端观察到连接断开", True)
         entered.clear()
         disconnected.clear()
-        task = asyncio.create_task(c._fetch_json(base + "/cancel", ttl=30, retries=0))
+        task = asyncio.create_task(
+            c._fetch_json(base + "/cancel", community_mirror=True, ttl=30, retries=0)
+        )
         try:
             await asyncio.wait_for(entered.wait(), 2)
             task.cancel()
@@ -1452,7 +1476,7 @@ async def t_loopback_fault_recovery():
                 isinstance(result[0], asyncio.CancelledError) and not c.cache._inflight,
             )
             recovered = await asyncio.wait_for(
-                c._fetch_json(base + "/cancel", ttl=30, retries=0), 2
+                c._fetch_json(base + "/cancel", community_mirror=True, ttl=30, retries=0), 2
             )
             check("真实HTTP取消后下一次同键调用成功", recovered == {"ok": True})
         finally:
@@ -2748,8 +2772,6 @@ async def t_de_mirror_failover():
             )
 
         c = make_client(de_worldstate_url=f" \n{first},\r\n {second} , {official}/ , {mirror}\n")
-        await c._http.aclose()
-        c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
         try:
             with (
                 patch("time.time", return_value=raw["Time"]),
@@ -2771,7 +2793,7 @@ async def t_de_mirror_failover():
                 check(
                     f"DE 首地址故障 {fault}：严格按序请求，冷却仅命中故障地址",
                     calls == [first, second]
-                    and guard.call_count == 1
+                    and guard.call_count == 2
                     and c._de_url_retry_at[first] > time.monotonic()
                     and second not in c._de_url_retry_at,
                 )
@@ -2843,13 +2865,27 @@ async def t_de_mirror_failover():
         )
 
     c = make_client(de_worldstate_url=f"{private}, {official}")
-    await c._http.aclose()
-    c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    source_http = c._http
+    private_http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    # 官方地址走公网夹具，私网首跳仍通过真实分类器拒绝。
+    from core import api_client as api
+
+    async def guarded(request):
+        if str(request.url) == private:
+            reason, _ = await api.resolve_public_url(private)
+            assert reason
+            raise api.PublicURLRejected(reason, request=request)
+        return respond(request)
+
     try:
         for allow, expected_calls in ((False, [official]), (True, [private]), (False, [])):
             c.allow_private_urls = allow
+            c._http = private_http if allow else source_http
             calls.clear()
-            bundle = await c._resilient_de_bundle("pc")
+            with patch.object(
+                api, "public_url_transport", return_value=httpx.MockTransport(guarded)
+            ):
+                bundle = await c._resilient_de_bundle("pc")
             check(
                 f"DE 回环镜像 allow_private_urls={allow} 按当前策略预检及采用缓存",
                 calls == expected_calls
@@ -2858,6 +2894,7 @@ async def t_de_mirror_failover():
     finally:
         await c.close()
 
+    await private_http.aclose()
     c = make_client(de_worldstate_url=mirror)
     await c._http.aclose()
 
@@ -3190,9 +3227,39 @@ async def t_wm_auction_cooldown():
 
 
 async def t_wm_bounded_gate():
-    """真实公开入口的短预算：只用假HTTP，额度等待和槽等待均有界。"""
+    """从公开请求入口验证额度和槽的超时、取消、关闭及归还。"""
+    from types import SimpleNamespace
+    from core import api_client
+    from unittest.mock import patch
+    from test_messaging import deadline_after
+
+    entered, resume = asyncio.Event(), asyncio.Event()
+
+    async def exercise(request, action):
+        entered.clear()
+        resume.clear()
+        task = asyncio.create_task(request)
+        try:
+            await asyncio.wait_for(entered.wait(), 10)
+            assert not task.done()
+            if action == "cancel":
+                task.cancel()
+            if action == "close":
+                c.begin_close()
+            resume.set()
+            (result,) = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 10)
+            if action == "cancel":
+                assert task.cancelled()
+            return result
+        finally:
+            resume.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    clock = VirtualWMClock()
+    clock.value = 100.0
     calls = []
-    c = make_client(timeout=0.04)
+    c = make_client(timeout=15)
     await c._http.aclose()
 
     def respond(request):
@@ -3201,37 +3268,26 @@ async def t_wm_bounded_gate():
 
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     c._wm_auction_tokens = 0.0
+    c._wm_auction_updated = clock.value
+
+    async def wait_quota(delay):
+        assert delay == 0.25
+        entered.set()
+        await resume.wait()
+        await clock.sleep(delay)
+
+    local = SimpleNamespace(**(vars(asyncio) | {"sleep": wait_quota}))
     try:
-        result = (
-            await asyncio.gather(
-                c.wm_riven_auctions("budget", sorts=("price_asc",), retries=0, timeout=0.01),
-                return_exceptions=True,
-            )
-        )[0]
-        check(
-            "公开拍卖额度耗尽按请求短预算报繁忙且不GET",
-            isinstance(result, WarframeAPIError)
-            and "额度繁忙" in str(result)
-            and not calls
-            and c._wm_slots._value == 3,
-        )
-        cancelled = asyncio.create_task(
-            c.wm_riven_auctions("cancel", sorts=("price_asc",), retries=0)
-        )
-        await asyncio.sleep(0)
-        cancelled.cancel()
-        await asyncio.gather(cancelled, return_exceptions=True)
-        closing = asyncio.create_task(c.wm_riven_auctions("close", sorts=("price_asc",), retries=0))
-        await asyncio.sleep(0)
-        c.begin_close()
-        result = (await asyncio.gather(closing, return_exceptions=True))[0]
-        check(
-            "额度等待取消及关闭到期不GET不漏槽",
-            isinstance(result, WarframeAPIError)
-            and "已关闭" in str(result)
-            and not calls
-            and c._wm_slots._value == 3,
-        )
+        with patch.object(api_client, "time", clock), patch.object(api_client, "asyncio", local):
+            for action in ("timeout", "cancel", "close"):
+                result = await exercise(
+                    c.wm_riven_auctions(action, sorts=("price_asc",), retries=0, timeout=0.25),
+                    action,
+                )
+                if action != "cancel":
+                    assert isinstance(result, WarframeAPIError)
+                    assert ("额度繁忙" if action == "timeout" else "已关闭") in str(result)
+                check(f"额度等待 {action} 不GET且不漏槽", not calls and c._wm_slots._value == 3)
     finally:
         await c.close()
 
@@ -3245,28 +3301,37 @@ async def t_wm_bounded_gate():
         await release.wait()
         return httpx.Response(200, json={"data": []})
 
-    c = make_client(timeout=0.08)
-    # 此用例只隔离槽门禁：缩短间隔，让三条公开普通查询占满真实HTTP槽。
-    c.WM_MIN_INTERVAL_S = 0.001
+    c = make_client(timeout=15)
+    # 隔离槽门禁，让三条普通查询占满真实 HTTP 槽。
+    c.WM_MIN_INTERVAL_S = 0
     await c._http.aclose()
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(held))
     tasks = []
     try:
         tasks = [asyncio.create_task(c.wm_orders(str(i), "pc")) for i in range(3)]
-        await asyncio.wait_for(occupied.wait(), 1)
-        result = (await asyncio.gather(c.wm_orders("busy", "pc"), return_exceptions=True))[0]
-        check(
-            "三槽全占时公开查询有界报繁忙且无第四GET",
-            isinstance(result, WarframeAPIError) and "额度繁忙" in str(result) and len(sends) == 3,
+        await asyncio.wait_for(occupied.wait(), 10)
+        clock.value = c._wm_last + 1
+        acquire = c._wm_slots.acquire
+
+        async def acquire_slot():
+            assert c._wm_slots.locked()
+            entered.set()
+            return await acquire()
+
+        local = SimpleNamespace(
+            **(vars(asyncio) | {"wait_for": deadline_after(resume, c._wm_gate_timeout)})
         )
-        waiter = asyncio.create_task(c.wm_orders("cancel", "pc"))
-        await asyncio.sleep(0)
-        waiter.cancel()
-        await asyncio.gather(waiter, return_exceptions=True)
-        closing = asyncio.create_task(c.wm_orders("close", "pc"))
-        await asyncio.sleep(0)
-        c.begin_close()
-        result = (await asyncio.gather(closing, return_exceptions=True))[0]
+        with (
+            patch.object(c._wm_slots, "acquire", acquire_slot),
+            patch.object(api_client, "asyncio", local),
+            patch.object(api_client, "time", clock),
+        ):
+            for action in ("timeout", "cancel", "close"):
+                result = await exercise(c.wm_orders(action, "pc"), action)
+                if action != "cancel":
+                    assert isinstance(result, WarframeAPIError)
+                    assert ("额度繁忙" if action == "timeout" else "已关闭") in str(result)
+                check(f"三槽占满 {action} 不发第四次GET", len(sends) == 3 and c._wm_slots.locked())
         release.set()
         await asyncio.gather(*tasks, return_exceptions=True)
         check(
@@ -3523,7 +3588,7 @@ async def t_data_source_probe():
     from core.api_client import COMMUNITY_VALENCE_URLS
 
     c = make_client()
-    await c._http.aclose()
+    source_http = c._http
     calls = []
 
     def success(request):
@@ -3531,7 +3596,8 @@ async def t_data_source_probe():
         return httpx.Response(200, content=b"not-json")
 
     async def transport(handler, *, redirects=True):
-        await c._http.aclose()
+        if c._http is not source_http:
+            await c._http.aclose()
         c._http = httpx.AsyncClient(
             transport=httpx.MockTransport(handler), follow_redirects=redirects
         )
@@ -3582,15 +3648,18 @@ async def t_data_source_probe():
         from core import api_client
 
         def public_fixture(request):
-            if str(request.url) == mirror:
+            if str(request.url) in (mirror, DEFAULT_DE_WORLDSTATE):
                 return success(request)
             raise api_client.PublicURLRejected("fixture private", request=request)
 
         calls.clear()
-        with patch.object(
-            api_client,
-            "public_url_transport",
-            side_effect=lambda *_: httpx.MockTransport(public_fixture),
+        with (
+            patch.object(c, "_http", source_http),
+            patch.object(
+                api_client,
+                "public_url_transport",
+                side_effect=lambda *_: httpx.MockTransport(public_fixture),
+            ),
         ):
             result = await c.probe_data_source("worldstate")
         check(
@@ -3639,7 +3708,8 @@ async def t_data_source_probe():
         calls.clear()
         c.allow_private_urls = False
         c.community_base = "http://127.0.0.1/private"
-        result = await c.probe_data_source("community")
+        with patch.object(c, "_http", source_http):
+            result = await c.probe_data_source("community")
         check(
             "自填社区私网请求前拦截",
             not result["ok"]
@@ -3806,6 +3876,7 @@ async def t_data_source_probe():
                 closed = True
         check("FS探测post前检查关闭闸门", closed and not calls)
     finally:
+        await source_http.aclose()
         await c.close()
 
 
@@ -3970,6 +4041,7 @@ async def t_weekly_refresh_preserves_valid_snapshot():
             assert (await c.de_weekly_rivens("pc", force=True))["entries"] == good
             path = paths.write_path(api.RIVEN_WEEKLY_NAME)
             original = path.read_bytes()
+            clock = VirtualWMClock()
             for bad in (
                 [],
                 {"error": "unavailable"},
@@ -3980,9 +4052,11 @@ async def t_weekly_refresh_preserves_valid_snapshot():
                 [{"compatibility": None}],
             ):
                 c.http.get.return_value = httpx.Response(200, json=bad, request=req)
-                (error,) = await asyncio.gather(
-                    c.de_weekly_rivens("pc", force=True), return_exceptions=True
-                )
+                clock.value += api._WEEKLY_REFRESH_SECONDS + 1
+                with patch.object(api.time, "monotonic", clock.monotonic):
+                    (error,) = await asyncio.gather(
+                        c.de_weekly_rivens("pc", force=True), return_exceptions=True
+                    )
                 check(
                     "DE 周报坏响应保留上次完整文件",
                     isinstance(error, WarframeAPIError) and path.read_bytes() == original,
@@ -4010,7 +4084,7 @@ async def t_weekly_concurrent_refresh():
     c = make_client()
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def respond(url):
+    async def respond(url, **kw):
         entered.set()
         await release.wait()
         return httpx.Response(
@@ -4024,15 +4098,84 @@ async def t_weekly_concurrent_refresh():
             try:
                 await asyncio.wait_for(entered.wait(), 2)
                 reader = asyncio.create_task(c.de_weekly_rivens("ps4"))
+                second = asyncio.create_task(c.de_weekly_rivens("PS4", force=True))
                 await asyncio.sleep(0)
+                first.cancel()
+                await asyncio.gather(first, return_exceptions=True)
             finally:
                 release.set()
-            a, b = await asyncio.gather(first, reader)
+            a, b = await asyncio.gather(second, reader)
             check(
                 "同平台冷缓存读取复用在途刷新，别名不重复请求或落盘",
-                a == b and c.http.get.await_count == 1,
+                a == b
+                and (await c.de_weekly_rivens("ps", force=True)).get("refresh_cached")
+                and c.http.get.await_count == 1,
             )
     finally:
+        await c.close()
+
+
+async def t_weekly_fallback_and_completion_clock():
+    from tempfile import TemporaryDirectory
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import time
+    from core import api_client as api, paths
+
+    c = make_client()
+    entered, release = asyncio.Event(), asyncio.Event()
+    count = {"PC": 0, "PS4": 0}
+    clock = VirtualWMClock()
+    fail = False
+
+    async def respond(request):
+        platform = "PC" if "weeklyRivensPC" in request.url.path else "PS4"
+        count[platform] += 1
+        if platform == "PS4":
+            return httpx.Response(404)
+        entered.set()
+        await release.wait()
+        return (
+            httpx.Response(500)
+            if fail
+            else httpx.Response(200, json=[{"compatibility": "Vectis", "median": 10}])
+        )
+
+    await c._http.aclose()
+    c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    try:
+        with (
+            TemporaryDirectory() as folder,
+            patch.object(paths, "_RUN", Path(folder)),
+            patch.object(api, "time", SimpleNamespace(time=time.time, monotonic=clock.monotonic)),
+        ):
+            pc = asyncio.create_task(c.de_weekly_rivens("pc", force=True))
+            await asyncio.wait_for(entered.wait(), 1)
+            host = asyncio.create_task(c.de_weekly_rivens("ps4", force=True))
+            clock.value += api._WEEKLY_REFRESH_SECONDS * 2
+            release.set()
+            primary, fallback = await asyncio.gather(pc, host)
+            assert primary["platform"] == fallback["platform"] == "PC"
+            assert fallback["fallback_from"] == "PS4" and count == {"PC": 1, "PS4": 1}
+            assert not (Path(folder) / "_cache/riven_weekly_ps4.json").exists()
+            clock.value += api._WEEKLY_REFRESH_SECONDS - 1
+            assert (await c.de_weekly_rivens("pc", force=True))["refresh_cached"]
+            assert count["PC"] == 1
+            clock.value += 2
+            fail = True
+            for _ in range(2):
+                (error,) = await asyncio.gather(
+                    c.de_weekly_rivens("PC", force=True), return_exceptions=True
+                )
+                assert isinstance(error, WarframeAPIError)
+            assert count["PC"] == 2 and (await c.de_weekly_rivens()) == primary
+            fail = False
+            clock.value += api._WEEKLY_FAILURE_SECONDS + 1
+            assert (await c.de_weekly_rivens("pc", force=True))["entries"] == primary["entries"]
+            assert count["PC"] == 3
+        check("PC 回落共享在途刷新，成功冷却和失败退避从实际完成起算", True)
+    finally:
+        release.set()
         await c.close()
 
 
@@ -4353,11 +4496,13 @@ async def t_closing_fences_weekly_disk_write():
             assert release.wait(5)
         fsync(fd)
 
-    old.http.get = AsyncMock(
-        return_value=httpx.Response(200, json=[{"compatibility": "Old"}], request=req)
+    mock_get(
+        old.http,
+        AsyncMock(return_value=httpx.Response(200, json=[{"compatibility": "Old"}], request=req)),
     )
-    new.http.get = AsyncMock(
-        return_value=httpx.Response(200, json=[{"compatibility": "New"}], request=req)
+    mock_get(
+        new.http,
+        AsyncMock(return_value=httpx.Response(200, json=[{"compatibility": "New"}], request=req)),
     )
     with (
         TemporaryDirectory() as folder,
@@ -4368,7 +4513,7 @@ async def t_closing_fences_weekly_disk_write():
         waiting = asyncio.create_task(entered.wait())
         try:
             await asyncio.wait((reader, waiting), timeout=2, return_when=asyncio.FIRST_COMPLETED)
-            await old.close()
+            old.begin_close()
             current = await new.de_weekly_rivens(force=True)
             release.set()
             (error,) = await asyncio.gather(reader, return_exceptions=True)
@@ -4471,7 +4616,7 @@ async def t_public_source_transport():
             assert await client._community_json(("https://fixture.invalid/custom.json",)) is None
             assert dns_calls[-2:] == [(mixed, 443)] * 2 and len(connections) == 4
 
-        await client._http.aclose()
+        source_http = client._http
         private_requests = []
 
         def private_response(request):
@@ -4483,6 +4628,8 @@ async def t_public_source_transport():
         client.allow_private_urls = True
         urls = ("https://fixture.invalid/custom.json",)
         assert await client._community_json(urls) == {"fixture": "private"}
+        await client._http.aclose()
+        client._http = source_http
         client.allow_private_urls = False
         assert await client._community_json(urls) is None
         assert private_requests == ["127.0.0.1"]
@@ -4491,8 +4638,128 @@ async def t_public_source_transport():
     check("运行数据源仅连接单次校验的公网 IP，并保留域名语义与私网设置隔离", True)
 
 
-async def t_bounded_json_response():
+async def t_builtin_public_hops():
     from unittest.mock import patch
+    import httpcore
+    from core import api_client as api
+
+    calls, resolutions = [], []
+    answers, replies = [], []
+
+    async def dns(host, port, **kw):
+        resolutions.append(host)
+        return [(0, 0, 0, "", (ip, port)) for ip in answers.pop(0)]
+
+    async def exchange(pool, request):
+        headers = httpx.Headers(request.headers)
+        calls.append((request.url.host.decode(), headers["Host"], dict(headers)))
+        status, location = replies.pop(0)
+        h = [(b"Location", location.encode())] if location else []
+        return httpcore.Response(status, headers=h, content=httpx.ByteStream(b"{}"))
+
+    c = make_client(proxy=None)
+    original = api.public_url_transport
+    with (
+        patch.object(asyncio.get_running_loop(), "getaddrinfo", dns),
+        patch.object(httpcore.AsyncConnectionPool, "handle_async_request", exchange),
+        patch.object(api, "public_url_transport", side_effect=lambda proxy: original("")),
+    ):
+        try:
+            url = "https://source.example/first"
+            answers[:] = [["8.8.8.8"], ["8.8.4.4"], ["1.1.1.1"]]
+            replies[:] = [(302, "/next"), (307, "https://cdn.example/final"), (200, "")]
+            assert (
+                await c._fetch_json(
+                    url,
+                    ttl=0,
+                    retries=0,
+                    headers={"Authorization": "Bearer fixture", "X-Api-Key": "fixture"},
+                )
+                == {}
+            )
+            assert resolutions == ["source.example", "source.example", "cdn.example"]
+            assert [(r[0], r[1]) for r in calls] == [
+                ("8.8.8.8", "source.example"),
+                ("8.8.4.4", "source.example"),
+                ("1.1.1.1", "cdn.example"),
+            ]
+            assert (
+                "authorization" in calls[1][2]
+                and "authorization" not in calls[2][2]
+                and "x-api-key" not in calls[2][2]
+            )
+            for location, follow_answers in (
+                ("/next", [["8.8.8.8", "10.0.0.1"]]),
+                ("http://cdn.example/x", []),
+                ("https://user@cdn.example/x", []),
+            ):
+                answers[:] = [["8.8.8.8"], *follow_answers]
+                replies[:] = [(302, location)]
+                before = len(calls)
+                (error,) = await asyncio.gather(
+                    c._fetch_json(url, ttl=0, retries=0), return_exceptions=True
+                )
+                assert (
+                    isinstance(error, WarframeAPIError) and len(calls) == before + 1 and not answers
+                )
+            answers[:] = [["8.8.8.8"]] * 6
+            replies[:] = [(301, "/again")] * 6
+            (error,) = await asyncio.gather(
+                c._fetch_json(url, ttl=0, retries=0), return_exceptions=True
+            )
+            assert isinstance(error, WarframeAPIError) and not answers and not replies
+            # 实际入口逐一送入混合 DNS 回执，任何一次越过策略都会进入 exchange。
+            base_count = len(calls)
+            c.worldsource = "warframestat"
+            c.WM_MIN_INTERVAL_S = 0
+            for expected, action in (
+                ([api.DEFAULT_DE_WORLDSTATE], lambda: c._de_raw()),
+                ([c.worldstate_base + "/pc"], lambda: c._community_ws_bundle("pc")),
+                (
+                    [c.worldstate_base + "/pc/fixture-section"],
+                    lambda: c.worldstate("pc", "fixture-section"),
+                ),
+                (
+                    [api.DEFAULT_ORACLE_BASE + "/bounties"],
+                    lambda: c._oracle_bounties("bounties", lambda _: None),
+                ),
+                ([api.DE_RIVEN_WEEKLY.format(plat="PC")], lambda: c.de_weekly_rivens(force=True)),
+                ([api.WFHELPER_VALENCE_URL], c._wfhelper_valence_parsed),
+                (["https://browse.wf/sp-incursions.txt"], lambda: c._fetch_incursions(0)),
+                ([c.wm_v2_base + "/items"], lambda: c._wm_v2("/items", ttl=0)),
+                (
+                    list(api.COMMUNITY_VALENCE_URLS),
+                    lambda: c._community_json(api.COMMUNITY_VALENCE_URLS),
+                ),
+                (
+                    list(api.COMMUNITY_ACRITHIS_URLS),
+                    lambda: c._community_json(api.COMMUNITY_ACRITHIS_URLS),
+                ),
+                (
+                    list(api.community_static_urls("arb_ratings.json")),
+                    lambda: c.refresh_community_static(("arb_ratings.json",)),
+                ),
+                (
+                    list(api.community_static_urls("baro_history.json")),
+                    lambda: c.refresh_community_static(("baro_history.json",)),
+                ),
+                (list(api.COMMUNITY_VALENCE_URLS), lambda: c.probe_data_source("community")),
+            ):
+                resolutions.clear()
+                answers[:] = [["8.8.8.8", "127.0.0.1"] for _ in expected]
+                await asyncio.gather(action(), return_exceptions=True)
+                assert resolutions == [httpx.URL(u).host for u in expected], (expected, resolutions)
+                assert len(calls) == base_count
+        finally:
+            await c.close()
+    check("内置源公网固定、跨源头隔离及逐跳终止", True)
+
+
+async def t_bounded_json_response():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import anyio
 
     from core import api_client
 
@@ -4510,9 +4777,19 @@ async def t_bounded_json_response():
         async def aclose(self):
             self.closed = True
 
+    scopes = []
+
+    @contextmanager
+    def observe_deadline(seconds):
+        assert seconds == 8
+        with anyio.fail_after(None) as scope:
+            scopes.append(scope)
+            yield scope
+
     class SlowBody(Body):
         async def __aiter__(self):
             yield b"{"
+            scopes[0].deadline = float("-inf")
             await asyncio.Event().wait()
 
     too_large = Body([b"x" * 6] * 3)
@@ -4562,13 +4839,15 @@ async def t_bounded_json_response():
         assert all(body.closed for body in (too_large, promised, encoded, redirect, good))
         client.de_worldstate_url = "https://fixture.example/drip"
         client.allow_private_urls = True
-        result = await asyncio.wait_for(
-            asyncio.gather(
-                client._fetch_json(client.de_worldstate_url, ttl=0, timeout=0.01, retries=0),
-                return_exceptions=True,
-            ),
-            timeout=1,
-        )
+        with patch.object(api_client, "anyio", SimpleNamespace(fail_after=observe_deadline)):
+            result = await asyncio.wait_for(
+                asyncio.gather(
+                    client._fetch_json(client.de_worldstate_url, ttl=0, timeout=8, retries=0),
+                    return_exceptions=True,
+                ),
+                timeout=10,
+            )
+        assert len(scopes) == 1 and scopes[0].cancel_called
         assert isinstance(result[0].__cause__, httpx.ReadTimeout) and slow.closed
     finally:
         await client.close()

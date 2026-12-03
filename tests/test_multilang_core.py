@@ -1333,9 +1333,14 @@ class Contracts(unittest.TestCase):
                 "CHANGELOG.md",
                 "core/__init__.py",
                 "pages/sdjk/index.html",
+                "views/sdjk/index.html",
+                "views/fissure-watch/index.html",
+                "views/loadout-compare/index.html",
             )
             expected = {name: b"fixture" for name in required}
-            expected.update({f"core/data/fixture-{i}.json": b"item" for i in range(162)})
+            expected.update(
+                {f"core/data/fixture-{i}.json": b"item" for i in range(170 - len(required))}
+            )
             extra = "tests/not-runtime.py"
             projection = {**expected, extra: b"excluded"}
             commit_a, commit_b = "a" * 40, "b" * 40

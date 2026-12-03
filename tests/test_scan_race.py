@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import gc
+from contextlib import contextmanager
+from unittest.mock import patch
 import sys
 import types
 from pathlib import Path
@@ -170,7 +172,6 @@ def make_inst(pips_rows=None, damage_rows=None, title=None):
     """构造只含识卡竞速所需成员的实例 + 桩。"""
     inst = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
     inst.cfg = {}
-    inst.RACE_WINDOW_S = 0.8
 
     async def _no_pips(url):
         return pips_rows
@@ -207,30 +208,98 @@ def make_inst(pips_rows=None, damage_rows=None, title=None):
     return inst
 
 
-def script_extract(inst, plan: dict):
-    """按渠道 id 设定 _extract_loadout_from_image 的行为。
+def script_extract(inst, results):
+    async def extract(image_url, prov):
+        ocr = results.get(prov.meta().id)
+        if ocr is not None:
+            inst._focus_ocr = ocr
+        return ocr
 
-    plan: {prov_id: ("now", ocr) | ("delay", 秒, ocr) | ("hang",)}
-    """
-
-    async def _extract(image_url, prov=None):
-        pid = getattr(getattr(prov, "meta", lambda: None)(), "id", "?")
-        act = plan.get(pid)
-        if not act:
-            return None
-        if act[0] == "hang":
-            await asyncio.sleep(30)
-            return None
-        if act[0] == "delay":
-            await asyncio.sleep(act[1])
-        inst._focus_ocr = act[-1]
-        return act[-1]
-
-    inst._extract_loadout_from_image = _extract
+    inst._extract_loadout_from_image = extract
 
 
 def run(inst):
     return asyncio.run(inst._extract_loadout_validated("data:image/png;base64,x"))
+
+
+async def ordered_channels(inst, first, second, *, release_second):
+    from core.commands import scan
+
+    entered, gate = asyncio.Event(), asyncio.Event()
+    slower = None
+
+    async def extract(image, provider):
+        nonlocal slower
+        if provider.meta().id == "fakeA":
+            await entered.wait()
+            inst._focus_ocr = first
+            return first
+        if provider.meta().id == "fakeB":
+            slower = asyncio.current_task()
+            entered.set()
+            await gate.wait()
+            inst._focus_ocr = second
+            return second
+        return None
+
+    inst._extract_loadout_from_image = extract
+    score = scan._scan_cpu
+
+    async def observed_score(fn, ocr, *args, **kwargs):
+        result = await score(fn, ocr, *args, **kwargs)
+        if ocr is first and release_second:
+            gate.set()
+        return result
+
+    with patch.object(scan, "_scan_cpu", observed_score):
+        result = await asyncio.wait_for(
+            inst._extract_loadout_validated("data:image/png;base64,x"), 10
+        )
+    assert slower.done() and slower.cancelled() == (not release_second)
+    return result
+
+
+@contextmanager
+def scan_deadline(stage, *, observe_channels=None):
+    """总预算在指定阶段到期；内层渠道竞速和真实取消仍由生产代码处理。"""
+    from core.commands import scan
+
+    async def wait(tasks, *, timeout, return_when=asyncio.ALL_COMPLETED):
+        assert timeout > 0
+        if return_when == asyncio.FIRST_COMPLETED:
+            if observe_channels:
+                observe_channels(tasks)
+            return await asyncio.wait(tasks, timeout=timeout, return_when=return_when)
+        await asyncio.wait_for(stage.wait(), 10)
+        assert all(not task.done() for task in tasks)
+        return set(), set(tasks)
+
+    with patch.object(scan, "asyncio", types.SimpleNamespace(**(vars(asyncio) | {"wait": wait}))):
+        yield
+
+
+async def expire_stalled_channels(inst, early=None):
+    stage = asyncio.Event()
+    stalled = set()
+
+    async def extract(image, prov):
+        if prov.meta().id == "fakeA" and early is not None:
+            return early
+        stalled.add(asyncio.current_task())
+        if early is None and len(stalled) == len(inst._vision_providers()):
+            stage.set()
+        await asyncio.Event().wait()
+
+    def observe(pending):
+        if set(pending) == stalled:
+            stage.set()
+
+    inst._extract_loadout_from_image = extract
+    with scan_deadline(stage, observe_channels=observe):
+        try:
+            return await inst._extract_loadout_validated("image")
+        finally:
+            assert stage.is_set() and all(task.cancelled() for task in stalled)
 
 
 _orig_analyze = lo.analyze
@@ -244,8 +313,7 @@ UNDER2 = mk("under2", ok=2, bad=0, nmods=2)  # 4 格豆 → 漏读罚
 try:
     # 1. 全过收工：先到的全过结果直接赢
     inst = make_inst()
-    script_extract(inst, {"fakeA": ("now", GOOD), "fakeB": ("delay", 0.3, MID)})
-    r = run(inst)
+    r = asyncio.run(ordered_channels(inst, GOOD, MID, release_second=False))
     check("全过收工：先到的 GOOD 直接赢", r and r.get("_marker") == "good")
 
     # 2. 漏读重罚翻转选择：4 格豆下只读 2 张的 GOOD 罚 6 分，输给慢一点的 MID
@@ -257,8 +325,7 @@ try:
             {"is_inventory": False, "counts": [3]},
         ]
     )
-    script_extract(inst, {"fakeA": ("now", UNDER2), "fakeB": ("delay", 0.25, MID)})
-    r = run(inst)
+    r = asyncio.run(ordered_channels(inst, UNDER2, MID, release_second=True))
     check(
         "★ 漏读重罚翻转：像素硬下界 4 vs 模型只读 2 → 慢的全读结果赢",
         r and r.get("_marker") == "mid",
@@ -267,8 +334,7 @@ try:
 
     # 3. ★（2026-09-23 修订）武器没认出不抢跑：幻觉渠道的即时结果不取消慢的全对渠道
     inst = make_inst()
-    script_extract(inst, {"fakeA": ("now", NOWEAPON), "fakeB": ("delay", 0.25, GOOD)})
-    r = run(inst)
+    r = asyncio.run(ordered_channels(inst, NOWEAPON, GOOD, release_second=True))
     check(
         "★ 武器未认出不抢跑：重罚继续竞速，最终取 GOOD",
         r and r.get("_marker") == "good",
@@ -290,7 +356,7 @@ try:
 
     lo.analyze = _analyze_focus_good
     inst = make_inst(damage_rows=ROWS)
-    script_extract(inst, {"fakeA": ("now", mk("mid", ok=0, bad=2, nmods=3))})
+    script_extract(inst, {"fakeA": mk("mid", ok=0, bad=2, nmods=3)})
     r = run(inst)
     check(
         "★ 聚焦二读改善才采纳：拼接后校验变好 → 采纳拼接结果",
@@ -311,7 +377,7 @@ try:
 
     lo.analyze = _analyze_focus_worse
     inst = make_inst(damage_rows=ROWS)
-    script_extract(inst, {"fakeA": ("now", mk("mid", ok=2, bad=1, nmods=3))})
+    script_extract(inst, {"fakeA": mk("mid", ok=2, bad=1, nmods=3)})
     r = run(inst)
     check(
         "聚焦二读变差 → 保持原结果（不采纳拼接）",
@@ -335,7 +401,7 @@ try:
     lo.analyze = _analyze_overread
     inst = make_inst()
     inst._read_scan_focus = _correct_overread
-    script_extract(inst, {"fakeA": ("now", mk("overread", nmods=11))})
+    script_extract(inst, {"fakeA": mk("overread", nmods=11)})
     r = run(inst)
     check(
         "★ 过读修正：11 张缩为正确 9 张且质量改善 → 采纳并确认装备",
@@ -349,9 +415,7 @@ try:
     # 6. 窗口超时：挂死渠道不拖垮，返回窗口内最优
     lo.analyze = _fake_analysis
     inst = make_inst()
-    inst.RACE_WINDOW_S = 0.6
-    script_extract(inst, {"fakeA": ("now", mk("mid", ok=2, bad=1, nmods=3)), "fakeB": ("hang",)})
-    r = run(inst)
+    r = asyncio.run(expire_stalled_channels(inst, mk("mid", ok=2, bad=1, nmods=3)))
     check("窗口超时：挂死渠道被放弃，返回窗口内最优（MID）", r and r.get("_marker") == "mid")
 
     # 6b. ★（2026-10-27）武器名单读：主读把姿态卡名当武器名（认不出）→ 单读标题栏读到武器 → 采纳
@@ -361,7 +425,7 @@ try:
 
     lo.analyze = _analyze_title
     inst = make_inst(title="升级/暮斩 [30] 3")
-    script_extract(inst, {"fakeA": ("now", mk("stance", weapon="狂风压境"))})
+    script_extract(inst, {"fakeA": mk("stance", weapon="狂风压境")})
     r = run(inst)
     check(
         "★ 武器名单读：主读读成姿态卡名 → 单读标题栏「升级/暮斩」被采纳",
@@ -369,7 +433,7 @@ try:
         f"got={r and r.get('weapon')} calls={inst._title_calls}",
     )
     inst = make_inst(title="升级/暮斩 [30] 3")
-    script_extract(inst, {"fakeA": ("now", mk("ok", weapon="暮斩 [30]", ok=1, bad=1))})
+    script_extract(inst, {"fakeA": mk("ok", weapon="暮斩 [30]", ok=1, bad=1)})
     r = run(inst)
     check(
         "主读已认出武器（即使有别的校验不过）→ 不触发武器名单读",
@@ -380,9 +444,8 @@ try:
 
     # 7. 总预算内没有得到任何观察，向入口报告超时。
     inst = make_inst()
-    script_extract(inst, {"fakeA": ("hang",), "fakeB": ("hang",)})
     try:
-        run(inst)
+        asyncio.run(expire_stalled_channels(inst))
     except asyncio.TimeoutError:
         pass
     else:
@@ -571,18 +634,23 @@ try:
     # 渠道自身退出不是用户取消：失败渠道不能取消另一份仍可用的结果。
     async def self_cancelled_channel(kind, mode):
         gate = asyncio.Event()
+        from core.commands import scan, vision
+
+        both_entered, waiting_for_good = asyncio.Event(), asyncio.Event()
         child_tasks = []
         cleaned = []
 
         class Channel(_Prov):
             async def text_chat(self, **kwargs):
                 child_tasks.append(asyncio.current_task())
+                if len(child_tasks) == 2:
+                    both_entered.set()
                 try:
                     await gate.wait()
                     if self._pid == "cancel" or mode == "all-cancel":
                         raise asyncio.CancelledError("渠道自行停止")
                     if mode == "cancel-first":
-                        await asyncio.sleep(0.01)
+                        await waiting_for_good.wait()
                     return types.SimpleNamespace(completion_text='{"weapon":"winner"}')
                 finally:
                     cleaned.append(self._pid)
@@ -594,12 +662,26 @@ try:
         async def race():
             if kind == "识卡":
                 return await inst._extract_loadout_validated("data:image/png;base64,stub")
-            return await inst._vision_race_json("prompt", "image", provs, window=1)
+            return await inst._vision_race_json("prompt", "image", provs, window=inst.RACE_WINDOW_S)
 
-        task = asyncio.create_task(race())
-        await asyncio.sleep(0)
-        gate.set()
-        out = await asyncio.wait_for(task, timeout=1)
+        async def wait(tasks, **kwargs):
+            if (
+                mode == "cancel-first"
+                and kwargs.get("return_when") == asyncio.FIRST_COMPLETED
+                and len(tasks) == 1
+            ):
+                assert cleaned == ["cancel"]
+                waiting_for_good.set()
+            return await asyncio.wait(tasks, **kwargs)
+
+        local = types.SimpleNamespace(**(vars(asyncio) | {"wait": wait}))
+        with patch.object(scan if kind == "识卡" else vision, "asyncio", local):
+            task = asyncio.create_task(race())
+            await asyncio.wait_for(both_entered.wait(), 10)
+            gate.set()
+            out = await asyncio.wait_for(task, timeout=10)
+        if mode == "cancel-first":
+            assert waiting_for_good.is_set()
         check(
             f"★ {kind}竞速 {mode}：渠道自行取消不冒充调用方取消",
             not task.cancelled()
@@ -623,26 +705,31 @@ try:
         loop = asyncio.get_running_loop()
         heartbeat = threading.Event()
         inst = make_inst()
-        inst.RACE_WINDOW_S = 0.30
-        script_extract(inst, {"fakeA": ("now", mk("partial", bad=1))})
+        panel = asyncio.Event()
+        cancelled = asyncio.Event()
+        script_extract(inst, {"fakeA": mk("partial", bad=1)})
         calls = []
 
         def score(ocr, rows):
             # 工作线程等待事件循环回执；若回到同步评分，此处必然超时。
             loop.call_soon_threadsafe(heartbeat.set)
-            assert heartbeat.wait(0.1)
+            assert heartbeat.wait(10)
             return _fake_analysis(ocr, rows)
 
         async def slow_focus(image, part):
             calls.append(part)
-            await asyncio.sleep(0.20)
+            if part == "panel":
+                panel.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
             return None
 
         inst._read_scan_focus = slow_focus
-        start = loop.time()
-        with patch.object(lo, "analyze", score):
+        with patch.object(lo, "analyze", score), scan_deadline(panel):
             result = await inst._extract_loadout_validated("image")
-        assert loop.time() - start < 0.51
+        assert cancelled.is_set()
         assert calls == ["mods", "panel"]
         assert result["_scan_timed_out"] and result["_marker"] == "partial"
         assert result["_equipment_unconfirmed"] and heartbeat.is_set()
@@ -652,9 +739,6 @@ try:
         assert any("绝路 Prime" in line for line in partial.lines)
 
     async def stalled_cleanup_holds_slot():
-        from core.commands import vision
-        from unittest.mock import patch
-
         inst = make_inst()
         inst.cfg = {"scan_max_concurrent": 1, "scan_cooldown": 0}
         inst._ocr_busy, inst._ocr_last = set(), {}
@@ -680,18 +764,24 @@ try:
         def event(user):
             return types.SimpleNamespace(sender=user, unified_msg_origin=user)
 
-        with patch.object(vision, "_CLEANUP_GRACE_S", 0.04):
+        queued = asyncio.Event()
+
+        async def notify(*args):
+            queued.set()
+
+        with patch("core.commands.scan.send_queue_position", notify):
             task = asyncio.create_task(inst._h_scan(None, event("first"), "pc"))
             await asyncio.wait_for(started.wait(), 1)
             task.cancel()
             try:
-                await asyncio.wait_for(task, 0.4)
+                await asyncio.wait_for(asyncio.shield(task), 10)
             except asyncio.CancelledError:
                 pass
             assert inst._ocr_busy == {"first"}
             retry = asyncio.create_task(inst._h_scan(None, event("second"), "pc"))
             try:
-                await asyncio.sleep(0.02)
+                await asyncio.wait_for(queued.wait(), 10)
+                assert inst._scan_requests().is_waiting("second")
                 assert seen == ["first"] and not retry.done()
             finally:
                 release.set()
@@ -700,7 +790,6 @@ try:
 
     async def cleanup_only_blocks_the_draining_channel():
         from core.commands import vision
-        from unittest.mock import patch
 
         host = make_inst()
         host._ocr_busy = set()
@@ -721,14 +810,14 @@ try:
                 return "ready"
 
         slow, fast = Slow("slow"), Fast("fast")
-        with patch.object(vision, "_CLEANUP_GRACE_S", 0.01), vision._vision_slot(host, "scan"):
+        with vision._vision_slot(host, "scan"):
             task = asyncio.create_task(vision._vision_chat(slow))
             await entered.wait()
             try:
                 await vision._cancel_vision_tasks([task])
                 assert await vision._vision_chat(fast) == "ready"
                 try:
-                    await asyncio.wait_for(vision._vision_chat(slow), 0.1)
+                    await vision._vision_chat(slow)
                 except asyncio.TimeoutError:
                     assert not task.done()
                 else:
@@ -783,7 +872,6 @@ try:
         inst.cfg = {"vision_provider_id": main.meta().id, "vision_provider_id_line": line.meta().id}
         inst.cfg.update(scan_config)
         inst.context = Context()
-        inst.RACE_WINDOW_S = 0.8
         inst._fit_scan_image = lambda image: image
         inst._scan_focus_image = lambda image, part: image
 

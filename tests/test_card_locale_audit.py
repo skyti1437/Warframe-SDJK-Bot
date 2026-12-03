@@ -473,7 +473,7 @@ def reward_label(key):
     return name
 
 
-AUDIT_ENGINE_URL = "http://engine.invalid"
+AUDIT_ENGINE_URL = "https://engine.invalid"
 
 
 async def audit_engine_response(endpoint, route, body=None, *, timeout):
@@ -4866,6 +4866,7 @@ def inventory_callsites(path, *, scope=None):
             "flashsales",
         ),
         "rotations": ("incarnon", "tenet", "coda", "acrichis"),
+        "fissure_view": ("fissures",),
         "arbitration": ("arbitration", "arbtable"),
         "arbi": ("arbitration", "arbtable", "timers", "dun"),
         "baro": ("voidtrader",),
@@ -5005,6 +5006,10 @@ def inventory_callsites(path, *, scope=None):
         ("api_client", "_match_wm_display_name", "literal_fstring"): (
             "将 DE 英文名称映射到 WM 套装精确查找键",
             {"f'{english} Set'": 1},
+        ),
+        ("fissure_view", "handle", "language_comparison"): (
+            "历史卡动作绑定快照语言，原语言不可用时拒绝操作",
+            {"locales.normalize(data['lang']) != data['lang']": 1},
         ),
         ("asset_packs", "_locale_display", "language_comparison"): (
             "面板语言元数据的资产清单字段校验",
@@ -5264,6 +5269,10 @@ def inventory_callsites(path, *, scope=None):
             {
                 "_norm(language_term(key, 'tc').text) == q": 1,
             },
+        ),
+        ("damage_engine", "_policy_error", "is_en"): (
+            "网络策略错误使用稳定原因码；运行时按语言选择该原因对应的中文或英文提示",
+            {"i18n.is_en()": 1},
         ),
         ("damage_engine", "", "literal_fstring"): (
             "独立引擎安装器使用的 release tag 和下载地址常量",

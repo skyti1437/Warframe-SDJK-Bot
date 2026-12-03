@@ -30,6 +30,7 @@ from core.local_riven_ocr.replay_logic import confirm_local_reads  # noqa: E402
 from core.local_riven_ocr.weapon_identity import build_catalog  # noqa: E402
 from core.parser import parse  # noqa: E402
 from core.webpanel import WebPanel  # noqa: E402
+from test_local_ocr_install import DARWIN_TAGS, linux_tags, simulated_host  # noqa: E402
 from test_local_riven_ocr import en_card, tc_raw  # noqa: E402
 
 IMAGE = "data:image/png;base64," + base64.b64encode(b"synthetic-image-boundary").decode()
@@ -763,10 +764,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(idle["running"])
             install_run.assert_not_awaited()
             self.assertFalse(self.installer.root.exists())
-            with (
-                patch.object(self.installer, "_supported", return_value=True),
-                patch.object(self.installer, "_manifest", return_value=({}, [], "synthetic-sha")),
-            ):
+            with patch.object(self.installer, "_manifest", return_value=({}, [], "synthetic-sha")):
                 accepted = await self.post(
                     "riven_ocr_install", {"confirmed": True, "job_id": idle["job_id"]}
                 )
@@ -782,7 +780,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         idle = await self.panel.riven_ocr_install_status()
         self.assertEqual(idle, await self.panel.riven_ocr_install_status())
         with (
-            patch.object(self.installer, "_supported") as supported,
+            patch("core.local_ocr_install._supported_platform") as supported,
             patch.object(self.installer, "_manifest") as manifest,
             patch.object(self.installer, "_run", new=AsyncMock()) as run,
         ):
@@ -800,7 +798,63 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.installer.root.exists())
         self.assertEqual(before, await self.panel.riven_ocr_status())
 
-    @patch("core.local_ocr_install._platform_system", return_value="Linux")
+    async def test_panel_deploys_arm_wheels_and_checks_resources_before_reporting_ready(self):
+        python = Path(self.installer.settings()["python"])
+        python.parent.mkdir(parents=True)
+        python.touch(mode=0o700)
+        self.installer.models.mkdir()
+        metadata = json.dumps({"python": [3, 12, 0], "versions": ocr.DEPENDENCIES}).encode()
+        for system, machine, tags in (
+            ("Linux", "aarch64", linux_tags("aarch64")),
+            ("Darwin", "arm64", DARWIN_TAGS),
+        ):
+            with (
+                self.subTest(system=system),
+                simulated_host(system, machine, tags),
+                patch.object(self.installer, "_asset", new_callable=AsyncMock) as asset,
+                patch.object(self.installer, "_runtime", new_callable=AsyncMock) as runtime,
+                patch(
+                    "asyncio.create_subprocess_exec",
+                    new_callable=AsyncMock,
+                    return_value=Mock(returncode=0),
+                ),
+                patch.object(self.manager, "_collect", return_value=(metadata, b"")),
+                patch.object(self.manager, "_finish_process", new_callable=AsyncMock),
+                patch.object(ocr, "checked_models") as models,
+                patch.object(ocr, "resource_snapshot", return_value={"ok": True}) as resources,
+            ):
+                idle = await self.panel.riven_ocr_install_status()
+                self.assertTrue(idle["supported"])
+                result = await self.post(
+                    "riven_ocr_install", {"confirmed": True, "job_id": idle["job_id"]}
+                )
+                self.assertTrue(result["accepted"])
+                await self.installer._task
+                self.assertEqual(
+                    self.installer.status()["state"], "succeeded", self.installer.status()
+                )
+                manifest = runtime.await_args.args[0]
+                self.assertEqual(
+                    manifest["platform"], {"system": system, "machine": machine, "python": "3.12"}
+                )
+                entries = [
+                    (call.args[1], call.args[2]["filename"]) for call in asset.await_args_list
+                ]
+                self.assertEqual(
+                    entries,
+                    [
+                        (kind, e["filename"])
+                        for kind in ("dependencies", "models")
+                        for e in manifest[kind]
+                    ],
+                )
+                self.assertEqual(len(entries), 28)
+                models.assert_called_once_with(self.installer.models)
+                resources.assert_called_once_with()
+                self.assertTrue(self.manager.status()["check_ok"])
+                self.assertFalse(self.manager.status()["enabled"])
+
+    @patch("core.local_ocr_install._platform_key", return_value="linux-x86_64")
     async def test_install_stale_window_cannot_restart_after_other_window_finishes(self, _platform):
         seen = (await self.panel.riven_ocr_install_status())["job_id"]
         manifest, digest = self.installer._platform_manifest()
@@ -895,7 +949,6 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
 
         with (
-            patch.object(self.installer, "_supported", return_value=True),
             patch.object(self.installer, "_manifest", return_value=({}, [], "digest")),
             patch.object(self.installer, "_runtime", side_effect=paused_runtime),
             patch.object(self.manager, "_check_settings", new=AsyncMock(return_value={"ok": True})),

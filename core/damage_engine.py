@@ -4,6 +4,10 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import socket
+import time
+from weakref import WeakKeyDictionary
 import json
 import math
 import os
@@ -27,7 +31,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import i18n
+from . import api_client, i18n
 from .game_terms import term
 from .ui_messages import ui
 from . import damage_calc as dc
@@ -56,6 +60,24 @@ REPO = "https://github.com/skyti1437/warframe-damage-engine"
 RELEASE = "2419c5c76a83aae34428fafc5da2eee21ec16093"
 DEFAULT_URL = "http://127.0.0.1:8788"
 DEFAULT_PORTABLE_PORT = 8765
+DAMAGE_ENGINE_NETWORK_POLICIES = ("public", "lan")
+_LAN_NETWORKS = tuple(
+    ipaddress.ip_network(net)
+    for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+_ENGINE_RESPONSE_LIMITS = {
+    "/api/health": 64 * 1024,
+    "/healthz": 64 * 1024,
+    "/api/catalog": 64 * 1024 * 1024,
+    "/api/simulate": 4 * 1024 * 1024,
+    "/api/analyze": 16 * 1024 * 1024,
+    "/api/build": 16 * 1024 * 1024,
+    "/api/compute/optimize": 16 * 1024 * 1024,
+    "/api/trait-matrix": 16 * 1024 * 1024,
+}
+_ENGINE_ERROR_BYTES = 16 * 1024
+_NETWORK_CLEANUP_SECONDS = 0.5
+_PARSE_SLOTS = WeakKeyDictionary()
 PORTABLE_FINGERPRINT = "535ed49f5a51149d"
 PORTABLE_DATA = "2026.08.13.13.24"
 PORTABLE_TAG = f"portable-{PORTABLE_FINGERPRINT}"
@@ -427,6 +449,12 @@ def weakpoint_target_option(tokens):
 class _PortableRemote:
     url: str
     token: str = dataclass_field(repr=False)
+    network_policy: str = "public"
+    config: dict | None = dataclass_field(default=None, repr=False, compare=False)
+
+    def check(self):
+        if self.config is not None and _portable_remote(self.config) != self:
+            raise _policy_error("settings_changed")
 
 
 @dataclass(frozen=True)
@@ -436,8 +464,12 @@ class _PortableOperation:
     generation: int
     identity: EngineIdentity
     health_error: EngineError | None = None
+    host: object = None
 
     def check(self):
+        if isinstance(self.port, _PortableRemote) and self.host is not None:
+            if _portable_remote(self.host.cfg) != self.port:
+                raise _policy_error("settings_changed")
         if self.service.portable_generation != self.generation:
             raise EngineVersionMismatch(
                 ui("engine.portable_health.local_standalone_engine_version_does_match")
@@ -503,7 +535,14 @@ def portable_operation(function):
             except EngineError as exc:
                 if remote:
                     health_error = exc
-        operation = _PortableOperation(service, port, generation, identity, health_error)
+        operation = _PortableOperation(
+            service,
+            port,
+            generation,
+            identity,
+            health_error,
+            host if hasattr(host, "cfg") else None,
+        )
         token = _portable_operation.set(operation)
         try:
             operation.check()
@@ -672,16 +711,23 @@ def portable_port(cfg) -> int:
 
 def _portable_remote(cfg):
     value = (cfg or {}).get("damage_engine_url")
-    if not isinstance(value, str) or not value.strip():
+    if value is None or (isinstance(value, str) and not value.strip()):
         return None
-    try:
-        url = engine_url(value)
-    except EngineError:
-        return None
+    token = cfg.get("damage_engine_token", "")
+    ok, reason = validate_damage_engine_network_config(
+        value, token, cfg.get("damage_engine_network_policy")
+    )
+    if not ok:
+        raise _policy_error(reason)
+    url = engine_url(value)
     if url == DEFAULT_URL:
         return None
-    token = cfg.get("damage_engine_token")
-    return _PortableRemote(url, token if isinstance(token, str) else "")
+    return _PortableRemote(
+        url,
+        token,
+        normalize_damage_engine_network_policy(cfg.get("damage_engine_network_policy")),
+        cfg,
+    )
 
 
 def _portable_local_ready(service) -> bool:
@@ -698,12 +744,15 @@ def portable_endpoint(cfg, service=None):
 
 
 def engine_ready(cfg, service=None) -> bool:
-    return bool(_portable_remote(cfg) or _portable_local_ready(service))
+    try:
+        return bool(_portable_remote(cfg) or _portable_local_ready(service))
+    except EngineError:
+        return False
 
 
 def portable_endpoint_key(port):
     if isinstance(port, _PortableRemote):
-        return sha256(json.dumps([port.url, port.token]).encode()).hexdigest()
+        return sha256(json.dumps([port.url, port.token, port.network_policy]).encode()).hexdigest()
     return port
 
 
@@ -733,27 +782,232 @@ async def portable_request(port, path, body=None, *, timeout=12.0):
     return result
 
 
+def normalize_damage_engine_network_policy(value) -> str:
+    return value if value in DAMAGE_ENGINE_NETWORK_POLICIES else "public"
+
+
+def _ip_scope(host):
+    if "%" in host:
+        return "restricted"
+    if host.rstrip(".").lower() == "localhost":
+        return "loopback"
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return "hostname"
+    if addr.is_loopback:
+        return "loopback"
+    addr = getattr(addr, "ipv4_mapped", None) or addr
+    if any(addr in network for network in _LAN_NETWORKS):
+        return "lan"
+    return "public" if api_client.public_ip_address(str(addr)) else "restricted"
+
+
+def validate_damage_engine_network_config(
+    url: str, token: str = "", network_policy: str = "public"
+) -> tuple[bool, str]:
+    """同步校验面板合并后的配置，返回稳定原因码。域名的全部答案在每次建连前校验。"""
+    if not isinstance(url, str):
+        return False, "engine_url"
+    try:
+        target = httpx.URL(engine_url(url or DEFAULT_URL))
+    except EngineError:
+        return False, "engine_url"
+    if not isinstance(token, str) or any(not 33 <= ord(ch) <= 126 for ch in token):
+        return False, "token_ascii"
+    scope = _ip_scope(target.host)
+    if scope == "loopback":
+        return True, ""
+    if target.scheme != "https" and token:
+        return False, "engine_token_requires_https"
+    lan = normalize_damage_engine_network_policy(network_policy) == "lan"
+    if scope == "restricted" or (scope == "lan" and not lan):
+        return False, "engine_address_restricted"
+    if target.scheme != "https" and (not lan or scope == "public"):
+        return False, "engine_https_required"
+    return True, ""
+
+
+def _policy_error(reason):
+    hints = {
+        "engine_token_requires_https": (
+            "非回环引擎使用令牌时必须配置 HTTPS",
+            "A non-loopback engine with a token requires HTTPS",
+        ),
+        "engine_address_restricted": (
+            "引擎地址不符合已配置的网络策略，请检查地址和 DNS",
+            "Check the engine address and DNS against the configured network policy",
+        ),
+        "engine_https_required": (
+            "请为公网引擎配置 HTTPS，内网 HTTP 需要显式启用 LAN 策略",
+            "Use HTTPS for a public engine, or enable the LAN policy for internal HTTP",
+        ),
+        "token_ascii": (
+            "引擎令牌只接受可见 ASCII 字符",
+            "Use visible ASCII characters for the engine token",
+        ),
+    }
+    if reason in hints:
+        message = hints[reason][1 if i18n.is_en() else 0]
+    elif reason == "settings_changed":
+        message = ui("engine.ensure_portable.full_simulation_settings_have_changed")
+    else:
+        message = ui("engine.engine_url.use_valid_http_or_https_service")
+    return EngineError(message, detail_code=reason)
+
+
+async def _resolve_lan_engine(url):
+    target = httpx.URL(url)
+    if _ip_scope(target.host) == "hostname":
+        try:
+            rows = await asyncio.get_running_loop().getaddrinfo(
+                target.raw_host.decode("ascii"),
+                target.port or (443 if target.scheme == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
+        except (OSError, UnicodeError, ValueError):
+            return "引擎域名解析失败", ()
+        ips = tuple(dict.fromkeys(row[4][0] for row in rows))
+    else:
+        ips = (target.host,)
+    scopes = {_ip_scope(ip) for ip in ips}
+    if scopes == {"lan"} or (scopes == {"public"} and target.scheme == "https"):
+        return "", ips
+    return "引擎地址不符合 LAN 策略", ()
+
+
+class _EngineResponse(httpx.Response):
+    """保留 HTTP 状态及原始内容，并让普通 json() 调用复用限时解析结果。"""
+
+    def json(self, **kwargs):
+        if kwargs:
+            return super().json(**kwargs)
+        if hasattr(self, "_parsed"):
+            return self._parsed
+        raise ValueError("引擎响应不是有效 JSON")
+
+
+async def _parse_engine_body(body):
+    if len(body) < 256 * 1024:
+        return json.loads(body)
+    loop = asyncio.get_running_loop()
+    slots = _PARSE_SLOTS.setdefault(loop, asyncio.Semaphore(2))
+    await slots.acquire()
+
+    def finished(task):
+        slots.release()
+        if not task.cancelled():
+            task.exception()
+
+    task = asyncio.create_task(asyncio.to_thread(json.loads, body))
+    task.add_done_callback(finished)
+    return await asyncio.shield(task)
+
+
+async def _engine_response(endpoint, path, body, timeout):
+    deadline = time.monotonic() + timeout
+    endpoint.check()
+    operation = _portable_operation.get()
+    if operation is not None:
+        operation.check()
+    base, token, policy = endpoint.url, endpoint.token, endpoint.network_policy
+    ok, reason = validate_damage_engine_network_config(base, token, policy)
+    if not ok:
+        raise _policy_error(reason)
+    if not path.startswith("/") or path.startswith("//") or "\\" in path:
+        raise _policy_error("engine_url")
+    target = httpx.URL(engine_url(base) + path)
+    local = _ip_scope(target.host) == "loopback"
+    headers = {"Accept-Encoding": "identity"}
+    options = {}
+    if local:
+        if target.host.lower().rstrip(".") == "localhost":
+            target = target.copy_with(host="127.0.0.1")
+        if token:
+            headers["Authorization"] = "Bearer " + token
+    else:
+
+        async def resolve(url):
+            resolver = _resolve_lan_engine if policy == "lan" else api_client.resolve_public_url
+            result = await resolver(url)
+            endpoint.check()
+            if operation is not None:
+                operation.check()
+            return result
+
+        options["transport"] = api_client.public_url_transport(
+            proxy="",
+            resolver=resolve,
+            bearer_token=token,
+        )
+
+    opened = []
+
+    async def exchange():
+        async with httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, trust_env=False, **options
+        ) as client:
+            async with client.stream(
+                "GET" if body is None else "POST", target, headers=headers, json=body
+            ) as response:
+                opened.append(response)
+                limit = (
+                    _ENGINE_RESPONSE_LIMITS.get(path, 4 * 1024 * 1024)
+                    if response.is_success
+                    else _ENGINE_ERROR_BYTES
+                )
+                raw = (
+                    b""
+                    if response.status_code == 401
+                    or (
+                        response.status_code == 404
+                        and path in {SEARCH_PATH, SEARCH_META_PATH, "/api/trait-matrix"}
+                    )
+                    else bytes(await api_client.read_limited_body(response, limit))
+                )
+                reply = _EngineResponse(
+                    response.status_code,
+                    content=raw,
+                    headers=response.headers if raw else {},
+                    request=response.request,
+                )
+                if raw:
+                    try:
+                        reply._parsed = await _parse_engine_body(raw)
+                    except (ValueError, RecursionError):
+                        pass
+                if time.monotonic() >= deadline:
+                    raise asyncio.TimeoutError
+                return reply
+
+    try:
+        return await _finish_compute(
+            exchange(), timeout=max(0, deadline - time.monotonic()), opened=opened
+        )
+    except api_client.PublicURLRejected:
+        raise _policy_error("engine_address_restricted") from None
+    except api_client._JSONResponseRejected:
+        raise EngineError(
+            "伤害引擎响应长度或编码无效", detail_code="engine_response_invalid"
+        ) from None
+
+
 async def portable_response(port, path, body=None, *, timeout=12.0):
     if isinstance(port, _PortableRemote):
-        url = port.url + path
-        headers = {"Authorization": "Bearer " + port.token} if port.token else {}
+        endpoint = port
     elif type(port) is int and 0 < port < 65536:
-        url = "http://127.0.0.1:{}{}".format(port, path)
-        headers = {}
+        endpoint = _PortableRemote(str(httpx.URL(DEFAULT_URL).copy_with(port=port)), "")
     else:
         raise EngineError(ui("engine.portable_request.check_standalone_engine_port"))
     try:
-        async with httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False, trust_env=False
-        ) as client:
-            if body is None:
-                return await client.get(url, headers=headers)
-            return await client.post(url, json=body, headers=headers)
+        return await _engine_response(endpoint, path, body, timeout)
+    except EngineError:
+        raise
     except (httpx.ConnectError, httpx.ConnectTimeout):
         raise EngineUnreachable(
             ui("riven.build.the_standalone_engine_is_offline_or_unreachable")
         ) from None
-    except httpx.TimeoutException:
+    except (asyncio.TimeoutError, httpx.TimeoutException):
         raise EngineTimeout(
             ui("engine.portable_request.request_timed_out_first_calculation_can")
         ) from None
@@ -939,6 +1193,7 @@ async def _portable_catalog(service, port, *, include_unavailable=False):
             "buildAvailable",
             "analysisAvailable",
             "compatTags",
+            "ancestry",
         )
         # 目录也会导出镜像敌人的同名武器，玩家输入应命中它继承的原武器。
         weapons = {
@@ -976,7 +1231,17 @@ async def _portable_catalog(service, port, *, include_unavailable=False):
                     names.setdefault(row["nameEn"], []).append(
                         {
                             key: row[key]
-                            for key in ("path", "maxRank", "baseDrain", "drain", "polarity")
+                            for key in (
+                                "path",
+                                "nameZh",
+                                "maxRank",
+                                "baseDrain",
+                                "drain",
+                                "polarity",
+                                "compatibility",
+                                "compatibilityTags",
+                                "incompatibilityTags",
+                            )
                             if key in row
                         }
                     )
@@ -1357,8 +1622,29 @@ async def _best_scan_replay(port, request, routes, drains):
     return best[1], best[2]
 
 
-@portable_operation
+@dataclass
+class FixedReplay:
+    """同一次固定配装复算的请求、已校验回执及其目录上下文。"""
+
+    identity: EngineIdentity
+    request: dict
+    receipt: dict
+    catalog_weapon: dict
+    equipment: dict
+    weapon_name: str
+    mode_label: str
+    target_name: str
+    context: str
+    lines: list[str]
+
+
 async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
+    replay = await portable_fixed_replay(host, port, weapon, spec, overrides)
+    return replay.lines
+
+
+@portable_operation
+async def portable_fixed_replay(host, port, weapon, spec, overrides=None) -> FixedReplay:
     """按手填配装或识卡确认的槽位复算。"""
     try:
         service = host.damage_engine
@@ -1419,7 +1705,7 @@ async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
                     raise EngineError(
                         ui("engine.portable_fixed_lines.incarnon_choices_unconfirmed_in_scan")
                     )
-        return _fixed_reply(
+        lines, weapon_name, mode_label, target_name = _fixed_reply(
             result,
             request,
             weapon,
@@ -1430,6 +1716,18 @@ async def portable_fixed_lines(host, port, weapon, spec, overrides=None):
             context=context,
             scan_capacity=scan_capacity,
             optimized_codes=optimized_codes,
+        )
+        return FixedReplay(
+            current_portable_identity(),
+            request,
+            result,
+            catalog_weapon,
+            equipment,
+            weapon_name,
+            mode_label,
+            target_name,
+            context,
+            lines,
         )
     except EngineError:
         raise
@@ -1755,8 +2053,7 @@ def _fixed_reply(
     for row in sorted(validation["assignments"], key=lambda mod: mod["slot"]):
         if row["slot"] >= 8:
             continue
-        name = names[row["path"]]
-        lines.append(ui("engine.fixed_reply.rank", name=name, rank=row["rank"]))
+        lines.append(ui("engine.fixed_reply.rank", name=names[row["path"]], rank=row["rank"]))
     for label, rows in (
         (ui("riven.build.exilus_label"), [result["exilus"]] if result.get("exilus") else []),
         (ui("rank.category_arcane"), result.get("arcanes") or []),
@@ -1768,13 +2065,15 @@ def _fixed_reply(
         ),
     ):
         for row in rows:
-            name = _equipment_label(row) or label
-            lines.append(ui("engine.fixed_reply.rank_2", label=label, name=name, rank=row["rank"]))
+            equipment_name = _equipment_label(row) or label
+            lines.append(
+                ui("engine.fixed_reply.rank_2", label=label, name=equipment_name, rank=row["rank"])
+            )
     lines.extend(weapon_panel_lines(result.get("moddedStats"), melee=melee))
     lines.extend(evolution_lines(catalog_weapon, result.get("incarnonChoices")))
     if result.get("unsupported") or window.get("unsupported"):
         lines.append(ui("engine.fixed_reply.some_effects_were_excluded_damage_estimate"))
-    return lines
+    return lines, name, mode_label, target
 
 
 def combat_condition_lines(request):
@@ -1811,7 +2110,7 @@ def engine_url(value: str) -> str:
         if (
             parsed.scheme not in {"http", "https"}
             or not parsed.hostname
-            or parsed.username is not None
+            or "@" in parsed.netloc
             or "?" in url
             or "#" in url
             or port == 0
@@ -1983,16 +2282,13 @@ def simulation_request(weapon: dict, spec: dict) -> tuple[dict, str]:
 async def _request(cfg: dict, path: str, body: dict | None = None, timeout=12.0):
     url = engine_url(str(cfg.get("damage_engine_url") or DEFAULT_URL))
     token = cfg.get("damage_engine_token") or ""
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as c:
-            reply = await (
-                c.get(url + path, headers=headers)
-                if body is None
-                else c.post(url + path, json=body, headers=headers)
-            )
-        data = reply.json()
-    except httpx.TimeoutException:
+        remote = _portable_remote(cfg) or _PortableRemote(url, token)
+        reply = await _engine_response(remote, path, body, timeout)
+        data = None if reply.status_code in (401, 404) else reply.json()
+    except EngineError:
+        raise
+    except (asyncio.TimeoutError, httpx.TimeoutException):
         raise EngineError(ui("engine.request.timeout"), detail_code="request_timeout") from None
     except (httpx.HTTPError, ValueError):
         raise EngineError(
@@ -2013,7 +2309,7 @@ async def _request(cfg: dict, path: str, body: dict | None = None, timeout=12.0)
                     ui("engine.request.simulation_rejected_build_tc"), detail_code="build_rejected"
                 )
             # 引擎的拒绝原因只用于诊断，不能释放响应中的令牌或任意长文本。
-            error = str(data.get("error") or "")[:150]
+            error = str(data.get("error") or "")
             if token:
                 error = error.replace(token, "…")
             diagnostic = " ".join(error.split())[:120]
@@ -2052,8 +2348,25 @@ def _version(data: dict) -> dict:
     return {"version": version, "data_revision": revision}
 
 
-async def _finish_compute(request):
-    # 取消调用方后，已经开始的引擎计算或解包线程仍需收尾。
+async def _finish_compute(request, *, timeout=None, opened=()):
+    """网络取消会主动关流；清理超过宽限也要允许队列继续推进。"""
+    task = asyncio.create_task(request)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=timeout)
+        if not done:
+            raise asyncio.TimeoutError
+        return task.result()
+    except (asyncio.CancelledError, asyncio.TimeoutError):
+        task.cancel()
+        pending = [task, *(asyncio.create_task(r.aclose()) for r in opened if not r.is_closed)]
+        for item in pending:
+            item.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        await asyncio.wait(pending, timeout=_NETWORK_CLEANUP_SECONDS)
+        raise
+
+
+async def _finish_unpack(request):
+    # 临时目录只能在线程真正退出后删除。
     task = asyncio.create_task(request)
     try:
         return await asyncio.shield(task)
@@ -2237,6 +2550,7 @@ class EngineService:
         self.portable_identity = self._read_portable_identity(self.portable_release)
         self.portable_generation = 0
         self._external_portable_identities = {}
+        self._remote_policy_failure = None
         self._rust_release = None
         self._release_error = None
         self.token = None
@@ -2296,6 +2610,14 @@ class EngineService:
             "install_progress": {"done": progress[0], "total": progress[1]} if progress else None,
         }
         if cfg is not None:
+            reason = ""
+            try:
+                remote = _portable_remote(cfg)
+            except EngineError as exc:
+                remote = None
+                reason = exc.detail_code
+            if remote and self._remote_policy_failure == portable_endpoint_key(remote):
+                reason = "engine_address_restricted"
             platform = current_platform()
             installed = self.portable_installed()
             return {
@@ -2304,7 +2626,7 @@ class EngineService:
                 **activity,
                 "started": self.portable_child is not None
                 and self.portable_child.returncode is None,
-                "error": self.error,
+                "error": str(_policy_error(reason)) if reason else self.error,
                 "install_error": error,
                 "release": self.portable_identity.fingerprint if installed else None,
                 "build": self.portable_identity.data_version if installed else None,
@@ -2317,8 +2639,9 @@ class EngineService:
                 "download_supported": platform in SUPPORTED_RUST_PLATFORMS,
                 "platform": platform,
                 "port": portable_install_port(cfg, self),
-                "remote_configured": _portable_remote(cfg) is not None,
-                "engine_ready": engine_ready(cfg, self),
+                "remote_configured": remote is not None or bool(reason),
+                "network_policy_error": reason,
+                "engine_ready": not reason and engine_ready(cfg, self),
             }
         return {
             "source_url": PORTABLE_SOURCE_URL,
@@ -2383,6 +2706,9 @@ class EngineService:
         return {"ok": True, **version}
 
     def install(self, cfg: dict) -> dict:
+        status = self.status(cfg)
+        if status["network_policy_error"]:
+            return status
         if port := portable_install_port(cfg, self):
             if not self.closed and (self.task is None or self.task.done()):
                 self._install_error = None
@@ -2560,7 +2886,7 @@ class EngineService:
                             )
                     # 解包线程先退出，再由临时目录的上下文清理中止的安装。
                     self._install_activity = ("unpack", None)
-                    inputs, remaining = await _finish_compute(
+                    inputs, remaining = await _finish_unpack(
                         asyncio.to_thread(
                             unpack,
                             bundle,
@@ -2665,7 +2991,16 @@ class EngineService:
             self._install_activity = None
 
     async def external_portable_health(self, port):
-        value = await _portable_http(port, "/api/health", None, timeout=0.8)
+        try:
+            value = await _portable_http(port, "/api/health", None, timeout=0.8)
+        except EngineError as exc:
+            if isinstance(port, _PortableRemote) and exc.detail_code == "engine_address_restricted":
+                self._remote_policy_failure = portable_endpoint_key(port)
+            raise
+        if isinstance(
+            port, _PortableRemote
+        ) and self._remote_policy_failure == portable_endpoint_key(port):
+            self._remote_policy_failure = None
         return self._validate_portable_health(value, None, require_fingerprint=False)
 
     async def _portable_health(self, port, *, require_fingerprint, identity=None):

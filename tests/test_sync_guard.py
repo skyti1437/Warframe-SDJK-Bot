@@ -707,6 +707,12 @@ if MK.is_file():
 
     import package_release as P  # noqa: E402
 
+    view_entries = {
+        "pages/sdjk/index.html",
+        "views/sdjk/index.html",
+        "views/fissure-watch/index.html",
+        "views/loadout-compare/index.html",
+    }
     retired = {
         f"core/data/{base}{suffix}.json"
         for base in ("portable_reference_builds", "portable_trait_matrix")
@@ -754,6 +760,11 @@ if MK.is_file():
             and len(market) == M.EXPECTED_MARKET_ENTRIES,
             f"stage {len(projection)} / 市场 {len(market)}",
         )
+        check(
+            "四个页面随公开投影逐字节保留",
+            all(projection[name] == (ROOT / name).read_bytes() for name in view_entries)
+            and projection["views/sdjk/index.html"] == projection["pages/sdjk/index.html"],
+        )
         archive_path = root / "market.zip"
         with redirect_stdout(io.StringIO()):
             M.make_github_archive(projection, archive_path)
@@ -763,6 +774,14 @@ if MK.is_file():
                 for item in archive.infolist()
                 if not item.is_dir()
             }
+            check(
+                "市场 ZIP 有四个完整页面且排除维护工具、测试及 OCR 下载件",
+                all(archive.read(entries[name]) == projection[name] for name in view_entries)
+                and not any(
+                    name.startswith(("scripts/", "tests/")) or name.endswith((".whl", ".onnx"))
+                    for name in entries
+                ),
+            )
             check(
                 "市场 ZIP 不含七张离线表，显示和配装基础数据与工作树逐字节一致",
                 not retired & entries.keys()
@@ -786,7 +805,7 @@ if MK.is_file():
         "core/data/tables.json": b'{"test":true}',
         "core/data/fonts/NotoSansCJKsc-Subset-Regular.otf": b"\x00\xff",
         "core/data/fonts/OFL.txt": b"OFL-1.1\n",
-        "pages/sdjk/index.html": b"<p>Warframe</p>\n",
+        **{name: b"<p>Warframe</p>\n" for name in view_entries},
         ".astrbot-plugin/i18n/zh-CN.json": b"{}",
     }
     archive_drop = {
@@ -805,6 +824,20 @@ if MK.is_file():
         "build_stances.py": b"",
     }
     archive_input = {**archive_keep, **archive_drop}
+    for name in view_entries:
+        try:
+            M.market_files({k: v for k, v in archive_input.items() if k != name})
+        except ValueError as exc:
+            check(f"市场归档拒绝缺少 {name}", name in str(exc))
+        else:
+            check(f"市场归档拒绝缺少 {name}", False)
+    for name in ("core/ocr/runtime.whl", "core/ocr/model.onnx"):
+        try:
+            M.market_files({**archive_input, name: b"fixture"})
+        except ValueError as exc:
+            check(f"市场包拒绝本地 OCR 安装产物 {name}", name in str(exc))
+        else:
+            check(f"市场包拒绝本地 OCR 安装产物 {name}", False)
     for name in (
         "core/._names.json",
         "core/._cache/table.json",
@@ -1235,12 +1268,6 @@ if psrc.is_file():
         and 'commit["tree"]["sha"]' in ptxt
         and "truncated" in ptxt,
     )
-
-print()
-if FAILED:
-    print(f"✗ {len(FAILED)} 项失败：" + "、".join(FAILED))
-    sys.exit(1)
-print("✓ 开源同步闸门守卫全部通过")
 
 # ---------------------------------------------------------------------------
 # 随包种子校验与运行期判据一致
@@ -2105,13 +2132,6 @@ if _PR is not None:
         hits = _PR.scan_sensitive(stage)
         check("各分发文本均扫描，守卫测试文件也在范围内", len(hits) == 4, str(hits))
 
-# 追加段自己的收尾（本文件原汇总在上面，须为追加检查再守一次退出码）
-print()
-if FAILED:
-    print(f"✗ 种子闸门段 {len(FAILED)} 项失败：" + "、".join(FAILED))
-    sys.exit(1)
-print("✓ 种子新鲜度闸门守卫段全部通过")
-
 # Official media references do not exempt a private host alias elsewhere in the same file.
 if _PR is not None:
     for relative in (
@@ -2137,5 +2157,8 @@ if _PR is not None:
             "ref = 'qq" + "bot-media://image/v1/safe'", encoding="utf-8"
         )
         check("media exemption is file-scoped", bool(_PR.scan_sensitive(Path(folder))))
-    if FAILED:
-        sys.exit(1)
+
+if FAILED:
+    print(f"✗ {len(FAILED)} 项失败：" + "、".join(FAILED))
+    sys.exit(1)
+print("✓ 开源同步与归档闸门全部通过")

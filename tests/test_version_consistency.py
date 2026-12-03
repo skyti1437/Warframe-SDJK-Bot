@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 from core import __version__ as CORE_VERSION  # noqa: E402
 from core import __brand__ as BRAND  # noqa: E402
 from core import __brand_card__ as BRAND_CARD  # noqa: E402
+from core import fissure_view, loadout_compare  # noqa: E402
 from core import render as R  # noqa: E402
 from core.ui_messages import ui  # noqa: E402
 
@@ -122,13 +123,28 @@ def check_panel_metadata(text, root):
     repo = "https://github.com/skyti1437/Warframe-SDJK-Bot"
     check("宿主最低版本范围", data.get("astrbot_version") == ">=4.0.0")
     check("市场分类为游戏 slug", data["category"] == "game")
+    specs = [
+        {"name": "sdjk", "target": "plugin_page", "title": "SDJKBOT 运维面板"},
+        fissure_view.VIEW_SPEC,
+        loadout_compare.VIEW_SPEC,
+    ]
+    check("三视图目标、标题、版本和动作与处理器契约一致", data["views"] == specs)
+    for spec in specs:
+        check(
+            f"{spec['name']} 有视图入口", (root / "views" / spec["name"] / "index.html").is_file()
+        )
     check(
-        "声明可访问的 sdjk 运维面板",
-        data["views"] == [{"name": "sdjk", "target": "plugin_page", "title": "SDJKBOT 运维面板"}]
-        and (root / "pages/sdjk/index.html").is_file(),
+        "新旧运维面板入口逐字节一致",
+        (root / "views/sdjk/index.html").read_bytes()
+        == (root / "pages/sdjk/index.html").read_bytes(),
     )
     for locale in (root / ".astrbot-plugin/i18n").glob("*.json"):
         catalog = json.loads(locale.read_text(encoding="utf-8"))
+        if locale.stem == "zh-CN":
+            check(
+                "三视图中文标题与声明一致",
+                all(catalog["views"][spec["name"]]["title"] == spec["title"] for spec in specs),
+            )
         view = catalog["views"]["sdjk"]
         check(
             f"{locale.stem} 新旧面板标题与简介相同",

@@ -1943,8 +1943,8 @@ _MESSAGES = {
     "subscription.arbi_no_filter": ("没有识别到仲裁筛选条件", "No arbitration filters recognized"),
     "subscription.arbi_no_filter_fix": ("请检查任务类型或评级", "Check the mission type or rating"),
     "subscription.limit_reached": (
-        "本群蹲订阅已达上限（{limit} 条）",
-        "This group has reached the watch subscription limit ({limit})",
+        "本群蹲订阅已达上限（全群共享 {limit} 条）",
+        "This group has reached its shared limit of {limit} watch subscriptions",
     ),
     "subscription.limit_fix": (
         "请先「蹲 取消」或「蹲 {event} 取消」清理后再试",
@@ -6255,10 +6255,35 @@ _MESSAGES = {
 }
 # 三语均有内置文案。旧版协议 2 语言包装载时仍校验其原有必填消息。
 _BUILTIN_MESSAGES = {
+    "vision.budget_exhausted": (
+        "视觉调用次数已达上限，请稍后再试。",
+        "The vision call limit has been reached. Please try again shortly.",
+        "視覺呼叫次數已達上限，請稍後再試。",
+    ),
+    "subscription.missing_owner": (
+        "无法确认发送者，未创建订阅。",
+        "The sender could not be identified. No subscription was created.",
+        "無法確認發送者，未建立訂閱。",
+    ),
+    "subscription.group_limit_fix": (
+        "请用「蹲 {event} 取消」清理自己的订阅，或请管理员清理已无用的订阅。",
+        'Use "subscribe {event} cancel" to remove your own watch, or ask an admin to remove unused watches.',
+        "請用「蹲 {event} 取消」清理自己的訂閱，或請管理員清理已無用的訂閱。",
+    ),
+    "subscription.owner_limit": (
+        "你在本群的蹲订阅已达上限（{limit} 条）",
+        "You have reached your watch subscription limit in this group ({limit}).",
+        "你在本群的蹲訂閱已達上限（{limit} 條）",
+    ),
+    "subscription.updated": (
+        "◆ 已更新订阅 #{sid}｜{event}｜{duration}",
+        "◆ Updated subscription #{sid}｜{event}｜{duration}",
+        "◆ 已更新訂閱 #{sid}｜{event}｜{duration}",
+    ),
     "ocr.setup.unsupported": (
-        "自动部署支持 Linux x86_64 / Windows x86_64（CPython 3.12）。当前平台请展开下方「高级」手动填写环境路径。",
-        "Automatic setup supports Linux x86_64 and Windows x86_64 with CPython 3.12. On this platform, open Advanced below and enter your environment paths.",
-        "自動部署支援 Linux x86_64 / Windows x86_64（CPython 3.12）。目前平台請展開下方「進階」手動填寫環境路徑。",
+        "自动部署支持 Linux x86_64 和 ARM64（glibc 2.28+）、Windows x86_64、macOS 14+ Apple Silicon，均需 64 位 CPython 3.12。当前平台请展开下方「高级」手动填写环境路径。",
+        "Automatic setup requires 64-bit CPython 3.12 on Linux x86_64 or ARM64 (glibc 2.28+), Windows x86_64, or macOS 14+ on Apple Silicon. On this platform, open Advanced below and enter your environment paths.",
+        "自動部署支援 Linux x86_64 與 ARM64（glibc 2.28+）、Windows x86_64、macOS 14+ Apple Silicon，皆需 64 位 CPython 3.12。目前平台請展開下方「進階」手動填寫環境路徑。",
     ),
     "engine.install_hint": (
         "请管理员前往运维面板「伤害引擎」安装并启用独立 Rust 引擎，或配置远程引擎地址，再到「指令开关」开启此功能。",

@@ -10,14 +10,17 @@ import platform
 import re
 import sys
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
+from packaging.tags import Tag, mac_platforms, sys_tags
+from packaging.utils import canonicalize_name, parse_wheel_filename
+from packaging.version import Version
 
 from .local_ocr import MODEL_HASHES, OCRConflict, _subprocess_kwargs, _terminate, checked_models
 from .logging_compat import private_httpx_stream
-from .ui_messages import ui
 
 
 MAX_ASSET_BYTES = 256 * 1024 * 1024
@@ -42,34 +45,104 @@ MODELSCOPE_MODEL_CDN = "cdn-lfs-cn-1.modelscope.cn"
 WHEEL_COUNT = 25
 
 
-def _platform_system():
+PLATFORMS = {
+    "linux-x86_64": ("Linux", "x86_64"),
+    "windows-x86_64": ("Windows", "AMD64"),
+    "darwin-arm64": ("Darwin", "arm64"),
+    "linux-arm64": ("Linux", "aarch64"),
+}
+PURE_WHEEL = Tag("py3", "none", "any")
+
+
+class UnsupportedPlatform(ValueError):
+    """当前宿主不能运行冻结的 OCR 环境。"""
+
+
+def _platform_key():
     system, machine = platform.system(), platform.machine().lower()
-    if system == "Windows" and machine in {"amd64", "x86_64"}:
-        return system
-    if system == "Linux" and machine == "x86_64":
-        return system
-    return None
+    if system == "Windows":
+        native = os.environ.get("PROCESSOR_ARCHITEW6432", machine).lower()
+        if machine in {"amd64", "x86_64"} and native in {"amd64", "x86_64"}:
+            return "windows-x86_64"
+        raise UnsupportedPlatform("Windows 自动部署需要 x86_64 主机和解释器")
+    if system == "Darwin":
+        if machine == "arm64":
+            return "darwin-arm64"
+        raise UnsupportedPlatform(
+            "macOS 自动部署需要原生 Apple Silicon 解释器，Rosetta x86_64 无法使用"
+        )
+    if system == "Linux":
+        if machine in {"arm64", "aarch64"}:
+            return "linux-arm64"
+        if machine == "x86_64":
+            return "linux-x86_64"
+    raise UnsupportedPlatform(f"没有适用于 {system} {machine} 的冻结 wheel")
+
+
+@lru_cache(maxsize=1)
+def _host_tags():
+    return frozenset(sys_tags())
+
+
+def _supported_platform():
+    if (
+        platform.python_implementation() != "CPython"
+        or sys.version_info[:2] != (3, 12)
+        or sys.maxsize <= 2**32
+    ):
+        raise UnsupportedPlatform("自动部署需要 64 位 CPython 3.12")
+    key = _platform_key()
+    if key.startswith("linux-"):
+        baseline = "manylinux_2_28_" + PLATFORMS[key][1]
+        requirement = "Linux 需要 glibc 2.28 或更高版本，musl 无法使用"
+    elif key == "darwin-arm64":
+        baseline = "macosx_14_0_arm64"
+        requirement = "Apple Silicon 需要 macOS 14 或更高版本"
+    else:
+        baseline = "win_amd64"
+        requirement = "Windows 需要支持 win_amd64 wheel 的解释器"
+    if Tag("cp312", "cp312", baseline) not in _host_tags():
+        raise UnsupportedPlatform(requirement)
+    return key
+
+
+@lru_cache(maxsize=4)
+def frozen_wheel_tags(key):
+    """为最低支持系统生成冻结标签，维护脚本可在任意宿主上选包。"""
+    if key == "darwin-arm64":
+        platforms = tuple(mac_platforms((14, 0), "arm64"))
+    elif key == "windows-x86_64":
+        platforms = ["win_amd64"]
+    else:
+        arch = PLATFORMS[key][1]
+        platforms = ["_".join(("manylinux_2", str(minor), arch)) for minor in range(28, 16, -1)]
+        platforms.append("manylinux2014_" + arch)
+    native = (("cp312", "cp312"), ("cp310", "abi3"), ("cp37", "abi3"))
+    tags = [Tag(py, abi, plat) for py, abi in native for plat in platforms]
+    return (*tags, PURE_WHEEL)
+
+
+def platform_assets(manifest, key):
+    if not isinstance(manifest, dict):
+        raise ValueError("冻结资源清单必须是对象")
+    selected = manifest
+    alternatives = manifest.get("additional_platforms", {})
+    if not isinstance(alternatives, dict):
+        raise ValueError("冻结资源平台清单必须是对象")
+    if key != "linux-x86_64":
+        selected = alternatives.get(key)
+    system, machine = PLATFORMS[key]
+    if not isinstance(selected, dict) or selected.get("platform") != {
+        "system": system,
+        "machine": machine,
+        "python": "3.12",
+    }:
+        raise ValueError(f"冻结资源清单缺少正确的平台描述：{key}")
+    return selected
 
 
 def _venv_python(runtime_dir):
     return runtime_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-
-
-def _matches_wheel(filename, system):
-    if filename.endswith(("-py3-none-any.whl", "-py2.py3-none-any.whl")):
-        return True
-    platform_tag = (
-        "win_amd64"
-        if system == "Windows"
-        else r"manylinux[0-9_]+_x86_64(?:\.manylinux[0-9_]+_x86_64)*"
-    )
-    # 接受本版 CPython ABI，以及以 Python 3.2 至 3.12 为最低版本的稳定 ABI。
-    return (
-        re.search(
-            r"-(?:cp312-cp312|cp3(?:[2-9]|1[0-2])-abi3)-" + platform_tag + r"\.whl\Z", filename
-        )
-        is not None
-    )
 
 
 def _official_url(url: str) -> tuple[str, str, int | None]:
@@ -208,47 +281,28 @@ class LocalOCRInstaller:
 
     @staticmethod
     def _supported() -> bool:
-        return (
-            platform.python_implementation() == "CPython"
-            and sys.version_info[:2] == (3, 12)
-            and sys.maxsize > 2**32
-            and _platform_system() is not None
-        )
+        try:
+            _supported_platform()
+        except UnsupportedPlatform:
+            return False
+        return True
 
-    def _platform_manifest(self):
-        system = _platform_system()
+    def _platform_manifest(self, key=None):
         content = self.manifest_path.read_bytes()
         manifest = json.loads(content)
-        if not isinstance(manifest, dict):
-            raise ValueError("冻结资源清单必须是对象")
-        alternatives = manifest.pop("additional_platforms", {})
-        if not isinstance(alternatives, dict):
-            raise ValueError("冻结资源平台清单不受支持")
-        machine = "x86_64"
-        if system == "Windows":
-            windows = alternatives.get("windows-x86_64")
-            if not isinstance(windows, dict):
-                raise ValueError("缺少 Windows 冻结资源清单")
+        selected = platform_assets(manifest, key or _platform_key())
+        if manifest.pop("additional_platforms", {}):
+            # 保持旧 Linux 和 Windows 的平台投影、字段顺序及成功标记。
             manifest.update(
-                platform=windows.get("platform"), dependencies=windows.get("dependencies")
+                platform=selected["platform"], dependencies=selected.get("dependencies")
             )
-            machine = "AMD64"
-        if system is None or manifest.get("platform") != {
-            "system": system,
-            "machine": machine,
-            "python": "3.12",
-        }:
-            raise ValueError("冻结资源平台清单不受支持")
-        if alternatives:
-            # 按当前平台计算标记，沿用旧 Linux 清单的序列化格式以复用已部署环境。
             content = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
         return manifest, hashlib.sha256(content).hexdigest()
 
     def _manifest(self):
-        if not self._supported():
-            raise ValueError("冻结资源平台清单不受支持")
-        manifest, digest = self._platform_manifest()
-        system = manifest["platform"]["system"]
+        key = _supported_platform()
+        manifest, digest = self._platform_manifest(key)
+        allowed = _host_tags().intersection(frozen_wheel_tags(key))
         files = []
         seen = set()
         wheels = set()
@@ -270,20 +324,23 @@ class LocalOCRInstaller:
                     or not re.fullmatch(r"[a-fA-F0-9]{64}", sha)
                 ):
                     raise ValueError("冻结资源名称或 SHA256 无效")
+                if type(entry.get("bytes")) is not int or not 0 < entry["bytes"] <= MAX_ASSET_BYTES:
+                    raise ValueError(f"冻结资源字节数无效：{filename}")
                 _, host, _ = _official_url(entry.get("url", ""))
                 if kind == "dependencies":
+                    name, version, _, tags = parse_wheel_filename(filename)
                     if (
-                        not _matches_wheel(filename, system)
+                        tags.isdisjoint(allowed)
                         or host != "files.pythonhosted.org"
                         or urlsplit(entry["url"]).path.rsplit("/", 1)[-1] != filename
                         or not isinstance(entry.get("name"), str)
-                        or not entry["name"]
-                        or entry["name"] in wheels
+                        or canonicalize_name(entry["name"]) != name
+                        or name in wheels
                         or not isinstance(entry.get("version"), str)
-                        or not entry["version"]
+                        or Version(entry["version"]) != version
                     ):
-                        raise ValueError("冻结依赖必须有准确名称、版本和匹配平台的 PyPI wheel")
-                    wheels.add(entry["name"])
+                        raise ValueError(f"冻结依赖的名称、版本、地址或平台标签不匹配：{filename}")
+                    wheels.add(name)
                 elif MODEL_HASHES.get(filename) != sha.lower():
                     raise ValueError("冻结模型名称或 SHA256 无效")
                 seen.add(filename)
@@ -322,17 +379,18 @@ class LocalOCRInstaller:
                 }
         # 比较、换代和排队之间不让出事件循环；旧窗口不能重用已消费的状态世代。
         job_id = uuid.uuid4().hex
-        if not self._supported():
+        try:
+            manifest, files, digest = self._manifest()
+        except UnsupportedPlatform as exc:
             self._job = {
                 "job_id": job_id,
                 "state": "unsupported",
                 "progress": 0,
-                "message": ui("ocr.setup.unsupported"),
+                "message": str(exc),
                 "message_key": "ocr.setup.unsupported",
+                "diagnostic": str(exc),
             }
             return {**self.status(), "accepted": False, "reason": "unsupported"}
-        try:
-            manifest, files, digest = self._manifest()
         except (OSError, TypeError, ValueError) as exc:
             self._job = {
                 "job_id": job_id,
@@ -354,15 +412,17 @@ class LocalOCRInstaller:
         )
         return {**self.status(), "accepted": True}
 
-    async def _hash_file(self, path: Path) -> str:
+    async def _cache_matches(self, path: Path, entry) -> bool:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_ASSET_BYTES:
             raise ValueError(f"资源不是允许大小的普通文件：{path.name}")
+        if path.stat().st_size != entry["bytes"]:
+            return False
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             while chunk := stream.read(1024 * 1024):
                 digest.update(chunk)
                 await asyncio.sleep(0)
-        return digest.hexdigest()
+        return digest.hexdigest() == entry["sha256"]
 
     async def _asset(self, client, kind, entry, *, repair=False):
         directory = self.wheels if kind == "dependencies" else self.models
@@ -371,10 +431,10 @@ class LocalOCRInstaller:
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / entry["filename"]
         if target.exists() or target.is_symlink():
-            if await self._hash_file(target) == entry["sha256"]:
+            if await self._cache_matches(target, entry):
                 return
             if not repair:
-                raise ValueError(f"已有缓存 SHA256 不符，未覆盖：{target.name}")
+                raise ValueError(f"已有缓存字节数或 SHA256 不符，未覆盖：{target.name}")
         temporary = directory / ("." + entry["filename"] + "." + uuid.uuid4().hex + ".part")
         url = entry["url"]
         origin = _official_url(url)
@@ -400,8 +460,12 @@ class LocalOCRInstaller:
                             self._downloaded += len(chunk)
                             if size > MAX_ASSET_BYTES or self._downloaded > MAX_DOWNLOAD_BYTES:
                                 raise ValueError("下载超过大小上限")
+                            if size > entry["bytes"]:
+                                raise ValueError(f"下载资源字节数不符：{target.name}")
                             digest.update(chunk)
                             stream.write(chunk)
+                    if size != entry["bytes"]:
+                        raise ValueError(f"下载资源字节数不符：{target.name}")
                     if digest.hexdigest() != entry["sha256"]:
                         raise ValueError(f"下载资源 SHA256 不符：{entry['filename']}")
                     os.replace(temporary, target)

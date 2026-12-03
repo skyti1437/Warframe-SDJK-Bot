@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import time
+from dataclasses import dataclass
 
 from .. import arbi as _arbi
 from .. import display_time, i18n
@@ -38,7 +39,7 @@ from ..push import (
     subscription_event,
     subscription_rule,
 )
-from ..store import group_scope, legacy_group_scope
+from ..store import SubscriptionUpsert, group_scope, legacy_group_scope
 from ..ui_messages import ui
 from .base import Reply, err_card
 
@@ -257,6 +258,120 @@ def subscription_rule_display(sub):
     return sub.rule
 
 
+def split_chat_conditions(rest: list[str]):
+    """与手输订阅相同的次数、时长、通知时段及剩余筛选词。"""
+    duration = None
+    hits = None
+    window = None
+    rule_parts: list[str] = []
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        pair = tok + " " + rest[i + 1] if i + 1 < len(rest) else ""
+        if hits is None:
+            single_hits, pair_hits = parse_hit_count(tok), parse_hit_count(pair)
+            if single_hits is not None or pair_hits is not None:
+                hits = single_hits if single_hits is not None else pair_hits
+                i += 1 if single_hits is not None else 2
+                continue
+        if duration is None and (seconds := parse_duration(tok)) is not None:
+            duration = seconds
+            i += 1
+            continue
+        if window is None:
+            single, pair_window = parse_time_window(tok), parse_time_window(pair)
+            if single is not None or pair_window is not None:
+                window = single if single is not None else pair_window
+                i += 1 if single is not None else 2
+                continue
+        rule_parts.append(tok)
+        i += 1
+    return rule_parts, duration, hits, window
+
+
+@dataclass(frozen=True)
+class ChatSubscription:
+    sub: Subscription
+    receipt: SubscriptionUpsert
+    duration: int | None
+    rule_parts: list[str]
+
+
+async def upsert_chat_subscription(
+    plugin, event, platform, event_type, rest: list[str]
+) -> Reply | ChatSubscription:
+    """以当前事件的投递地址、策略及发起人原子创建或更新，成功返回实际 SID。"""
+    umo = group_scope(event, plugin.groups)
+    if not plugin.groups.get(umo)["push"]:
+        return err_card(
+            ui("subscription.push_disabled"),
+            ui("subscription.push_disabled_fix"),
+            title=ui("subscription.title"),
+        )
+
+    rule_parts, duration, hits, window = split_chat_conditions(rest)
+    now = time.time()
+    event_id = event_code(event_type)
+    raw_rule = subscription_rule(event_type, rule_parts)
+    canonical = canonical_rule(event_id, raw_rule)
+    if (
+        event_id == "arbitration"
+        and canonical["unknown"]
+        and not (canonical["tasks"] or canonical["ratings"])
+    ):
+        return err_card(
+            ui("subscription.arbi_no_filter"),
+            ui("subscription.arbi_no_filter_fix"),
+        )
+    try:
+        sender = event.get_sender_id()
+    except Exception:
+        sender = None
+    owner = str(sender).strip() if type(sender) in (str, int) and sender else ""
+    if not owner:
+        return Reply(raw_text=ui("subscription.missing_owner"))
+    scope = group_scope(event)
+    sub = Subscription(
+        umo=event.unified_msg_origin,
+        group_key=umo if umo != event.unified_msg_origin else "",
+        quota_scope=scope if scope != umo else "",
+        platform=platform,
+        event=event_type,
+        lang=i18n.current_lang(),  # 创建时固化，之后改会话或全局语言不影响这条订阅
+        rule=compatible_rule(event_id, canonical, raw_rule),
+        rule_spec=canonical,
+        windows={}
+        if window is None or window.is_always
+        else {
+            "start": window.start,
+            "end": window.end,
+            "days": sorted(window.days) if window.days else None,
+            "at_hour": window.at_hour,
+        },
+        until=-1 if duration == -1 else (now + duration if duration else -1),
+        # 次数与时长：只写次数 ⇒ 不限时、命中 N 次取消；两者都写 ⇒ 先到为准（Subscription.consume / expired）
+        once=duration is None and hits is None,
+        hits_left=hits,
+        # 发起人仅用于订阅归属及命中时通知本人。
+        created_by=owner,
+    )
+    result = await plugin.subs.upsert_chat(sub, event=event)
+    if result.status in ("owner_limit", "scope_limit"):
+        personal = result.status == "owner_limit"
+        return err_card(
+            ui(
+                "subscription.owner_limit" if personal else "subscription.limit_reached",
+                limit=plugin.subs.OWNER_LIMIT if personal else plugin.subs.SCOPE_LIMIT,
+            ),
+            ui(
+                "subscription.limit_fix" if personal else "subscription.group_limit_fix",
+                event=_ev_cmd(event_type) if i18n.is_en() else event_type,
+            ),
+            title=ui("subscription.title"),
+        )
+    return ChatSubscription(sub, result, duration, rule_parts)
+
+
 class DunCommands:
     """Mixin：蹲订阅 handler（挂载于 main.WarframeSDJK）。"""
 
@@ -456,93 +571,12 @@ class DunCommands:
                 ui("subscription.not_wired_fix"),
                 title=ui("subscription.title"),
             )
-        if not self.groups.get(umo)["push"]:
-            return err_card(
-                ui("subscription.push_disabled"),
-                ui("subscription.push_disabled_fix"),
-                title=ui("subscription.title"),
-            )
-
-        duration = None
-        hits = None
-        window = None
-        rule_parts: list[str] = []
-        i = 0
-        while i < len(rest):
-            tok = rest[i]
-            pair = tok + " " + rest[i + 1] if i + 1 < len(rest) else ""
-            if hits is None:
-                single_hits, pair_hits = parse_hit_count(tok), parse_hit_count(pair)
-                if single_hits is not None or pair_hits is not None:
-                    hits = single_hits if single_hits is not None else pair_hits
-                    i += 1 if single_hits is not None else 2
-                    continue
-            if duration is None and (seconds := parse_duration(tok)) is not None:
-                duration = seconds
-                i += 1
-                continue
-            if window is None:
-                single, pair_window = parse_time_window(tok), parse_time_window(pair)
-                if single is not None or pair_window is not None:
-                    window = single if single is not None else pair_window
-                    i += 1 if single is not None else 2
-                    continue
-            rule_parts.append(tok)
-            i += 1
-
-        now = time.time()
-        event_id = event_code(event_type)
-        raw_rule = subscription_rule(event_type, rule_parts)
-        canonical = canonical_rule(event_id, raw_rule)
-        if (
-            event_id == "arbitration"
-            and canonical["unknown"]
-            and not (canonical["tasks"] or canonical["ratings"])
-        ):
-            return err_card(
-                ui("subscription.arbi_no_filter"),
-                ui("subscription.arbi_no_filter_fix"),
-            )
-        sub = Subscription(
-            umo=event.unified_msg_origin,
-            group_key=umo if umo != event.unified_msg_origin else "",
-            platform=platform,
-            event=event_type,
-            lang=i18n.current_lang(),  # 创建时固化，之后改会话或全局语言不影响这条订阅
-            # ★ 2026-10-16：裂隙筛选里**逗号 = 或、空格 = 且**（parse_fissure_filter，与「裂隙」查询同口径）。
-            #   旧实现一律用逗号拼 ⇒「蹲 钢铁裂隙 古纪」落成「钢铁,古纪」= 钢铁 或 古纪（推来安魂钢铁）。
-            #   用户自己敲的逗号仍在 token 内，「蹲 裂隙 生存,防御」照旧是或。其他事件的规则解析不变。
-            rule=compatible_rule(event_id, canonical, raw_rule),
-            rule_spec=canonical,
-            windows={}
-            if window is None or window.is_always
-            else {
-                "start": window.start,
-                "end": window.end,
-                "days": sorted(window.days) if window.days else None,
-                "at_hour": window.at_hour,
-            },
-            until=-1 if duration == -1 else (now + duration if duration else -1),
-            # 次数与时长：只写次数 ⇒ 不限时、命中 N 次取消；两者都写 ⇒ 先到为准（Subscription.consume / expired）
-            once=duration is None and hits is None,
-            hits_left=hits,
-            # ★ A1（2026-10-03 用户批准的特例，解除 L-2 自发脱敏）：**仅**
-            #   「蹲」订阅记录发起人 id，用于命中时 @ 当事人。默认空串、
-            #   绝不硬编码；公开仓/公开包内此位置必须恒为空（发版前 grep
-            #   QQ 特征须 OK）；未来如需扩展须再确认。
-            created_by=str(event.get_sender_id() or "").strip(),
-        )
-        # L-4: 单 umo 订阅上限（防滥用/防误循环订阅撑爆存储）
-        MAX_SUBS_PER_UMO = 30
-        if not await self.subs.add_with_limit(sub, MAX_SUBS_PER_UMO):
-            return err_card(
-                ui("subscription.limit_reached", limit=MAX_SUBS_PER_UMO),
-                ui(
-                    "subscription.limit_fix",
-                    event=_ev_cmd(event_type) if i18n.is_en() else event_type,
-                ),
-                title=ui("subscription.title"),
-            )
+        outcome = await upsert_chat_subscription(self, event, platform, event_type, rest)
+        if isinstance(outcome, Reply):
+            return outcome
+        sub, result = outcome.sub, outcome.receipt
+        duration, rule_parts = outcome.duration, outcome.rule_parts
+        hits = result.hits_left
         hours = duration / 3600 if duration else 0
         duration_en = f"{hours:g} {'hour' if hours == 1 else 'hours'}"
         hits_en = f"{hits} {'hit' if hits == 1 else 'hits'}"
@@ -618,15 +652,21 @@ class DunCommands:
                 else ("蹲 取消", f"蹲 {event_type} 取消")
             )
         lines = [
-            ui("subscription.created", sid=sub.sid, event=_ev_show, duration=dur_text),
+            ui(
+                "subscription.updated" if result.status == "updated" else "subscription.created",
+                sid=result.sid,
+                event=_ev_show,
+                duration=dur_text,
+            ),
             ui("subscription.cancel", cancel=cancel, cancel_event=cancel_event),
             ui("subscription.heading"),
             ui("subscription.type", event=_ev_show, platform=_plat),
             ui("subscription.filter", rule=rule_text),
             ui("subscription.duration", duration=dur_text),
             ui("subscription.time", window=win_text, zone=zone),
-            ui("subscription.queued", sid=sub.sid),
         ]
+        if result.status == "created":
+            lines.append(ui("subscription.queued", sid=result.sid))
         # ★ 筛选词「写错/用在不支持的类型上」必须当场说清（铁律 A：不能静默失效）。
         #   2026-09-19 玩家反馈「蹲 仲裁 高效 永久」没生效 —— 一半原因就是
         #   仲裁的筛选词当时被整体忽略，用户看不到任何提示。
@@ -677,4 +717,9 @@ class DunCommands:
             _tags = parse_bounty_rule(" ".join(rule_parts))["tags"]
             if not _tags:
                 lines.append(ui("subscription.bounty_region_tip"))
-        return Reply(ui("subscription.created_title"), lines)
+        return Reply(
+            ui(
+                "subscription.title" if result.status == "updated" else "subscription.created_title"
+            ),
+            lines,
+        )

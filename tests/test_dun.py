@@ -306,15 +306,14 @@ async def main() -> None:
         repr(last.created_by),
     )
 
-    # 10) L-4: 单 umo 蹲订阅上限（默认 30）
+    # 10) L-4: 单 umo 蹲订阅上限（默认 60）
     obj3 = _make_plugin(Path(tempfile.mkdtemp()))
     await obj3.groups.set_switch("group://limit", "push", True)
-    # 先塞 30 条不同 umo 的订阅绕开限额 = 把 obj3 的 groups 切换过来前先填到 29
-    for i in range(29):
-        await _run_one(obj3, "蹲 新闻", umo="group://limit")
-    # 第 30 条允许通过
-    await _run_one(obj3, "蹲 新闻", umo="group://limit")  # 第 30 条（消费订阅位）
-    r31 = await _run_one(obj3, "蹲 新闻", umo="group://limit")
+    from core.store import Subscription
+
+    await obj3.subs.sync([Subscription("group://limit", "pc", "新闻") for _ in range(59)])
+    await _run_one(obj3, "蹲 新闻", umo="group://limit")
+    r61 = await _run_one(obj3, "蹲 裂隙", umo="group://limit")
     n = len(obj3.subs.for_umo("group://limit"))
     # ★ C3（2026-10-03）：常规警报停用、但**活动型警报**（Tag=LotusGift）会
     #   下发（线上实测 3 条）⇒ 已接线，订阅应成功（旧断言「被拒」随之作废）。
@@ -327,9 +326,9 @@ async def main() -> None:
         repr(getattr(r_al, "title", None) or _txt(r_al)),
     )
     check(
-        "L-4 第 30 条仍允许（>= 30 拒绝）",
-        n == 30 and r31 is not None and "蹲订阅已达上限" in _txt(r31),
-        f"n={n}, r31={_txt(r31)!r}",
+        "L-4 第 60 条仍允许，第 61 条提示全群共享上限",
+        n == 60 and r61 is not None and "全群共享 60 条" in _txt(r61),
+        f"n={n}, r61={_txt(r61)!r}",
     )
 
     # —— 状态卡回归（2026-09-14 修「.状态 platform 未定义」崩溃）——
@@ -596,17 +595,36 @@ async def subscription_limit_and_cancel_candidate():
         obj = _make_plugin(Path(tmp))
         umo = "group://test"
         await obj.groups.set_switch(umo, "push", True)
-        await obj.subs.sync([Subscription(umo, "pc", "新闻") for _ in range(29)])
+        await obj.subs.sync([Subscription(umo, "pc", "新闻") for _ in range(59)])
         async with obj.subs._lock:
-            tasks = [asyncio.create_task(_run_one(obj, "蹲 新闻")) for _ in range(2)]
+            tasks = [
+                asyncio.create_task(_run_one(obj, f"蹲 裂隙 {rule}")) for rule in ("生存", "捕获")
+            ]
             await asyncio.sleep(0)
         replies = await asyncio.gather(*tasks)
         check(
-            "29 条订阅并发新增两笔只接受一笔，重读仍为 30",
+            "59 条订阅并发新增两笔只接受一笔，重读仍为 60",
             sum("上限" in _txt(reply) for reply in replies) == 1
             and len(obj.subs.for_umo(umo))
             == len(SubscriptionStore(obj.subs.path).for_umo(umo))
-            == 30,
+            == 60,
+        )
+        winner = obj.subs.all()[-1]
+        repeat = await _run_one(obj, f"蹲 裂隙 {winner.rule} 永久")
+        check(
+            "群满后先匹配本人等价规则，回执显示原 SID",
+            len(obj.subs.all()) == 60
+            and winner.sid in _txt(repeat)
+            and "已更新订阅" in _txt(repeat)
+            and not obj.subs.all()[-1].once,
+        )
+        await obj.subs.sync([])
+        same = await asyncio.gather(*(_run_one(obj, "蹲 钢铁裂隙 古纪") for _ in range(2)))
+        (only,) = SubscriptionStore(obj.subs.path).all()
+        check(
+            "同人同规则并发只占一位，两份回执使用同一 SID",
+            all(only.sid in _txt(r) for r in same)
+            and sum("已更新订阅" in _txt(r) for r in same) == 1,
         )
         await obj.subs.sync([])
         with i18n.use_lang("en"):
@@ -625,6 +643,139 @@ async def subscription_limit_and_cancel_candidate():
                     "英文候选原样执行即精确取消",
                     "1" in _txt(reply) and [s.rule for s in obj.subs.for_umo(umo)] == ["普通,古纪"],
                 )
+
+
+async def chat_quota_and_identity():
+    from core.store import Subscription
+
+    with tempfile.TemporaryDirectory() as tmp:
+        bot = _make_plugin(Path(tmp))
+        scope = "group://quota"
+        await bot.groups.set_switch(scope, "push", True)
+        event = _StubEvent(scope, role="member")
+        legacy = Subscription(scope, "pc", "新闻")
+        await bot.subs.add(legacy)
+        for name in ("新闻", "奸商", "夜灵", "突击", "裂隙"):
+            await bot._h_dun(parse(f"蹲 {name}"), event, "pc")
+        limit = await bot._h_dun(parse("蹲 赏金"), event, "pc")
+        assert "你在本群" in _txt(limit) and "5" in _txt(limit)
+        event.get_sender_id = lambda: "peer"
+        await bot._h_dun(parse("蹲 新闻"), event, "pc")
+        assert len(bot.subs.all()) == 7
+        assert bot.subs.all()[0] == legacy
+        before = bot.subs.path.read_bytes()
+        for invalid in ("", "  ", None, {}, False):
+            event.get_sender_id = lambda: invalid
+            assert "无法确认发送者" in _txt(await bot._h_dun(parse("蹲 新闻"), event, "pc"))
+
+        def missing():
+            raise RuntimeError
+
+        event.get_sender_id = missing
+        assert "无法确认发送者" in _txt(await bot._h_dun(parse("蹲 新闻"), event, "pc"))
+        assert (
+            await bot.subs.upsert_chat(Subscription(scope, "pc", "新闻"))
+        ).status == "missing_owner"
+        assert bot.subs.path.read_bytes() == before
+        print("[PASS] 个人满额后同群他人可建，历史空 owner 保留，无法归属的请求零写入")
+
+        other = _StubEvent("group://other", role="member")
+        await bot.groups.set_switch(other.unified_msg_origin, "push", True)
+
+        async def run(text, platform="pc"):
+            return await bot._h_dun(parse(text), other, platform)
+
+        await run("蹲 钢铁裂缝 古纪")
+        sid = bot.subs.all()[-1].sid
+        assert sid in _txt(await run("subscribe fissures Lith steel path"))
+        await run("蹲 裂隙 钢铁,古纪")
+        or_sid = bot.subs.all()[-1].sid
+        assert or_sid != sid and or_sid in _txt(await run("蹲 裂隙 古纪,钢铁,钢铁"))
+        await run("蹲 裂隙 钢铁,古纪 每天6点")
+        await run("蹲 裂隙 钢铁,古纪", "ps4")
+        assert len(bot.subs.for_umo(other.unified_msg_origin)) == 4
+        print("[PASS] 跨语言别名与 OR 重排复用 SID，AND、其他窗口和平台各自独立")
+
+
+async def chat_upsert_and_consumption():
+    from dataclasses import replace
+    from unittest.mock import patch
+    from core.store import Subscription
+
+    with tempfile.TemporaryDirectory() as tmp:
+        store = SubscriptionStore(Path(tmp) / "subs.json")
+        old = Subscription(
+            "old-delivery",
+            "pc",
+            "新闻",
+            group_key="group",
+            rule="Alpha",
+            windows={"start": 0, "end": 0},
+            created_by="owner",
+            hits_left=3,
+            once=False,
+        )
+        new = Subscription(
+            "new-delivery",
+            "pc",
+            "新闻",
+            group_key="group",
+            rule="alpha",
+            created_by="owner",
+            hits_left=3,
+            once=False,
+            until=-1,
+            lang="en",
+        )
+        for consume_first in (False, True):
+            await store.sync([old])
+            consume = store.consume_batch([store.all()[0]], "sent", 123)
+            update = store.upsert_chat(new)
+            async with store._lock:
+                tasks = [
+                    asyncio.create_task(op)
+                    for op in ((consume, update) if consume_first else (update, consume))
+                ]
+                await asyncio.sleep(0)
+            results = await asyncio.gather(*tasks)
+            reply = results[int(consume_first)]
+            (row,) = SubscriptionStore(store.path).all()
+            assert (reply.status, reply.sid) == ("updated", old.sid)
+            assert (row.umo, row.created_at, row.notified, row.hits_left, row.lang) == (
+                old.umo,
+                old.created_at,
+                {"sent": 123},
+                2,
+                "en",
+            )
+            assert (await store.upsert_chat(new)).hits_left == 2
+        assert (
+            await store.upsert_chat(replace(new, rule="Beta", sid="different"))
+        ).status == "created"
+        print(
+            "[PASS] 消费与更新两种锁顺序均保留投递地址、创建时间、去重及剩余次数，不同文本条件分别创建"
+        )
+        before = store.path.read_bytes()
+        memory = store.all()
+        with patch.object(store, "_write_atomic", side_effect=OSError("无法写盘")):
+            for attempt in (replace(new, until=456), replace(new, rule="Gamma")):
+                try:
+                    await store.upsert_chat(attempt)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("应报告写盘失败")
+                assert store.all() == memory and store.path.read_bytes() == before
+        print("[PASS] 原子更新及新增写盘失败均保持内存与磁盘原样")
+
+        await store.sync([old, *(replace(old, rule=str(i), sid=str(i)) for i in range(61))])
+        assert (await store.upsert_chat(new)).status == "updated"
+        assert (
+            len(store.all()) == 62
+            and (await store.upsert_chat(replace(new, rule="new"))).status == "owner_limit"
+        )
+        assert await store.remove(lambda sub: sub.sid == old.sid) == 1
+        print("[PASS] 历史超额记录全数保留，仍可更新或取消本人订阅")
 
 
 async def cancel_ambiguous_event_and_bounty_filter():
@@ -716,6 +867,24 @@ async def isolated_group_checks():
             "可核对群归属的旧设置优先于空白群档",
             plugin.group_scope(old, bot.groups) == old.unified_msg_origin,
         )
+        await bot._h_dun(parse("蹲 新闻"), old, "pc")
+        (row,) = bot.subs.all()
+        assert row.umo == old.unified_msg_origin and row.scope == old.unified_msg_origin
+        assert row.quota_scope == plugin.group_scope(old)
+        await bot.subs.sync(
+            [
+                Subscription(
+                    f"bot:GroupMessage:archived{i}_legacy", "pc", "夜灵", created_by=f"archived{i}"
+                )
+                for i in range(59)
+            ]
+            + [row]
+        )
+        peer_old = group_event("peer", group="legacy")
+        await bot.groups.set_switch(peer_old.unified_msg_origin, "push", True)
+        assert "本群蹲订阅已达上限" in _txt(await bot._h_dun(parse("蹲 新闻"), peer_old, "pc"))
+        assert row.sid in _txt(await bot._h_dun(parse("蹲 新闻"), old, "pc"))
+        check("旧成员级推送设置下共用同一群配额，历史其他成员行计入总量", len(bot.subs.all()) == 60)
         old.get_platform_name = lambda: "dingtalk"
         old.unified_msg_origin = "bot:GroupMessage:old"
         await bot.groups.set_switch(old.unified_msg_origin, "push", True)
@@ -749,6 +918,8 @@ if __name__ == "__main__":
     asyncio.run(combined_cancel())
     asyncio.run(cancel_ambiguous_event_and_bounty_filter())
     asyncio.run(subscription_limit_and_cancel_candidate())
+    asyncio.run(chat_quota_and_identity())
+    asyncio.run(chat_upsert_and_consumption())
     print()
     if FAILED:
         print(f"共 {len(FAILED)} 项失败：{FAILED}")

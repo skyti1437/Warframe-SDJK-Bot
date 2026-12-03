@@ -856,6 +856,8 @@ finally:
 
 
 class _RecHttp:
+    timeout = _AC.httpx.Timeout(4.0)
+
     def __init__(self):
         self.kw = None
 

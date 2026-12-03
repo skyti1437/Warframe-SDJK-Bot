@@ -80,7 +80,10 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core.commands import DunCommands
     from .core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from .core.commands.base import Action, _num
-    from .core.messaging import MessagingBridge, literal_progress
+    from .core import fissure_view, loadout_compare
+    from .core.commands.market import PriceCardReply
+    from .core.messaging import MessagingBridge, PriceCardDelivery, literal_progress
+    from .core.qq_price_card import price_card_url
     from .core.store import CommandStats, GroupStore, SubscriptionStore, group_scope
     from .core.vision_prompts import VisionPromptStore
     from .core.local_ocr import LocalRivenOCR
@@ -145,7 +148,10 @@ except ImportError as _imp_err:  # pragma: no cover
     from core.commands import DunCommands
     from core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from core.commands.base import Action, _num
-    from core.messaging import MessagingBridge, literal_progress
+    from core import fissure_view, loadout_compare
+    from core.commands.market import PriceCardReply
+    from core.messaging import MessagingBridge, PriceCardDelivery, literal_progress
+    from core.qq_price_card import price_card_url
     from core.store import CommandStats, GroupStore, SubscriptionStore, group_scope
     from core.vision_prompts import VisionPromptStore
     from core.local_ocr import LocalRivenOCR
@@ -684,6 +690,11 @@ class WarframeSDJK(
         self.local_ocr_installer = LocalOCRInstaller(data_dir, Path(__file__).resolve().parent)
         self.damage_engine = EngineService(data_dir)
         self.riven_sale = RivenSaleSource()
+        self._fissure_watch = (
+            fissure_view.FissureWatch(self)
+            if callable(getattr(filter, "ui_action", None))
+            else None
+        )
         self._messaging = MessagingBridge(
             context, media_cache_dir=data_dir / "qq_media", settings=lambda: self.cfg
         )
@@ -1406,6 +1417,8 @@ class WarframeSDJK(
                     return False
                 return not task.cancelled() and task.exception() is None
 
+            if watch is not None:
+                await bounded(loadout_compare.close_compare, "配卡工作台关闭", host=self)
             if asset_packs is not None:
                 await bounded(asset_packs.close, "资产包任务关闭")
             bridge = getattr(self, "_messaging", None)
@@ -1471,6 +1484,9 @@ class WarframeSDJK(
         task = getattr(self, "_terminate_task", None)
         if task is None:
             self._terminating = True
+            watch = getattr(self, "_fissure_watch", None)
+            if watch is not None:
+                close_gate(watch.close, "关闭裂隙视图")
             if asset_packs is not None:
                 close_gate(asset_packs.begin_close, "关闭资产包入口")
             retire = getattr(self.push, "retire", None)
@@ -1512,8 +1528,20 @@ class WarframeSDJK(
         task.result()
 
     # ------------------------------------------------------------------
-    # 总分发：捕获全部消息，交由 SDJK 解析器处理
+    # 总分发：视图动作及普通消息
     # ------------------------------------------------------------------
+    if callable(getattr(filter, "ui_action", None)):
+
+        @filter.ui_action()
+        async def on_view_action(self, event: AstrMessageEvent):
+            action = event.get_ui_interaction()
+            if not action or getattr(self, "_terminating", False):
+                return
+            if action.action_id in fissure_view.VIEW_SPEC["actions"]:
+                yield await self._fissure_watch.handle(event)
+            elif action.action_id in loadout_compare.VIEW_SPEC["actions"]:
+                yield await loadout_compare.handle_compare_action(self, event)
+
     @_on_message_filter()
     async def on_message(self, event: AstrMessageEvent):
         from contextlib import aclosing
@@ -1950,6 +1978,24 @@ class WarframeSDJK(
         bridge = getattr(self, "_messaging", None)
         if bridge is not None:
             bridge.prepare_event(event)
+        watch = getattr(self, "_fissure_watch", None)
+        if watch is not None and not (parsed.force_text or parsed.force_image):
+            view = watch.open(event, reply)
+            if view is None:
+                view = loadout_compare.compare_view_result(event, reply)
+            if view is not None:
+                yield view
+                return
+        if bridge is not None and isinstance(reply, PriceCardReply):
+            slug = reply.price_card.slug
+            delivery = await bridge.send_price_card(
+                event,
+                reply,
+                url=price_card_url(self.cfg.get("qq_price_detail_url"), slug),
+                pic_url=price_card_url(self.cfg.get("qq_price_cover_url"), slug),
+            )
+            if delivery != PriceCardDelivery.FALLBACK:
+                return
         available = self._can_send_actions(event)
         actions = self._reply_actions(reply, parsed) if available else list(reply.actions)
         body = replace(reply, actions=[])

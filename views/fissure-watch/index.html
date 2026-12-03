@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>裂隙与蹲点</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --accent: var(--astrbot-color-primary, #296950);
+    --border: var(--astrbot-color-border, #89998c80);
+    --surface: var(--astrbot-color-surface, Canvas);
+    color: var(--astrbot-color-on-surface, CanvasText);
+    font: 15px/1.5 "Source Sans 3", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface); }
+  main { max-width: 54rem; margin: auto; padding: clamp(.8rem, 3vw, 1.5rem); }
+  header, .actions, .shortcuts, .summary { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  header, .summary { justify-content: space-between; }
+  h1 { margin: 0; font-size: 1.4rem; }
+  h2 { font-size: 1.05rem; margin: .8rem 0 .45rem; }
+  label { display: block; font-weight: 600; margin: .65rem 0 .25rem; }
+  input, button, textarea { color: inherit; font: inherit; border: 1px solid var(--border); border-radius: .45rem; }
+  input, textarea { width: 100%; background: transparent; padding: .45rem .65rem; }
+  button { cursor: pointer; background: transparent; padding: .32rem .72rem; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .shortcuts { gap: .3rem; margin: .4rem 0; }
+  .shortcuts button { padding: .12rem .48rem; font-size: .87rem; }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--astrbot-color-on-primary, white); }
+  .summary small, .hint { opacity: .78; }
+  .list { max-height: 23rem; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .94rem; }
+  th, td { border-bottom: 1px solid var(--border); padding: .4rem .2rem; text-align: start; }
+  th { position: sticky; top: 0; background: var(--surface); }
+  td:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  textarea { resize: vertical; margin: .3rem 0; }
+  #status { white-space: pre-line; margin: .35rem 0; }
+  .hint { font-size: .88rem; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>虚空裂隙</h1><button id="refresh" disabled>刷新</button></header>
+  <label for="query">筛选条件</label>
+  <input id="query" maxlength="160" placeholder="钢铁 T5 生存,九重天" aria-describedby="syntax" disabled>
+  <div id="shortcuts" class="shortcuts" aria-label="追加筛选词"></div>
+  <small id="syntax" class="hint">空格表示同时满足，逗号分隔备选条件。可输入任务或节点名。</small>
+  <div class="summary"><h2 id="count">当前裂隙</h2><small id="saved"></small></div>
+  <div class="list">
+    <table><thead><tr><th>纪元</th><th>模式</th><th>任务</th><th>节点</th><th>剩余</th></tr></thead><tbody id="rows"></tbody></table>
+    <p id="empty" hidden>当前没有符合条件的裂隙。</p>
+  </div>
+  <h2>蹲下一次裂隙</h2>
+  <label for="window">通知时段 <small class="hint" id="zone"></small></label>
+  <input id="window" maxlength="48" placeholder="留空为全天，例如「周5 22到8」" disabled>
+  <label for="command">等价指令</label>
+  <textarea id="command" rows="1" readonly></textarea>
+  <div class="actions">
+    <button id="confirm" class="primary" disabled>确认蹲点到当前会话</button>
+    <button id="copy" disabled>复制指令给 QQ 群</button>
+  </div>
+  <p id="status" role="status" aria-live="polite">正在读取消息快照…</p>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+const bridge = window.AstrBotPluginView;
+const prefix = "astrbot_plugin_warframe_sdjkbot:fissure_";
+const listeners = new AbortController();
+const unsubscribers = [];
+let snapshot, viewId, timer, debounce, retryAt = 0;
+let busy = false, closed = false, edited = false, feedback = "";
+let displayedRows = [];
+
+function dispose() {
+  closed = true;
+  clearInterval(timer);
+  clearTimeout(debounce);
+  listeners.abort();
+  for (const off of unsubscribers.splice(0)) off();
+}
+window.addEventListener("pagehide", dispose, {once: true, signal: listeners.signal});
+
+function bind(id, name, handler) {
+  $(id).addEventListener(name, handler, {signal: listeners.signal});
+}
+
+function dirty() {
+  return snapshot && ($("query").value.trim() !== snapshot.data.query ||
+    $("window").value.trim() !== snapshot.data.window);
+}
+
+function controls() {
+  const data = snapshot?.data;
+  const ready = data && !dirty() && !busy && !closed && data.command;
+  const sid = data?.confirmed?.command === data?.command && data?.confirmed?.sid;
+  $("refresh").disabled = !data || busy || closed || dirty();
+  $("copy").disabled = !ready;
+  $("confirm").disabled = !ready || !!sid;
+  $("command").value = data && !dirty() ? data.command : "";
+  $("status").textContent = feedback || (dirty() ? "正在核对条件…" :
+    [data?.notice, sid && "已确认当前会话的蹲点，订阅编号 " + sid].filter(Boolean).join("\n"));
+}
+
+function renderRows() {
+  const data = snapshot.data;
+  const fragment = document.createDocumentFragment();
+  displayedRows = data.visible.map(index => {
+    const item = data.rows[index];
+    const tr = document.createElement("tr");
+    const mode = [item.isHard && "钢铁", item.isStorm && "九重天"].filter(Boolean).join(" · ") || "普通";
+    for (const text of [item.tierLabel || item.tier, mode, item.mission, item.node, ""]) {
+      const cell = document.createElement("td");
+      cell.textContent = text;
+      tr.append(cell);
+    }
+    fragment.append(tr);
+    return {tr, expiry: item.expiry};
+  });
+  $("rows").replaceChildren(fragment);
+  tick(false);
+}
+
+function tick(auto = true) {
+  if (!snapshot || closed) return;
+  const now = Date.now();
+  let count = 0;
+  for (const {tr, expiry} of displayedRows) {
+    const seconds = Math.ceil((expiry - now) / 1000);
+    tr.hidden = seconds <= 0;
+    if (!tr.hidden) {
+      count++;
+      tr.lastElementChild.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    }
+  }
+  $("count").textContent = "当前裂隙 · " + count;
+  $("empty").hidden = count > 0;
+  if (auto && !document.hidden && !busy && !dirty() && now >= Math.max(snapshot.data.refresh_at, retryAt))
+    void send("refresh");
+}
+
+function receive(next) {
+  if (closed || next.id !== viewId || (snapshot && next.revision <= snapshot.revision)) return;
+  snapshot = next;
+  if (!edited) {
+    $("query").value = next.data.query;
+    $("window").value = next.data.window;
+  }
+  $("query").disabled = $("window").disabled = false;
+  $("saved").textContent = "快照 " + new Date(next.data.fetched_at).toLocaleString();
+  $("zone").textContent = next.data.zone || "";
+  feedback = "";
+  renderRows();
+  controls();
+}
+
+function scheduleFilter() {
+  edited = true;
+  feedback = "";
+  controls();
+  clearTimeout(debounce);
+  debounce = setTimeout(() => { if (dirty() && !busy) void send("filter"); }, 320);
+}
+
+async function send(kind) {
+  if (busy || closed || !snapshot) return;
+  if (kind === "confirm" && $("confirm").disabled) return;
+  if (kind === "refresh" && dirty()) return;
+  if (kind === "refresh") retryAt = Date.now() + 45000;
+  const args = kind === "filter" ? {query: $("query").value.trim(), window: $("window").value.trim()} : undefined;
+  busy = true;
+  edited = false;
+  feedback = "";
+  controls();
+  try {
+    await bridge.view.action(prefix + kind, args);
+  } catch (error) {
+    if (closed) return;
+    feedback = error.message || "操作未完成，请刷新后核对。";
+    retryAt = Date.now() + 45000;
+  } finally {
+    if (!closed) {
+      busy = false;
+      controls();
+      if (edited && dirty()) scheduleFilter();
+    }
+  }
+}
+
+async function start() {
+  if (!bridge) throw new Error("请从 AstrBot 聊天消息打开此卡。");
+  const context = await bridge.ready();
+  if (closed) return;
+  if (context.target !== "chat_message" || !context.view?.id)
+    throw new Error("请从原聊天消息打开此卡。");
+  viewId = context.view.id;
+  function applyContext(ctx) {
+    if (ctx.view?.id !== viewId) {
+      dispose();
+      $("status").textContent = "会话已切换，请重新打开裂隙卡。";
+      return;
+    }
+    document.documentElement.style.colorScheme = ctx.isDark ? "dark" : "light";
+  }
+  applyContext(context);
+  unsubscribers.push(bridge.onContext(applyContext));
+  unsubscribers.push(bridge.view.subscribe(receive));
+  for (const word of ["T1", "T2", "T3", "T4", "T5", "T6", "普通", "钢铁", "九重天"]) {
+    const button = document.createElement("button");
+    button.textContent = word;
+    button.addEventListener("click", () => {
+      const next = ($("query").value.trimEnd() + " " + word).trim();
+      if (next.length > 160) return;
+      $("query").value = next;
+      scheduleFilter();
+    }, {signal: listeners.signal});
+    $("shortcuts").append(button);
+  }
+  bind("query", "input", scheduleFilter);
+  bind("window", "input", scheduleFilter);
+  bind("refresh", "click", () => send("refresh"));
+  bind("confirm", "click", () => send("confirm"));
+  bind("copy", "click", async () => {
+    try {
+      await navigator.clipboard.writeText($("command").value);
+      feedback = "已复制，可粘贴到目标 QQ 群。";
+    } catch {
+      if (closed) return;
+      $("command").focus();
+      $("command").select();
+      feedback = "请复制选中的指令，粘贴到目标 QQ 群。";
+    }
+    if (!closed) controls();
+  });
+  timer = setInterval(tick, 1000);
+  tick();
+}
+start().catch(error => {
+  dispose();
+  $("status").textContent = error.message;
+});
+</script>
+</body>
+</html>

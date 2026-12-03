@@ -205,7 +205,7 @@ MARKET_SKIP_FILES = {
 # Phase 0B-1 Wiki 中英文、旧 Bold 和遗物反查移出运行包。
 # 紫卡官繁武器名与分析显示词表新增 2 个运行文件。
 # 移除三个标准靶档位的离线配装及词条表和旧紫卡对照，市场运行文件 175 → 168。
-EXPECTED_MARKET_ENTRIES = 168
+EXPECTED_MARKET_ENTRIES = 174
 # 2026-10-23 紫卡词条池补抽样批：118 → 119（+core/data/de/riven_pools_survey.json；
 #   scripts/ 不进市场件）
 # 2026-10-23 紫卡词条范围批：116 → 118（+core/riven_pools.py、+core/data/de/riven_pools.json；
@@ -244,7 +244,7 @@ def _zip_datetime() -> tuple:
 # 四出：wiki_intro.json、wiki_intro_en.json、NotoSansCJKsc-Subset-Bold.otf、relic_inverse.json。
 # 新增 tests/test_damage_engine_receipts.py 与 tests/test_webpanel_registry.py，tests/ 不进市场件。
 # 随包数据 2 个，构建脚本 1 个。
-EXPECTED_STAGE_FILES = 375
+EXPECTED_STAGE_FILES = 385
 # 2026-10-23 紫卡词条池补抽样批：278 → 280（+scripts/survey_riven_pools.py、+core/data/de/riven_pools_survey.json）
 # 2026-10-23 紫卡词条范围批：274 → 278（+core/riven_pools.py、+core/data/de/riven_pools.json、
 #   +scripts/build_riven_pools.py、+tests/test_riven_ranges.py）
@@ -278,6 +278,8 @@ def market_files(files: dict[str, bytes]) -> dict[str, bytes]:
             continue
         if any(rel.match(g) for g in SKIP_GLOBS):
             continue
+        if rel.suffix.lower() in {".whl", ".onnx"}:
+            raise ValueError(f"市场包包含应由本地 OCR 安装器下载的文件：{name}")
         out[name] = content
     required = {
         "main.py",
@@ -288,6 +290,9 @@ def market_files(files: dict[str, bytes]) -> dict[str, bytes]:
         "CHANGELOG.md",
         "core/__init__.py",
         "pages/sdjk/index.html",
+        "views/sdjk/index.html",
+        "views/fissure-watch/index.html",
+        "views/loadout-compare/index.html",
     }
     missing = sorted(required - out.keys())
     if missing:

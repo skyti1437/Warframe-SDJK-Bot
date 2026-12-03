@@ -804,6 +804,39 @@ async def t_weekly_platform_isolation():
                 finally:
                     await c.close()
 
+            paths.set_run_dir(root / "unauthorized")
+            c = await make()
+            try:
+                h = MarketCommands()
+                h.client, h.page_size = c, 10
+                h._is_admin = lambda event: False
+                from unittest.mock import AsyncMock, patch
+
+                with (
+                    patch.object(c, "de_weekly_rivens", AsyncMock()) as weekly,
+                    patch.object(c, "wm_riven_weapons", AsyncMock()) as weapons,
+                    patch.object(c, "start_riven_rt_crawl") as wm,
+                    patch.object(c, "_write_snapshot", AsyncMock()) as save,
+                ):
+                    for command in (
+                        "紫卡排行 刷新 -pc",
+                        "紫卡排行 刷新 -ps",
+                        "rank riven refresh -pc",
+                        "rank riven refresh -sw",
+                    ):
+                        parsed = parse(command)
+                        reply = await h._h_rank(parsed, None, parsed.platform)
+                        assert any(
+                            "管理员" in line or "admin" in line.lower() for line in reply.lines
+                        )
+                    weekly.assert_not_awaited()
+                    weapons.assert_not_awaited()
+                    wm.assert_not_called()
+                    save.assert_not_awaited()
+                check("中英文与主机、PC 的非管理员强刷均在任何外呼和写盘前返回", True)
+            finally:
+                await c.close()
+
             paths.set_run_dir(root / "mixed")
             calls.clear()
             c = await make()

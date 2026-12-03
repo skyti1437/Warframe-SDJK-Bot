@@ -10,7 +10,7 @@ import time
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -18,6 +18,36 @@ from core.commands.base import Action
 from core.messaging import MessagingBridge
 
 NS = types.SimpleNamespace
+
+
+def expire_next_send(daemon, entered):
+    """仅让下一笔已进入指定发送阶段的任务超时，后续发送沿用正常等待。"""
+    wait = daemon._wait_send
+
+    async def expire(task):
+        daemon._wait_send = wait
+        await asyncio.wait_for(entered.wait(), 10)
+        assert not task.done()
+        return False
+
+    daemon._wait_send = expire
+
+
+def deadline_after(signal, expected_timeout):
+    """替换一个模块的 wait_for，在指定阶段让真实子任务收到超时取消。"""
+
+    async def wait(coro, timeout):
+        task = asyncio.ensure_future(coro)
+        try:
+            assert timeout == expected_timeout
+            await asyncio.wait_for(signal.wait(), 10)
+            assert not task.done()
+            return await asyncio.wait_for(task, 0)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    return wait
 
 
 def module(name, **attrs):
@@ -959,20 +989,29 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
         self.bridge.context.get_config = lambda **kw: {
             "provider_ltm_settings": {"group_message_history_enable": True}
         }
-        cancelled = asyncio.Event()
+        entered, expire, cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
         async def insert(**kwargs):
+            entered.set()
             try:
                 await asyncio.Event().wait()
             finally:
                 cancelled.set()
 
         self.bridge.context.message_history_manager = NS(insert_message_chain=insert)
-        self.bridge.HISTORY_TIMEOUT = 0.03
-        self.assertTrue(await self.bridge.send_proactive("bot-a:group:42", "只送一次"))
-        self.assertFalse(cancelled.is_set())
-        await asyncio.wait_for(cancelled.wait(), 1)
-        await asyncio.gather(*self.bridge._history_tasks)
+        local = NS(
+            create_task=asyncio.create_task,
+            wait_for=deadline_after(expire, self.bridge.HISTORY_TIMEOUT),
+        )
+        with patch("core.messaging.asyncio", local):
+            self.assertTrue(
+                await asyncio.wait_for(self.bridge.send_proactive("bot-a:group:42", "只送一次"), 10)
+            )
+            await asyncio.wait_for(entered.wait(), 10)
+            self.assertFalse(cancelled.is_set())
+            expire.set()
+            await asyncio.gather(*self.bridge._history_tasks)
+            self.assertTrue(cancelled.is_set())
         event.client.send_message.assert_awaited_once()
 
     async def test_proactive_timeout_is_not_fallback_permission(self):
@@ -997,12 +1036,18 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
         a, b = "📰 " + "A" * 296 + "\n", "B" * 245
         confirmed, attempted = [], []
         fail = True
+        entered_b, cancelled = asyncio.Event(), asyncio.Event()
 
         async def post(*, text, **kwargs):
             attempted.append(text)
             if text == b and fail:
                 if attempted.count(b) == 1:
-                    await asyncio.Event().wait()  # 守护外层超时，拿不到适配器异常
+                    entered_b.set()
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        cancelled.set()
+                        raise
                 raise TimeoutError("第二片未收到回执")
             confirmed.append(text)
 
@@ -1022,12 +1067,14 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
                 return PushDaemon(client, store, send, logger, state_path=state)
 
             daemon = restart()
-            daemon.SEND_TIMEOUT = 0.05
+            expire_next_send(daemon, entered_b)
             sub = Subscription("bot-a:group:42", "pc", "新闻", once=True)
             await daemon.store.add(sub)
             await daemon.tick()
             news.append({"id": "new", "message": a.removeprefix("📰 ") + b})
             await daemon.tick()
+            await asyncio.wait_for(cancelled.wait(), 10)
+            await asyncio.gather(*daemon._sending.values(), return_exceptions=True)
             limit = 200  # 若按新限额重切，B 就会变成两条。
             await daemon.tick()
             (record,) = json.loads(state.read_text())["pending"]
@@ -1062,7 +1109,7 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
                 event = self.telegram()
                 self.adapter.meta = lambda: NS(name="telegram")
                 self.adapter.create_event = lambda message: event
-                started, release = asyncio.Event(), asyncio.Event()
+                started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
                 attempts, received, registered = [], [], []
 
                 async def post(*, text, **kwargs):
@@ -1074,6 +1121,7 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
                         try:
                             await asyncio.Event().wait()
                         except asyncio.CancelledError:
+                            cancelled.set()
                             if not late:
                                 raise
                             await release.wait()
@@ -1098,18 +1146,21 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
                 await d.tick()
                 news.append({"id": "new", "message": (a + b + c).removeprefix("📰 ")})
                 if late:
-                    d.SEND_TIMEOUT = 0.08
+                    expire_next_send(d, started)
                     await d.tick()
                 else:
                     d.start()
                 try:
                     await asyncio.wait_for(started.wait(), 2)
+                    if late:
+                        await asyncio.wait_for(cancelled.wait(), 10)
                     (pending,) = json.loads(state.read_text())["pending"]
                     self.assertEqual([it["key"] for it in registered], ["new"])
                     self.assertEqual((pending["chunks"], pending["confirmed"]), ([a, b, c], 1))
                 finally:
                     release.set()
-                    await asyncio.wait_for(d.stop(), 2)
+                    await asyncio.wait_for(d.stop(), 10)
+                self.assertTrue(cancelled.is_set())
                 (pending,) = json.loads(state.read_text())["pending"]
                 self.assertEqual(pending["confirmed"], 2 if late else 1)
                 restored = restart()
@@ -1130,13 +1181,15 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
         self.adapter.meta = lambda: NS(name="qq_official")
         obj._messaging = self.bridge
         obj.context.get_platform_inst = self.adapters.get
-        release = asyncio.Event()
+        started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
         confirmed = []
 
         async def host_post(umo, chain):
+            started.set()
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
+                cancelled.set()
                 await release.wait()
             return True
 
@@ -1160,12 +1213,13 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
                 )
 
             d = restart()
-            d.SEND_TIMEOUT = 0.04
+            expire_next_send(d, started)
             await d.store.add(Subscription("bot-a:group:42", "pc", "新闻", created_by="发起人"))
             await d.tick()
             news.append({"id": "new", "message": "整条宿主消息"})
             try:
                 await d.tick()
+                await asyncio.wait_for(cancelled.wait(), 10)
                 self.assertEqual(len(d._pending), 1)
                 self.assertTrue(d.store.all())
             finally:
@@ -1203,13 +1257,15 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
         self.bridge._settings = lambda: {"text_chunk_limit": 200}
         a, b, c = "A" * 199 + "\n", "B" * 199 + "\n", "C"
         received = []
-        release = asyncio.Event()
+        entered_b, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
         async def post(*, text, **kwargs):
             if text == b:
+                entered_b.set()
                 try:
                     await asyncio.Event().wait()
                 except asyncio.CancelledError:
+                    cancelled.set()
                     await release.wait()
             received.append(text)
 
@@ -1223,11 +1279,12 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
             sub = Subscription("bot-a:group:42", "pc", "新闻", once=True)
             await store.add(sub)
             daemon = PushDaemon(None, store, send, logger)
-            daemon.SEND_TIMEOUT = 0.05
+            expire_next_send(daemon, entered_b)
             try:
                 result = await daemon._deliver(
                     sub.umo, sub.event, "new", a + b + c, [sub], time.time()
                 )
+                await asyncio.wait_for(cancelled.wait(), 10)
                 self.assertEqual((result, received), ("fail", [a]))
                 self.assertTrue(store.has(sub.sid))
             finally:

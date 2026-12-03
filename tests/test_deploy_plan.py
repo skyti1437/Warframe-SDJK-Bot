@@ -51,6 +51,9 @@ LOCAL_FILES: dict[str, str | bytes] = {
     "metadata.yaml": "name: t\nversion: 1.2.3\n",
     "requirements.txt": "requests\n",
     "pages/sdjk/index.html": "<html></html>\n",
+    "views/sdjk/index.html": "<html></html>\n",
+    "views/fissure-watch/index.html": "<html></html>\n",
+    "views/loadout-compare/index.html": "<html></html>\n",
     ".astrbot-plugin/i18n/zh-CN.json": '{"a": "b"}\n',
     "scripts/x.py": "print('tool')\n",
     "logo.png": b"\x89PNG\r\n\x1a\n\xff\xfe",  # 非 UTF-8 ⇒ md5_lf 应退化为 md5
@@ -317,6 +320,7 @@ for _name, _ov, _expect_code in (
         {"deploy.sh": "#!/bin/sh\necho old\n"},
         "none",
     ),
+    ("只改 views/… ⇒ reload", {"views/fissure-watch/index.html": "<p>更新</p>\n"}, "reload"),
     ("只改 pages/… ⇒ reload", {"pages/sdjk/index.html": "<html>2</html>\n"}, "reload"),
     (
         "只改 .astrbot-plugin/… ⇒ reload",
@@ -786,6 +790,9 @@ else:
             *(p.relative_to(ROOT).as_posix() for p in (ROOT / "core/commands").glob("*.py")),
             "core/data/rotations.json",
             "pages/sdjk/index.html",
+            "views/sdjk/index.html",
+            "views/fissure-watch/index.html",
+            "views/loadout-compare/index.html",
             ".astrbot-plugin/i18n/zh-CN.json",
         )
     }
@@ -875,6 +882,9 @@ else:
         "core/messaging.py",
         "core/cache.py",
         "pages/sdjk/index.html",
+        "views/sdjk/index.html",
+        "views/fissure-watch/index.html",
+        "views/loadout-compare/index.html",
     ):
         _rc, _out, _calls, _before, _after = _deploy_case(("--restart",), missing=_rel)
         check(

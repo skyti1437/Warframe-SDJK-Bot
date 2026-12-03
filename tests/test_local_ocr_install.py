@@ -7,74 +7,206 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import urlsplit
 
 import httpx
+from packaging.tags import Tag, cpython_tags, mac_platforms
+from packaging.utils import parse_wheel_filename
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core import local_ocr as ocr, local_ocr_install as install
+from core import data_registry, local_ocr as ocr, local_ocr_install as install
 from core.local_ocr_install import LocalOCRInstaller, MARKER, _official_url
+from scripts import lock_ocr_wheels as locker
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DARWIN_TAGS = tuple(mac_platforms((14, 0), "arm64"))
+
+
+def linux_tags(arch, glibc_minor=28):
+    return [f"manylinux_2_{minor}_{arch}" for minor in range(glibc_minor, 16, -1)] + [
+        f"manylinux2014_{arch}"
+    ]
+
+
+@contextmanager
+def simulated_host(
+    system, machine, platforms, *, version=(3, 12), implementation="CPython", bits=64
+):
+    tags = set(cpython_tags((3, 12), abis=["cp312"], platforms=platforms))
+    tags.add(Tag("py3", "none", "any"))
+    with (
+        patch.object(install.platform, "system", return_value=system),
+        patch.object(install.platform, "machine", return_value=machine),
+        patch.object(install.platform, "python_implementation", return_value=implementation),
+        patch.dict(os.environ, {"PROCESSOR_ARCHITEW6432": machine}),
+        patch.object(sys, "version_info", version),
+        patch.object(sys, "maxsize", 2 ** (bits - 1) - 1),
+        patch.object(install, "_host_tags", return_value=tags),
+    ):
+        yield
 
 
 class FrozenPlatformTests(unittest.TestCase):
     def test_platforms_and_shipped_wheels(self):
-        root = Path(__file__).resolve().parents[1]
-        installer = LocalOCRInstaller(root, root)
+        installer = LocalOCRInstaller(ROOT, ROOT)
         frozen = json.loads(installer.manifest_path.read_bytes())
-        for system, machine, version, implementation, supported in (
-            ("Windows", "AMD64", (3, 12), "CPython", True),
-            ("Windows", "x86_64", (3, 12), "CPython", True),
-            ("Linux", "x86_64", (3, 12), "CPython", True),
-            ("Darwin", "arm64", (3, 12), "CPython", False),
-            ("Linux", "aarch64", (3, 12), "CPython", False),
-            ("Windows", "ARM64", (3, 12), "CPython", False),
-            ("Windows", "AMD64", (3, 13), "CPython", False),
-            ("Linux", "x86_64", (3, 12), "PyPy", False),
+        legacy = {
+            "linux-x86_64": "e885fbe20300ada0bf7cadc6fdc12caf15e0e08b6926c4d3d35f970ed554c933",
+            "windows-x86_64": "280149eef3baf3043d6bdf9aa2ae59f8122301d38acdb9e0d44c032214610ece",
+        }
+        pins = {e["name"]: e["version"] for e in frozen["dependencies"]}
+        common = [e for e in frozen["dependencies"] if e["filename"].endswith("-none-any.whl")]
+        for key, system, machine, tags in (
+            ("windows-x86_64", "Windows", "AMD64", ["win_amd64"]),
+            ("windows-x86_64", "Windows", "x86_64", ["win_amd64"]),
+            ("linux-x86_64", "Linux", "x86_64", linux_tags("x86_64")),
+            ("linux-arm64", "Linux", "aarch64", linux_tags("aarch64")),
+            ("linux-arm64", "Linux", "ARM64", linux_tags("aarch64")),
+            ("darwin-arm64", "Darwin", "arm64", DARWIN_TAGS),
         ):
-            with (
-                self.subTest(
-                    system=system, machine=machine, version=version, implementation=implementation
-                ),
-                patch.object(install.platform, "system", return_value=system),
-                patch.object(install.platform, "machine", return_value=machine),
-                patch.object(
-                    install.platform, "python_implementation", return_value=implementation
-                ),
-                patch.object(sys, "version_info", version),
-            ):
-                self.assertEqual(installer._supported(), supported)
-                if not supported:
-                    with self.assertRaises(ValueError):
-                        installer._manifest()
-                    continue
+            with self.subTest(key=key, machine=machine), simulated_host(system, machine, tags):
+                self.assertTrue(installer._supported())
                 manifest, files, digest = installer._manifest()
-                windows = system == "Windows"
-                selected = frozen["additional_platforms"]["windows-x86_64"] if windows else frozen
+                selected = frozen if key == "linux-x86_64" else frozen["additional_platforms"][key]
                 wheels = [entry for kind, entry in files if kind == "dependencies"]
                 models = [entry for kind, entry in files if kind == "models"]
                 self.assertEqual(manifest["platform"], selected["platform"])
                 self.assertEqual(wheels, selected["dependencies"])
                 self.assertEqual(len(wheels), 25)
+                self.assertEqual({e["name"]: e["version"] for e in wheels}, pins)
                 self.assertEqual(
-                    sum(entry["filename"].endswith("-none-any.whl") for entry in wheels), 16
+                    [e for e in wheels if e["filename"].endswith("-none-any.whl")], common
                 )
+                self.assertEqual(len(common), 16)
                 for entry in wheels:
                     filename = entry["filename"]
-                    abi = r"(?:cp312-cp312|cp(?:37|310)-abi3)"
-                    native = "win_amd64" if windows else r"manylinux[\w.]+_x86_64"
-                    self.assertRegex(filename, rf"-(?:py(?:2\.py)?3-none-any|{abi}-{native})\.whl$")
+                    self.assertFalse(
+                        parse_wheel_filename(filename)[3].isdisjoint(install._host_tags())
+                    )
                     url = urlsplit(entry["url"])
                     self.assertEqual((url.scheme, url.netloc), ("https", "files.pythonhosted.org"))
                     self.assertEqual(url.path.rsplit("/", 1)[1], filename)
                     self.assertRegex(entry["sha256"], r"^[a-f0-9]{64}$")
+                    self.assertGreater(entry["bytes"], 0)
+                    self.assertEqual(entry["metadata_source"], locker.metadata_source(entry))
                 self.assertEqual(models, frozen["models"])
+                self.assertEqual(len(models), 3)
                 self.assertEqual({e["filename"]: e["sha256"] for e in models}, ocr.MODEL_HASHES)
-                # 旧安装器把整份 Linux 清单的 SHA256 写入既有环境的成功标记。
-                legacy = "e885fbe20300ada0bf7cadc6fdc12caf15e0e08b6926c4d3d35f970ed554c933"
-                self.assertEqual(digest == legacy, not windows)
+                if key in legacy:
+                    self.assertEqual(digest, legacy[key])
+                if key == "darwin-arm64":
+                    self.assertEqual(
+                        {e["name"] for e in wheels if "universal2" in e["filename"]},
+                        {"charset-normalizer", "protobuf", "pyclipper"},
+                    )
+
+    def test_health_checks_all_platform_counts(self):
+        path = ROOT / "core/data/local_ocr_assets.json"
+        meta = data_registry.REGISTRY[path.name]
+        for key in (*install.PLATFORMS, "models"):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                frozen = json.loads(path.read_bytes())
+                copy = Path(directory) / path.name
+                if key == "models":
+                    frozen["models"].pop()
+                else:
+                    install.platform_assets(frozen, key)["dependencies"].pop()
+                copy.write_text(json.dumps(frozen))
+                self.assertIn("error", data_registry._fields(copy, meta))
+
+    def test_lock_rejects_incompatible_or_withdrawn_candidates_and_ranks_native_tags(self):
+        frozen = json.loads((ROOT / "core/data/local_ocr_assets.json").read_bytes())
+        pin = next(p for p in frozen["dependencies"] if p["name"] == "numpy")
+
+        def row(tag):
+            filename = f"numpy-{pin['version']}-{tag}.whl"
+            return {
+                "filename": filename,
+                "packagetype": "bdist_wheel",
+                "yanked": False,
+                "requires_python": ">=3.12",
+                "size": 8,
+                "digests": {"sha256": "a" * 64},
+                "url": "https://files.pythonhosted.org/packages/" + filename,
+            }
+
+        best = row("cp312-cp312-macosx_14_0_arm64")
+        wrong = [
+            row("cp312-cp312-macosx_15_0_arm64"),
+            row("cp311-cp311-macosx_14_0_arm64"),
+            row("cp312-cp312-macosx_14_0_x86_64"),
+            row("cp311-abi3-macosx_14_0_arm64"),
+            {**best, "packagetype": "sdist"},
+            {**best, "yanked": True},
+            {**best, "requires_python": ">=3.13"},
+        ]
+        key = "darwin-arm64"
+        with self.assertRaisesRegex(ValueError, "numpy=="):
+            locker.select_wheel(pin, {"urls": wrong}, key)
+        for rows in (
+            [*wrong, best, row("cp312-cp312-macosx_11_0_arm64")],
+            [row("cp37-abi3-macosx_14_0_arm64"), best],
+        ):
+            entry = locker.select_wheel(pin, {"urls": rows}, key)
+            self.assertEqual(entry["filename"], best["filename"])
+            self.assertEqual(entry["sha256"], best["digests"]["sha256"])
+
+    def test_lock_verifies_actual_response_bytes_and_digest(self):
+        content = b"wheel"
+        entry = {
+            "filename": "example.whl",
+            "url": "https://files.pythonhosted.org/example.whl",
+            "bytes": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
+        for body in (content, content[:-1], content + b"!", b"other"):
+            with (
+                self.subTest(body=body),
+                httpx.Client(
+                    transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body))
+                ) as client,
+            ):
+                if body == content:
+                    locker.verify_download(client, entry)
+                else:
+                    with self.assertRaises(ValueError):
+                        locker.verify_download(client, entry)
+
+
+class UnsupportedHostTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unsupported_platform_has_no_download_or_subprocess(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        installer = LocalOCRInstaller(Path(directory.name), ROOT)
+        for system, machine, tags, overrides, reason in (
+            ("Darwin", "x86_64", ["macosx_14_0_x86_64"], {}, "Rosetta"),
+            ("Darwin", "arm64", tuple(mac_platforms((13, 0), "arm64")), {}, "macOS 14"),
+            ("Linux", "aarch64", linux_tags("aarch64", 27), {}, "glibc"),
+            ("Linux", "aarch64", ["musllinux_1_2_aarch64"], {}, "musl"),
+            ("Linux", "x86_64", ["musllinux_1_2_x86_64"], {}, "musl"),
+            ("Windows", "ARM64", ["win_arm64"], {}, "x86_64"),
+            ("Linux", "x86_64", linux_tags("x86_64"), {"bits": 32}, "64 位"),
+            ("Linux", "x86_64", linux_tags("x86_64"), {"implementation": "PyPy"}, "CPython"),
+            ("Linux", "x86_64", linux_tags("x86_64"), {"version": (3, 13)}, "3.12"),
+        ):
+            with (
+                self.subTest(system=system, machine=machine, overrides=overrides, reason=reason),
+                simulated_host(system, machine, tags, **overrides),
+                patch.object(installer, "_run", new_callable=AsyncMock) as run,
+            ):
+                self.assertFalse(installer._supported())
+                out = await installer.start(True, expected_job_id=installer.status()["job_id"])
+                self.assertFalse(out["accepted"])
+                self.assertEqual(out["state"], "unsupported")
+                self.assertIn(reason, out["diagnostic"])
+                self.assertIsNone(installer._task)
+                self.assertFalse(installer.root.exists())
+                run.assert_not_awaited()
 
 
 class InstallerTests(unittest.IsolatedAsyncioTestCase):
@@ -109,11 +241,12 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
         }
         for kind in ("dependencies", "models"):
             for entry in self.manifest[kind]:
+                entry["bytes"] = len(self.payloads[entry["filename"]])
                 entry["sha256"] = hashlib.sha256(self.payloads[entry["filename"]]).hexdigest()
         self.save_manifest()
         for stub in (
-            patch.object(LocalOCRInstaller, "_supported", return_value=True),
-            patch.object(install, "_platform_system", return_value="Linux"),
+            patch.object(install, "_supported_platform", return_value="linux-x86_64"),
+            patch.object(install, "_host_tags", return_value={install.PURE_WHEEL}),
             patch.object(install, "WHEEL_COUNT", 1),
             patch.object(
                 install, "MODEL_HASHES", {"model.onnx": self.manifest["models"][0]["sha256"]}
@@ -150,7 +283,9 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_job_conflict_rejects_missing_invalid_and_stale_without_work(self):
         before = self.installer.status()
         with (
-            patch.object(self.installer, "_supported", side_effect=AssertionError("不得检查安装")),
+            patch.object(
+                install, "_supported_platform", side_effect=AssertionError("不得检查安装")
+            ),
             patch.object(self.installer, "_manifest", side_effect=AssertionError("不得读清单")),
             patch("asyncio.create_task", side_effect=AssertionError("不得排队")),
         ):
@@ -200,7 +335,9 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejected_attempt_allocates_new_id_without_rewriting_previous_job(self):
         await self.complete_cached()
         previous = dict(self.installer._job)
-        with patch.object(self.installer, "_supported", return_value=False):
+        with patch.object(
+            install, "_supported_platform", side_effect=install.UnsupportedPlatform("宿主不支持")
+        ):
             out = await self.installer.start(True, expected_job_id=previous["job_id"])
         self.assertEqual(out["reason"], "unsupported")
         self.assertFalse(out["accepted"])
@@ -318,7 +455,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
         }
         self.save_manifest()
         with (
-            patch.object(install, "_platform_system", return_value="Windows"),
+            patch.object(install, "_supported_platform", return_value="windows-x86_64"),
             patch.object(install, "os", wraps=os) as win_os,
         ):
             win_os.name = "nt"
@@ -458,15 +595,6 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.installer.status()["state"], "cancelled")
         self.assertFalse(self.installer.status()["running"])
 
-    async def test_unsupported_platform_has_no_download_or_subprocess(self):
-        with (
-            patch.object(LocalOCRInstaller, "_supported", return_value=False),
-            patch.object(self.installer, "_asset", side_effect=AssertionError("不得下载")),
-        ):
-            out = await self.start_current()
-        self.assertEqual(out["state"], "unsupported")
-        self.assertFalse(out["accepted"])
-
     async def test_untrusted_manifest_url_rejected_before_job(self):
         self.manifest["models"][0]["url"] = "https://evil.example/model.onnx"
         self.save_manifest()
@@ -475,29 +603,98 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out["state"], "failed")
         self.assertFalse(self.installer.root.exists())
 
-    def test_windows_manifest_rejects_wrong_platform_abi_or_missing_wheel(self):
+    def test_manifest_rejects_wrong_architecture_abi_or_platform_floor(self):
         wheel = self.manifest["dependencies"][0]
-        windows = {"platform": {"system": "Windows", "machine": "AMD64", "python": "3.12"}}
-        self.manifest["additional_platforms"] = {"windows-x86_64": windows}
-        for tag in (
-            "cp312-cp312-manylinux_2_28_x86_64",
-            "cp312-cp312-win_arm64",
-            "cp311-cp311-win_amd64",
-            None,
+        for key, system, arch, tags, invalid in (
+            (
+                "windows-x86_64",
+                "Windows",
+                "AMD64",
+                ["win_amd64"],
+                [
+                    "cp312-cp312-manylinux_2_28_x86_64",
+                    "cp312-cp312-win_arm64",
+                    "cp311-cp311-win_amd64",
+                ],
+            ),
+            (
+                "darwin-arm64",
+                "Darwin",
+                "arm64",
+                DARWIN_TAGS,
+                [
+                    "cp312-cp312-macosx_14_0_x86_64",
+                    "cp311-cp311-macosx_14_0_arm64",
+                    "cp312-cp312-macosx_15_0_arm64",
+                ],
+            ),
+            (
+                "linux-arm64",
+                "Linux",
+                "aarch64",
+                linux_tags("aarch64"),
+                [
+                    "cp312-cp312-manylinux_2_28_x86_64",
+                    "cp311-cp311-manylinux_2_28_aarch64",
+                    "cp312-cp312-manylinux_2_29_aarch64",
+                    "cp312-cp312-musllinux_1_2_aarch64",
+                ],
+            ),
         ):
-            with (
-                self.subTest(tag=tag),
-                patch.object(install, "_platform_system", return_value="Windows"),
+            alternative = {"platform": {"system": system, "machine": arch, "python": "3.12"}}
+            self.manifest["additional_platforms"] = {key: alternative}
+            for tag in [*invalid, None]:
+                with (
+                    self.subTest(key=key, tag=tag),
+                    simulated_host(system, arch, tags),
+                    patch.object(install, "_supported_platform", return_value=key),
+                ):
+                    name = f"demo-1.0-{tag}.whl"
+                    alternative["dependencies"] = (
+                        [
+                            {
+                                **wheel,
+                                "filename": name,
+                                "url": "https://files.pythonhosted.org/" + name,
+                            }
+                        ]
+                        if tag
+                        else []
+                    )
+                    self.save_manifest()
+                    with self.assertRaises(ValueError):
+                        self.installer._manifest()
+
+    async def test_bytes_and_digest_are_independent_for_cache_and_download(self):
+        self.cached()
+        for kind, directory in (
+            ("dependencies", self.installer.wheels),
+            ("models", self.installer.models),
+        ):
+            entry = self.manifest[kind][0]
+            target = directory / entry["filename"]
+            content = target.read_bytes()
+            for bad_entry, reason in (
+                ({**entry, "bytes": len(content) + 1}, "字节数"),
+                ({**entry, "bytes": len(content) - 1}, "字节数"),
+                ({**entry, "sha256": "f" * 64}, "SHA256"),
             ):
-                name = f"demo-1.0-{tag}.whl"
-                windows["dependencies"] = (
-                    [{**wheel, "filename": name, "url": "https://files.pythonhosted.org/" + name}]
-                    if tag
-                    else []
-                )
-                self.save_manifest()
-                with self.assertRaises(ValueError):
-                    self.installer._manifest()
+                with self.subTest(kind=kind, reason=reason):
+                    requests = []
+
+                    def respond(request):
+                        requests.append(request)
+                        return httpx.Response(200, content=content)
+
+                    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            await self.installer._asset(client, kind, bad_entry)
+                        self.assertFalse(requests)
+                        with self.assertRaisesRegex(ValueError, reason):
+                            await self.installer._asset(client, kind, bad_entry, repair=True)
+                        self.assertEqual(len(requests), 1)
+                    self.assertEqual(target.read_bytes(), content)
+                    self.assertFalse(list(directory.glob(".*.part")))
 
     async def test_download_only_frozen_url_then_checks_sha(self):
         _, files, _ = self.installer._manifest()
@@ -572,7 +769,7 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
             "?filename=model.onnx&namespace=RapidAI&repository=RapidOCR"
             "&revision=v3.10.0&tag=model&auth_key=fixture-signature"
         )
-        for body, valid in ((b"wrong model", False), (self.payloads[entry["filename"]], True)):
+        for body, valid in ((b"broken model", False), (self.payloads[entry["filename"]], True)):
             with self.subTest(valid_sha=valid):
                 seen = []
 

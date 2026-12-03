@@ -22,6 +22,7 @@ import json
 import pathlib
 import sys
 import time
+from unittest.mock import patch
 
 import httpx
 
@@ -39,24 +40,6 @@ def check(name: str, cond: bool, detail: str = ""):
         FAILED.append(name)
 
 
-class FakeResponse:
-    """模拟 httpx.Response 的最小替身（同 test_api_fault_injection 用法）。"""
-
-    def __init__(self, status: int = 200, payload=None, bad_json: bool = False):
-        self.status_code = status
-        self._payload = payload
-        self._bad_json = bad_json
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise httpx.HTTPStatusError(f"{self.status_code}", request=None, response=None)
-
-    def json(self):
-        if self._bad_json:
-            raise json.JSONDecodeError("Expecting value", "<html>503</html>", 0)
-        return self._payload
-
-
 class ScriptedFlare:
     """按脚本逐次回答的 FlareSolverr 替身：step 为 payload dict 或待抛异常。"""
 
@@ -66,8 +49,7 @@ class ScriptedFlare:
         self.calls: list[dict] = []
         self.starts: list[float] = []
 
-    async def post(self, base, json=None, timeout=None, follow_redirects=False):
-        payload = dict(json or {})
+    def respond(self, base, payload):
         if payload.get("cmd") == "request.get":
             self.starts.append(time.monotonic())
         self.calls.append({"base": base, **payload})
@@ -76,7 +58,7 @@ class ScriptedFlare:
         step = self.steps.pop(0)
         if isinstance(step, BaseException):
             raise step
-        return FakeResponse(200, payload=step)
+        return step
 
 
 class RoutingFlare:
@@ -87,23 +69,32 @@ class RoutingFlare:
         self.good = list(good_steps)
         self.calls: list[dict] = []
 
-    async def post(self, base, json=None, timeout=None, follow_redirects=False):
-        payload = dict(json or {})
+    def respond(self, base, payload):
         self.calls.append({"base": base, **payload})
         if "bad" in base:
             raise self.bad_exc
         step = self.good.pop(0)
         if isinstance(step, BaseException):
             raise step
-        return FakeResponse(200, payload=step)
+        return step
 
 
 def make_client(flare, urls=("http://fs.test/v1",)) -> WarframeClient:
-    """真 client + 替身 post（保留 _http 的其他方法，close() 仍可用）。"""
-    c = WarframeClient(flare_enabled=True, flare_urls=list(urls))
-    # 会话业务夹具压缩等待；真实一秒间隔由 t_retry_request_gate 独立验证。
+    """用 HTTPX 流式响应回放请求，覆盖求解与会话管理。"""
+
+    def handle(request):
+        assert request.method == "POST"
+        step = flare.respond(str(request.url), json.loads(request.content))
+        content = step if isinstance(step, bytes) else json.dumps(step).encode()
+        return httpx.Response(200, stream=httpx.ByteStream(content))
+
+    with patch(
+        "core.api_client._SourceHTTPClient",
+        return_value=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+    ):
+        c = WarframeClient(flare_enabled=True, flare_urls=list(urls))
+    # 重建等待由 t_retry_request_gate 独立验证。
     c.WIKI_MIN_INTERVAL_S = 0
-    c._http.post = flare.post
     return c
 
 
@@ -164,7 +155,7 @@ async def t_connection_error_rebuilds():
 
 # ---------------------------------------------------------------- 3. 非 JSON 响应也触发重建
 async def t_bad_json_rebuilds():
-    f = ScriptedFlare([httpx.ConnectError("Expecting value"), DESTROY_OK, CREATE_OK, PAGE_OK])
+    f = ScriptedFlare([b"<html>503</html>", DESTROY_OK, CREATE_OK, PAGE_OK])
     c = make_client(f)
     html = await c.fetch_via_flaresolver("https://wiki.test/z")
     check("非 JSON 响应路径重建后成功", html == "<html>wiki</html>", html)

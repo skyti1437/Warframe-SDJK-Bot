@@ -143,6 +143,7 @@ async def run_comparison(
     original: str,
     candidate: str,
     *,
+    reserve_budget,
     allowed=lambda: True,
     timeout: float = 75,
     _delay_seconds: float = 3,
@@ -186,6 +187,10 @@ async def run_comparison(
         }
         sides[name] = side
         if not allowed():
+            continue
+        if not reserve_budget(provider):
+            side["parse_reason"] = "渠道账号调用额度已用完"
+            side["not_sent_reason"] = "provider_budget"
             continue
         start = time.perf_counter()
         try:

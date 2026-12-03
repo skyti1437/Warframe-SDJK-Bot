@@ -581,20 +581,33 @@ async def main(clock):
             and limited.call_args.kwargs["timeout"] == 1.5
             and "◆ 融合建议（预计）" in unavailable.lines,
         )
-        stopped = asyncio.Event()
+        from test_messaging import deadline_after
+        from core.commands import riven
+
+        entered, stopped = asyncio.Event(), asyncio.Event()
 
         async def never_finishes(*args, **kwargs):
+            entered.set()
             try:
                 await asyncio.Event().wait()
             finally:
                 stopped.set()
 
         with (
-            patch("core.commands.riven.RIVEN_ANALYSIS_PRICE_BUDGET_S", 0.01),
+            patch.object(
+                riven,
+                "asyncio",
+                SimpleNamespace(
+                    **(
+                        vars(asyncio)
+                        | {"wait_for": deadline_after(entered, riven.RIVEN_ANALYSIS_PRICE_BUDGET_S)}
+                    )
+                ),
+            ),
             patch.object(client, "wm_riven_auctions", new=never_finishes),
         ):
             timed_out = await asyncio.wait_for(
-                call("紫卡分析 绝路 基伤185.6 触发96.2 暴伤148.5 负变焦54"), timeout=0.5
+                call("紫卡分析 绝路 基伤185.6 触发96.2 暴伤148.5 负变焦54"), timeout=10
             )
         check(
             "附加行情总预算超时后取消查询，原分析和融合继续",

@@ -179,7 +179,9 @@
     "default": 15
   },
   "proxy": {
-    "description": "出站 HTTP 代理（如 http://127.0.0.1:7890）。官方资产只用此处显式配置的代理，留空时直连。",
+    "secret": true,
+    "description": "出站 HTTP 代理",
+    "hint": "例如 http://127.0.0.1:7890。官方资产仅使用显式代理，未配置时直连。插件面板中留空保留已存代理，点击「清除已保存的值」后保存可移除代理。",
     "type": "string",
     "default": ""
   },
@@ -199,6 +201,18 @@
     "type": "bool",
     "default": true,
     "hint": "图片卡和按钮合成一条消息，多页仅最后一页带按钮。同图素材短时缓存，过期后后台回收。上传失败或平台明确拒绝时回退原图片与按钮；发送结果不确定时不自动重发。关闭后恢复分开发送，保存即时生效。合并消息属于 Markdown 消息，不支持 Markdown 的旧版 QQ 客户端可能连图片一起看不到；遇到此情况可关闭，图片改为普通图片单独发送（按钮可能需要较新版客户端才能正常显示，可手动输入指令）。"
+  },
+  "qq_price_detail_url": {
+    "description": "QQ 私聊查价卡详情页地址",
+    "type": "string",
+    "default": "",
+    "hint": "填写已获 QQ 准入的公网 HTTPS 地址，路径可用 {slug} 代入物品标识。详情或封面留空时，私聊发送文字报价。"
+  },
+  "qq_price_cover_url": {
+    "description": "QQ 私聊查价卡封面图片地址",
+    "type": "string",
+    "default": "",
+    "hint": "填写已获 QQ 准入的公网 HTTPS 地址，路径可用 {slug} 代入物品标识。详情或封面留空时，私聊发送文字报价。"
   },
   "text_chunk_limit": {
     "description": "长文字分段字数（Telegram / Discord / Slack / KOOK）",
@@ -355,6 +369,28 @@
     "type": "string",
     "default": "http://127.0.0.1:8788",
     "hint": "已有兼容服务时，填写 AstrBot 运行环境可访问的自定义地址。使用自定义地址时优先连接远程服务。"
+  },
+  "damage_engine_network_policy": {
+    "description": "引擎网络策略",
+    "type": "string",
+    "default": "public",
+    "options": [
+      "public",
+      "lan"
+    ],
+    "labels": [
+      "公网 / Public",
+      "允许内网 / Allow LAN"
+    ],
+    "subtitles": [
+      "回环或公网 HTTPS。Loopback or public HTTPS.",
+      "也允许内网引擎；使用令牌时需要 HTTPS。Also allows LAN engines. Tokens require HTTPS outside loopback."
+    ],
+    "option_message_keys": {
+      "public": "field.damage_engine_network_policy.option.public",
+      "lan": "field.damage_engine_network_policy.option.lan"
+    },
+    "hint": "默认允许回环和公网 HTTPS。连接内网引擎时选择允许内网。回环之外使用令牌必须启用 HTTPS。"
   },
   "damage_engine_portable_port": {
     "description": "本机引擎端口",

@@ -2592,7 +2592,10 @@ def _wiki_governance_checks():
     import asyncio
     import time
     from email.utils import formatdate
+    from contextlib import contextmanager
+    from types import SimpleNamespace
     from urllib.parse import parse_qs, urlsplit
+    import anyio
     import httpx
 
     host = "wiki.governance.invalid"
@@ -2958,6 +2961,149 @@ def _wiki_governance_checks():
             await first.close()
             await second.close()
 
+    async def bounded_wiki_streams():
+        class Body(httpx.AsyncByteStream):
+            def __init__(self, chunks=(), slow=False):
+                self.chunks, self.slow = chunks, slow
+                self.reads, self.closed = 0, False
+
+            async def __aiter__(self):
+                for chunk in self.chunks:
+                    self.reads += 1
+                    yield chunk
+                if self.slow:
+                    outer_scope.deadline = float("-inf")
+                    await asyncio.Event().wait()
+
+            async def aclose(self):
+                self.closed = True
+
+        seen = []
+
+        def respond(req):
+            assert req.headers["Accept-Encoding"] == "identity"
+            seen.append(req.method if req.method == "GET" else json.loads(req.content)["cmd"])
+            return httpx.Response(200, headers=headers, stream=stream)
+
+        text = "é" * 1_000_000
+
+        def envelope(value):
+            return json.dumps(
+                {"status": "ok", "solution": {"status": 200, "response": value}}
+            ).encode()
+
+        c = await make(respond)
+        try:
+            for via_fs in (False, True):
+                getter = c.fetch_via_flaresolver if via_fs else c.fetch_wiki_source
+                limit = mod._FLARE_ENVELOPE_BYTES if via_fs else mod._WIKI_BYTES
+                payload = envelope(text) if via_fs else text.encode()
+                headers, stream = {"Content-Length": str(len(payload))}, Body([payload])
+                assert await getter(raw_url, ttl=0) == text and stream.closed
+                for headers, stream, expected_reads in (
+                    ({"Content-Length": str(limit + 1)}, Body([b"unused"]), 0),
+                    ({"Content-Encoding": "gzip"}, Body([b"unused"]), 0),
+                    ([("Content-Length", "42"), ("Content-Length", "42")], Body([b"unused"]), 0),
+                    ({}, Body([b"x" * limit, b"x"]), 2),
+                ):
+                    seen.clear()
+                    assert await denied(c, raw_url, via_fs=via_fs)
+                    assert stream.reads == expected_reads and stream.closed and len(seen) == 1
+                    assert not c._flare_cache and not c._wiki_source_cache
+            headers, stream = {}, Body([envelope(text + "x")])
+            seen.clear()
+            try:
+                await c.fetch_via_flaresolver(raw_url, ttl=600)
+                raise AssertionError("超限正文进入普通缓存")
+            except mod.WarframeAPIError:
+                pass
+            assert stream.closed and seen == ["request.get"] and not c._flare_cache
+            c._flare_cache[raw_url] = (time.time(), time.time() + 600, text + "x")
+            stream = Body([envelope("ok")])
+            assert await c.fetch_via_flaresolver(raw_url) == "ok" and stream.reads == 1
+            c._flare_cache.clear()
+            seen.clear()
+            stream = Body([envelope(text + "x")])
+            try:
+                await c.fetch_via_flaresolver(raw_url, ttl=0, cache_result=False, probe_only=True)
+                raise AssertionError("超限正文进入探测结果")
+            except mod.WarframeAPIError:
+                pass
+            assert stream.closed and seen == ["request.get"] and not c._flare_cache
+            seen.clear()
+            stream = Body([b"unused"])
+            assert await c.flare_reachable() and await c.recycle_flare_session()
+            assert (
+                seen == ["sessions.list", "sessions.destroy", "sessions.create"]
+                and stream.reads == 0
+                and stream.closed
+            )
+            check("Wiki/FS 原始字节与外壳、Unicode 内文、缓存和只读头会话管理", True)
+        finally:
+            await c.close()
+
+        cmds = []
+
+        def rebuild(req):
+            payload = json.loads(req.content)
+            cmds.append(payload["cmd"])
+            if payload["cmd"] != "request.get":
+                return httpx.Response(200, stream=Body([b"unused"]))
+            assert payload["maxTimeout"] == 120000 and payload["session"] == "sdjk"
+            if len(cmds) == 1:
+                return httpx.Response(200, json={"status": "error", "message": "tab crashed"})
+            return httpx.Response(
+                200, json={"status": "ok", "solution": {"status": 200, "response": "recovered"}}
+            )
+
+        c = await make(rebuild)
+        try:
+            assert await c.fetch_via_flaresolver(raw_url) == "recovered"
+            assert cmds == ["request.get", "sessions.destroy", "sessions.create", "request.get"]
+            check("求解进程崩溃时重建同一会话并保留 120 秒尺度", True)
+        finally:
+            await c.close()
+
+        streams = []
+        budgets = []
+
+        outer_scope = None
+
+        @contextmanager
+        def deadline(seconds):
+            nonlocal outer_scope
+            assert seconds == mod._WIKI_TOTAL_SECONDS
+            with anyio.fail_after(seconds) as scope:
+                if outer_scope is None:
+                    outer_scope = scope
+                yield scope
+
+        async def delayed(req):
+            if req.method == "GET":
+                # 直连用掉部分预算；嵌套 FS 必须沿用外层较早的截止点。
+                outer_scope.deadline = anyio.current_time() + 30
+                return httpx.Response(403)
+            budgets.append(json.loads(req.content)["maxTimeout"])
+            stream = Body([b"{"], slow=True)
+            streams.append(stream)
+            return httpx.Response(200, stream=stream)
+
+        c = await make(delayed)
+        try:
+            with patch.object(
+                mod, "anyio", SimpleNamespace(**(vars(anyio) | {"fail_after": deadline}))
+            ):
+                try:
+                    await c.fetch_wiki_source(raw_url)
+                    raise AssertionError("总截止失效")
+                except TimeoutError:
+                    pass
+            assert outer_scope.cancel_called and len(budgets) == 1 and 0 < budgets[0] <= 30000
+            assert streams[0].closed and not c._flare_cache and not c._wiki_source_cache
+            check("直连与 FS 接力消耗同一预算，超时立即关流", True)
+        finally:
+            await c.close()
+
     async def fs_control_redirect_stops():
         calls = []
 
@@ -2985,6 +3131,17 @@ def _wiki_governance_checks():
 
     async def real_request_gate():
         starts = []
+        now = 100.0
+        hold = False
+        parked = asyncio.Event()
+
+        async def sleep(seconds):
+            nonlocal now
+            if hold:
+                parked.set()
+                await asyncio.Event().wait()
+            now += seconds
+            await asyncio.sleep(0)
 
         async def handler(req):
             if req.method == "GET":
@@ -2993,7 +3150,7 @@ def _wiki_governance_checks():
                 payload = json.loads(req.content)
                 assert payload["cmd"] == "request.get", payload
                 url = payload["url"]
-            starts.append((req.method, url, time.monotonic()))
+            starts.append((req.method, url, now))
             if req.method == "GET" and "fallback" in url:
                 return httpx.Response(403, text="fixture challenge")
             if req.method == "GET":
@@ -3008,38 +3165,45 @@ def _wiki_governance_checks():
 
         c = await make(handler, timed=True)
         try:
-            check("Wiki默认最小请求间隔为一秒", c.WIKI_MIN_INTERVAL_S == 1.0)
-            await asyncio.gather(
-                c.fetch_wiki_source(raw_url, ttl=600),
-                c.fetch_wiki_source(raw_url + "&fallback=1", ttl=0),
-            )
-            gaps = [b[2] - a[2] for a, b in zip(starts, starts[1:])]
-            print("[EVIDENCE] Wiki GET/FS起始间隔（秒）:", gaps)
-            check(
-                "并发GET及接力FS共用按host的一秒起始间隔",
-                len(starts) == 3 and all(gap >= 0.98 for gap in gaps),
-                str((starts, gaps)),
-            )
-            before = len(starts)
-            # 有效缓存即使处于同host冷却也不消耗请求配额。
-            c.__dict__.setdefault("_wiki_retry_until", {})[host] = time.monotonic() + 3600
-            value = await c.fetch_wiki_source(raw_url, ttl=600)
-            check(
-                "缓存命中不触发网络且不受请求冷却阻挡",
-                value == "valid fixture source" and len(starts) == before,
-            )
-            c._wiki_retry_until.clear()
-            pending = asyncio.create_task(c.fetch_wiki_source(raw_url + "&cancel=1", ttl=0))
-            await asyncio.sleep(0.02)
-            pending.cancel()
-            try:
-                await pending
-            except asyncio.CancelledError:
-                pass
-            check("取消间隔等待不多发GET或FS", len(starts) == before, str(starts))
-            started = time.monotonic()
-            await c.fetch_wiki_source("https://other.governance.invalid/w/Test?action=raw", ttl=0)
-            check("不同host独立计时不被另一host阻挡", time.monotonic() - started < 0.5)
+            clock = SimpleNamespace(time=time.time, monotonic=lambda: now)
+            local = SimpleNamespace(**(vars(asyncio) | {"sleep": sleep}))
+            with patch.object(mod, "time", clock), patch.object(mod, "asyncio", local):
+                check("Wiki默认最小请求间隔为一秒", c.WIKI_MIN_INTERVAL_S == 1.0)
+                await asyncio.gather(
+                    c.fetch_wiki_source(raw_url, ttl=600),
+                    c.fetch_wiki_source(raw_url + "&fallback=1", ttl=0),
+                )
+                gaps = [b[2] - a[2] for a, b in zip(starts, starts[1:])]
+                check(
+                    "并发GET及接力FS共用按host的一秒起始间隔",
+                    gaps == [1.0, 1.0],
+                    str((starts, gaps)),
+                )
+                before = list(starts)
+                c.__dict__.setdefault("_wiki_retry_until", {})[host] = now + 3600
+                value = await c.fetch_wiki_source(raw_url, ttl=600)
+                check(
+                    "缓存命中不占配额且不受冷却阻挡",
+                    value == "valid fixture source" and starts == before,
+                )
+                c._wiki_retry_until.clear()
+                hold = True
+                pending = asyncio.create_task(c.fetch_wiki_source(raw_url + "&cancel=1", ttl=0))
+                try:
+                    await asyncio.wait_for(parked.wait(), 10)
+                    other = "https://other.governance.invalid/w/Test?action=raw"
+                    await asyncio.wait_for(c.fetch_wiki_source(other, ttl=0), 10)
+                    check(
+                        "同host仍在等待时另一host已发出GET",
+                        not pending.done() and starts == before + [("GET", other, now)],
+                    )
+                finally:
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+                check(
+                    "取消间隔等待不多发GET或FS",
+                    pending.cancelled() and len(starts) == len(before) + 1,
+                )
         finally:
             await c.close()
 
@@ -3053,6 +3217,7 @@ def _wiki_governance_checks():
         await fs_protocol_boundaries()
         await separate_client_caches()
         await fs_control_redirect_stops()
+        await bounded_wiki_streams()
         await real_request_gate()
 
     asyncio.run(cases())

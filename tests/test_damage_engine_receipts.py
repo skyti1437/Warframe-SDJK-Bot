@@ -282,14 +282,29 @@ class StandaloneEngineTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
 
-        client = httpx.AsyncClient
+        import httpcore
+
+        async def exchange(pool, raw):
+            self.assertEqual(raw.url.host, b"8.8.8.8")
+            headers = httpx.Headers(raw.headers)
+            request = httpx.Request(
+                raw.method.decode(),
+                "https://" + headers["Host"] + raw.url.target.decode(),
+                headers=headers,
+            )
+            reply = respond(request)
+            return httpcore.Response(
+                reply.status_code,
+                headers=reply.headers.raw,
+                content=httpx.ByteStream(reply.content),
+            )
+
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(
-                httpx,
-                "AsyncClient",
-                side_effect=lambda **kw: client(transport=httpx.MockTransport(respond), **kw),
+                de.api_client, "resolve_public_url", AsyncMock(return_value=("", ("8.8.8.8",)))
             ),
+            patch.object(httpcore.AsyncConnectionPool, "handle_async_request", exchange),
             patch.object(asyncio, "create_subprocess_exec", AsyncMock()) as launch,
         ):
             service = de.EngineService(Path(folder))
@@ -334,6 +349,327 @@ class StandaloneEngineTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(cfg["damage_engine_token"], str(rejected.exception))
             self.assertEqual((await de.portable_response(endpoint, "/missing")).status_code, 404)
             launch.assert_not_awaited()
+
+
+class EngineNetworkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_static_configuration_and_runtime_denials(self):
+        token = "fixture-secret"
+        self.assertEqual(de.DAMAGE_ENGINE_NETWORK_POLICIES, ("public", "lan"))
+        for value in (None, "", "PUBLIC?", [], 123):
+            self.assertEqual(de.normalize_damage_engine_network_policy(value), "public")
+        for base, policy, credential, reason in (
+            ("http://localhost:9000", "public", token, ""),
+            ("http://[::1]", "public", token, ""),
+            ("http://127.0.0.2", "public", token, ""),
+            ("http://engine", "lan", "", ""),
+            ("https://10.0.0.4", "lan", token, ""),
+            ("http://[fd00::2]", "lan", "", ""),
+            ("https://engine.example", "public", token, ""),
+            ("http://engine.example", "public", "", "engine_https_required"),
+            ("http://8.8.8.8", "lan", "", "engine_https_required"),
+            ("http://engine", "lan", token, "engine_token_requires_https"),
+            ("https://10.0.0.4", "public", "", "engine_address_restricted"),
+            ("https://[::ffff:192.168.1.7]", "public", "", "engine_address_restricted"),
+            ("https://169.254.169.254", "lan", "", "engine_address_restricted"),
+            ("https://[fe80::2]", "lan", "", "engine_address_restricted"),
+            ("https://[fec0::2]", "lan", "", "engine_address_restricted"),
+            ("https://224.0.0.1", "lan", "", "engine_address_restricted"),
+            ("https://0.0.0.0", "lan", "", "engine_address_restricted"),
+            ("https://engine.example", "public", "bad token", "token_ascii"),
+            ("https://user@engine", "lan", "", "engine_url"),
+        ):
+            with self.subTest(base=base, policy=policy):
+                self.assertEqual(
+                    de.validate_damage_engine_network_config(base, credential, policy),
+                    (not reason, reason),
+                )
+                if not reason:
+                    continue
+                cfg = dict(
+                    damage_engine_url=base,
+                    damage_engine_token=credential,
+                    damage_engine_network_policy=policy,
+                )
+                remote = de._PortableRemote(base, credential, policy)
+                with patch.object(httpx, "AsyncClient") as client:
+                    for call in (
+                        de.portable_response(remote, "/api/health"),
+                        de._request(cfg, "/healthz"),
+                    ):
+                        with self.assertRaises(de.EngineError) as error:
+                            await call
+                        self.assertNotIn(token, str(error.exception))
+                    client.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp:
+            service = de.EngineService(Path(tmp))
+            cfg = dict(damage_engine_url="http://engine", damage_engine_token=token)
+            self.assertTrue(service.status(cfg)["remote_configured"])
+            self.assertEqual(
+                service.install(cfg)["network_policy_error"], "engine_token_requires_https"
+            )
+            self.assertIsNone(service.task)
+            with self.assertRaises(de.EngineError):
+                de.portable_endpoint(cfg, service)
+
+    async def test_pinned_addresses_tls_and_policy_changes(self):
+        import httpcore
+        import ssl
+
+        connections, tls, sent = [], [], []
+
+        class Wire(httpcore.AsyncNetworkStream):
+            async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+                tls.append((server_hostname, ssl_context.verify_mode, ssl_context.check_hostname))
+                return self
+
+            async def write(self, buffer, timeout=None):
+                sent.append(buffer)
+
+            async def read(self, max_bytes, timeout=None):
+                return b'HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{"ok":true}'
+
+            def get_extra_info(self, info):
+                return None
+
+            async def aclose(self):
+                pass
+
+        class Network(httpcore.AsyncNetworkBackend):
+            async def connect_tcp(self, host, port, **kwargs):
+                connections.append((host, port))
+                return Wire()
+
+        answers = []
+
+        async def dns(host, port, **kw):
+            return [(0, 0, 0, "", (ip, port)) for ip in answers]
+
+        factory = de.api_client.public_url_transport
+
+        def transport(proxy, **kw):
+            self.assertEqual(proxy, "")
+            return factory(proxy, network_backend=Network(), **kw)
+
+        cfg = dict(
+            damage_engine_url="https://engine.test:8443/service", damage_engine_token="fixture-key"
+        )
+        with (
+            patch.object(de.api_client, "public_url_transport", transport),
+            patch.object(asyncio.get_running_loop(), "getaddrinfo", dns),
+        ):
+            for policy, addresses in (("public", ["8.8.8.8"]), ("lan", ["fd00::5", "10.0.0.5"])):
+                cfg["damage_engine_network_policy"] = policy
+                answers[:] = addresses
+                endpoint = de.portable_endpoint(cfg)
+                self.assertTrue((await de.portable_request(endpoint, "/api/health"))["ok"])
+                self.assertTrue((await de._request(cfg, "/healthz"))["ok"])
+                self.assertEqual(connections[-2:], [(addresses[0], 8443)] * 2)
+                for invalid in (["8.8.8.8", "10.0.0.5"], ["127.0.0.1"], ["169.254.169.254"], []):
+                    answers[:] = invalid
+                    count = len(connections)
+                    for call in (
+                        de.portable_request(endpoint, "/api/health"),
+                        de._request(cfg, "/healthz"),
+                    ):
+                        with self.assertRaises(de.EngineError):
+                            await call
+                    self.assertEqual(len(connections), count)
+            self.assertEqual(tls, [("engine.test", ssl.CERT_REQUIRED, True)] * 4)
+            wire = b"".join(sent).lower()
+            self.assertEqual(wire.count(b"host: engine.test:8443"), 4)
+            self.assertEqual(wire.count(b"authorization: bearer fixture-key"), 4)
+            cfg["damage_engine_network_policy"] = "public"
+            self.assertNotEqual(
+                de.portable_endpoint_key(endpoint),
+                de.portable_endpoint_key(de.portable_endpoint(cfg)),
+            )
+            with self.assertRaises(de.EngineError):
+                await de.portable_request(endpoint, "/api/health")
+            self.assertEqual(len(connections), 4)
+            answers[:] = ["172.18.0.3"]
+            cfg.update(
+                damage_engine_url="http://engine:9000",
+                damage_engine_network_policy="lan",
+                damage_engine_token="",
+            )
+            self.assertTrue((await de._request(cfg, "/healthz"))["ok"])
+            self.assertEqual(connections[-1], ("172.18.0.3", 9000))
+            self.assertNotIn(b"authorization", b"".join(sent).lower().rsplit(b"get ", 1)[-1])
+
+            cfg.update(
+                damage_engine_url="https://engine.test",
+                damage_engine_network_policy="public",
+                damage_engine_token="fixture-key",
+            )
+            endpoint = de.portable_endpoint(cfg)
+            with tempfile.TemporaryDirectory() as tmp:
+                service = de.EngineService(Path(tmp))
+                with self.assertRaises(de.EngineError):
+                    await service.check(cfg)
+                self.assertEqual(
+                    service.status(cfg)["network_policy_error"], "engine_address_restricted"
+                )
+
+            count = len(connections)
+
+            async def pending_dns(*args, **kw):
+                await asyncio.Event().wait()
+
+            with patch.object(asyncio.get_running_loop(), "getaddrinfo", pending_dns):
+                for call in (
+                    de.portable_request(endpoint, "/api/health", timeout=0.04),
+                    de._request(cfg, "/healthz", timeout=0.04),
+                ):
+                    with self.assertRaises(de.EngineError):
+                        await call
+            self.assertEqual(len(connections), count)
+            answers[:] = ["8.8.8.8"]
+            size = len(sent)
+            with patch.object(
+                Wire, "start_tls", side_effect=httpcore.ConnectError("certificate verify failed")
+            ):
+                for call in (
+                    de.portable_request(endpoint, "/api/health"),
+                    de._request(cfg, "/healthz"),
+                ):
+                    with self.assertRaises(de.EngineError):
+                        await call
+            self.assertEqual(len(sent), size)
+
+    async def test_raw_response_limits_and_cancellation(self):
+        class Body(httpx.AsyncByteStream):
+            def __init__(self, chunks, slow=False):
+                self.chunks, self.slow = chunks, slow
+                self.reads = 0
+                self.started, self.closed = asyncio.Event(), asyncio.Event()
+
+            async def __aiter__(self):
+                self.started.set()
+                for block in self.chunks:
+                    self.reads += 1
+                    yield block
+                if self.slow:
+                    await asyncio.Event().wait()
+
+            async def aclose(self):
+                self.closed.set()
+
+        client = httpx.AsyncClient
+
+        def respond(request):
+            self.assertEqual(request.headers["Accept-Encoding"], "identity")
+            self.assertEqual(request.url.host, "127.0.0.1")
+            return httpx.Response(status, headers=headers, stream=body)
+
+        def fixture(**kw):
+            return client(transport=httpx.MockTransport(respond), **kw)
+
+        cfg = dict(damage_engine_url="http://localhost:9012")
+
+        async def fetch(portable, path, timeout=1):
+            if portable:
+                return await de.portable_response(de.portable_endpoint(cfg), path, timeout=timeout)
+            return await de._request(cfg, path, timeout=timeout)
+
+        with (
+            patch.object(httpx, "AsyncClient", side_effect=fixture),
+            patch.dict(de._ENGINE_RESPONSE_LIMITS, {"/api/health": 11}),
+        ):
+            for portable in (True, False):
+                for headers, chunks, reads, good in (
+                    ({}, [b'{"ok":true}'], 1, True),
+                    ({"Content-Length": "11"}, [b'{"ok":', b"true}"], 2, True),
+                    ({}, [b'{"ok":true}', b" "], 2, False),
+                    ({"Content-Length": "12"}, [], 0, False),
+                    ([("Content-Length", "11"), ("Content-Length", "11")], [], 0, False),
+                    ({"Content-Length": "-1"}, [], 0, False),
+                    ({"Content-Length": "11"}, [b"{}"], 1, False),
+                    ({"Content-Encoding": "gzip"}, [], 0, False),
+                ):
+                    status, body = 200, Body(chunks)
+                    if good:
+                        result = await fetch(portable, "/api/health")
+                        self.assertEqual(result.json() if portable else result, {"ok": True})
+                    else:
+                        with self.assertRaises(de.EngineError):
+                            await fetch(portable, "/api/health")
+                    self.assertEqual(body.reads, reads)
+                    self.assertTrue(body.closed.is_set())
+                headers, status = {"Content-Length": str(de._ENGINE_ERROR_BYTES + 1)}, 400
+                body = Body([])
+                with self.assertRaises(de.EngineError):
+                    await fetch(portable, "/api/catalog")
+                self.assertTrue(body.closed.is_set())
+                for status in (401, 404):
+                    body = Body([b"unused"])
+                    if portable:
+                        self.assertEqual(
+                            (await fetch(True, "/api/trait-matrix")).status_code, status
+                        )
+                    else:
+                        with self.assertRaises(de.EngineError) as rejected:
+                            await fetch(False, de.SEARCH_PATH)
+                        if status == 401:
+                            self.assertEqual(
+                                rejected.exception.detail_code, "request_token_rejected"
+                            )
+                    self.assertTrue(body.closed.is_set())
+                    self.assertEqual(body.reads, 0)
+                headers, status = {}, 200
+                body = Body([], slow=True)
+                with self.assertRaises(de.EngineError):
+                    await fetch(portable, "/api/simulate", 0.05)
+                self.assertTrue(body.closed.is_set())
+                body = Body([], slow=True)
+                pending = asyncio.create_task(fetch(portable, "/api/analyze", 600))
+                await asyncio.wait_for(body.started.wait(), 2)
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+                self.assertTrue(body.closed.is_set())
+                chunk = b" " * (1024 * 1024)
+                body = Body([b'{"ok":true,"weapons":[],"enemies":[]}', *([chunk] * 17)])
+                result = await fetch(portable, "/api/catalog")
+                self.assertEqual(
+                    result.json() if portable else result,
+                    {"ok": True, "weapons": [], "enemies": []},
+                )
+
+    async def test_blocked_cleanup_and_unpack_lifetimes(self):
+        import threading
+
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def stuck():
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release.wait()
+
+        with patch.object(de, "_NETWORK_CLEANUP_SECONDS", 0.02):
+            task = asyncio.create_task(de._finish_compute(stuck()))
+            await entered.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 1)
+            release.set()
+        running, finish = threading.Event(), threading.Event()
+
+        def unpack():
+            running.set()
+            finish.wait(2)
+
+        task = asyncio.create_task(de._finish_unpack(asyncio.to_thread(unpack)))
+        await asyncio.to_thread(running.wait, 1)
+        task.cancel()
+        try:
+            await asyncio.sleep(0.02)
+            self.assertFalse(task.done())
+        finally:
+            finish.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
 
 
 class LegacySimulationTests(unittest.IsolatedAsyncioTestCase):

@@ -245,6 +245,10 @@ async def _bounded_image_checks():
 
     host = object.__new__(plugin.WarframeSDJK)
     png = base64.b64decode(data_url(4, 4).split(",", 1)[1])
+    from test_messaging import deadline_after
+    from types import SimpleNamespace
+
+    reading = asyncio.Event()
     host.MAX_SCAN_IMAGE_BYTES = 128
     requests = []
     streams = []
@@ -260,7 +264,8 @@ async def _bounded_image_checks():
         async def __aiter__(self):
             for chunk in self.chunks:
                 if self.slow:
-                    await asyncio.sleep(1)
+                    reading.set()
+                    await asyncio.Event().wait()
                 self.reads += 1
                 yield chunk
 
@@ -315,14 +320,11 @@ async def _bounded_image_checks():
             "Mozilla/5.0" in headers["user-agent"] and headers["referer"] == "https://im.qq.com/",
         )
         check("非图床不携带QQ Referer", "referer" not in requests[0].headers)
-        host.SCAN_IMAGE_TIMEOUT = 0.01
-        rejected = False
-        try:
-            await host._read_scan_image("https://example.test/slow")
-        except asyncio.TimeoutError:
-            rejected = True
-        check("滴流总超时且关闭响应", rejected and streams[-1].closed)
-        del host.SCAN_IMAGE_TIMEOUT
+        wait = deadline_after(reading, host.SCAN_IMAGE_TIMEOUT)
+        with patch("core.commands.vision.asyncio", SimpleNamespace(wait_for=wait)):
+            with TestCase().assertRaises(asyncio.TimeoutError):
+                await host._read_scan_image("https://example.test/slow")
+        check("滴流总超时且关闭响应", reading.is_set() and streams[-1].closed)
 
     check(
         "严格14MiB编码边界对应原始字节",

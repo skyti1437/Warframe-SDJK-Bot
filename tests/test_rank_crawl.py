@@ -292,17 +292,27 @@ asyncio.run(main3())
 
 # 单飞（2026-10-24）：自动循环与手动「排行 刷新」/ 面板按钮同时触发 ⇒ 只抓一份，手动入口报「在抓」
 class SlowClient(FakeClient):
+    def __init__(self):
+        super().__init__({})
+        self.entered, self.release = asyncio.Event(), asyncio.Event()
+
     async def wm_statistics(self, slug, platform="pc"):
-        await asyncio.sleep(0.001)
+        self.entered.set()
+        await self.release.wait()
         return await super().wm_statistics(slug, platform)
 
 
 async def main4():
-    c = SlowClient({})
-    first = asyncio.ensure_future(c.crawl_wm_ranks())
-    await asyncio.sleep(0)
-    started, _, _ = c.start_rank_crawl()
-    await asyncio.gather(first, c.crawl_wm_ranks())
+    c = SlowClient()
+    first = asyncio.create_task(c.crawl_wm_ranks())
+    try:
+        await asyncio.wait_for(c.entered.wait(), 10)
+        started, _, _ = c.start_rank_crawl()
+        await asyncio.wait_for(c.crawl_wm_ranks(), 10)
+        assert not first.done()
+    finally:
+        c.release.set()
+        await first
     check("★ 单飞：并发两轮只抓一份（20 次而非 40 次）", c.calls == 20, str(c.calls))
     check("★ 单飞：自动循环在抓时手动入口不另起一份", started is False)
 
@@ -532,13 +542,21 @@ async def handler_protection():
         "排行冷却明确反馈不伪称运行", "未启动" in text and "冷却" in text and "进行中" not in text
     )
     client.starts = 0
-    reply = await host._h_rank(parse("紫卡排行 刷新"), "member", "pc")
-    check("紫卡普通用户保留周报刷新不启动WM", client.starts == 0 and client.weekly_forces[-1])
+    for platform in ("pc", "ps"):
+        reply = await host._h_rank(parse("紫卡排行 刷新"), "member", platform)
+        check(
+            f"紫卡普通用户在 {platform} 强刷前鉴权，DE 和 WM 零调用",
+            not client.weekly_forces and client.starts == 0 and "管理员" in "".join(reply.lines),
+        )
     reply = await host._h_rank(parse("紫卡排行 刷新"), "admin", "pc")
     text = "".join(reply.lines)
     check(
         "紫卡管理员冷却中文提示",
-        client.starts == 1 and "冷却" in text and "10 分钟" in text and "cooldown" not in text,
+        client.weekly_forces == [True]
+        and client.starts == 1
+        and "冷却" in text
+        and "10 分钟" in text
+        and "cooldown" not in text,
     )
 
 

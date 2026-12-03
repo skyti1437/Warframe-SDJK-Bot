@@ -376,19 +376,38 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_during_spawn_still_reaps_process(self):
         await self.ready()
         original = asyncio.create_subprocess_exec
-        started = asyncio.Event()
+        started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        finish = self.manager._finish_recognition
+        processes = []
 
         async def delayed(*args, **kwargs):
             started.set()
-            await asyncio.sleep(0.08)
-            return await original(*args, **kwargs)
+            await release.wait()
+            process = await original(*args, **kwargs)
+            processes.append(process)
+            return process
 
-        with patch("asyncio.create_subprocess_exec", new=delayed):
+        async def observe_cleanup(task):
+            cleaning.set()
+            await finish(task)
+
+        with (
+            patch("asyncio.create_subprocess_exec", new=delayed),
+            patch.object(self.manager, "_finish_recognition", observe_cleanup),
+        ):
             task = asyncio.create_task(self.manager.recognize(b"image"))
-            await started.wait()
-            task.cancel()
+            try:
+                await asyncio.wait_for(started.wait(), 10)
+                task.cancel()
+                await asyncio.wait_for(cleaning.wait(), 10)
+                self.assertFalse(task.done())
+            finally:
+                release.set()
             with self.assertRaises(asyncio.CancelledError):
-                await task
+                await asyncio.wait_for(task, 10)
+        self.assertEqual(len(processes), 1)
+        self.assertIsNotNone(processes[0].returncode)
+        self.assertFalse(alive(processes[0].pid))
         self.assertFalse(self.manager._busy)
 
     async def test_deadline_covers_spawn_and_holds_slot_until_reaped(self):
@@ -643,6 +662,26 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    async def cancel_twice_during_reap(self, task):
+        entered, release = asyncio.Event(), asyncio.Event()
+        finish = self.manager._finish_process
+
+        async def reap(process):
+            entered.set()
+            await release.wait()
+            await finish(process)
+
+        with patch.object(self.manager, "_finish_process", reap):
+            task.cancel()
+            try:
+                await asyncio.wait_for(entered.wait(), 10)
+                task.cancel()
+                self.assertFalse(task.done())
+            finally:
+                release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 10)
+
     async def test_check_timeout_and_cancel_reap_metadata_process(self):
         probe = self.root / "slow-python"
         pid_path = self.root / "metadata-pid"
@@ -708,11 +747,7 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(self.manager.check("rapidocr", str(probe), str(self.models)))
         try:
             pid = await real_wait_for(ready_pid(), 10)
-            task.cancel()
-            await asyncio.sleep(0.03)
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
+            await self.cancel_twice_during_reap(task)
             self.assertFalse(alive(pid))
         finally:
             if not task.done():
@@ -845,11 +880,7 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(self.manager.recognize(b"image"))
         try:
             pid = await self.wait_pid()
-            task.cancel()
-            await asyncio.sleep(0.03)
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
+            await self.cancel_twice_during_reap(task)
             self.assertFalse(alive(pid))
             self.assertFalse(self.manager.status()["busy"])
         finally:

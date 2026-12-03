@@ -750,13 +750,13 @@ REGISTRY: dict[str, dict] = {
     ),
     "local_ocr_assets.json": _e(
         "asset",
-        "manual",
+        "scripts/lock_ocr_wheels.py",
         "PyPI 官方版本 JSON + RapidOCR 3.10.0 default_models.yaml",
         policy="static_asset",
         readers=["core/local_ocr_install.py"],
-        risk="medium",
-        note="Linux x86_64 和 Windows x86_64 的 CPython 3.12 冻结 wheel 与共用模型的官方地址、版本和 SHA256；"
-        "仅管理员主动确认安装时读取，不参与社区快照刷新。",
+        risk="high",
+        note="64 位 CPython 3.12：Linux x86_64 / ARM64（glibc 2.28+）、Windows x86_64、"
+        "macOS 14+ Apple Silicon。每端冻结 25 个 wheel，四端共用 3 个模型，按字节数和 SHA256 校验。",
     ),
     "fonts/*": _e(
         "asset",
@@ -1127,6 +1127,30 @@ def _judge_timed(meta: dict, data, now: datetime) -> tuple[str, str, str, dict]:
 _FIELD_CACHE: dict[str, tuple[tuple, dict]] = {}
 
 
+def _check_ocr_asset_counts(data):
+    from packaging.utils import parse_wheel_filename
+
+    from .local_ocr_install import MODEL_HASHES, PLATFORMS, PURE_WHEEL, WHEEL_COUNT, platform_assets
+
+    for key in PLATFORMS:
+        wheels = platform_assets(data, key).get("dependencies")
+        if not isinstance(wheels, list) or len(wheels) != WHEEL_COUNT:
+            raise ValueError(f"{key} 应有 {WHEEL_COUNT} 个冻结 wheel")
+        names = set()
+        pure = 0
+        for wheel in wheels:
+            if not isinstance(wheel, dict) or not isinstance(wheel.get("filename"), str):
+                raise ValueError(f"{key} 缺少 wheel 文件名")
+            name, _, _, tags = parse_wheel_filename(wheel["filename"])
+            names.add(name)
+            pure += PURE_WHEEL in tags
+        if len(names) != WHEEL_COUNT or pure != 16:
+            raise ValueError(f"{key} 应有 16 个通用包和 9 个原生包，包名须唯一")
+    models = data.get("models")
+    if not isinstance(models, list) or len(models) != len(MODEL_HASHES):
+        raise ValueError(f"四端应共用 {len(MODEL_HASHES)} 个冻结模型")
+
+
 def _fields(path: Path, meta: dict) -> dict:
     """取 observed / source_rev / 顶层类型名（带缓存）；读不了返回 ``{"error": ...}``。
 
@@ -1160,6 +1184,8 @@ def _fields(path: Path, meta: dict) -> dict:
             return out
         elif not data:
             data = json.loads(path.read_text(encoding="utf-8"))
+        if path.name == "local_ocr_assets.json":
+            _check_ocr_asset_counts(data)
     except (OSError, ValueError) as exc:
         return {"error": repr(exc), "diagnostic": repr(exc), "reason_code": "file_unreadable"}
     out = {"type": type(data).__name__}

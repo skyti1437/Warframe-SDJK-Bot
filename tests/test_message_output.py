@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sys
@@ -89,6 +90,7 @@ from core.commands.base import Action, Reply  # noqa: E402
 from core.commands.riven import _progress_notice  # noqa: E402
 from core.messaging import ImageDelivery, MessagingBridge  # noqa: E402
 from core.parser import parse  # noqa: E402
+from core.qq_price_card import PRIVATE_HINT, PriceQuote, PriceSource, price_card_url  # noqa: E402
 
 
 class GroupMessage:
@@ -213,6 +215,13 @@ class NumericConfigTests(unittest.TestCase):
         ):
             return plugin.WarframeSDJK(types.SimpleNamespace(), config)
 
+    def test_old_host_import_and_initialization(self):
+        self.assertFalse(hasattr(plugin.filter, "ui_action"))
+        self.assertFalse(hasattr(plugin.WarframeSDJK, "on_view_action"))
+        with tempfile.TemporaryDirectory() as directory:
+            obj = self.initialize({}, Path(directory))
+            self.assertIsNone(obj._fissure_watch)
+
     def test_invalid_numeric_config_falls_back_during_real_initialization(self):
         values = (
             0,
@@ -266,6 +275,149 @@ class NumericConfigTests(unittest.TestCase):
             obj = self.initialize({"push_interval": 14, "text_chunk_limit": 199}, Path(td))
             self.assertEqual(obj.push.interval, 45)
             self.assertEqual(obj.cfg["text_chunk_limit"], 0)
+
+
+class ViewEvent(Event):
+    platform_meta = types.SimpleNamespace(support_ui_interaction=True)
+    action = None
+
+    def get_session_id(self):
+        return self.message_obj.session_id
+
+    def get_ui_interaction(self):
+        return self.action
+
+    def view_result(self, **kwargs):
+        return kwargs
+
+
+class IntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_view_registration_dispatch_and_shutdown(self):
+        registered = []
+
+        def register_action():
+            def register(fn):
+                registered.append(fn)
+                return fn
+
+            return register
+
+        with patch.object(plugin.filter, "ui_action", register_action, create=True):
+            spec = importlib.util.spec_from_file_location("views_host_fixture", ROOT / "main.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self.assertEqual(registered, [module.WarframeSDJK.on_view_action])
+            with (
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(module.Star, "__init__", lambda self, context: None),
+                patch.object(module, "_official_data_dir", return_value=Path(directory)),
+                patch.object(module, "_migrate_legacy_user_data"),
+                patch.object(module.core_paths, "set_run_dir"),
+            ):
+                obj = module.WarframeSDJK(types.SimpleNamespace(), {})
+                self.assertIsInstance(obj._fissure_watch, plugin.fissure_view.FissureWatch)
+                event = ViewEvent("webchat")
+                watch = obj._fissure_watch
+                with (
+                    patch.object(watch, "handle", new_callable=AsyncMock) as fissure,
+                    (
+                        patch.object(
+                            module.loadout_compare, "handle_compare_action", new_callable=AsyncMock
+                        )
+                    ) as compare,
+                ):
+                    for action_id in [
+                        *module.fissure_view.VIEW_SPEC["actions"],
+                        *module.loadout_compare.VIEW_SPEC["actions"],
+                        "unknown",
+                    ]:
+                        fissure.reset_mock()
+                        compare.reset_mock()
+                        event.action = types.SimpleNamespace(action_id=action_id)
+                        results = [value async for value in obj.on_view_action(event)]
+                        if action_id in module.fissure_view.VIEW_SPEC["actions"]:
+                            self.assertEqual(results, [fissure.return_value])
+                            fissure.assert_awaited_once_with(event)
+                            compare.assert_not_awaited()
+                        elif action_id in module.loadout_compare.VIEW_SPEC["actions"]:
+                            self.assertEqual(results, [compare.return_value])
+                            compare.assert_awaited_once_with(obj, event)
+                            fissure.assert_not_awaited()
+                        else:
+                            self.assertEqual(results, [])
+                            compare.assert_not_awaited()
+                            fissure.assert_not_awaited()
+                await obj.terminate()
+                self.assertTrue(watch._closed)
+                self.assertTrue(obj._loadout_compare_actions.closed)
+
+    async def test_view_output_and_ordinary_fallback(self):
+        fv, lc = plugin.fissure_view, plugin.loadout_compare
+        obj, event = new_plugin(), ViewEvent("webchat")
+        obj.groups = None
+        obj._fissure_watch = fv.FissureWatch(obj)
+        obj.render_mode = "text"
+        parsed = parse("裂隙")
+        snapshot = fv.FissureSnapshot("pc", "", 0, [])
+        fissure = fv.FissureReply("裂隙", ["普通裂隙正文"], fissure_view=snapshot)
+        data = {"token": "sample", "scope": lc._scope(event, "sample")}
+        compare = lc.LoadoutCompareReply("配卡", ["普通配卡正文"], loadout_compare=data)
+        for reply, name in ((fissure, fv.NAME), (compare, lc.VIEW_SPEC["name"])):
+            with self.subTest(name=name):
+                (result,) = [value async for value in obj._build_results(event, reply, parsed)]
+                self.assertEqual(result["name"], name)
+                self.assertIn(reply.lines[0], result["text"])
+                for plain_event, options in ((Event("other"), parsed), (event, parse("裂隙 -w"))):
+                    results = [
+                        value async for value in obj._build_results(plain_event, reply, options)
+                    ]
+                    self.assertIn(reply.lines[0], "".join(body_parts(results)))
+        obj._fissure_watch = None
+        results = [value async for value in obj._build_results(event, compare, parsed)]
+        self.assertIn(compare.lines[0], "".join(body_parts(results)))
+
+    async def test_price_card_output_respects_delivery_and_approved_urls(self):
+        obj, event = new_plugin(), Event("other")
+        quote = PriceQuote("item_a", "pc", False, None, (), "报价", "行情", "私聊报价")
+        reply = plugin.PriceCardReply(
+            raw_text=PRIVATE_HINT, price_source=PriceSource.from_event(event), price_card=quote
+        )
+        parsed = parse("wm 私览 物品")
+        results = [value async for value in obj._build_results(event, reply, parsed)]
+        self.assertEqual(body_parts(results), [PRIVATE_HINT])
+        for delivery in plugin.PriceCardDelivery:
+            with self.subTest(delivery=delivery):
+                send = AsyncMock(return_value=delivery)
+                with patch.object(obj._messaging, "send_price_card", send):
+                    results = [value async for value in obj._build_results(event, reply, parsed)]
+                send.assert_awaited_once_with(event, reply, url="", pic_url="")
+                self.assertEqual(
+                    body_parts(results),
+                    [PRIVATE_HINT] if delivery == plugin.PriceCardDelivery.FALLBACK else [],
+                )
+        obj.cfg.update(
+            qq_price_detail_url="https://shop.example/item/{slug}",
+            qq_price_cover_url="https://pics.example/{slug}.png",
+        )
+        with patch.object(obj._messaging, "send_price_card", new_callable=AsyncMock) as send:
+            send.return_value = plugin.PriceCardDelivery.SENT
+            self.assertEqual(
+                [value async for value in obj._build_results(event, reply, parsed)], []
+            )
+            send.assert_awaited_once_with(
+                event,
+                reply,
+                url="https://shop.example/item/item_a",
+                pic_url="https://pics.example/item_a.png",
+            )
+        for template, slug in (
+            ("https://{slug}.example/a", "name"),
+            ("http://shop.example/a", "name"),
+            ("https://shop.example/{slug}", "../path"),
+            ("https://127.0.0.1/a", "name"),
+            ("https://user@shop.example/a", "name"),
+        ):
+            self.assertEqual(price_card_url(template, slug), "")
 
 
 class OutputTests(unittest.IsolatedAsyncioTestCase):

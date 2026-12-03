@@ -741,12 +741,17 @@ async def _render_cancel_checks():
     for mode in ("normal", "cancel", "late_error"):
         with tempfile.TemporaryDirectory(prefix="wf-render-stop-") as directory:
             root = Path(directory)
-            first_started, second_started, release = (
-                threading.Event(),
-                threading.Event(),
-                threading.Event(),
-            )
-            Host._render_lock = None
+            loop = asyncio.get_running_loop()
+            first_started, lock_contended = asyncio.Event(), asyncio.Event()
+            second_started, release = threading.Event(), threading.Event()
+
+            class ObservedLock(asyncio.Lock):
+                async def acquire(self):
+                    if self.locked():
+                        lock_contended.set()
+                    return await super().acquire()
+
+            Host._render_lock = ObservedLock()
             obj, cleanups = Host(), []
             obj.render_mode = "image"
 
@@ -755,8 +760,8 @@ async def _render_cancel_checks():
 
                 def render(self, title, lines, footer, **_kw):
                     if title == "first":
-                        first_started.set()
-                        if not release.wait(3):
+                        loop.call_soon_threadsafe(first_started.set)
+                        if not release.wait(15):
                             raise TimeoutError("test release was not signalled")
                         if mode == "late_error":
                             raise RuntimeError("late render error")
@@ -782,10 +787,7 @@ async def _render_cancel_checks():
             first = asyncio.create_task(anext(first_gen))
             second_gen = second = None
             try:
-                for _ in range(1000):
-                    if first_started.is_set():
-                        break
-                    await asyncio.sleep(0.001)
+                await asyncio.wait_for(first_started.wait(), 10)
                 check("取消探针已进入实际渲染线程", first_started.is_set())
                 if mode == "normal":
                     release.set()
@@ -814,12 +816,10 @@ async def _render_cancel_checks():
                         event, Reply(title="second", lines=["line"]), parsed
                     )
                     second = asyncio.create_task(anext(second_gen))
-                    await asyncio.sleep(0.02)
+                    await asyncio.wait_for(lock_contended.wait(), 10)
                     check("旧线程完成前后继渲染不得启动", not second_started.is_set())
                     release.set()
                     await asyncio.wait_for(second, 1)
-                    for _ in range(10):
-                        await asyncio.sleep(0)
                     check(
                         "旧线程结束后后继渲染完成",
                         second_started.is_set() and (root / "second.png").exists(),

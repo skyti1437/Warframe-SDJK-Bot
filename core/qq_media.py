@@ -16,8 +16,35 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from .logging_compat import logger, suppress_httpx_request_log
+from .logging_compat import logger, private_httpx_stream
 from .paths import atomic_write_text
+
+
+_COS_TIMEOUT_S = 20
+_COS_MAX_RESPONSE_LENGTH = 64 * 1024
+
+
+async def _put_cos(url, data, mime, md5):
+    async with httpx.AsyncClient(
+        timeout=_COS_TIMEOUT_S, follow_redirects=False, trust_env=False
+    ) as client:
+        async with private_httpx_stream(
+            client, "PUT", url, content=data, headers={"Content-Type": mime}
+        ) as response:
+            if response.status_code not in (200, 201, 204):
+                raise QQMaterialError("COS上传失败")
+            length = response.headers.get("content-length")
+            if length is not None:
+                if not length.isascii() or not length.isdecimal():
+                    raise QQMaterialError("COS响应长度无效")
+                digits = length.lstrip("0") or "0"
+                if (
+                    len(digits) > len(str(_COS_MAX_RESPONSE_LENGTH))
+                    or int(digits) > _COS_MAX_RESPONSE_LENGTH
+                ):
+                    raise QQMaterialError("COS响应长度超限")
+            if response.headers.get("etag", "").lower() not in (md5, f'"{md5}"'):
+                raise QQMaterialError("COS图片校验失败")
 
 
 class QQMaterialError(RuntimeError):
@@ -103,6 +130,7 @@ class QQMaterialStore:
         self._ttl, self._max = ttl, max_items
         self._read_slots = asyncio.BoundedSemaphore(self.READ_SLOTS)
         self._lock = asyncio.Lock()
+        self._cos_puts = set()
         self._sweep_lock = asyncio.Lock()
         self._records, self._refs, self._pins, self._apis = {}, {}, {}, {}
         self._task = None
@@ -388,6 +416,30 @@ class QQMaterialStore:
         except Exception:
             raise QQMaterialError("QQ素材接口调用失败") from None
 
+    async def _wait_cos_put(self, url, data, mime, md5):
+        if len(self._cos_puts) >= self.READ_SLOTS:
+            raise QQMaterialBusy("COS 上传正在收尾")
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + _COS_TIMEOUT_S
+        task = asyncio.create_task(_put_cos(url, data, mime, md5))
+        self._cos_puts.add(task)
+
+        def finished(done):
+            self._cos_puts.discard(done)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(finished)
+        try:
+            done, _ = await asyncio.wait({task}, timeout=max(0, deadline - clock()))
+            if not done or clock() >= deadline:
+                raise QQMaterialError("COS上传超时")
+            task.result()
+        finally:
+            # 传输层的异步关闭可能压住取消；它只持有 PUT 的数据，不得延长素材锁或进入 complete。
+            if not task.done():
+                task.cancel()
+
     async def _upload(self, api, row, data, md5, size, mime):
         prepared = await self._request(
             api,
@@ -407,16 +459,8 @@ class QQMaterialStore:
         url = _https(prepared.get("presigned_url"), cos=True)
         # 独立客户端不接收SDK认证信息，也不读取代理/环境凭据。
         try:
-            async with httpx.AsyncClient(
-                timeout=20, follow_redirects=False, trust_env=False
-            ) as client:
-                with suppress_httpx_request_log():
-                    response = await client.put(url, content=data, headers={"Content-Type": mime})
-            if response.status_code not in (200, 201, 204):
-                raise QQMaterialError("COS上传失败")
-            etag = response.headers.get("etag", "").strip('"').lower()
-            if etag != md5:
-                raise QQMaterialError("COS图片校验失败")
+            # 单次等待覆盖连接、上传、响应头以及关闭；超时退出后不执行 complete。
+            await self._wait_cos_put(url, data, mime, md5)
         except QQMaterialError:
             raise
         except Exception:
@@ -431,7 +475,7 @@ class QQMaterialStore:
             "/v2/media-images/complete",
             json={
                 "upload_id": upload_id,
-                "md5": etag,
+                "md5": md5,
             },
         )
         image_id = completed.get("image_id")

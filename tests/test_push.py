@@ -14,6 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from test_messaging import expire_next_send
+
 from core.parser import parse_fissure_filter  # noqa: E402
 from core.api_client import WarframeAPIError  # noqa: E402
 from core.push import PushDaemon, normalize_event  # noqa: E402
@@ -866,11 +868,21 @@ def _mk_daemon() -> PushDaemon:
 async def daemon_lifecycle():
     push_mod._LIVE_DAEMONS.clear()
     a, b = _mk_daemon(), _mk_daemon()
+    first_tick, replacement_tick = asyncio.Event(), asyncio.Event()
+
+    async def first():
+        first_tick.set()
+
+    async def replacement():
+        replacement_tick.set()
+
+    a.tick, b.tick = first, replacement
     a.start()
     ta = a._task
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(first_tick.wait(), 10)
     b.start()  # 跨实例：应取消 A
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(replacement_tick.wait(), 10)
+    await asyncio.wait_for(asyncio.gather(ta, return_exceptions=True), 10)
     live = [x for x in push_mod._LIVE_DAEMONS if not x.done()]
     check("★ 双实例：B 启动后 A 的守护被取消", ta.done(), f"a.done()={ta.done()}")
     check(
@@ -896,6 +908,27 @@ async def daemon_lifecycle():
     )
 
 
+async def send_wait_deadline():
+    d = _mk_daemon()
+    d.SEND_TIMEOUT = 0
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def transmit():
+        entered.set()
+        await release.wait()
+
+    task = asyncio.create_task(transmit())
+    try:
+        await asyncio.wait_for(entered.wait(), 10)
+        done = await asyncio.wait_for(d._wait_send(task), 10)
+        check("零预算的真实等待返回未完成，发送仍在途", not done and not task.done())
+    finally:
+        release.set()
+        await task
+    check("同一发送已完成时零预算也能取得回执", await d._wait_send(task))
+
+
+asyncio.run(send_wait_deadline())
 asyncio.run(daemon_lifecycle())
 
 
@@ -905,16 +938,19 @@ async def leaked_daemon_detection():
     start() 必须靠**扫事件循环里的 `PushDaemon._run` 协程**把它揪出来取消。"""
     push_mod._LIVE_DAEMONS.clear()
 
+    entered = asyncio.Event()
+
     class PushDaemon:  # 与 core.push.PushDaemon 同名 → __qualname__ 命中扫描标记
         async def _run(self):
-            await asyncio.sleep(3600)
+            entered.set()
+            await asyncio.Event().wait()
 
     leaked = asyncio.create_task(PushDaemon()._run())
-    await asyncio.sleep(0)  # 让它真正跑起来
+    await asyncio.wait_for(entered.wait(), 10)
     rec = RecordingLogger()
     d = push_mod.PushDaemon(client=None, store=None, send=None, logger=rec, interval=15)
     d.start()
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(asyncio.gather(leaked, return_exceptions=True), 10)
     check(
         "★ 不在登记表里的旧版本守护也会被扫到并取消",
         leaked.done(),
@@ -1148,6 +1184,35 @@ async def z_baseline_scenarios():
     check("★ P1-1 类型消失后再出现的那一轮不灌存量", box == [], str(box))
 
 
+async def t_subscription_recipients():
+    for expired in (True, False):
+        d, store, client, sent, _, _ = _zmk()
+        for scope, ids in (("shared", ["", "Z", "A", "Z", ""]), ("anonymous", [""])):
+            for i, creator in enumerate(ids):
+                await store.add(
+                    _zsub(
+                        f"{scope}-route-{i}",
+                        "新闻",
+                        group_key=scope,
+                        created_by=creator,
+                        until=1 if expired else -1,
+                    )
+                )
+        client.data["news"] = [{"id": "base", "message": "基线"}]
+        await d.tick()
+        client.data["news"].append({"id": "new", "message": "消息"})
+        await d.tick()
+        check(
+            f"到期={expired}：按首个订阅地址投递，剔空且按首见顺序去重",
+            [(target, ids) for target, _, ids in sent]
+            == [("shared-route-0", ["Z", "A"]), ("anonymous-route-0", [])],
+            str(sent),
+        )
+
+
+asyncio.run(t_subscription_recipients())
+
+
 async def z_dispatch_scenarios():
     # —— P1-2：一次性订阅同 tick 只推一条 ——
     d, st, cl, box, lg, _ = _zmk()
@@ -1220,38 +1285,30 @@ async def z_dispatch_scenarios():
     check("P1-3 已就此事件通知过的订阅不进 @ 集合", [s.sid for s in got] == [sb.sid], str(got))
 
     # —— P3-3：tick 取数期间用户取消 ——
-    d, st, cl, box, lg, _ = _zmk()
-    cl.data["invasions"] = [_zinv("a")]
-    await st.add(_zsub("g1", "入侵", once=False))
-    await d.tick()
-    cl.data["invasions"] = [_zinv("a"), _zinv("b")]
-    orig = cl.invasions
+    for cancel in (True, False):
+        d, st, cl, box, lg, _ = _zmk()
+        cl.data["invasions"] = [_zinv("a")]
+        await st.add(_zsub("g1", "入侵", once=False))
+        await d.tick()
+        cl.data["invasions"].append(_zinv("b"))
+        fetch = cl.invasions
+        entered, release = asyncio.Event(), asyncio.Event()
 
-    async def slow(p):
-        await asyncio.sleep(0.15)
-        return await orig(p)
+        async def slow(p):
+            entered.set()
+            await release.wait()
+            return await fetch(p)
 
-    cl.invasions = slow
-    t = asyncio.create_task(d.tick())
-    await asyncio.sleep(0.04)
-    await st.remove(lambda s: True)
-    await t
-    check("★ P3-3 取数期间被取消的订阅不再推送", box == [], str(box))
-    # 护栏：没取消就正常推（同样的慢取数）
-    d, st, cl, box, lg, _ = _zmk()
-    cl.data["invasions"] = [_zinv("a")]
-    await st.add(_zsub("g1", "入侵", once=False))
-    await d.tick()
-    cl.data["invasions"] = [_zinv("a"), _zinv("b")]
-    orig2 = cl.invasions
-
-    async def slow2(p):
-        await asyncio.sleep(0.05)
-        return await orig2(p)
-
-    cl.invasions = slow2
-    await d.tick()
-    check("P3-3 护栏：未取消照常推", len(box) == 1, str(box))
+        cl.invasions = slow
+        tick = asyncio.create_task(d.tick())
+        try:
+            await asyncio.wait_for(entered.wait(), 10)
+            if cancel:
+                await st.remove(lambda s: True)
+        finally:
+            release.set()
+            await tick
+        check(f"取数期间取消={cancel}：仅保留的订阅投递", len(box) == int(not cancel), str(box))
 
 
 async def z_empty_response_scenarios():
@@ -2194,7 +2251,7 @@ async def z_cancel_scenarios():
 
     d.send = inner_cancel
     t = asyncio.create_task(d.tick())
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(asyncio.gather(t, return_exceptions=True), 10)
     check(
         "发送子任务内部取消只记录投递失败",
         t.done() and not t.cancelled() and any("delivery_failed" in x for x in lg.warn_lines),
@@ -2210,7 +2267,7 @@ async def z_cancel_scenarios():
 
     async def slow_send(umo, text, at=None):
         started.set()
-        await asyncio.sleep(30)
+        await asyncio.Event().wait()
 
     d2.send = slow_send
     task = asyncio.create_task(d2._run())
@@ -2853,14 +2910,21 @@ async def t_terminate_cancellation():
             )
 
         timeouts = []
+        waits = []
 
-        async def short_wait(tasks, *, timeout):
+        async def controlled_wait(tasks, *, timeout):
             timeouts.append(timeout)
-            return await asyncio.wait(tasks, timeout=0.01)
+            assert timeout == 5
+            blocked = waits.pop(0)
+            if blocked is None:
+                return await asyncio.wait_for(asyncio.wait(tasks), 10)
+            await asyncio.wait_for(blocked.wait(), 10)
+            assert all(not task.done() for task in tasks)
+            return set(), tasks
 
         scope["asyncio"] = SimpleNamespace(
             create_task=asyncio.create_task,
-            wait=short_wait,
+            wait=controlled_wait,
             shield=asyncio.shield,
             CancelledError=asyncio.CancelledError,
         )
@@ -2868,9 +2932,11 @@ async def t_terminate_cancellation():
             obj = Host()
             obj.client = WarframeClient(flare_enabled=False)
             release = asyncio.Event()
-            cancelled_stop = asyncio.Event()
+            cancelled_stop, entered_stop = asyncio.Event(), asyncio.Event()
+            waits.extend([entered_stop, None])
 
             async def stubborn_stop():
+                entered_stop.set()
                 try:
                     await release.wait()
                 except asyncio.CancelledError:
@@ -2903,7 +2969,11 @@ async def t_terminate_cancellation():
         close_finished = asyncio.Event()
         real_close = obj.client.close
 
+        entered_close = asyncio.Event()
+        waits.extend([None, entered_close])
+
         async def slow_close():
+            entered_close.set()
             try:
                 await release_close.wait()
                 await real_close()
@@ -2946,6 +3016,7 @@ async def t_terminate_cancellation():
         obj.push = SimpleNamespace(stop=immediate_stop)
         background_release = asyncio.Event()
         background_cleaning = asyncio.Event()
+        waits.extend([background_cleaning, None, None])
 
         async def slow_background():
             try:
@@ -3803,21 +3874,22 @@ async def t_json_store_async_write():
         check("异步存档：成功后无临时件", not path.with_suffix(".tmp").exists())
 
         # 卡在序列化边界，既验证 JSON 不占事件循环，也验证后台读的是独立嵌套快照。
-        entered, release = threading.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), threading.Event()
         real_dumps = store_mod.json.dumps
         serialized = threading.Event()
         heartbeat = []
 
         def slow_dumps(*args, **kwargs):
-            entered.set()
-            release.wait(0.5)  # 有界等待：旧同步实现也能退出并报红，避免测试挂死。
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(10), "序列化期间事件循环未响应"
             try:
                 return real_dumps(*args, **kwargs)
             finally:
                 serialized.set()
 
         async def pulse():
-            await asyncio.sleep(0.01)
+            await asyncio.wait_for(entered.wait(), 10)
             heartbeat.append(entered.is_set() and not serialized.is_set())
             store._data["记录"]["value"] = 2
             release.set()
@@ -3831,7 +3903,7 @@ async def t_json_store_async_write():
 
         # 慢 fsync 时重复取消首写，再排队第二写：首线程结束前锁不可释放。
         for fail_first in (False, True):
-            entered, release = threading.Event(), threading.Event()
+            entered, release = asyncio.Event(), threading.Event()
             calls, active, peak = [], [0], [0]
             real_fsync = os.fsync
 
@@ -3841,8 +3913,8 @@ async def t_json_store_async_write():
                 calls.append(fd)
                 try:
                     if len(calls) == 1:
-                        entered.set()
-                        if not release.wait(1):
+                        loop.call_soon_threadsafe(entered.set)
+                        if not release.wait(10):
                             raise OSError("测试等待超时")
                         if fail_first:
                             raise OSError("注入首写失败")
@@ -3852,21 +3924,27 @@ async def t_json_store_async_write():
 
             with patch.object(os, "fsync", slow_fsync):
                 first = asyncio.create_task(store.save())
-                for _ in range(200):
-                    if entered.is_set():
-                        break
-                    await asyncio.sleep(0.005)
+                await asyncio.wait_for(entered.wait(), 10)
                 check(f"异步存档 {fail_first}：首写进入慢盘", entered.is_set())
                 first.cancel()
                 await asyncio.sleep(0)
                 first.cancel()
                 store._data["记录"]["value"] = 3
-                second = asyncio.create_task(store.save())
+                queued = asyncio.Event()
+
+                async def second_save():
+                    queued.set()
+                    await store.save()
+
+                second = asyncio.create_task(second_save())
                 try:
-                    await asyncio.sleep(0.02)
+                    await asyncio.wait_for(queued.wait(), 10)
                     check(
                         f"异步存档 {fail_first}：取消仍持锁且第二写等待",
-                        not first.done() and len(calls) == 1,
+                        not first.done()
+                        and not second.done()
+                        and store._lock.locked()
+                        and len(calls) == 1,
                     )
                     check(
                         f"异步存档 {fail_first}：提交前旧存档可读",
@@ -4015,7 +4093,7 @@ async def t_shared_bounty_poll():
     client = WarframeClient(flare_enabled=False)
     await store.add(_zsub("g", "赏金", once=False))
     d.client = client
-    d.next_delay = lambda: 0.01
+    d.next_delay = lambda: 0
     started, cancelled, recovered = asyncio.Event(), asyncio.Event(), asyncio.Event()
     joined = asyncio.Event()
     get_or_fetch = client.cache.get_or_fetch
@@ -4058,11 +4136,26 @@ async def t_shared_bounty_poll():
         )
 
     client.http.stream = stream
-    player = asyncio.create_task(client.bounty_cycle())
+    from unittest.mock import patch
+    from core import api_client
+
+    wait = api_client._wait_with_timeout
+
+    async def player_deadline(coro, timeout):
+        if asyncio.current_task() is not player or timeout != 3.5:
+            return await wait(coro, timeout)
+        fetching = asyncio.create_task(coro)
+        try:
+            await asyncio.wait_for(joined.wait(), 10)
+            return await asyncio.wait_for(fetching, 0)
+        finally:
+            fetching.cancel()
+            await asyncio.gather(fetching, return_exceptions=True)
+
+    with patch.object(api_client, "_wait_with_timeout", player_deadline):
+        player = asyncio.create_task(client.bounty_cycle())
+        await asyncio.wait_for(started.wait(), 10)
     try:
-        await asyncio.wait_for(started.wait(), 1)
-        # 错开两次真实 bounty_cycle 的 3.5 秒限时，保证玩家先到期。
-        await asyncio.sleep(0.15)
         d.start()
         task = d.task
         await asyncio.wait_for(joined.wait(), 1)
@@ -4088,12 +4181,14 @@ async def t_shared_bounty_poll():
 async def t_poll_send_timeout():
     for expired in (False, True):
         d, store, client, _, log, _ = _zmk()
-        d.SEND_TIMEOUT = 0.03
+        entered = asyncio.Event()
+        expire_next_send(d, entered)
         d.next_delay = lambda: 0
         delivered, next_tick, release = [], asyncio.Event(), asyncio.Event()
 
         async def send(umo, text, at=None):
             if umo == "slow":
+                entered.set()
                 try:
                     await asyncio.Event().wait()
                 except asyncio.CancelledError:
@@ -4397,13 +4492,14 @@ async def t_busy_news_budget():
         state = Path(tmp) / "state.json"
         d, store, client, _, _, _ = _zmk(state_path=state)
         await store.add(_zsub("g", "新闻", once=False))
-        d.SEND_TIMEOUT = 0.03
-        release = asyncio.Event()
+        entered, release = asyncio.Event(), asyncio.Event()
+        expire_next_send(d, entered)
         attempts, confirmed = [], []
 
         async def post(umo, body, at=None):
             attempts.append(body)
             if len(attempts) == 1:
+                entered.set()
                 try:
                     await asyncio.Event().wait()
                 except asyncio.CancelledError:
@@ -4540,25 +4636,33 @@ async def t_reload_late_receipt():
         a, b = _zsub("g", "新闻", once=False, hits_left=3), _zsub("other", "裂隙")
         await store.add(a)
         release = asyncio.Event()
-        old.SEND_TIMEOUT = 0.01
+        entered, cancelled, stopping_entered = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        expire_next_send(old, entered)
 
         async def stubborn(umo, body, at=None):
             sent.append(body)
+            entered.set()
             while not release.is_set():
                 try:
                     await release.wait()
                 except asyncio.CancelledError:
-                    continue
+                    cancelled.set()
 
         old.send = stubborn
         client.data["news"] = [{"id": "base", "message": "基线"}]
         await old.tick()
         client.data["news"].append({"id": "A", "message": "A"})
         await old.tick()
-        stopping = asyncio.create_task(old.stop())
+        await asyncio.wait_for(cancelled.wait(), 10)
+
+        async def stop():
+            stopping_entered.set()
+            await old.stop()
+
+        stopping = asyncio.create_task(stop())
         try:
-            done, _ = await asyncio.wait({stopping}, timeout=0.03)
-            assert not done
+            await asyncio.wait_for(stopping_entered.wait(), 10)
+            assert not stopping.done()
             fresh = PushDaemon(
                 client, SubscriptionStore(store.path), stubborn, log, state_path=state
             )

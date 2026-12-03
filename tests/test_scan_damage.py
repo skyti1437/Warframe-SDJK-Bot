@@ -1307,11 +1307,8 @@ async def _check_replay_queue(host, engine):
             jobs[1].cancel()
             await asyncio.gather(jobs[1], return_exceptions=True)
             jobs[0].cancel()
-            await asyncio.sleep(0)
-            check(
-                "已发出的回放取消后仍占用计算槽至回执结束",
-                (not jobs[0].done() and queue.active == 1 and arrivals == [100]),
-            )
+            await asyncio.wait_for(asyncio.gather(jobs[0], return_exceptions=True), 2)
+            check("已发出的回放取消后释放计算槽", jobs[0].cancelled())
             finish.set()
             await asyncio.gather(jobs[0], return_exceptions=True)
             latest = await asyncio.wait_for(jobs[2], 2)

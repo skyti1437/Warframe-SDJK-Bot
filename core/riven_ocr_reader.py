@@ -15,7 +15,13 @@ from decimal import Decimal
 from PIL import Image, ImageFilter, ImageOps
 
 from . import loadout_ocr, matching, riven_analysis
-from .commands.vision import VisionCommands, _ImageRejected, _scan_size_ok, _vision_thread
+from .commands.vision import (
+    VisionCommands,
+    _ImageRejected,
+    _reserve_vision_dispatch,
+    _scan_size_ok,
+    _vision_thread,
+)
 from .local_ocr import decode_image_data_url
 from .local_riven_ocr import analyze_raw, weapon_identity
 from .logging_compat import logger
@@ -614,13 +620,18 @@ async def transcribe(provider, image_url, prompt):
     if prompt:
         parts.append({"type": "text", "text": prompt})
     client = provider.client.with_options(max_retries=0)
-    stream = await client.chat.completions.create(
-        model=provider.get_model(),
-        messages=[{"role": "user", "content": parts}],
-        temperature=0,
-        max_tokens=2048,
-        stream=True,
-    )
+    create = client.chat.completions.create
+    if not callable(create):
+        raise ValueError("视觉渠道不可用")
+    request = {
+        "model": provider.get_model(),
+        "messages": [{"role": "user", "content": parts}],
+        "temperature": 0,
+        "max_tokens": 2048,
+        "stream": True,
+    }
+    _reserve_vision_dispatch(provider)
+    stream = await create(**request)
     chunks, finish = [], None
     async with stream:
         async for packet in stream:

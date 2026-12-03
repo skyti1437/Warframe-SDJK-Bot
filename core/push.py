@@ -845,6 +845,10 @@ def _push_ownership(path):
     return registry.setdefault(Path(path).resolve(), _PushOwnership())
 
 
+def _subscriber_ids(subscriptions: list[Subscription]) -> list[str]:
+    return list(dict.fromkeys(s.created_by for s in subscriptions if s.created_by))
+
+
 class PushDaemon:
     SEND_TIMEOUT = 20.0
 
@@ -1521,7 +1525,7 @@ class PushDaemon:
                 with i18n.use_lang(lang):
                     sections.append(self._expire_text(matches))
             text = "\n\n".join(sections)
-            at_ids = list(dict.fromkeys(s.created_by for s in items if s.created_by))
+            at_ids = _subscriber_ids(items)
             try:
                 await self._send_once(umo, text, at_ids, target=items[0].umo)
             except asyncio.CancelledError:
@@ -1790,7 +1794,7 @@ class PushDaemon:
                 progress = LiteralProgress()
         # 宿主回退也只收到未确认后缀。原生桥沿用分片边界，不受重载或配置变化影响。
         remaining = "".join(progress.chunks[progress.confirmed :]) if progress.chunks else body
-        at_ids = list(dict.fromkeys(s.created_by for s in elig if s.created_by))
+        at_ids = _subscriber_ids(elig)
         record = retry
         if record is None:
             record = {
@@ -1896,6 +1900,10 @@ class PushDaemon:
         while self._receipt_tasks:
             await asyncio.wait(self._receipt_tasks.copy())
 
+    async def _wait_send(self, task: asyncio.Task) -> bool:
+        done, _ = await asyncio.wait({task}, timeout=self.SEND_TIMEOUT)
+        return bool(done)
+
     async def _send_once(
         self,
         umo: str,
@@ -1930,7 +1938,7 @@ class PushDaemon:
 
         task.add_done_callback(finished)
         try:
-            done, _ = await asyncio.wait({task}, timeout=self.SEND_TIMEOUT)
+            done = await self._wait_send(task)
         finally:
             if not task.done():
                 if progress is not None:

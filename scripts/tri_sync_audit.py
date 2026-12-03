@@ -326,7 +326,7 @@ PLUGIN_RUNTIME_EXACT = (
 )
 # 门面文档随 rsync 进入容器供面板读取，文档变更无需重载。
 PLUGIN_DOCS_EXACT = ("README.md", "CHANGELOG.md", "logo.png", "LICENSE")
-PLUGIN_RUNTIME_PREFIX = ("core/", "pages/", ".astrbot-plugin/")
+PLUGIN_RUNTIME_PREFIX = ("core/", "pages/", "views/", ".astrbot-plugin/")
 PLUGIN_TOOLS_PREFIX = ("scripts/",)
 # deploy.sh 在服务器树运行，rsync 不传入容器。脚本变动按工具文件处理，无需重载。
 # 根目录的 build_*.py 是本地开发用生成器，服务器不跑，故意不纳入。
@@ -371,7 +371,7 @@ DECISION_TABLE = (
         lambda rel: _match_face("plugin", rel) == "runtime",
         2,
         "reload",
-        "deploy.sh + reload（运行期面：main.py / core/** / pages/** / .astrbot-plugin/** / 根目录三件）",
+        "deploy.sh + reload（运行期面：main.py / core/** / pages/** / views/** / .astrbot-plugin/** / 根目录三件）",
     ),
     (
         "plugin",

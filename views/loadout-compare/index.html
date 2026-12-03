@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>配卡对比</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: var(--astrbot-color-text, CanvasText);
+  --muted: var(--astrbot-color-secondaryText, GrayText);
+  --line: var(--astrbot-color-border, #79838b60);
+  --accent: var(--astrbot-color-primary, #007b74);
+  font: 15px/1.5 "Source Sans 3", system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+body { margin: 0; color: var(--ink); background: var(--astrbot-color-background, Canvas) }
+main { max-width: 65rem; margin: auto; padding: clamp(.8rem, 3vw, 2rem) }
+h1, h2, p { margin: 0 }
+h1 { font-size: clamp(1.4rem, 5vw, 2rem); line-height: 1.25 }
+h2 { font-size: 1.05rem; margin: 1.1rem 0 .45rem }
+#conditions, #equipment, #notes { color: var(--muted); margin-top: .45rem; overflow-wrap: anywhere }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+td, th { border-bottom: 1px solid var(--line); padding: .55rem .3rem; vertical-align: middle }
+th { text-align: left; font-weight: 600 }
+#metrics td, #metrics thead th:not(:first-child) { text-align: right }
+#metrics thead { font-size: .85rem; color: var(--muted) }
+#slots { table-layout: fixed }
+#slots th:first-child { width: 12% }
+#slots td { overflow-wrap: anywhere }
+#slots tr.changed { background: color-mix(in srgb, var(--accent) 9%, transparent) }
+select, input, button { color: inherit; font: inherit; background: var(--astrbot-color-surface, Canvas);
+  border: 1px solid var(--line); border-radius: .4rem; min-height: 2.35rem }
+select { min-width: 0; width: 100% }
+input { width: 3.6rem; padding-left: .3rem }
+.edit { display: flex; gap: .25rem; align-items: center }
+.controls { display: flex; flex-wrap: wrap; gap: .45rem; margin: 1rem 0 .5rem }
+button { padding: .35rem .9rem; cursor: pointer }
+button:disabled { opacity: .5; cursor: default }
+#calculate { background: var(--accent); color: var(--astrbot-color-on-primary, white); border-color: transparent }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+#status { min-height: 1.5rem }
+@media(max-width: 430px) { .edit { flex-wrap: wrap } #metrics { font-size: .82rem } }
+</style>
+<script src="/api/plugin/page/bridge-sdk.js"></script>
+</head>
+<body>
+<main>
+<header><h1 id="weapon">配卡对比</h1><p id="conditions"></p><p id="equipment"></p></header>
+<section aria-label="复算结果">
+<h2>伤害对比</h2>
+<table id="metrics"><thead><tr><th>指标</th><th>A</th><th>B</th><th>B − A</th><th>变化</th></tr></thead><tbody id="numbers"></tbody></table>
+<p id="notes"></p>
+</section>
+<section aria-label="配装">
+<h2>普通 MOD 槽位</h2>
+<table id="slots"><thead><tr><th>槽位</th><th>配装 A</th><th>配装 B</th></tr></thead><tbody id="rows"></tbody></table>
+</section>
+<div class="controls">
+<button type="button" id="calculate" disabled>复算 A、B</button>
+<button type="button" id="explain" disabled>解释差异</button>
+<button type="button" id="cancel" disabled>取消解释</button>
+</div>
+<p id="status" role="status" aria-live="polite">正在读取配装…</p>
+</main>
+<script>
+(async () => {
+  const el = id => document.getElementById(id);
+  const sdk = window.AstrBotPluginView;
+  let contextKey = null, viewId = null, revision = 0, generation = 0;
+  let data = null, draft = [], busy = false, dirty = false, closed = false;
+  const unsub = [];
+  const labels = {windowDps: '窗口 DPS', totalWindowDamage: '窗口总伤害', perShot: '单次伤害'};
+  const num = value => value == null ? '—' : value.toLocaleString('zh-CN', {maximumSignificantDigits: 6});
+  const signed = value => (value > 0 ? '+' : '') + num(value);
+  const cell = (row, tag, text) => {
+    const item = document.createElement(tag);
+    item.textContent = text;
+    row.append(item);
+    return item;
+  };
+  function controls() {
+    el('calculate').disabled = !data || busy;
+    el('explain').disabled = !data?.comparison || busy || dirty || data.explained || data.cancellable;
+    el('cancel').disabled = !data?.cancellable || busy;
+    for (const control of el('rows').querySelectorAll('select, input')) {
+      control.disabled = busy || (control.tagName === 'INPUT' && !control.dataset.path);
+    }
+  }
+  function metrics() {
+    const body = el('numbers');
+    body.replaceChildren();
+    for (const [key, label] of Object.entries(labels)) {
+      const row = document.createElement('tr');
+      const m = dirty ? null : data.comparison?.metrics[key];
+      cell(row, 'th', label);
+      cell(row, 'td', num(m?.a ?? data.initial?.[key]));
+      cell(row, 'td', num(m?.b));
+      cell(row, 'td', m ? signed(m.delta) : '—');
+      cell(row, 'td', m?.relative == null ? '—' :
+        m.relative.toLocaleString('zh-CN', {style: 'percent', signDisplay: 'exceptZero', maximumFractionDigits: 2}));
+      body.append(row);
+    }
+  }
+  function buildRows() {
+    const rows = el('rows');
+    rows.replaceChildren();
+    const catalog = Object.entries(data.catalog).sort((a,b) => a[1].name.localeCompare(b[1].name, 'zh-CN'));
+    for (let slot = 0; slot < 8; slot++) {
+      const row = document.createElement('tr');
+      const a = data.request.mods.find(m => m.slot === slot);
+      let b = draft.find(m => m.slot === slot);
+      cell(row, 'th', String(slot + 1));
+      cell(row, 'td', a ? (data.catalog[a.path]?.name || a.path) + ' · R' + a.rank :
+        (data.unconfirmedSlots ? '待确认' : '空槽'));
+      const edit = document.createElement('div');
+      edit.className = 'edit';
+      cell(row, 'td', '').append(edit);
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', 'B 槽 ' + (slot + 1) + ' MOD');
+      select.add(new Option(data.unconfirmedSlots && !a ? '待确认（未计入）' : '空槽', ''));
+      for (const [path, mod] of catalog) select.add(new Option(mod.name, path));
+      select.value = b?.path || '';
+      const rank = document.createElement('input');
+      rank.type = 'number';
+      rank.min = 0;
+      rank.step = 1;
+      rank.setAttribute('aria-label', 'B 槽 ' + (slot + 1) + ' 等级');
+      function showRank() {
+        rank.dataset.path = b?.path || '';
+        rank.max = data.catalog[b?.path]?.maxRank ?? 0;
+        rank.value = b?.rank ?? '';
+        const different = a?.path !== b?.path || a?.rank !== b?.rank;
+        row.className = different ? 'changed' : '';
+        row.children[0].textContent = String(slot + 1) + (different ? ' *' : '');
+        row.children[0].title = different ? '此槽有变化' : '';
+      }
+      function changed() {
+        dirty = true;
+        showRank();
+        metrics();
+        controls();
+        el('status').textContent = '配装 B 已编辑，请复算。';
+      }
+      select.onchange = () => {
+        draft = draft.filter(m => m.slot !== slot);
+        b = select.value ? {slot, path: select.value, rank: data.catalog[select.value].maxRank} : null;
+        if (b) draft.push(b);
+        changed();
+      };
+      rank.oninput = () => {
+        if (!b) return;
+        b.rank = rank.value === '' ? null : Number(rank.value);
+        changed();
+      };
+      showRank();
+      edit.append(select, rank);
+      rows.append(row);
+    }
+  }
+  function snapshot(snap) {
+    if (closed || !snap || snap.id !== viewId || !Number.isInteger(snap.revision)
+        || snap.revision <= revision || snap.data?.revision !== snap.revision) return;
+    generation++;
+    revision = snap.revision;
+    data = snap.data;
+    busy = dirty = false;
+    draft = data.b.map(m => ({...m}));
+    const r = data.request, d = data.defense;
+    el('weapon').textContent = data.weapon + ' · ' + data.mode;
+    const conditions = [data.enemy + ' Lv.' + r.level, r.steelPath ? '钢铁之路' : '普通',
+      '爆头率 ' + num(100 * r.headshotChance) + '%', num(r.windowSeconds) + ' 秒'];
+    if (d) conditions.push('生命 ' + num(d.health), '护甲 ' + num(d.armour),
+      '护盾 ' + num(d.shield), '超宏 ' + num(d.overguard));
+    el('conditions').textContent = conditions.join(' · ');
+    el('equipment').textContent = (data.fixed || []).join(' · ');
+    el('notes').textContent = [...data.pending, ...data.warningsA.map(x => 'A ' + x),
+      ...(data.comparison?.warningsB || []).map(x => 'B ' + x)].join('；');
+    el('status').textContent = [data.status, data.error].filter(Boolean).join(' ');
+    metrics();
+    buildRows();
+    controls();
+  }
+  function context(ctx) {
+    const id = ctx?.view?.id ?? null;
+    const key = JSON.stringify([ctx?.sessionId ?? null, id]);
+    if (key !== contextKey) {
+      contextKey = key;
+      viewId = id;
+      revision = 0;
+      generation++;
+      data = null;
+      busy = dirty = false;
+      draft = [];
+      for (const id of ['conditions','equipment','notes','numbers','rows']) el(id).replaceChildren();
+      el('weapon').textContent = '配卡对比';
+      el('status').textContent = '请从当前会话的伤害结果打开工作台。';
+      controls();
+    }
+    snapshot(ctx?.view);
+  }
+  async function action(name) {
+    if (!data || busy) return;
+    const epoch = generation;
+    const payload = {revision};
+    if (name === 'compare') {
+      if (draft.some(m => !Number.isInteger(m.rank) || m.rank < 0 || m.rank > data.catalog[m.path]?.maxRank)) {
+        el('status').textContent = '请填写目录范围内的整数等级。';
+        return;
+      }
+      payload.slots = draft.map(m => ({...m}));
+    }
+    busy = true;
+    controls();
+    el('status').textContent = name === 'compare' ? '正在依次复算 A、B…' : '正在提交…';
+    try {
+      await sdk.view.action('astrbot_plugin_warframe_sdjkbot:loadout_' + name, payload);
+    } catch (error) {
+      if (epoch === generation) el('status').textContent = error.message || '操作失败，请重试。';
+    } finally {
+      if (epoch === generation) { busy = false; controls(); }
+    }
+  }
+  window.addEventListener('pagehide', () => {
+    closed = true;
+    generation++;
+    unsub.splice(0).forEach(stop => stop());
+  }, {once: true});
+  try {
+    const initial = await sdk.ready();
+    if (closed) return;
+    context(initial);
+    unsub.push(sdk.onContext(context), sdk.view.subscribe(snapshot));
+    el('calculate').onclick = () => action('compare');
+    el('explain').onclick = () => action('explain');
+    el('cancel').onclick = () => action('cancel');
+  } catch {
+    el('status').textContent = '无法连接聊天工作台，请在当前会话重新打开。';
+  }
+})();
+</script>
+</body>
+</html>

@@ -34,7 +34,8 @@ from pathlib import Path
 from sys import float_info
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Optional
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
+from enum import Enum
 
 try:
     from . import matching  # core 包内正常导入
@@ -48,6 +49,7 @@ except ImportError:
 
 try:  # 缺依赖时保持模块可导入（离线工具/测试），实例化时再给出明确提示
     import httpx
+    import anyio
 except ImportError:  # pragma: no cover
     httpx = None  # type: ignore[assignment]
 
@@ -59,7 +61,6 @@ from .logging_compat import (
     logger,
     private_httpx_stream,
     redact_httpcore_trace,
-    suppress_httpx_request_log,
 )
 from .ui_messages import ui
 
@@ -189,6 +190,29 @@ def community_static_urls(name: str) -> tuple[str, ...]:
     )
 
 
+def public_ip_address(ip: str) -> bool:
+    import ipaddress
+
+    try:
+        if "%" in ip:
+            return False
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    address = getattr(address, "ipv4_mapped", None) or address
+    return (
+        address.is_global
+        and not address.is_private
+        and not address.is_reserved
+        and not address.is_multicast
+        and not address.is_link_local
+        and not getattr(address, "is_site_local", False)
+        and getattr(address, "sixtofour", None) is None
+        and not address.is_loopback
+        and not address.is_unspecified
+    )
+
+
 async def resolve_public_url(url: str) -> tuple[str, tuple[str, ...]]:
     """校验自填地址；返回拒绝原因及同一次解析得到的公网 IP 元组。
 
@@ -210,25 +234,6 @@ async def resolve_public_url(url: str) -> tuple[str, tuple[str, ...]]:
     if u.username is not None or u.password is not None:
         return "地址里不能带账号密码", ()
 
-    def _bad(ip: str) -> bool:
-        try:
-            if "%" in ip:
-                return True
-            a = ipaddress.ip_address(ip)
-        except ValueError:
-            return True
-        # mapped IPv6 先按其 IPv4 地址分类，避免各 Python 版本对 CGNAT 的属性差异。
-        a = getattr(a, "ipv4_mapped", None) or a
-        return (
-            not a.is_global
-            or a.is_private
-            or a.is_loopback
-            or a.is_link_local
-            or a.is_reserved
-            or a.is_multicast
-            or a.is_unspecified
-        )
-
     host = u.hostname
     try:
         ipaddress.ip_address(host)
@@ -241,7 +246,7 @@ async def resolve_public_url(url: str) -> tuple[str, tuple[str, ...]]:
         except (OSError, UnicodeError, ValueError):
             return "域名解析失败", ()
         ips = [i[4][0] for i in infos]
-    if not ips or any(_bad(ip) for ip in ips):
+    if not ips or not all(public_ip_address(ip) for ip in ips):
         return "地址指向内网 / 本机（如确需使用内网镜像，在配置里开启 allow_private_urls）", ()
     return "", tuple(dict.fromkeys(ips))
 
@@ -269,7 +274,13 @@ class PublicURLRejected(httpx.RequestError if httpx is not None else RuntimeErro
 
 
 def public_url_transport(
-    proxy: str | None = None, *, network_backend=None, ssl_context=None, dns_timeout: float = 8.0
+    proxy: str | None = None,
+    *,
+    network_backend=None,
+    ssl_context=None,
+    dns_timeout: float = 8.0,
+    resolver=None,
+    bearer_token="",
 ):
     """公网直链传输：HTTPX 保留域名语义，HTTPcore 仅连接已校验 IP。
 
@@ -372,7 +383,7 @@ def public_url_transport(
             limit = dns_timeout if connect_timeout is None else min(dns_timeout, connect_timeout)
             try:
                 reason, ips = await asyncio.wait_for(
-                    resolve_public_url(str(request.url)), timeout=limit
+                    (resolver or resolve_public_url)(str(request.url)), timeout=limit
                 )
             except asyncio.TimeoutError:
                 raise httpx.ConnectTimeout("公网地址解析超时", request=request) from None
@@ -423,6 +434,8 @@ def public_url_transport(
             if parsed_proxy and parsed_proxy.url.scheme in ("http", "https") and ":" in ip:
                 host = f"[{ip}]"
             headers = [(k, v) for k, v in request.headers.raw if k.lower() != b"host"]
+            if bearer_token:
+                headers.append((b"Authorization", ("Bearer " + bearer_token).encode("ascii")))
             headers.append((b"Host", request.headers["Host"].encode("ascii")))
             extensions = dict(request.extensions)
             extensions.pop("sni_hostname", None)  # 两层代理 TLS 由 Stream 分别处理。
@@ -1582,50 +1595,99 @@ class _JSONResponseRejected(WarframeAPIError):
     """响应大小或编码超出读取限制。"""
 
 
-async def _read_json_response(response) -> bytearray:
+class _SourcePolicy(Enum):
+    PUBLIC_REDIRECTS = 1
+    PUBLIC_NO_REDIRECTS = 2
+    PRIVATE_MIRROR_NO_REDIRECTS = 3
+
+
+class _SourceHTTPClient(httpx.AsyncClient if httpx else object):
+    """按请求的来源策略选传输，控制端与其它共享客户端调用沿用普通连接。"""
+
+    def __init__(self, *, public_client, **options):
+        super().__init__(**options)
+        self._public_client = public_client
+
+    @asynccontextmanager
+    async def stream(self, method, url, **options):
+        extensions = dict(options.get("extensions") or {})
+        policy = extensions.pop("source_policy", None)
+        options["extensions"] = extensions
+        if policy is not None and policy is not _SourcePolicy.PRIVATE_MIRROR_NO_REDIRECTS:
+            async with (
+                self._public_client() as client,
+                client.stream(method, url, **options) as response,
+            ):
+                yield response
+        else:
+            async with super().stream(method, url, **options) as response:
+                yield response
+
+
+def _source_policy(*, mirror=False, allow_private=False, redirects=True):
+    if mirror and allow_private:
+        return _SourcePolicy.PRIVATE_MIRROR_NO_REDIRECTS
+    if mirror or not redirects:
+        return _SourcePolicy.PUBLIC_NO_REDIRECTS
+    return _SourcePolicy.PUBLIC_REDIRECTS
+
+
+def _source_url(url, policy):
+    from ipaddress import ip_address
+
+    try:
+        parts = urlsplit(url)
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or "@" in parts.netloc
+            or "\\" in url
+            or any(ord(c) < 32 for c in url)
+        ):
+            raise ValueError
+        target = httpx.URL(url)
+    except (ValueError, httpx.InvalidURL):
+        raise PublicURLRejected("数据源地址格式或凭据不符合策略") from None
+    # 字面地址可在派发前直接拒绝。域名解析和实际建连使用同一次传输校验。
+    if policy is not _SourcePolicy.PRIVATE_MIRROR_NO_REDIRECTS:
+        try:
+            ip_address(target.host)
+        except ValueError:
+            pass
+        else:
+            if not public_ip_address(target.host):
+                raise PublicURLRejected("数据源地址指向受限网络")
+    return target
+
+
+async def read_limited_body(response, limit: int) -> bytearray:
+    """先验证响应头，再按原始传输字节计数。完整接收后才交给调用方解码。"""
     if response.headers.get("content-encoding", "identity").lower() != "identity":
-        raise _JSONResponseRejected("JSON 响应使用了未协商的压缩编码")
+        raise _JSONResponseRejected("响应使用了未协商的压缩编码")
     length = response.headers.get("content-length")
-    if length is not None and (
-        not re.fullmatch(r"[0-9]{1,18}", length) or int(length) > _MAX_JSON_RESPONSE_BYTES
-    ):
-        raise _JSONResponseRejected("JSON 响应超过读取上限")
+    if length is not None and (not re.fullmatch(r"[0-9]{1,18}", length) or int(length) > limit):
+        raise _JSONResponseRejected("响应长度无效或超过读取上限")
     body = bytearray()
-    async for block in response.aiter_bytes():
-        if len(body) + len(block) > _MAX_JSON_RESPONSE_BYTES:
-            raise _JSONResponseRejected("JSON 响应超过读取上限")
-        body.extend(block)
+    if response.is_stream_consumed:
+        # HTTPX 的内存响应（包括 MockTransport）已经持有完整的 identity 正文。
+        if len(response.content) > limit:
+            raise _JSONResponseRejected("响应超过读取上限")
+        body.extend(response.content)
+    else:
+        async for block in response.aiter_raw():
+            if len(body) + len(block) > limit:
+                raise _JSONResponseRejected("响应超过读取上限")
+            body.extend(block)
+    if length is not None and len(body) != int(length):
+        raise _JSONResponseRejected("响应正文与声明长度不符")
     return body
 
 
-async def _stream_json_response(client, url, *, follow_redirects=None, **options):
-    # HTTPX 自动跳转会先读完整的 3xx 正文，这里关闭该行为并复用其跳转请求。
-    async with private_httpx_stream(
-        client,
-        "GET",
-        url,
-        follow_redirects=False,
-        extensions={"trace": redact_httpcore_trace},
-        **options,
-    ) as response:
-        next_request = response.next_request
-        follow = (
-            follow_redirects
-            if follow_redirects is not None
-            else (next_request is not None and client.follow_redirects)
-        )
-        if not follow or next_request is None:
-            return response, await _read_json_response(response) if response.is_success else b""
-    for _ in range(client.max_redirects):
-        with suppress_httpx_request_log():
-            response = await client.send(next_request, stream=True, follow_redirects=False)
-        try:
-            next_request = response.next_request
-            if next_request is None:
-                return response, await _read_json_response(response) if response.is_success else b""
-        finally:
-            await response.aclose()
-    raise httpx.TooManyRedirects("JSON 响应重定向次数过多", request=next_request)
+_WIKI_BYTES = 2_000_000
+_FLARE_ENVELOPE_BYTES = 6 * 1024 * 1024
+_WIKI_TOTAL_SECONDS = 135.0
+_WEEKLY_REFRESH_SECONDS = 300.0
+_WEEKLY_FAILURE_SECONDS = 30.0
 
 
 def wm_retry_after_seconds(value, *, now=None, fallback=90.0) -> float:
@@ -1645,6 +1707,10 @@ def wm_retry_after_seconds(value, *, now=None, fallback=90.0) -> float:
 
 class _WikiRetryLater(WarframeAPIError):
     """上游要求退避；本轮不能换传输再次请求同一 wiki。"""
+
+
+class _SourceURLRejected(WarframeAPIError):
+    """候选数据源未通过出站地址策略。"""
 
 
 class _WikiRequestRejected(WarframeAPIError):
@@ -2194,7 +2260,8 @@ class WarframeClient:
         self._proxy = proxy or None
         self._default_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         self._public_clients = set()
-        self._http = httpx.AsyncClient(
+        self._http = _SourceHTTPClient(
+            public_client=self._public_source_client,
             timeout=httpx.Timeout(timeout),
             follow_redirects=True,
             headers=self._default_headers,
@@ -2211,6 +2278,9 @@ class WarframeClient:
         self._riven_tables = OrderedDict()
         self._riven_table_lock = asyncio.Lock()
         self._weekly_locks = {plat: asyncio.Lock() for plat in set(_DE_RIVEN_PLATFORM.values())}
+        self._weekly_tasks = {}
+        self._weekly_forced = set()
+        self._weekly_cooldowns = {}
         self._wm_lock = asyncio.Lock()
         self._wm_last = -math.inf
         self._wm_slots = asyncio.Semaphore(3)
@@ -2417,7 +2487,7 @@ class WarframeClient:
                         row["url"] = f"{parts.scheme}://{host}" + (
                             f":{parts.port}" if parts.port else ""
                         )
-                    timeout = 8.0 if de_probe else self._http.timeout
+                    timeout = 8.0 if de_probe else self._http.timeout.read
                     headers = _ORACLE_HEADERS if target == "community" else None
                     if target == "community":
                         left = deadline - time.monotonic()
@@ -2438,31 +2508,20 @@ class WarframeClient:
                             }
                             url += f"&cb={int(time.time() // 60)}"
                     if target == "wiki":
-                        await self._wiki_wait(url)
-                        timeout = 10.0
+                        wiki_deadline = time.monotonic() + _WIKI_TOTAL_SECONDS
+                        await _wait_with_timeout(self._wiki_wait(url), _WIKI_TOTAL_SECONDS)
+                        timeout = min(10.0, max(0, wiki_deadline - time.monotonic()))
                         headers = {"Accept": "application/json, text/plain;q=0.9"}
-                    request_options = {}
-                    if (
-                        custom
-                        or target in {"wiki", "market"}
-                        or (target == "community" and urlsplit(url).hostname == "api.github.com")
-                    ):
-                        request_options["follow_redirects"] = False
+                    policy = _source_policy(
+                        mirror=custom,
+                        allow_private=allows_private,
+                        redirects=target not in {"wiki", "market"}
+                        and urlsplit(url).hostname != "api.github.com",
+                    )
                     try:
-                        self._ensure_open()
-                        async with (
-                            self._source_client(
-                                public_only=custom and not allows_private
-                            ) as client,
-                            private_httpx_stream(
-                                client,
-                                "GET",
-                                url,
-                                headers=headers,
-                                timeout=timeout,
-                                **request_options,
-                            ) as response,
-                        ):
+                        async with self._source_stream(
+                            url, policy, headers=headers, timeout=timeout
+                        ) as response:
                             self._ensure_open()
                             row["status"] = response.status_code
                             if target == "market" and (
@@ -2487,16 +2546,24 @@ class WarframeClient:
                                     allow_challenge=True,
                                 )
                             response.raise_for_status()
+                            if target == "wiki":
+                                await read_limited_body(response, _WIKI_BYTES)
                             row["ok"] = 200 <= response.status_code < 300
-                    except (_WikiRetryLater, _WikiRequestRejected):
+                    except (
+                        _WikiRetryLater,
+                        _WikiRequestRejected,
+                        PublicURLRejected,
+                        _JSONResponseRejected,
+                    ):
                         raise
                     except Exception:
                         self._ensure_open()
                         if target != "wiki" or not self.flare_enabled:
                             raise
-                        await self.fetch_via_flaresolver(
-                            url, ttl=0, cache_result=False, probe_only=True
-                        )
+                        with anyio.fail_after(max(0, wiki_deadline - time.monotonic())):
+                            await self.fetch_via_flaresolver(
+                                url, ttl=0, cache_result=False, probe_only=True
+                            )
                         row["ok"] = True
                         row["status"] = None
                         row["via"] = "flaresolverr"
@@ -2504,7 +2571,7 @@ class WarframeClient:
                 except PublicURLRejected:
                     row.update(
                         url="",
-                        error="自填地址指向受限网络，未发送请求",
+                        error="数据源地址或跳转指向受限网络，本通道已停止",
                         skipped_reason="private_url",
                     )
                 except Exception as exc:  # noqa: BLE001 - 对外只给脱敏摘要
@@ -2546,6 +2613,7 @@ class WarframeClient:
             for name in ("_rank_crawl_task", "_riven_rt_crawl_task")
             if (task := getattr(self, name, None)) is not None and not task.done()
         ]
+        crawls.extend(self._weekly_tasks.values())
         for task in crawls:
             task.cancel()
         try:
@@ -2565,11 +2633,8 @@ class WarframeClient:
         return self._http
 
     @asynccontextmanager
-    async def _source_client(self, *, public_only: bool):
+    async def _public_source_client(self):
         self._ensure_open()
-        if not public_only:
-            yield self._http
-            return
         client = httpx.AsyncClient(
             transport=public_url_transport(self._proxy),
             trust_env=False,
@@ -2585,6 +2650,69 @@ class WarframeClient:
                 await client.aclose()
             finally:
                 self._public_clients.discard(client)
+
+    @asynccontextmanager
+    async def _source_stream(self, url, policy, *, timeout=None, headers=None, params=None):
+        target = _source_url(url, policy)
+        headers = httpx.Headers(headers)
+        headers["Accept-Encoding"] = "identity"
+        budget = self._http.timeout.read if timeout is None else timeout
+        try:
+            with anyio.fail_after(budget):
+                for hop in range(6):
+                    self._ensure_open()
+                    async with private_httpx_stream(
+                        self._http,
+                        "GET",
+                        str(target),
+                        headers=headers,
+                        params=params,
+                        timeout=budget,
+                        follow_redirects=False,
+                        extensions={"trace": redact_httpcore_trace, "source_policy": policy},
+                    ) as response:
+                        if (
+                            policy is not _SourcePolicy.PUBLIC_REDIRECTS
+                            or not response.has_redirect_location
+                        ):
+                            yield response
+                            return
+                        if hop == 5:
+                            raise PublicURLRejected("数据源重定向次数过多")
+                        location = response.headers["Location"]
+                        next_target = _source_url(
+                            urljoin(str(response.request.url), location), policy
+                        )
+                        if target.scheme == "https" and next_target.scheme != "https":
+                            raise PublicURLRejected("数据源重定向降低了连接安全性")
+                        if (target.scheme, target.netloc) != (
+                            next_target.scheme,
+                            next_target.netloc,
+                        ):
+                            headers = httpx.Headers(
+                                {
+                                    k: v
+                                    for k, v in headers.items()
+                                    if k.lower()
+                                    in {
+                                        "accept",
+                                        "accept-encoding",
+                                        "accept-language",
+                                        "user-agent",
+                                    }
+                                }
+                            )
+                        target, params = next_target, None
+        except TimeoutError:
+            raise httpx.ReadTimeout("数据源响应超时") from None
+
+    async def _source_text(self, url, *, timeout=None):
+        async with self._source_stream(
+            url, _SourcePolicy.PUBLIC_REDIRECTS, timeout=timeout
+        ) as response:
+            response.raise_for_status()
+            raw = await read_limited_body(response, _MAX_JSON_RESPONSE_BYTES)
+            return raw.decode(response.encoding or "utf-8")
 
     # ------------------------------------------------------------------
     # 底层请求：带缓存、重试与指数退避
@@ -2623,8 +2751,6 @@ class WarframeClient:
             key += "|de-mirror-private" if allow_private else "|de-mirror-public"
         if community_mirror:
             key += f"|{url}|{'private' if allow_private else 'public'}"
-        request_headers = httpx.Headers(headers)
-        request_headers["Accept-Encoding"] = "identity"
 
         # 按URL归属兜底，避免新增入口遗漏标志；比较origin及路径边界，拒绝伪前缀。
         def normalized_origin(parts):
@@ -2660,31 +2786,26 @@ class WarframeClient:
                 try:
                     # httpx 收到取消后仍可能等待连接清理。为单次请求设置超时，
                     # 避免单条社区通道耗尽总预算。
-                    kw = {"timeout": timeout} if timeout is not None else {}
-                    if wm_rate_limit or custom_mirror:
-                        kw["follow_redirects"] = False
-                    elif follow_redirects is not None:
-                        kw["follow_redirects"] = follow_redirects
-                    ensure_open()
                     if wm_rate_limit:
                         await self._wm_acquire(auction_search, timeout)
                     try:
-                        ensure_open()
-                        public_only = custom_mirror and not (
-                            allow_private and self.allow_private_urls
+                        policy = _source_policy(
+                            mirror=custom_mirror,
+                            allow_private=allow_private and self.allow_private_urls,
+                            redirects=not wm_rate_limit and follow_redirects is not False,
                         )
-                        async with self._source_client(public_only=public_only) as client:
-                            request = _stream_json_response(
-                                client, url, params=params, headers=request_headers, **kw
+                        async with self._source_stream(
+                            url,
+                            policy,
+                            params=params,
+                            headers=headers,
+                            timeout=timeout,
+                        ) as resp:
+                            body = (
+                                await read_limited_body(resp, _MAX_JSON_RESPONSE_BYTES)
+                                if resp.is_success
+                                else b""
                             )
-                            if custom_mirror:
-                                budget = timeout if timeout is not None else client.timeout.read
-                                try:
-                                    resp, body = await _wait_with_timeout(request, timeout=budget)
-                                except asyncio.TimeoutError:
-                                    raise httpx.ReadTimeout("自填数据源响应超时") from None
-                            else:
-                                resp, body = await request
                         ensure_open()
                     finally:
                         if wm_rate_limit:
@@ -2759,12 +2880,12 @@ class WarframeClient:
                 except WarframeAPIError:
                     raise
                 except PublicURLRejected as exc:
-                    if de_mirror:
-                        raise _DEWorldstateRejected("DE 镜像地址受限，未发送请求") from exc
-                    raise
+                    if de_request:
+                        raise _DEWorldstateRejected("DE 数据源地址受限，本轮停止获取") from exc
+                    raise _SourceURLRejected("数据源未通过网络策略") from exc
                 except httpx.InvalidURL:
-                    if de_mirror:
-                        raise _DEWorldstateRejected("DE 镜像地址格式错误") from None
+                    if de_request:
+                        raise _DEWorldstateRejected("DE 数据源地址格式错误") from None
                     raise
                 except (httpx.HTTPError, UnicodeDecodeError) as exc:
                     last_exc = exc
@@ -4050,9 +4171,7 @@ class WarframeClient:
     async def _fetch_incursions(self, day: int) -> dict:
         url = "https://browse.wf/sp-incursions.txt"
         try:
-            r = await self._http.get(url, timeout=15.0, headers={"User-Agent": USER_AGENT})
-            r.raise_for_status()
-            txt = r.text
+            txt = await self._source_text(url, timeout=15.0)
         except Exception:  # noqa: BLE001 - 取不到就降级为空
             return {}
         nodes: list[str] = []
@@ -5555,11 +5674,6 @@ class WarframeClient:
         """
         plat = _de_riven_platform(platform)
         self._ensure_open()
-        async with self._weekly_locks[plat]:
-            return await self._de_weekly_snapshot(plat, force)
-
-    async def _de_weekly_snapshot(self, plat, force):
-        self._ensure_open()
         name = RIVEN_WEEKLY_NAME if plat == "PC" else f"_cache/riven_weekly_{plat.lower()}.json"
 
         def valid_entries(rows):
@@ -5589,27 +5703,62 @@ class WarframeClient:
                 and valid_entries(entries)
             )
 
-        if not force:
-            snap = await self._read_snapshot(name)
-            if cache_ok(snap):
-                return snap
-            if plat != "PC":
-                # 兼容旧版本写在共用文件中的主机快照；只复制匹配的平台，不动PC文件。
-                legacy = await self._read_snapshot(RIVEN_WEEKLY_NAME)
-                if cache_ok(legacy):
-                    self._ensure_open()
-                    await self._write_snapshot(name, legacy)
-                    return legacy
+        async with self._weekly_locks[plat]:
+            task = self._weekly_tasks.get(plat)
+            if task is None:
+                if (
+                    force
+                    and (entry := self._weekly_cooldowns.get(plat))
+                    and time.monotonic() < entry[0]
+                ):
+                    if entry[1] is None:
+                        raise WarframeAPIError("DE 周报刷新暂时失败，请稍后再试")
+                    return {**entry[1], "refresh_cached": True}
+                if not force:
+                    snap = await self._read_snapshot(name)
+                    if cache_ok(snap):
+                        return snap
+                    if plat != "PC":
+                        # 兼容旧版本写在共用文件中的主机快照；只复制匹配的平台，不动PC文件。
+                        legacy = await self._read_snapshot(RIVEN_WEEKLY_NAME)
+                        if cache_ok(legacy):
+                            self._ensure_open()
+                            await self._write_snapshot(name, legacy)
+                            return legacy
+                self._ensure_open()
+                task = asyncio.create_task(self._refresh_weekly(plat, name, valid_entries))
+                self._weekly_tasks[plat] = task
+                task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            if force:
+                self._weekly_forced.add(plat)
+        return await asyncio.shield(task)
+
+    async def _refresh_weekly(self, plat, name, valid_entries):
+        result = None
+        try:
+            result = await self._download_weekly(plat, name, valid_entries)
+            return result
+        finally:
+            if plat in self._weekly_forced:
+                self._weekly_forced.remove(plat)
+                delay = (
+                    _WEEKLY_REFRESH_SECONDS
+                    if result and not result.get("fallback_from")
+                    else _WEEKLY_FAILURE_SECONDS
+                )
+                self._weekly_cooldowns[plat] = (time.monotonic() + delay, result)
+            self._weekly_tasks.pop(plat, None)
+
+    async def _download_weekly(self, plat, name, valid_entries):
         try:
             self._ensure_open()
-            resp = await self._http.get(DE_RIVEN_WEEKLY.format(plat=plat))
-            resp.raise_for_status()
-            entries = await asyncio.to_thread(lambda: parse_de_riven_weekly(resp.text))
+            raw = await self._source_text(DE_RIVEN_WEEKLY.format(plat=plat))
+            entries = await asyncio.to_thread(parse_de_riven_weekly, raw)
             if not valid_entries(entries):
                 raise ValueError("周报缺少有效的紫卡交易记录")
         except Exception as exc:
             if plat != "PC":
-                fallback = await self.de_weekly_rivens("pc", force=force)
+                fallback = await self.de_weekly_rivens("pc", force=plat in self._weekly_forced)
                 return {**fallback, "fallback_from": plat}
             raise WarframeAPIError(f"DE 紫卡周报拉取失败：{exc}") from exc
         snap = {"fetched": time.time(), "platform": plat, "entries": entries}
@@ -6464,7 +6613,7 @@ class WarframeClient:
     def _wiki_source_text(raw: str) -> str:
         import html
 
-        if not isinstance(raw, str) or not raw.strip() or len(raw.encode("utf-8")) > 2_000_000:
+        if not isinstance(raw, str) or not raw.strip() or len(raw.encode("utf-8")) > _WIKI_BYTES:
             raise WarframeAPIError("wiki 源正文为空或超过大小上限")
         # JSON/普通 wikitext 中也可能有 <pre>；只解包浏览器返回的外层 HTML。
         wrapper = re.match(r"\s*(?:<!doctype\s+html|<html(?:\s|>)|<pre(?:\s|>))", raw, re.I)
@@ -6561,13 +6710,16 @@ class WarframeClient:
     def _wiki_cached(cache, url, ttl):
         if ttl > 0 and (entry := cache.get(url)) is not None:
             saved, deadline, body = entry
+            if not isinstance(body, str) or len(body.encode("utf-8")) > _WIKI_BYTES:
+                cache.pop(url, None)
+                return None
             if time.time() < min(deadline, saved + ttl):
                 cache[url] = cache.pop(url)
                 return body
         return None
 
     def _cache_wiki_body(self, cache, url, ttl, body):
-        if ttl <= 0:
+        if ttl <= 0 or len(body.encode("utf-8")) > _WIKI_BYTES:
             return
         now = time.time()
         cache.pop(url, None)
@@ -6585,6 +6737,17 @@ class WarframeClient:
         self, url: str, ttl: int = TTL_FLARE, *, validator: Optional[Callable[[str], None]] = None
     ) -> str:
         """普通 HTTP 优先，失败且开关允许时才用 FS；两路都通过正文校验才缓存。"""
+        with anyio.fail_after(_WIKI_TOTAL_SECONDS):
+            return await self._fetch_wiki_source(url, ttl, validator)
+
+    @staticmethod
+    def _wiki_time_left():
+        remaining = anyio.current_effective_deadline() - anyio.current_time()
+        if remaining <= 0:
+            raise _WikiRequestRejected("Wiki 获取超过总时限")
+        return remaining
+
+    async def _fetch_wiki_source(self, url, ttl, validator):
         self._ensure_open()
         url = self._wiki_request_url(url)
         cache = self._wiki_source_cache
@@ -6610,23 +6773,33 @@ class WarframeClient:
         await self._wiki_wait(url)
         retry_after = ""
         try:
-            response = await self._http.get(
+            async with private_httpx_stream(
+                self._http,
+                "GET",
                 url,
                 timeout=10.0,
-                headers={"Accept": "application/json, text/plain;q=0.9"},
+                headers={
+                    "Accept": "application/json, text/plain;q=0.9",
+                    "Accept-Encoding": "identity",
+                },
                 follow_redirects=False,
-            )
-            self._ensure_open()
-            retry_after = response.headers.get("Retry-After", "")
-            self._wiki_check_response(
-                url, response.status_code, response.headers, response.text, allow_challenge=True
-            )
-            response.raise_for_status()
-            text = validate(response.text)
+            ) as response:
+                self._ensure_open()
+                retry_after = response.headers.get("Retry-After", "")
+                self._wiki_check_response(
+                    url, response.status_code, response.headers, allow_challenge=True
+                )
+                response.raise_for_status()
+                raw = await read_limited_body(response, _WIKI_BYTES)
+                body = raw.decode(response.encoding or "utf-8")
+                self._wiki_check_response(
+                    url, response.status_code, response.headers, body, allow_challenge=True
+                )
+                text = validate(body)
         except _WikiRetryLater:
             self._wiki_defer(url, retry_after)
             raise
-        except _WikiRequestRejected:
+        except (_WikiRequestRejected, _JSONResponseRejected):
             raise
         except Exception as exc:  # noqa: BLE001 - 连接/正文失败才允许 FS 接力
             self._ensure_open()
@@ -6639,6 +6812,7 @@ class WarframeClient:
                 self._wiki_defer(url)
                 raise
         self._ensure_open()
+        self._wiki_time_left()
         self._cache_wiki_body(cache, url, ttl, text)
         return text
 
@@ -6675,6 +6849,10 @@ class WarframeClient:
         未配置 FlareSolverr（连接失败）时抛 WarframeAPIError，由调用方降级。
         结果按 URL 做 TTL 内存缓存（FlareSolverr 一次求解要数秒，别反复打）。
         """
+        with anyio.fail_after(_WIKI_TOTAL_SECONDS):
+            return await self._fetch_flare(url, ttl, cache_result, probe_only)
+
+    async def _fetch_flare(self, url, ttl, cache_result, probe_only):
         url = self._wiki_request_url(url)
         if cache_result:
             hit = self._wiki_cached(self._flare_cache, url, ttl)
@@ -6682,13 +6860,28 @@ class WarframeClient:
                 return hit
 
         async def _post(base: str, payload: dict) -> dict:
-            if probe_only:
-                self._ensure_open()
-            r = await self._http.post(base, json=payload, timeout=120.0, follow_redirects=False)
-            if payload.get("cmd") == "request.get":
-                self._wiki_check_response(url, r.status_code, getattr(r, "headers", {}))
-            r.raise_for_status()
-            return r.json()
+            self._ensure_open()
+            remaining = self._wiki_time_left()
+            if payload["cmd"] != "request.get":
+                await self._flare_control(base, payload, min(60.0, remaining))
+                return {}
+            payload["maxTimeout"] = min(self._FLARE_MAX_TIMEOUT, max(1, int(remaining * 1000)))
+            async with private_httpx_stream(
+                self._http,
+                "POST",
+                base,
+                json=payload,
+                timeout=min(120.0, remaining),
+                follow_redirects=False,
+                headers={"Accept-Encoding": "identity"},
+            ) as response:
+                self._wiki_check_response(url, response.status_code, response.headers)
+                response.raise_for_status()
+                try:
+                    raw = await read_limited_body(response, _FLARE_ENVELOPE_BYTES)
+                except _JSONResponseRejected as exc:
+                    raise _WikiRequestRejected(str(exc)) from exc
+                return json.loads(raw)
 
         async def _recreate_session(base: str) -> None:
             # ★ 会话重建必须 destroy→create：对已存在的同名会话，
@@ -6706,7 +6899,6 @@ class WarframeClient:
                 "cmd": "request.get",
                 "url": url,
                 "session": self._FLARE_SESSION,
-                "maxTimeout": self._FLARE_MAX_TIMEOUT,
             }
             for attempt in range(1 if probe_only else 2):
                 await self._wiki_wait(url)
@@ -6726,6 +6918,10 @@ class WarframeClient:
                 if solution is not None and not isinstance(solution, dict):
                     raise _WikiRequestRejected("FlareSolverr 源站响应结构无效")
                 if solution is not None:
+                    self._wiki_check_response(url, solution.get("status"), solution.get("headers"))
+                    body = solution.get("response")
+                    if isinstance(body, str) and len(body.encode("utf-8")) > _WIKI_BYTES:
+                        raise _WikiRequestRejected("FlareSolverr 源正文超过大小上限")
                     self._wiki_check_response(
                         url,
                         solution.get("status"),
@@ -6785,6 +6981,8 @@ class WarframeClient:
             raise WarframeAPIError(
                 f"FlareSolverr 不可用/求解失败（{err_msg or last_err or data.get('message')}）"
             )
+        self._ensure_open()
+        self._wiki_time_left()
         html = data["solution"]["response"]
         if cache_result:
             self._cache_wiki_body(self._flare_cache, url, ttl, html)
@@ -6794,6 +6992,18 @@ class WarframeClient:
     def flare_enabled(self) -> bool:
         """面板开关状态（仅控制 HTTP 失败后的 FlareSolverr 接力）。"""
         return self._flare_enabled
+
+    async def _flare_control(self, base, payload, timeout):
+        async with private_httpx_stream(
+            self._http,
+            "POST",
+            base,
+            json=payload,
+            timeout=timeout,
+            follow_redirects=False,
+            headers={"Accept-Encoding": "identity"},
+        ) as response:
+            response.raise_for_status()
 
     async def flare_reachable(self, timeout: float = 6.0) -> bool:
         """轻量探测：任一候选地址能应答 ``sessions.list`` 即视为「已部署可连」。
@@ -6807,13 +7017,16 @@ class WarframeClient:
         candidates = ([self._flare_url] if self._flare_url else []) + [
             u for u in self._flare_urls if u != self._flare_url
         ]
+        deadline = time.monotonic() + timeout
         for base in candidates:
             try:
-                r = await self._http.post(base, json={"cmd": "sessions.list"}, timeout=timeout)
-                if r.status_code < 500:
-                    self._flare_url = base
-                    return True
-            except Exception:  # noqa: BLE001 - 换下一个候选
+                await _wait_with_timeout(
+                    self._flare_control(base, {"cmd": "sessions.list"}, timeout),
+                    max(0, deadline - time.monotonic()),
+                )
+                self._flare_url = base
+                return True
+            except Exception:
                 continue
         return False
 
@@ -6838,20 +7051,16 @@ class WarframeClient:
         candidates = ([self._flare_url] if self._flare_url else []) + [
             u for u in self._flare_urls if u != self._flare_url
         ]
+        deadline = time.monotonic() + _WIKI_TOTAL_SECONDS
         for base in candidates:
             try:
-                r = await self._http.post(
-                    base,
-                    json={"cmd": "sessions.destroy", "session": self._FLARE_SESSION},
-                    timeout=60.0,
-                )
-                r.raise_for_status()
-                r2 = await self._http.post(
-                    base,
-                    json={"cmd": "sessions.create", "session": self._FLARE_SESSION},
-                    timeout=60.0,
-                )
-                r2.raise_for_status()
+                for cmd in ("sessions.destroy", "sessions.create"):
+                    await _wait_with_timeout(
+                        self._flare_control(
+                            base, {"cmd": cmd, "session": self._FLARE_SESSION}, 60.0
+                        ),
+                        max(0, deadline - time.monotonic()),
+                    )
                 self._flare_url = base
                 return True
             except Exception:  # noqa: BLE001 - 换下一个候选
@@ -7769,8 +7978,8 @@ class WarframeClient:
                 logger.info("[sdjk] 社区快照通道 %s 内容不可用（%s）：%s", host(url), name, exc)
                 report_failure("invalid_content", host(url), message="社区快照结构不合法")
                 continue
-            except PublicURLRejected:
-                report_failure("private_url", message="自填地址受限，未发送请求")
+            except _SourceURLRejected:
+                report_failure("private_url", message="数据源地址或跳转未通过网络策略")
                 continue
             except Exception as exc:  # noqa: BLE001
                 if generation != self._community_generation:
@@ -7894,11 +8103,8 @@ class WarframeClient:
     async def _wfhelper_valence_parsed(self) -> Optional[dict]:
         """WFHelper 元素加成（开关打开时才调用）；取不到 / 校验不过返回 None。"""
         try:
-            r = await self._http.get(
-                WFHELPER_VALENCE_URL, timeout=15.0, headers={"User-Agent": USER_AGENT}
-            )
-            r.raise_for_status()
-            return parse_wfhelper_valence(r.json())
+            data = await self._fetch_json(WFHELPER_VALENCE_URL, ttl=0, timeout=15.0, retries=0)
+            return parse_wfhelper_valence(data)
         except Exception as exc:  # noqa: BLE001 - 第三方通道失败只降级，不阻断
             logger.info("[sdjk] WFHelper 元素加成不可用（%s），改用社区快照", exc)
             return None

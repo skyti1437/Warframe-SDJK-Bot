@@ -1346,7 +1346,15 @@ SETTINGS_GROUPS = [
             "wiki_link_source",
         ],
     ),
-    ("QQ", ["qq_markdown_cards", "qq_merge_image_actions"]),
+    (
+        "QQ",
+        [
+            "qq_markdown_cards",
+            "qq_merge_image_actions",
+            "qq_price_detail_url",
+            "qq_price_cover_url",
+        ],
+    ),
     ("Telegram / Discord / Slack / KOOK", ["text_chunk_limit"]),
     ("推送", ["push_interval", "digest_timezone"]),
     # 视觉模型按读图角色分组；装备文字渠道留空时继承识卡主读。
@@ -1366,6 +1374,7 @@ SETTINGS_GROUPS = [
         [
             "damage_engine_mode",
             "damage_engine_url",
+            "damage_engine_network_policy",
             "damage_engine_portable_port",
             "damage_engine_portable_bundle_sha256",
             "damage_engine_token",
@@ -1387,6 +1396,8 @@ PLATFORM_LABELS = {
 FIELD_PLATFORMS = {
     "qq_markdown_cards": ["qq_official"],
     "qq_merge_image_actions": ["qq_official"],
+    "qq_price_detail_url": ["qq_official"],
+    "qq_price_cover_url": ["qq_official"],
     "text_chunk_limit": ["telegram", "discord", "slack", "kook"],
 }
 # 面板内部流程管理的键，不作为普通设置项列出。
@@ -1996,6 +2007,27 @@ def coerce_setting(spec: dict, value: Any, *, key: str = "") -> Any:
         raise _FieldError("invalid_choice", f"只能是 {' / '.join(map(str, opts))}", choices=opts)
     if len(v) > 2000:
         raise _FieldError("too_long", "太长", limit=2000)
+    if key in {"qq_price_detail_url", "qq_price_cover_url"} and v:
+        from .qq_price_card import price_card_url
+
+        if not price_card_url(v, "item"):
+            raise _FieldError("price_card_url", "请填写有效的公网 HTTPS 地址，物品标识仅可用于路径")
+    if key == "proxy" and v:
+        import httpx
+
+        try:
+            parts = urlsplit(v)
+            if (
+                parts.scheme not in {"http", "https", "socks5", "socks5h"}
+                or not parts.hostname
+                or parts.port == 0
+                or parts.path not in ("", "/")
+                or any(c.isspace() or ord(c) < 32 or c in "\\?#\x7f" for c in v)
+            ):
+                raise ValueError
+            httpx.Proxy(v)
+        except (ValueError, httpx.InvalidURL):
+            raise _FieldError("proxy_url", "请输入有效的 HTTP(S) 或 SOCKS5 代理地址") from None
     if key == "damage_engine_url":
         try:
             return damage_engine.engine_url(v or damage_engine.DEFAULT_URL)
@@ -2047,6 +2079,7 @@ class WebPanel:
         self._ocr_check_lock = asyncio.Lock()
         self._asset_imports: set[str] = set()
         self._data_test_cache: dict[str, tuple[float, tuple, dict]] = {}
+        self._compare_preparing: dict[str, asyncio.Task | None] = {}
         self._compare_jobs: dict[str, dict] = {}
         self._compare_results: dict[str, dict] = {}
         self._compare_task: Optional[asyncio.Task] = None
@@ -2284,6 +2317,11 @@ class WebPanel:
                 if job["state"] != "running":
                     self._drop_compare_snapshot(token, job)
             pending = set(self._render_tasks) | set(self._overview_scans.values())
+            for token, worker in list(self._compare_preparing.items()):
+                if worker is None:
+                    del self._compare_preparing[token]
+                else:
+                    pending.add(asyncio.shield(worker))
             for task in (*self._operations, self._compare_task, self._font_task):
                 if task is not None and not task.done():
                     task.cancel()
@@ -3661,6 +3699,9 @@ class WebPanel:
         code = re.search(r"\b[45]\d{2}\b", str(exc))
         return f"{type(exc).__name__}" + (f"（HTTP {code[0]}）" if code else "")
 
+    def _reserve_panel_vision_call(self, provider) -> bool:
+        return self.p.reserve_vision_provider_budget(self.p.vision_provider_budget_key(provider))
+
     async def _test_vision_live(self, route: str = "compat") -> dict:
         """只测选定任务渠道的连通性；逐个发送、成功即停，不执行识别竞速。"""
         if not isinstance(route, str) or route not in _VISION_ROUTES:
@@ -3697,6 +3738,9 @@ class WebPanel:
                 audit["not_sent_reason"] = "panel_closed"
                 return {"ok": False, "detail": "面板已停用，未继续发送", **audit}
             pid = public_error_text(self._pid(prov))
+            if not self._reserve_panel_vision_call(prov):
+                audit["not_sent_reason"] = "provider_budget"
+                return {"ok": False, "detail": "渠道账号调用额度已用完", **audit}
             audit["attempted"] += 1
             audit["not_sent_provider_ids"] = info["selected_provider_ids"][audit["attempted"] :]
             audit["sent"] = True
@@ -4720,14 +4764,32 @@ class WebPanel:
         """仅冻结本次图片和指令；不保存方案、不发送模型。"""
         if (g := self._gone()) is not None:
             return {**g, "ok": False, "attempted": 0, "actual_http_requests": 0}
-        body = await self._body()
-        if (g := self._gone()) is not None:
-            return {**g, "ok": False, "attempted": 0, "actual_http_requests": 0}
         self._compare_prune()
-        if len(self._compare_jobs) >= 4:
+        if len(self._compare_preparing) + len(self._compare_jobs) >= 4:
             return self._compare_error(
                 "prepare_capacity", "最多保留四个待执行对比，请执行或释放后再准备"
             )
+        token = uuid.uuid4().hex
+        self._compare_preparing[token] = None
+        try:
+            return await self._prepare_compare_snapshot(token)
+        finally:
+            worker = self._compare_preparing.get(token)
+            if worker is None or worker.done():
+                self._compare_preparing.pop(token, None)
+            else:
+                # 请求取消只结束等待；直到图片线程退出，该请求仍占一个名额。
+                def release(future):
+                    if not future.cancelled():
+                        future.exception()
+                    self._compare_preparing.pop(token, None)
+
+                worker.add_done_callback(release)
+
+    async def _prepare_compare_snapshot(self, token):
+        body = await self._body()
+        if self.closed:
+            return self._compare_error("closed", "面板已关闭")
         task, pid = body.get("task"), body.get("provider_id")
         if not isinstance(task, str) or task not in TASKS or not isinstance(pid, str):
             return _panel_error(
@@ -4782,7 +4844,9 @@ class WebPanel:
                     status=None,
                     ok=False,
                 )
-            prepared = await asyncio.to_thread(prepare_image, body.get("image"), task)
+            worker = asyncio.create_task(asyncio.to_thread(prepare_image, body.get("image"), task))
+            self._compare_preparing[token] = worker
+            prepared = await asyncio.shield(worker)
         except (ValueError, OSError):
             return _panel_error(
                 "comparison.invalid_input",
@@ -4792,10 +4856,6 @@ class WebPanel:
             )
         if (g := self._gone()) is not None:
             return {**g, "ok": False, "attempted": 0, "actual_http_requests": 0}
-        self._compare_prune()
-        if len(self._compare_jobs) >= 4:
-            return self._compare_error("prepare_capacity", "对比任务已满，请执行或释放后重试")
-        token = uuid.uuid4().hex
         info = {
             "ok": True,
             "token": token,
@@ -4883,6 +4943,7 @@ class WebPanel:
                         job["original"],
                         job["candidate"],
                         allowed=lambda: not self.closed,
+                        reserve_budget=self._reserve_panel_vision_call,
                     )
                     job["result"] = {
                         **result,
@@ -5247,7 +5308,7 @@ class WebPanel:
                     continue
                 seen.add(k)
                 spec = schema[k]
-                secret = k == "damage_engine_token"
+                secret = spec.get("secret") is True
                 kind = spec.get("type", "string")
                 default = spec.get("default")
                 value = cfg.get(k, default)
@@ -5283,9 +5344,9 @@ class WebPanel:
                             else {}
                         ),
                         "provider": spec.get("_special") == "select_provider",
-                        "default": default,
+                        "default": None if secret else default,
                         "value": None if secret else value,
-                        **({"secret": True, "configured": bool(cfg.get(k))} if secret else {}),
+                        **({"secret": True, "configured": bool(value)} if secret else {}),
                         "reload": k in RELOAD_KEYS,
                         "platforms": FIELD_PLATFORMS.get(k, []),
                     }
@@ -5798,6 +5859,20 @@ class WebPanel:
                             )
                         }
                     )
+            network_keys = (
+                "damage_engine_url",
+                "damage_engine_token",
+                "damage_engine_network_policy",
+            )
+            if clean.keys() & set(network_keys):
+                valid, reason = damage_engine.validate_damage_engine_network_config(
+                    *(clean.get(k, conf.get(k, schema[k]["default"])) for k in network_keys)
+                )
+                if not valid:
+                    field = next(k for k in network_keys if k in clean)
+                    return _settings_errors(
+                        {field: _FieldError(reason, str(damage_engine._policy_error(reason)))}
+                    )
             saved = sorted(clean)
             if "default_language" in clean:
                 clean[PANEL_LANGUAGE_INITIALIZED] = True
@@ -5828,6 +5903,7 @@ class WebPanel:
             key: clean[key]
             for key in clean.keys()
             & {"community_data_url", "damage_engine_mode", "damage_engine_url"}
+            if schema[key].get("secret") is not True
         }
         if normalized:
             result["values"] = normalized

@@ -5,12 +5,13 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.commands.riven import RivenCommands
 from core.commands.scan import ScanCommands
+from core.commands import vision
 from core.commands.vision import VisionCommands
 
 
@@ -332,6 +333,274 @@ class IsolationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(last, {"user": replacement} if newer else {})
             self.assertFalse(host._ocr_busy)
         self.assertEqual(host.local_ocr.recognize.await_count, 2)
+
+    async def test_cloud_failure_cooldown_starts_at_completion(self):
+        event = SimpleNamespace(unified_msg_origin="room", sender="user")
+        for failure in ("empty", "parse", "timeout", "error"):
+            with self.subTest(failure=failure):
+                host = Host(
+                    {
+                        "vision_routes_isolated": True,
+                        "vision_provider_id_riven": "riven",
+                        "vision_provider_id_line": "missing",
+                        "scan_cooldown": 60,
+                    }
+                )
+                now = [10.0]
+
+                async def chat(**kwargs):
+                    now[0] += 80
+                    if failure == "timeout":
+                        raise asyncio.TimeoutError
+                    if failure == "error":
+                        raise RuntimeError
+                    return SimpleNamespace(completion_text="{" if failure == "parse" else "")
+
+                provider = host.providers["riven"]
+                provider.text_chat = AsyncMock(side_effect=chat)
+                with patch.object(vision, "time", SimpleNamespace(monotonic=lambda: now[0])):
+                    await host._h_riven_analysis(SimpleNamespace(content=[]), event, "pc")
+                    self.assertEqual(host._vision_last("riven"), {"user": 90})
+                    self.assertIsNotNone(host._vision_gate(event, "紫卡", task="riven")[0])
+                    provider.text_chat.assert_awaited_once()
+
+    async def test_scan_cancel_before_and_after_dispatch_fences_children(self):
+        event = SimpleNamespace(unified_msg_origin="room", sender="user")
+        for dispatched in (False, True):
+            host = Host({"scan_cooldown": 60})
+            provider = host.providers["scan"]
+            entered, release = asyncio.Event(), asyncio.Event()
+            children = []
+
+            async def late():
+                await release.wait()
+                await vision._vision_chat(provider, prompt="late")
+
+            async def extract(image):
+                children.append(asyncio.create_task(late()))
+                if dispatched:
+                    await vision._vision_chat(provider, prompt="first")
+                entered.set()
+                await asyncio.Future()
+
+            host._extract_loadout_validated = extract
+            now = [1.0]
+            with patch.object(vision, "time", SimpleNamespace(monotonic=lambda: now[0])):
+                task = asyncio.create_task(host._h_scan(SimpleNamespace(content=[]), event, "pc"))
+                await asyncio.wait_for(entered.wait(), 1)
+                now[0] = 80.0
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await children[0]
+            self.assertEqual(len(provider.calls), int(dispatched))
+            self.assertEqual(host._ocr_last, {"user": 80.0} if dispatched else {})
+            self.assertFalse(host._ocr_busy)
+
+    async def test_dual_read_and_local_fallback_charge_the_shared_account(self):
+        event = SimpleNamespace(unified_msg_origin="room", sender="user")
+        for fallback, expected in ((None, 2), (True, 2), (False, 0)):
+            with self.subTest(fallback=fallback):
+                host = Host(
+                    {
+                        "vision_routes_isolated": True,
+                        "vision_provider_id_riven": "riven",
+                        "vision_provider_id_line": "line",
+                        "riven_local_cloud_fallback": fallback,
+                    }
+                )
+                providers = [host.providers[k] for k in ("riven", "line")]
+                for provider in providers:
+                    provider.provider_config = {"provider_source_id": "same-account"}
+                    provider.text_chat = AsyncMock(return_value=SimpleNamespace(completion_text=""))
+                if fallback is not None:
+                    host._image_data_urls = AsyncMock(return_value=["data:image/png;base64,eA=="])
+                    host.local_ocr = SimpleNamespace(
+                        status=lambda: {"enabled": True, "ok": True},
+                        recognize=AsyncMock(return_value={"state": "partial"}),
+                    )
+                with patch.dict(vision._VISION_LIMITS, provider=2):
+                    await host._h_riven_analysis(SimpleNamespace(content=[]), event, "pc")
+                    self.assertEqual(sum(p.text_chat.await_count for p in providers), expected)
+                    key = host.vision_provider_budget_key(providers[0])
+                    self.assertEqual(host.reserve_vision_provider_budget(key), not expected)
+                if fallback is not None:
+                    host.local_ocr.recognize.assert_awaited_once()
+                self.assertEqual(bool(host._vision_last("riven")), bool(expected))
+
+    async def test_partial_dual_dispatch_retains_cooldown_and_panel_charge(self):
+        host = Host({"vision_routes_isolated": True, "vision_provider_id_riven": "riven"})
+        provider = host.providers["riven"]
+        provider.text_chat = AsyncMock(return_value=SimpleNamespace(completion_text=""))
+        key = host.vision_provider_budget_key(provider)
+        event = SimpleNamespace(unified_msg_origin="room", sender="user")
+        with patch.dict(vision._VISION_LIMITS, provider=2):
+            self.assertTrue(host.reserve_vision_provider_budget(key))
+            reply = await host._h_riven_analysis(SimpleNamespace(content=[]), event, "pc")
+            self.assertIn("次数已达上限", reply.raw_text)
+            provider.text_chat.assert_awaited_once()
+            self.assertFalse(host.reserve_vision_provider_budget(key))
+            self.assertIn("user", host._vision_last("riven"))
+            self.assertEqual(host._vision_budget.counts[("sender", "user")], 1)
+            self.assertEqual(host._vision_budget.counts[("scope", "room")], 1)
+
+    async def test_sdk_views_charge_only_dispatched_calls(self):
+        from core import riven_ocr_reader as reader
+
+        event = SimpleNamespace(unified_msg_origin="room", sender="user")
+        for limit in (0, 1, 2, 3):
+            with self.subTest(limit=limit):
+                host = Host(
+                    {
+                        "vision_routes_isolated": True,
+                        "vision_provider_id_riven": "riven",
+                        "riven_single_ocr": True,
+                    }
+                )
+                provider = host.providers["riven"]
+                provider.client = MagicMock()
+                provider.get_model = lambda: "model"
+                create = AsyncMock(return_value=MagicMock())
+                provider.client.with_options.return_value.chat.completions.create = create
+                with (
+                    patch.dict(vision._VISION_LIMITS, provider=limit),
+                    patch.object(reader, "_prepare_original", return_value="original"),
+                    patch.object(reader, "_enhance", return_value=("enhanced", (50, 50))),
+                ):
+                    reply = await host._h_riven_analysis(SimpleNamespace(content=[]), event, "pc")
+                    self.assertEqual(create.await_count, limit)
+                    self.assertEqual(bool(host._vision_last("riven")), bool(limit))
+                    self.assertEqual("次数已达上限" in reply.raw_text, limit < 3)
+                    self.assertEqual(
+                        list(host._vision_budget.counts.values()),
+                        [limit] * 3 if limit else [],
+                    )
+                    self.assertFalse(
+                        host.reserve_vision_provider_budget(
+                            host.vision_provider_budget_key(provider)
+                        )
+                    )
+                    for index, call in enumerate(create.await_args_list):
+                        parts = call.kwargs["messages"][0]["content"]
+                        self.assertEqual(
+                            parts[0]["image_url"]["url"], "original" if index == 0 else "enhanced"
+                        )
+                        self.assertEqual(len(parts), 2 if index == 2 else 1)
+
+    async def test_sdk_setup_failure_refunds_and_inflight_cancel_keeps_cooldown(self):
+        from core import riven_ocr_reader as reader
+
+        host = Host(
+            {
+                "vision_routes_isolated": True,
+                "vision_provider_id_riven": "riven",
+                "riven_single_ocr": True,
+            }
+        )
+        provider = host.providers["riven"]
+        provider.client = MagicMock()
+        entered = asyncio.Event()
+
+        async def blocked(**kwargs):
+            entered.set()
+            await asyncio.Future()
+
+        create = AsyncMock(side_effect=blocked)
+        provider.client.with_options.return_value.chat.completions.create = create
+        args = (
+            SimpleNamespace(content=[]),
+            SimpleNamespace(unified_msg_origin="room", sender="user"),
+            "pc",
+        )
+        with patch.object(reader, "_prepare_original", return_value="original"):
+            provider.get_model = MagicMock(side_effect=ValueError)
+            await host._h_riven_analysis(*args)
+            self.assertFalse(host._vision_last("riven"))
+            create.assert_not_awaited()
+            provider.get_model = lambda: "model"
+            task = asyncio.create_task(host._h_riven_analysis(*args))
+            await asyncio.wait_for(entered.wait(), 1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            create.assert_awaited_once()
+            self.assertIn("user", host._vision_last("riven"))
+
+    async def test_sender_group_and_account_are_independent_sliding_windows(self):
+        host = Host({"scan_cooldown": 0})
+        provider = host.providers["scan"]
+        now = [1.0]
+
+        def group_event(user, group):
+            return SimpleNamespace(
+                unified_msg_origin=f"bot:GroupMessage:{user}_{group}",
+                sender=user,
+                get_platform_id=lambda: "bot",
+                get_group_id=lambda: group,
+                message_obj=SimpleNamespace(session_id=group),
+            )
+
+        async def scan(user, group):
+            before = len(provider.calls)
+            await host._h_scan(SimpleNamespace(content=[]), group_event(user, group), "pc")
+            return len(provider.calls) - before
+
+        async def extract(image):
+            try:
+                await vision._vision_chat(provider, prompt="scan")
+            except ValueError:
+                pass
+
+        host._extract_loadout_validated = extract
+        with (
+            patch.dict(vision._VISION_LIMITS, sender=1, scope=2, provider=3),
+            patch.object(vision, "time", SimpleNamespace(monotonic=lambda: now[0])),
+        ):
+            self.assertEqual(await scan("first", "a"), 1)
+            self.assertEqual(await scan("first", "b"), 0)
+            now[0] += 5
+            self.assertEqual(await scan("second", "a"), 1)
+            self.assertEqual(await scan("third", "a"), 0)
+            self.assertEqual(await scan("third", "b"), 1)
+            self.assertEqual(await scan("fourth", "c"), 0)
+            key = host.vision_provider_budget_key(provider)
+            self.assertFalse(host.reserve_vision_provider_budget(key))
+            now[0] = 61
+            self.assertTrue(host.reserve_vision_provider_budget(key))
+            self.assertEqual(await scan("first", "a"), 0)
+            now[0] = 66
+            self.assertEqual(await scan("first", "a"), 1)
+            self.assertEqual(host._ocr_last, {})
+
+    async def test_panel_reservations_share_one_atomic_limit_across_threads(self):
+        host = Host({})
+        with patch.dict(vision._VISION_LIMITS, provider=5):
+            admitted = await asyncio.gather(
+                *(
+                    asyncio.to_thread(host.reserve_vision_provider_budget, "shared")
+                    for _ in range(24)
+                )
+            )
+        self.assertEqual(sum(admitted), 5)
+
+    def test_budget_capacity_and_unidentified_providers(self):
+        host = Host({})
+        key = host.vision_provider_budget_key(object())
+        self.assertEqual(key, host.vision_provider_budget_key(SimpleNamespace()))
+        now = [1.0]
+        with (
+            patch.object(vision, "_VISION_MAX_DISPATCHES", 1),
+            patch.dict(vision._VISION_LIMITS, provider=1),
+            patch.object(vision, "time", SimpleNamespace(monotonic=lambda: now[0])),
+        ):
+            self.assertTrue(host.reserve_vision_provider_budget(key))
+            self.assertFalse(host.reserve_vision_provider_budget("other"))
+            self.assertFalse(host.reserve_vision_provider_budget(key))
+            now[0] += vision._VISION_WINDOW_S
+            self.assertTrue(host.reserve_vision_provider_budget("other"))
+            self.assertEqual(len(host._vision_budget.counts), 1)
 
     async def test_real_riven_handler_unique_slots_respect_cap_and_independent_release(self):
         for isolated in (False, True):

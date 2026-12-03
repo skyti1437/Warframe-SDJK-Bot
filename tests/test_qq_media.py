@@ -6,13 +6,41 @@ import json
 import sys
 import tempfile
 import unittest
+
+import httpx
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.qq_media import QQMaterialError, QQMaterialStore, _https
+
+
+class HeaderOnlyStream(httpx.AsyncByteStream):
+    def __init__(self):
+        self.reads = 0
+        self.closed = False
+
+    def __aiter__(self):
+        self.reads += 1
+        raise AssertionError("COS 上传回复不应读取正文")
+
+    async def aclose(self):
+        self.closed = True
+
+
+def expire_put_at(stage):
+    from core import qq_media
+
+    async def wait(tasks, *, timeout):
+        assert 0 < timeout <= qq_media._COS_TIMEOUT_S
+        await asyncio.wait_for(stage.wait(), 10)
+        assert all(not task.done() for task in tasks)
+        return set(), tasks
+
+    return patch.object(qq_media, "asyncio", SimpleNamespace(**(vars(asyncio) | {"wait": wait})))
 
 
 class Materials(unittest.IsolatedAsyncioTestCase):
@@ -43,19 +71,33 @@ class Materials(unittest.IsolatedAsyncioTestCase):
             return {}
 
         self.store._request = request
-        self.client = AsyncMock()
-        self.client.__aenter__.return_value = self.client
-        self.client.put.return_value.status_code = 200
-        self.client.put.return_value.headers = {
-            "etag": hashlib.md5(self.image.read_bytes()).hexdigest()
-        }
-        self.patch = patch("core.qq_media.httpx.AsyncClient", return_value=self.client)
+        self.status = 200
+        self.headers = {"etag": hashlib.md5(self.image.read_bytes()).hexdigest()}
+        self.streams = []
+        self.puts = []
+        self.before_headers = None
+        self.stream_factory = HeaderOnlyStream
+
+        async def respond(request):
+            self.puts.append(request)
+            if self.before_headers:
+                await self.before_headers()
+            stream = self.stream_factory()
+            self.streams.append(stream)
+            return httpx.Response(self.status, headers=self.headers, stream=stream)
+
+        client = httpx.AsyncClient
+        self.patch = patch(
+            "core.qq_media.httpx.AsyncClient",
+            side_effect=lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs),
+        )
         self.factory = self.patch.start()
 
     async def asyncTearDown(self):
         await self.store.close()
         self.patch.stop()
         self.tmp.cleanup()
+        self.assertTrue(all(stream.reads == 0 and stream.closed for stream in self.streams))
 
     async def test_account_and_concurrent_dedup(self):
         leases = await asyncio.gather(
@@ -82,14 +124,40 @@ class Materials(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return await upload(*args)
 
-        with patch.object(qq_media, "_image", wraps=qq_media._image) as read:
+        loop = asyncio.get_running_loop()
+        reads_full, busy = asyncio.Event(), asyncio.Event()
+        read_count = busy_count = 0
+        image = qq_media._image
+
+        def counted_read():
+            nonlocal read_count
+            read_count += 1
+            if read_count == self.store.READ_SLOTS:
+                reads_full.set()
+
+        def observe_image(*args):
+            loop.call_soon_threadsafe(counted_read)
+            return image(*args)
+
+        async def get():
+            nonlocal busy_count
+            try:
+                return await self.store.get("a", object(), self.image)
+            except qq_media.QQMaterialBusy:
+                busy_count += 1
+                if busy_count == 8 - self.store.READ_SLOTS:
+                    busy.set()
+                raise
+
+        with patch.object(qq_media, "_image", side_effect=observe_image) as read:
             with patch.object(self.store, "_upload", side_effect=slow):
-                tasks = [
-                    asyncio.create_task(self.store.get("a", object(), self.image)) for _ in range(8)
-                ]
+                tasks = [asyncio.create_task(get()) for _ in range(8)]
                 try:
-                    await asyncio.wait_for(started.wait(), 2)
-                    done, pending = await asyncio.wait(tasks, timeout=0.6)
+                    await asyncio.wait_for(
+                        asyncio.gather(started.wait(), reads_full.wait(), busy.wait()), 10
+                    )
+                    done = [task for task in tasks if task.done()]
+                    pending = [task for task in tasks if not task.done()]
                     # 上传尚未结束，所有已读图都仍由上传或等待上传锁的协程持有。
                     self.assertEqual(read.call_count, self.store.READ_SLOTS)
                     self.assertEqual(len(pending), self.store.READ_SLOTS)
@@ -108,7 +176,8 @@ class Materials(unittest.IsolatedAsyncioTestCase):
     async def test_cos_isolated_and_no_url_persistence(self):
         lease = await self.store.get("a", object(), str(self.image))
         self.factory.assert_called_once_with(timeout=20, follow_redirects=False, trust_env=False)
-        self.assertEqual(self.client.put.call_args.kwargs["headers"], {"Content-Type": "image/png"})
+        self.assertEqual(self.puts[0].method, "PUT")
+        self.assertEqual(self.puts[0].headers["content-type"], "image/png")
         ledger = self.store._path.read_text()
         self.assertNotIn("signature", ledger)
         self.assertNotIn("qqbot-media://", ledger)
@@ -218,13 +287,128 @@ class Materials(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_bad_etag_and_unsupported_image_fail(self):
-        self.client.put.return_value.headers = {"etag": "wrong"}
+        self.headers = {"etag": "wrong"}
         with self.assertRaises(QQMaterialError):
             await self.store.get("a", object(), str(self.image))
         self.assertFalse(any(c[2].endswith("complete") for c in self.calls))
         self.image.write_bytes(b"not an image")
         with self.assertRaises(QQMaterialError):
             await self.store.get("a", object(), str(self.image))
+
+    async def test_response_headers_only(self):
+        for index, (status, length, success) in enumerate(
+            (
+                (200, None, True),
+                (201, "003", True),
+                (204, "0", True),
+                (200, "65536", True),
+                (200, "65537", False),
+                (200, "-1", False),
+                (200, "+1", False),
+                (200, "", False),
+                (200, "1, 2", False),
+                (403, None, False),
+                (301, "0", False),
+            )
+        ):
+            with self.subTest(status=status, length=length):
+                self.status = status
+                self.headers.pop("content-length", None)
+                if length is not None:
+                    self.headers["content-length"] = length
+                completed = self.serial
+                if success:
+                    lease = await self.store.get(str(index), object(), self.image)
+                    await lease.release()
+                else:
+                    with self.assertRaises(QQMaterialError):
+                        await self.store.get(str(index), object(), self.image)
+                self.assertEqual(self.serial, completed + success)
+                self.assertEqual(self.streams[-1].reads, 0)
+                self.assertTrue(self.streams[-1].closed)
+
+    async def test_slow_headers_timeout_and_cancel_release_lock(self):
+        for cancel in (True, False):
+            entered = asyncio.Event()
+
+            async def wait():
+                entered.set()
+                await asyncio.Future()
+
+            self.before_headers = wait
+            deadline = asyncio.Event() if cancel else entered
+            with expire_put_at(deadline):
+                task = asyncio.create_task(self.store.get("retry", object(), self.image))
+                await asyncio.wait_for(entered.wait(), 1)
+                if cancel:
+                    task.cancel()
+                with self.assertRaises(asyncio.CancelledError if cancel else QQMaterialError):
+                    await asyncio.wait_for(task, 1)
+            self.assertFalse(self.store._lock.locked())
+            self.assertFalse(self.store._records)
+            self.assertEqual(self.serial, 0)
+        self.before_headers = None
+        lease = await self.store.get("retry", object(), self.image)
+        await lease.release()
+        self.assertEqual(self.serial, 1)
+
+    async def test_closing_uses_the_remaining_put_deadline(self):
+        from core import qq_media
+
+        now = 0
+        started = asyncio.Event()
+
+        class SlowClose(HeaderOnlyStream):
+            async def aclose(self):
+                nonlocal now
+                started.set()
+                now += 8
+                await super().aclose()
+
+        async def headers():
+            nonlocal now
+            now += 13
+
+        self.before_headers = headers
+        self.stream_factory = SlowClose
+        loop_clock = SimpleNamespace(time=lambda: now)
+        local = SimpleNamespace(**(vars(asyncio) | {"get_running_loop": lambda: loop_clock}))
+        with patch.object(qq_media, "asyncio", local), patch.object(qq_media, "_COS_TIMEOUT_S", 20):
+            with self.assertRaises(QQMaterialError):
+                await self.store.get("slow-close", object(), self.image)
+        self.assertTrue(started.is_set())
+        self.assertEqual(self.serial, 0)
+        self.assertFalse(self.store._lock.locked())
+
+    async def test_stalled_close_cannot_hold_material_lock_past_deadline(self):
+        entered, closing, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        class StalledClose(HeaderOnlyStream):
+            async def aclose(self):
+                entered.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    closing.set()
+                    await release.wait()
+                finally:
+                    await super().aclose()
+
+        self.stream_factory = StalledClose
+        try:
+            with expire_put_at(entered):
+                with self.assertRaises(QQMaterialError):
+                    await asyncio.wait_for(self.store.get("retry", object(), self.image), 1)
+            await asyncio.wait_for(closing.wait(), 1)
+            self.assertFalse(self.store._lock.locked())
+            self.assertEqual(self.serial, 0)
+            self.stream_factory = HeaderOnlyStream
+            lease = await self.store.get("retry", object(), self.image)
+            await lease.release()
+        finally:
+            release.set()
+            await asyncio.gather(*self.store._cos_puts, return_exceptions=True)
+        self.assertEqual(self.serial, 1)
 
     async def test_quota_fails_without_evicting_pinned(self):
         self.store._max = 1
@@ -371,9 +555,7 @@ class Materials(unittest.IsolatedAsyncioTestCase):
 
     async def test_jpeg_uses_actual_format_and_close_protects_pin(self):
         Image.new("RGB", (5, 9), "blue").save(self.image, format="JPEG")
-        self.client.put.return_value.headers = {
-            "etag": hashlib.md5(self.image.read_bytes()).hexdigest()
-        }
+        self.headers = {"etag": hashlib.md5(self.image.read_bytes()).hexdigest()}
         lease = await self.store.get("a", object(), str(self.image))
         prepare = next(c[3]["json"] for c in self.calls if c[2].endswith("prepare"))
         self.assertEqual(prepare["content_type"], "image/jpeg")

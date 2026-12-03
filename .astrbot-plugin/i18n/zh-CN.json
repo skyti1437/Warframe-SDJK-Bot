@@ -3,6 +3,14 @@
     "sdjk": {
       "title": "SDJKBOT 运维面板",
       "description": "数据新鲜度、蹲订阅与推送状态、手动刷新社区快照、连通性测试（仅管理员可见）"
+    },
+    "fissure-watch": {
+      "title": "裂隙与蹲点",
+      "description": "筛选当前裂隙、刷新列表并确认蹲点订阅"
+    },
+    "loadout-compare": {
+      "title": "配卡对比",
+      "description": "在相同工况下复算两套配卡，查看数值差异"
     }
   },
   "pages": {

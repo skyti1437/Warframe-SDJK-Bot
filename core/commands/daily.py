@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 
 from .. import arbi as _arbi
-from .. import baro
+from .. import baro, fissure_view
 from .. import formatters as fmt
 from .. import paths as core_paths
 from .. import i18n, wiki_intro
@@ -163,6 +163,9 @@ class DailyCommands:
         _t_hint = fissure_tier_hint(content) if content else ""
         page_hint = (parsed.page or 1) > 1
         data = await self.client.fissures(platform)
+        snapshot = None
+        if fissure_view.supports_view(event) and not (parsed.force_text or parsed.force_image):
+            snapshot = fissure_view.FissureSnapshot.capture(data, platform, content)
         semantic = CardPage("fissures", "fissure", "VOID FISSURES")
         title, lines = fmt.fmt_fissures(
             data,
@@ -188,14 +191,17 @@ class DailyCommands:
             if flt
             else ""
         )
-        return Reply(
-            title,
-            lines,
+        card = dict(
+            title=title,
+            lines=lines,
             footer=fmt.fmt_platform_footer(
                 platform, "｜".join(filter(None, (extra, self._worldstate_source(data))))
             ),
             semantic=CardSemantics((semantic,)),
         )
+        if snapshot is not None:
+            return fissure_view.FissureReply(**card, fissure_view=snapshot)
+        return Reply(**card)
 
     async def _h_sortie(self, parsed, event, platform) -> Reply:
         data = await self.client.sortie(platform)

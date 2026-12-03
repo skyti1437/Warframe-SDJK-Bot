@@ -1,2 +1,3 @@
 httpx>=0.27
 pillow>=12.3   # 识卡会打开用户上传截图，需避开 CVE-2023-50447 / CVE-2024-28219
+packaging>=21.3  # 宿主按 CPython ABI 和系统标签选择冻结 OCR wheel

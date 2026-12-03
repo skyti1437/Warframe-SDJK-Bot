@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT))
 
 from core import paths  # noqa: E402
 from core import webpanel as W  # noqa: E402
+from core.commands.vision import VisionCommands as _VisionCommands  # noqa: E402
 from core.store import Subscription  # noqa: E402
 
 PLUGIN = "astrbot_plugin_warframe_sdjkbot"
@@ -114,6 +115,10 @@ class _Push:
 
 
 class _Plugin:
+    vision_provider_budget_key = staticmethod(_VisionCommands.vision_provider_budget_key)
+    reserve_vision_provider_budget = _VisionCommands.reserve_vision_provider_budget
+    _reserve_vision_buckets = _VisionCommands._reserve_vision_buckets
+
     def __init__(self, client=None, provs=None):
         self.client = client or _Client()
         self.subs = _Store([])
@@ -204,12 +209,12 @@ WEB_SCHEMA_FIELDS = frozenset(
 worldsource de_worldstate_url default_language panel_language panel_language_initialized
 disabled_commands display_timezone default_platform render_mode page_size digest_timezone
 push_interval http_timeout proxy super_admins qq_markdown_cards qq_merge_image_actions
-text_chunk_limit vision_provider_id riven_single_ocr riven_local_cloud_fallback vision_provider_id_riven
+qq_price_detail_url qq_price_cover_url text_chunk_limit vision_provider_id riven_single_ocr riven_local_cloud_fallback vision_provider_id_riven
 vision_provider_id_line vision_provider_id_line_recheck vision_provider_id_scan
 vision_provider_id_scan_equipment allow_private_urls scan_debug_save flaresolverr_enabled
 flaresolverr_urls community_data_url asset_auto_download asset_mirror_base_url
 wfhelper_valence wiki_intro wiki_link_source damage_engine_mode damage_engine_url
-damage_engine_portable_port damage_engine_portable_bundle_sha256 damage_engine_token
+damage_engine_portable_port damage_engine_portable_bundle_sha256 damage_engine_token damage_engine_network_policy
 riven_sale_sheet_url scan_detail_mode scan_cooldown scan_max_concurrent panel_platforms
 vision_routes_isolated
 """.split()
@@ -623,7 +628,10 @@ check(
     and all(
         (k == "display_timezone" and re.fullmatch(r"UTC[+-]\d{2}:\d{2}", o))
         or (k == "default_language" and "item?.native_name || f.option_labels?.[o]" in _html)
-        or (k == "damage_engine_mode" and f'"field.damage_engine_mode.option.{o}"' in _html)
+        or (
+            k in ("damage_engine_mode", "damage_engine_network_policy")
+            and f'"field.{k}.option.{o}"' in _html
+        )
         or re.search(rf"{k}: \{{[^}}]*\b{re.escape(o)}: ", _opt_block.group(1))
         for k, opts in _schema_opts.items()
         for o in opts
@@ -927,7 +935,6 @@ check(
 )
 # 使用生产 selector，fake 仅替代 AstrBot 渠道访问与模型调用。
 from core.commands.scan import ScanCommands as _ScanCommands  # noqa: E402
-from core.commands.vision import VisionCommands as _VisionCommands  # noqa: E402
 
 
 class _RouteContext:
@@ -1901,8 +1908,17 @@ check(
     i18n["views"]["sdjk"]["title"] == i18n["pages"]["sdjk"]["title"] == "SDJKBOT 运维面板",
 )
 host_schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
-check("宿主表单遮罩引擎令牌", host_schema["damage_engine_token"].get("secret") is True)
-for key in ("worldsource", "render_mode", "scan_detail_mode", "damage_engine_mode"):
+check(
+    "宿主表单遮罩引擎令牌与代理",
+    all(host_schema[k].get("secret") is True for k in ("proxy", "damage_engine_token")),
+)
+for key in (
+    "worldsource",
+    "render_mode",
+    "scan_detail_mode",
+    "damage_engine_mode",
+    "damage_engine_network_policy",
+):
     field = host_schema[key]
     check(
         f"宿主选项名称与说明逐项匹配 {key}",
@@ -2132,7 +2148,8 @@ async def _font_shutdown_checks():
         with tempfile.TemporaryDirectory(prefix="wf-font-stop-") as directory:
             fdir = Path(directory)
             gates = {
-                k: asyncio.Event() for k in ("old_started", "new_started", "cleanup", "finish")
+                k: asyncio.Event()
+                for k in ("old_started", "new_started", "closing", "cleanup", "finish")
             }
             closed, panels = [], []
             cancelled = asyncio.Event()
@@ -2148,6 +2165,7 @@ async def _font_shutdown_checks():
 
                 async def aclose(self):
                     if self.label == "old":
+                        gates["closing"].set()
                         await gates["cleanup"].wait()
                     closed.append(self.label)
 
@@ -2185,7 +2203,10 @@ async def _font_shutdown_checks():
 
             async def bounded_wait(tasks, timeout):
                 check("字体与后台任务使用同一5秒收尾边界", timeout == 5)
-                return await real_wait(tasks, timeout=0.01 if timeout_case else timeout)
+                if timeout_case and old._cleanup in tasks:
+                    await asyncio.wait_for(gates["closing"].wait(), 5)
+                    return await real_wait(tasks, timeout=0)
+                return await real_wait(tasks, timeout=timeout)
 
             host, old = make_panel("old")
             stopping = None
@@ -2336,8 +2357,8 @@ asyncio.run(_font_import_close_during_validation())
 # ---- 10. 设置 / 订阅操作（2026-10-16 维护者定：面板要能调整，不能比配置页还少）----
 _schema = W.load_schema()
 check(
-    "47 个 schema 字段登记完整",
-    len(WEB_SCHEMA_FIELDS) == 47 and set(_schema) == WEB_SCHEMA_FIELDS,
+    "50 个 schema 字段登记完整",
+    len(WEB_SCHEMA_FIELDS) == 50 and set(_schema) == WEB_SCHEMA_FIELDS,
     f"缺少={sorted(WEB_SCHEMA_FIELDS - _schema.keys())} 新增={sorted(_schema.keys() - WEB_SCHEMA_FIELDS)}",
 )
 check("schema 读得到 17 项以上", len(_schema) >= 17, str(len(_schema)))
@@ -2429,6 +2450,22 @@ check(
     "设置项带适用平台（通用项为空）",
     _plat_of["qq_merge_image_actions"] == ["qq_official"] and _plat_of["render_mode"] == [],
 )
+
+
+for _key in ("qq_price_detail_url", "qq_price_cover_url"):
+    _template = "https://cards.example/items/{slug}"
+    check(
+        f"{_key} 默认留空，仅在 QQ 官方设置中显示，支持固定域名的 HTTPS 路径",
+        _schema[_key]["default"] == ""
+        and _plat_of[_key] == ["qq_official"]
+        and W.coerce_setting(_schema[_key], _template, key=_key) == _template,
+    )
+    try:
+        W.coerce_setting(_schema[_key], "https://{slug}.example", key=_key)
+    except ValueError:
+        check(f"{_key} 拒绝可变域名", True)
+    else:
+        check(f"{_key} 拒绝可变域名", False)
 
 
 async def _asset_route_checks():
@@ -3022,7 +3059,7 @@ async def _settings_save_failure_checks():
             def save_config(self):
                 self.calls += 1
                 if self.mode == "before_write":
-                    raise OSError("simulated disk error")
+                    raise OSError(f"fixture write failed: {self.get('proxy')}")
                 target.write_text(json.dumps(self, ensure_ascii=False), encoding="utf-8")
                 if self.mode == "after_write":
                     raise OSError("host raised after writing")
@@ -3064,7 +3101,9 @@ async def _settings_save_failure_checks():
         )
         check(
             "设置写盘失败：返回错误且没有成功字段",
-            failed.get("status") == "error" and "saved" not in failed,
+            failed.get("status") == "error"
+            and "saved" not in failed
+            and "failed-setting.example.com" not in repr(failed),
         )
         check("设置写盘失败：恢复原有键及原本为None的值", dict(conf) == old)
         check("设置写盘失败：移除本次新增键", "wiki_intro" not in conf)
@@ -3075,7 +3114,7 @@ async def _settings_save_failure_checks():
         check("设置写盘前失败：磁盘仍是原配置", json.loads(target.read_text()) == old)
         settings_view = await panel.settings()
         shown = {f["key"]: f["value"] for g in settings_view["groups"] for f in g["fields"]}
-        check("设置写盘失败：设置页仍显示原值", shown["proxy"] == "" and shown["page_size"] == 12)
+        check("设置写盘失败：设置页仍显示原值", shown["proxy"] is None and shown["page_size"] == 12)
 
         conf.mode = "ok"
         saved = await post({"render_mode": "text"})
@@ -4101,23 +4140,25 @@ async def _community_switch_inflight():
             check("在飞切源通过真实配置保存入口", saved.get("saved") == ["community_data_url"])
             new = asyncio.create_task(client._community_json(urls))
             tasks.append(new)
-            try:
-                await asyncio.wait_for(started["new.example"].wait(), 0.5)
-                independent = True
-            except asyncio.TimeoutError:
-                independent = False
-            check("切源后新请求不加入旧地址的在飞请求", independent, str(seen))
-            if not independent:
-                release["old.example"].set()
-                await asyncio.gather(*tasks)
-                continue
+            await asyncio.wait_for(started["new.example"].wait(), 5)
+            check(
+                "切源后新请求不加入旧地址的在飞请求",
+                not old.done() and seen == ["old.example", "new.example"],
+            )
             if old_first:
                 release["old.example"].set()
                 await old
-                follower = asyncio.create_task(client._community_json(urls))
-                tasks.append(follower)
-                await asyncio.sleep(0)
-                await asyncio.sleep(0)
+                joined = asyncio.Event()
+                get_or_fetch = client.cache.get_or_fetch
+
+                async def observe_lookup(*args, **kwargs):
+                    joined.set()
+                    return await get_or_fetch(*args, **kwargs)
+
+                with _patch.object(client.cache, "get_or_fetch", observe_lookup):
+                    follower = asyncio.create_task(client._community_json(urls))
+                    tasks.append(follower)
+                    await asyncio.wait_for(joined.wait(), 5)
                 check("旧请求退出不移除新请求的单飞登记", seen == ["old.example", "new.example"])
                 release["new.example"].set()
                 check("新地址等待者收到新数据", (await follower)["source"] == "new.example")
@@ -5679,7 +5720,7 @@ async def _appearance_merge_thread_checks():
     with tempfile.TemporaryDirectory(prefix="wf-panel-appearance-") as directory:
         path = Path(directory) / "appearance.json"
         path.write_text('{"kept":true}')
-        entered, release, second_started = threading.Event(), threading.Event(), threading.Event()
+        entered, release, contended = threading.Event(), threading.Event(), threading.Event()
         reads = []
 
         def load():
@@ -5687,11 +5728,23 @@ async def _appearance_merge_thread_checks():
             reads.append(1)
             if len(reads) == 1:
                 entered.set()
-                if not release.wait(3):
+                if not release.wait(10):
                     raise TimeoutError("测试未释放配置写入")
             return app
 
         panel = W.WebPanel(SimpleNamespace(), PLUGIN)
+        lock = panel._appearance_lock
+
+        class ObservedLock:
+            def __enter__(self):
+                if not lock.acquire(blocking=False):
+                    contended.set()
+                    lock.acquire()
+
+            def __exit__(self, *exc):
+                lock.release()
+
+        panel._appearance_lock = ObservedLock()
         renderer = SimpleNamespace(appearance_path=path, load_appearance=load)
         first = asyncio.create_task(
             asyncio.to_thread(panel._save_appearance, renderer, {"theme": {"logo": False}})
@@ -5700,13 +5753,10 @@ async def _appearance_merge_thread_checks():
         try:
             assert await asyncio.to_thread(entered.wait, 2)
 
-            def save_font():
-                second_started.set()
-                panel._save_appearance(renderer, {"font_regular": "chosen"})
-
-            second = asyncio.create_task(asyncio.to_thread(save_font))
-            assert await asyncio.to_thread(second_started.wait, 2)
-            await asyncio.sleep(0.03)
+            second = asyncio.create_task(
+                asyncio.to_thread(panel._save_appearance, renderer, {"font_regular": "chosen"})
+            )
+            assert await asyncio.to_thread(contended.wait, 5)
             check("同面板外观合并：前一读改写完成前后一个不能读取旧快照", len(reads) == 1)
             release.set()
             await asyncio.wait_for(asyncio.gather(first, second), 2)
@@ -6388,6 +6438,27 @@ async def _vision_compare_api_checks():
             and preset["token"] not in panel._compare_jobs,
         )
 
+        # 面板真调与同图对比按实际渠道共用插件账号桶；准备及拒绝均不增加外发。
+        from core.commands.vision import _VISION_LIMITS
+
+        provider.provider_config = {"provider_source_id": "fixture-account"}
+        with patch.dict(_VISION_LIMITS, provider=1):
+            token = (await prepare(revision=2))["token"]
+            assert panel.p.reserve_vision_provider_budget("source:fixture-account")
+            denied = await post("vision_compare_run", {"token": token, "confirm": True})
+            live = await panel._test_vision_live()
+            check(
+                "账号满额时准备成功，双侧对比和面板真调均零外发",
+                live["not_sent_reason"] == "provider_budget"
+                and provider.calls == 2
+                and denied["attempted"] == live["attempted"] == 0
+                and denied["actual_http_requests"] == live["actual_http_requests"] == 0
+                and all(
+                    side["not_sent_reason"] == "provider_budget"
+                    for side in denied["sides"].values()
+                ),
+            )
+
         # 注入仅用于生命周期：异常包含图片/密码时不能直出管理响应。
         async def failing(*args, **kwargs):
             raise RuntimeError(image + secret)
@@ -6574,43 +6645,55 @@ async def _vision_compare_prepare_capacity_checks():
         and provider.calls == 0,
     )
 
-    # 强制两次预处理均在容量尚余一槽时进入，再同时释放，验证后置容量护栏。
+    async def bad_body():
+        raise ValueError("请求体读取失败")
+
+    panel._body = bad_body
+    with _patch.object(W, "prepare_image", side_effect=AssertionError):
+        try:
+            await panel.vision_compare_prepare()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("读取错误未传播")
+    assert not panel._compare_preparing
+    assert not (await prepare(image="bad"))["ok"]
+    with patch.object(W.asyncio, "to_thread", side_effect=OSError("提交失败")):
+        assert not (await prepare())["ok"]
+    assert not panel._compare_preparing
+
     entered = asyncio.Event()
     release = threading.Event()
-    mutex = threading.Lock()
     count = 0
     loop = asyncio.get_running_loop()
     real_prepare_image = W.prepare_image
 
-    def blocked_prepare(*args, **kwargs):
+    def blocked_prepare(*args):
         nonlocal count
-        with mutex:
-            count += 1
-            if count == 2:
-                loop.call_soon_threadsafe(entered.set)
-        if not release.wait(3):
-            raise ValueError("合成并发准备超时")
-        return real_prepare_image(*args, **kwargs)
+        count += 1
+        loop.call_soon_threadsafe(entered.set)
+        if not release.wait(5):
+            raise AssertionError("等待释放预处理线程超时")
+        return real_prepare_image(*args)
+
+    async def full_before_body():
+        async def unread():
+            raise AssertionError("满额时不应读请求体")
+
+        panel._body = unread
+        result = await asyncio.wait_for(panel.vision_compare_prepare(), 1)
+        assert result["code"] == "prepare_capacity" and result["attempted"] == 0
 
     with patch.object(W, "prepare_image", blocked_prepare):
         first = asyncio.create_task(prepare())
-        second = asyncio.create_task(prepare())
         try:
             await asyncio.wait_for(entered.wait(), 2)
+            await full_before_body()
+            check("三份快照并发准备时仅一个线程启动，另一请求立即满额", count == 1)
         finally:
             release.set()
-        results = await asyncio.gather(first, second)
-    check(
-        "剩一槽时两个并发prepare仅一个成功，任务数量不超过四",
-        sum(result.get("ok") is True for result in results) == 1
-        and len(panel._compare_jobs) == 4
-        and provider.calls == 0,
-    )
-    full = await prepare()
-    check(
-        "四槽已满拒绝第五任务，零模型且保留原四槽",
-        full.get("ok") is False and len(panel._compare_jobs) == 4 and provider.calls == 0,
-    )
+        assert (await first)["ok"] and len(panel._compare_jobs) == 4
+    await full_before_body()
     panel._compare_jobs[initial[0]["token"]]["expires"] = time.monotonic() - 1
     replacement = await prepare()
     check(
@@ -6620,7 +6703,45 @@ async def _vision_compare_prepare_capacity_checks():
         and initial[0]["token"] not in panel._compare_jobs
         and provider.calls == 0,
     )
-    panel.close()
+
+    # 手动释放后，分别检查取消请求和停用插件时线程的真实寿命。
+    async def release_body():
+        return {"token": replacement["token"]}
+
+    panel._body = release_body
+    assert (await panel.vision_compare_release())["released"]
+    for unloading in (False, True):
+        entered.clear()
+        release.clear()
+        with patch.object(W, "prepare_image", blocked_prepare):
+            request = asyncio.create_task(prepare())
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                (worker,) = panel._compare_preparing.values()
+                if unloading:
+                    drain = panel.close()
+                    assert drain is not None and not drain.done()
+                else:
+                    request.cancel()
+                    try:
+                        await request
+                    except asyncio.CancelledError:
+                        pass
+                    else:
+                        raise AssertionError("取消未传播")
+                    await full_before_body()
+                assert not worker.done()
+            finally:
+                release.set()
+            if unloading:
+                await drain
+                assert (await request)["code"] == "closed"
+                assert not panel._compare_jobs
+            else:
+                await worker
+                assert len(panel._compare_jobs) == 3
+            assert not panel._compare_preparing
+    check("坏图及读体失败归还容量，取消和卸载均等待实际线程释放名额", provider.calls == 0)
 
 
 asyncio.run(_vision_compare_prepare_capacity_checks())
@@ -6707,7 +6828,7 @@ check(
 check(
     "同图对比：HTTP 次数为 null 时写「未统计」；失败一侧照常展示；模型原文与解析字段按纯文本显示",
     "HTTP 次数未统计" in _vc
-    and 'VC_FAIL = new Set(["调用超时", "渠道调用失败", "未发送"])' in _vc
+    and 'VC_FAIL = new Set(["渠道账号调用额度已用完", "调用超时", "渠道调用失败", "未发送"])' in _vc
     and "JSON.stringify(s.parsed, null, 2)" in _vc
     and "vpTextBox(s.raw_text" in _vc
     and "innerHTML" not in _vc,
@@ -8392,6 +8513,89 @@ async def _damage_engine_panel_checks():
         and panel.p.cfg["damage_engine_url"] == "http://127.0.0.1:8788"
         and saved["values"]["damage_engine_mode"] == "simulation",
     )
+
+    async def save(**changes):
+        nonlocal body
+        body = {"changes": changes}
+        return await panel.settings_save()
+
+    proxy = "http://fixture-user:fixture-password@127.0.0.1:7890"
+    token = "dummy-token"
+    with _patch.object(W, "logger") as log:
+        changed = await save(proxy=proxy)
+        assert changed == {"saved": ["proxy"], "need_reload": ["proxy"]}
+        assert config["proxy"] == proxy
+        snapshot = await panel.settings()
+        shown = {f["key"]: f for g in snapshot["groups"] for f in g["fields"]}
+        for key in ("proxy", "damage_engine_token"):
+            assert shown[key]["secret"] and shown[key]["configured"]
+            assert shown[key]["value"] is None and shown[key]["default"] is None
+        policy = shown["damage_engine_network_policy"]
+        assert policy["value"] == "public" and policy["options"] == ["public", "lan"]
+        assert any(g["title"] == "伤害引擎" and policy in g["fields"] for g in snapshot["groups"])
+        invalid = await save(proxy=proxy.replace("7890", "bad-port"))
+        assert invalid["errors"][0]["code"] == "field.proxy_url" and config["proxy"] == proxy
+        for scheme in ("http", "https", "socks5", "socks5h"):
+            value = proxy.replace("http:", scheme + ":")
+            assert (await save(proxy=value)) == changed and config["proxy"] == value
+        assert (await save(proxy="")) == changed and config["proxy"] == ""
+        cleared = next(
+            f
+            for g in (await panel.settings())["groups"]
+            for f in g["fields"]
+            if f["key"] == "proxy"
+        )
+        assert cleared["value"] is None and not cleared["configured"]
+
+        lan_http = "http://192.168.1.10:8788"
+        before = dict(config)
+        denied = await save(damage_engine_url=lan_http)
+        assert denied["errors"][0]["code"] == "field.engine_token_requires_https"
+        assert dict(config) == before
+        # 历史原生配置与运行快照有差异时以锁内持久配置为准。
+        config["damage_engine_url"] = lan_http
+        unrelated = await save(page_size=18)
+        assert unrelated["saved"] == ["page_size"] and config["damage_engine_token"] == token
+        denied_policy = await save(damage_engine_network_policy="lan")
+        assert denied_policy["errors"][0]["code"] == "field.engine_token_requires_https"
+        accepted = await save(damage_engine_network_policy="lan", damage_engine_token="")
+        assert accepted == {
+            "saved": ["damage_engine_network_policy", "damage_engine_token"],
+            "need_reload": [],
+        }
+        assert config["damage_engine_url"] == lan_http and config["damage_engine_token"] == ""
+        denied_token = await save(damage_engine_token=token)
+        assert denied_token["errors"][0]["code"] == "field.engine_token_requires_https"
+        assert config["damage_engine_token"] == ""
+        restricted = await save(damage_engine_network_policy="public")
+        assert restricted["errors"][0]["code"] == "field.engine_address_restricted"
+        assert config["damage_engine_network_policy"] == "lan"
+        assert (
+            await save(
+                damage_engine_url=lan_http.replace("http:", "https:"), damage_engine_token=token
+            )
+        )["saved"]
+        assert (
+            await save(
+                damage_engine_url="https://engine.example", damage_engine_network_policy="public"
+            )
+        )["saved"]
+        assert (await save(damage_engine_url=W.damage_engine.DEFAULT_URL))["saved"]
+        public = repr(
+            (
+                snapshot,
+                changed,
+                invalid,
+                denied,
+                denied_policy,
+                denied_token,
+                accepted,
+                restricted,
+                log.mock_calls,
+            )
+        )
+        assert all(secret not in public for secret in (token, "fixture-password", "fixture-user"))
+    check("代理读写脱敏、重载回执及引擎局部提交的组合校验", True)
     check("读取部署状态不启动", (await panel.damage_engine_status())["ok"] and not calls)
     body = {"action": "install"}
     check("部署只从明确动作开始", not (await panel.damage_engine_action())["ok"] and not calls)
@@ -9090,9 +9294,20 @@ def _complete_settings_node():
     source = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
     start = source.index("  function fieldRow(")
     end = source.index("  const SAVEBAR", start)
+    editor = "\n".join(
+        (
+            source[source.index("  const ENGINE_FIELDS") : source.index("  // 识图路由小结：")],
+            source[source.index("  const curVal =") : source.index("  // title：页面上的短标题")],
+            source[
+                source.index("  async function saveScope(") : source.index(
+                    "  function discardScope("
+                )
+            ],
+        )
+    )
     program = r"""
 const assert = require("node:assert/strict");
-const [source, settings] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const [source, settings, editor] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const FIELDS = {}, form = {replaceChildren(...nodes) { this.nodes = nodes; }};
 const state = {settings}, $ = () => form;
 const document = {querySelectorAll: () => [], activeElement: null};
@@ -9109,16 +9324,74 @@ for (const response of [...settings, {...settings[0], platform_info: {}}]) {
     assert(all.includes('"data-key":"' + key + '"'), key);
   assert(form.nodes.filter(node => node.tag === "details").length > 2);
 }
+async function exerciseEditor() {
+  const state = {orig: {}, edits: {}}, fieldRejections = new Map(), scopeSaves = new Map();
+  const same = Object.is, RM_SWITCH = {busy:false}, VISION_SCOPE = new Set();
+  const mgRevoke = () => {}, templateText = id => id, receiptText = () => "";
+  const out = {replaceChildren() {}}, bridge = {};
+  const panelError = receipt => Object.assign(new Error("rejected"), {receipt});
+  let opCount = 0, input, reads = 0;
+  const document = {querySelector: () => input};
+  const loadSettings = async () => { reads++; throw new Error("fixture read-back failed"); };
+  const {control, saveScope, scopeOf} = eval('"use strict";\n' + editor + "\n;({control, saveScope, scopeOf})");
+  assert.equal(scopeOf("damage_engine_network_policy"), "engine");
+  for (const [key, scope] of [["proxy", "settings"], ["damage_engine_token", "engine"]]) {
+    const field = FIELDS[key];
+    assert.ok(field.secret);
+    assert.equal(scopeOf(key), scope);
+    state.orig[key] = null;
+    const [node, clear] = control(field).children;
+    input = node.attrs;
+    assert.equal(input.type, "password");
+    assert.equal(clear.children[0], "settings.clear_saved_value");
+    const enter = value => { input.value = value; input.oninput({target: input}); };
+    const posts = [];
+    let change;
+    bridge.apiPost = async (route, {changes}) => {
+      posts.push([route, changes]);
+      if (change !== undefined) enter(change);
+      return {saved:[key], need_reload: field.reload ? [key] : []};
+    };
+    enter("fixture-first"); enter("");
+    assert.ok(!Object.hasOwn(state.edits, key));
+    await saveScope(scope, out);
+    assert.equal(posts.length, 0);
+    enter("fixture-first");
+    await saveScope(scope, out);
+    assert.equal(input.value, "");
+    assert.equal(state.orig[key], null);
+    assert.ok(!Object.hasOwn(state.edits, key));
+    enter("fixture-second");
+    change = "fixture-newer";
+    await saveScope(scope, out);
+    assert.equal(input.value, change);
+    assert.equal(state.edits[key], change);
+    change = undefined;
+    clear.attrs.onclick({currentTarget:{previousElementSibling:input}});
+    await saveScope(scope, out);
+    assert.deepEqual(posts, ["fixture-first", "fixture-second", ""].map(
+      value => ["settings_save", {[key]:value}]));
+    assert.equal(input.value, "");
+    assert.ok(!field.configured && !Object.hasOwn(state.edits, key));
+    enter("fixture-private-error");
+    bridge.apiPost = async () => ({errors:[{field:key, code:"field.invalid", message:input.value}]});
+    await saveScope(scope, out);
+    assert.equal(JSON.stringify(fieldRejections.get(key)), '{"code":"field.invalid"}');
+    enter("");
+  }
+  assert.equal(reads, 6);
+}
+exerciseEditor().catch(err => { console.error(err); process.exitCode = 1; });
 """
     proc = subprocess.run(
         [node, "-e", program],
-        input=json.dumps([source[start:end], settings]),
+        input=json.dumps([source[start:end], settings, editor]),
         text=True,
         capture_output=True,
         timeout=15,
         check=False,
     )
-    check("Node 完整生产设置响应与空平台回退", proc.returncode == 0, proc.stderr)
+    check("Node 设置表单、秘密字段提交与重读失败回归", proc.returncode == 0, proc.stderr)
 
 
 _complete_settings_node()
@@ -10642,8 +10915,8 @@ def _check_web_baseline_probes():
         check("Web S4 生产 JS 探针", False, exc.stderr)
         return
     check(
-        "S4 英文无外部字典：55 路由边界与 47 个设置键",
-        rendered["standalone"] == {"fields": 47, "routes": 55},
+        "S4 英文无外部字典：55 路由边界与 48 个设置键",
+        rendered["standalone"] == {"fields": 48, "routes": 55},
     )
     zh = rendered["zh"]
     check(

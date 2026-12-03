@@ -23,12 +23,13 @@ from .. import i18n
 from ..ui_messages import ui
 from .. import damage_calc as dc
 from .. import damage_engine as de
+from .. import loadout_compare
 from .. import formatters as fmt
 from .. import loadout_ocr as lo
 from .. import pips as pips_engine
 from ..logging_compat import logger
 from ..request_queue import QueueUnavailable, send_queue_position
-from .base import Action, Reply, _num, err_card
+from .base import Action, Reply, err_card
 from .vision import (
     _ImageRejected,
     _MAX_DERIVED_PIXELS,
@@ -39,6 +40,7 @@ from .vision import (
     _scan_fit_size,
     _scan_size_ok,
     _vision_chat,
+    _vision_request,
     _vision_slot,
     _vision_thread,
     effective_vision_prompt,
@@ -160,20 +162,22 @@ def _scan_state(host, now: float) -> tuple[dict, dict]:
     return states[0], states[1]
 
 
-async def _scanned_damage_result(host, weapon, spec, overrides, platform):
+async def _scanned_damage_result(host, weapon, spec, overrides, platform, event=None):
     port = de.portable_endpoint(host.cfg, getattr(host, "damage_engine", None))
     try:
-        lines = await de.portable_fixed_lines(host, port, weapon, spec, overrides)
+        lines, replay = await loadout_compare.fixed_lines_for_view(
+            host, event, port, weapon, spec, overrides
+        )
     except de.ScanReplayUnconfirmed as exc:
-        return [ui("scan.scanned_damage_result.needs_confirmation") + str(exc)], False, ""
+        return [ui("scan.scanned_damage_result.needs_confirmation") + str(exc)], False, "", None
     except (de.EngineUnreachable, de.EngineVersionMismatch) as exc:
-        return [str(exc), de.install_hint()], False, ""
+        return [str(exc), de.install_hint()], False, "", None
     except (de.EngineError, QueueUnavailable) as exc:
-        return [str(exc)], False, ""
+        return [str(exc)], False, "", None
     footer = fmt.fmt_platform_footer(
         platform, ui("scan.scanned_damage_result.uses_scanned_loadout")
     )
-    return lines, True, footer
+    return lines, True, footer, replay
 
 
 def _ocr_drain_color(color):
@@ -257,20 +261,24 @@ class ScanCommands:
             )
 
         # 先检查付费视觉请求的冷却，再登记等待。下载图片与调用模型等到有运行名额才开始。
-        _last = self._vision_last("scan")
         _gate, _sender = self._vision_gate(
             event, ui("scan.h_scan.build_scan_2"), task="scan", check_budget=False
         )
         if _gate is not None:
             return _gate
-        _stamp = _last.get(_sender) if _num(self.cfg, "scan_cooldown", 15) > 0 else None
+        with _vision_request(self, event, "scan", _sender) as request:
+            result = await self._run_scan_request(event, platform, request)
+            if request.denied and not request.succeeded:
+                return Reply(raw_text=ui("vision.budget_exhausted"))
+            return result
+
+    async def _run_scan_request(self, event, platform, request):
         queue = self._scan_requests()
 
         # 一个会话只占一个识卡名额。等待中的请求也占该会话的位置。
         # 无会话标识也必须计入机器预算；独立对象只负责本请求，不冒充可共享会话。
         _busy_key = str(getattr(event, "unified_msg_origin", "") or "") or object()
         if _busy_key in self._ocr_busy or queue.is_waiting(_busy_key):
-            self._vision_refund(_last, _sender, _stamp)
             return Reply(raw_text=ui("scan.h_scan.chat_already_build_being_scanned_or"))
 
         def room():
@@ -308,24 +316,19 @@ class ScanCommands:
                     finally:
                         _SCAN_BUDGET.reset(token)
             if ocr:
-                return await self._finish_scan(ocr, budget, scope, sequence, event, platform)
+                result = await self._finish_scan(ocr, budget, scope, sequence, event, platform)
+                request.succeeded = True
+                return result
         except _ImageRejected as exc:
-            self._vision_refund(_last, _sender, _stamp)
             return Reply(raw_text=exc.player_message())
         except asyncio.TimeoutError:
-            self._vision_refund(_last, _sender, _stamp)
             return Reply(raw_text=ui("scan.h_scan.build_scan_timed_out_please_retry"))
         except QueueUnavailable as exc:
-            self._vision_refund(_last, _sender, _stamp)
             return Reply(raw_text=f"⏳ {ui('scan.notify.build_scan')} · {exc}")
-        except asyncio.CancelledError:
-            self._vision_refund(_last, _sender, _stamp)
-            raise
         finally:
             # 只保存仍可更新指针的请求。新请求收尾后，旧请求也不能重新取得写权。
             if sequence is not None and self._scan_sequences.get(scope) == sequence:
                 del self._scan_sequences[scope]
-        self._vision_refund(_last, _sender, _stamp)
         return err_card(
             ui("scan.h_scan.scan_failed_vision_channel_returned_nothing"),
             ui("scan.h_scan.resend_once_if_it_still_fails"),
@@ -422,7 +425,7 @@ class ScanCommands:
         detail = None
         if cached_spec is not None:
             try:
-                detail, _, _ = await budget.run(
+                detail, _, _, _ = await budget.run(
                     _scanned_damage_result, self, an["weapon"], cached_spec, {}, platform
                 )
             except asyncio.TimeoutError:
@@ -600,8 +603,13 @@ class ScanCommands:
                 dc.merge_target_options(spec, {k: v for k, v in overrides.items() if k != "mods"})
                 spec["mods"] = [*confirmed_mods, *overrides.get("mods", ())]
                 dc.apply_galvanized_stacks(spec, spec["mods"])
-            lines, ok, footer = await _scanned_damage_result(
-                self, weapon, spec, overrides, platform
+            view_event = (
+                None
+                if getattr(parsed, "force_text", False) or getattr(parsed, "force_image", False)
+                else event
+            )
+            lines, ok, footer, replay = await _scanned_damage_result(
+                self, weapon, spec, overrides, platform, view_event
             )
             reply = Reply(title, lines, footer=footer)
             try:
@@ -628,7 +636,9 @@ class ScanCommands:
                     reply.actions.append(
                         Action(ui("scan.h_scan_damage.default_target"), original, owner_only=True)
                     )
-            return reply
+            return await loadout_compare.attach_compare_view(
+                self, reply, event, replay, spec, "scandamage"
+            )
         except Exception as exc:  # noqa: BLE001 —— 绝不静默
             logger.error("[sdjk] 识卡伤害复算失败：%s", type(exc).__name__)
             return Reply(

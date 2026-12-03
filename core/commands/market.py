@@ -14,6 +14,7 @@ import collections
 import difflib
 import json
 import re
+from dataclasses import dataclass
 from typing import Optional
 
 from .. import api_client
@@ -32,11 +33,21 @@ from ..parser import (
     parse_wr,
     tc_filter,
 )
-from ..render import CardPage, CardSemantics
+from ..qq_price_card import PRIVATE_HINT, PriceQuote, PriceSource
+from ..render import CardPage, CardSemantics, text_card
 from ..ui_messages import ui
 from .base import PLUGIN_DIR, Action, Reply, err_card
 
 JUNK_FILE = PLUGIN_DIR / "core" / "data" / "junk.json"
+
+
+@dataclass(kw_only=True)
+class PriceCardReply(Reply):
+    """raw_text 可交回普通输出。完整报价仅供绑定源事件的单聊发送消费。"""
+
+    price_card: PriceQuote
+    price_source: PriceSource
+
 
 # 「蓝图=总图」分支的**排除词**（`_pick_wm_set_part` 用）：
 #   「机体蓝图」这类**部件蓝图**不能被当成武器总图挑走。
@@ -420,7 +431,13 @@ class MarketCommands:
         capability = getattr(self, "_can_send_actions", None)
         can_actions = callable(capability) and capability(event)
 
-        q = parse_wm(parsed.content, parsed.preset, quoted=getattr(parsed, "quoted_content", ()))
+        content = parsed.content
+        quoted = getattr(parsed, "quoted_content", ())
+        preview = content[:1] == ["私览"] and 0 not in quoted
+        if preview:
+            content = content[1:]
+            quoted = {i - 1 for i in quoted}
+        q = parse_wm(content, parsed.preset, quoted=quoted)
         if q.invalid_group_buy:
             return err_card(
                 ui("market.group_buy_invalid"),
@@ -429,6 +446,7 @@ class MarketCommands:
             )
         if q.group_buy:
             return await self._wm_group_buy(q, platform)
+        source = PriceSource.from_event(event) if preview and not parsed.whisper else None
         if not q.item:
             reply = err_card(
                 ui("market.no_item"),
@@ -467,6 +485,8 @@ class MarketCommands:
             if not item and q.part_en_raw:
                 item = await self.client.resolve_wm_item(f"{q.item} {q.part_en_raw}")
         if not item:
+            if source and not source.private:
+                return Reply(raw_text=PRIVATE_HINT)
             return await self._wm_suggest(q.item)
         # ★ 部件关键词（2026-09-19 玩家反馈「wm 母牛 蓝图」出的是整套）：
         #   命中具体部件词时切到**该部件**的订单；「配件/部件」泛指时保留
@@ -504,6 +524,8 @@ class MarketCommands:
                     root_slug=item["url_name"],
                 )
                 if picked is None:
+                    if source and not source.private:
+                        return Reply(raw_text=PRIVATE_HINT)
                     name = _disp_name(item)
                     return err_card(
                         ui("market.part_missing", name=name, part=q.part),
@@ -588,6 +610,22 @@ class MarketCommands:
             semantic=CardSemantics((semantic,)),
             page_position=semantic.page_position,
         )
+        if source:
+            fallback = text_card(title, lines, reply.footer, semantic=reply.card_page())
+            return PriceCardReply(
+                raw_text=fallback if source.private else PRIVATE_HINT,
+                price_source=source,
+                price_card=PriceQuote(
+                    slug=item["url_name"],
+                    platform=platform,
+                    buy=q.buy,
+                    rank=rank,
+                    orders=tuple(pool),
+                    title=title,
+                    summary=" · ".join(filter(None, (lines[0].removeprefix("◆ "), *notes))),
+                    fallback_text=fallback,
+                ),
+            )
         if parsed.whisper and pool:
             # -r 给前 5 个卖家各生成一条密语（在线优先同展示顺序，
             # 2026-09-14 维护者要求：原来只有第一个）
@@ -1341,11 +1379,16 @@ class MarketCommands:
         —— WM 拍卖搜索单次最多回 100 条，挂单数一律 100，排序没意义；整轮约 30 分钟还容易触发限流。
         改为：周报热度榜照旧（不打 WM），**大更后由管理员手动拉一次现价**（「紫卡排行 刷新」或
         面板按钮，约 30 分钟），对比周报参考价看哪些武器涨跌明显。不再自动抓。
-        「紫卡排行 刷新」：所有人都会顺带强更 DE 周报文件；只有管理员会启动 WM 现价抓取。
+        管理员可强刷对应平台的 DE 周报，PC 平台同时请求更新 WM 现价。
         """
         content = (parsed.content_str or "").strip()
+        refresh = _is_refresh(content)
+        if refresh and not self._is_admin(event):
+            return Reply(
+                ui("rank.riven_refresh_title"), [ui("admin.permission_required")], text_only=True
+            )
         try:
-            snap = await self.client.de_weekly_rivens(platform, force=_is_refresh(content))
+            snap = await self.client.de_weekly_rivens(platform, force=refresh)
         except Exception as e:  # noqa: BLE001
             logger.warning("[sdjk] 紫卡周报拉取失败：%s", type(e).__name__)
             return err_card(
@@ -1370,6 +1413,42 @@ class MarketCommands:
                 reply.lines.append(ui("rank.riven_fallback_pc", plat=snap["fallback_from"]))
             return reply
 
+        if refresh:
+            weekly_status = ui("rank.riven_weekly_updated")
+            if snap.get("refresh_cached"):
+                weekly_status = (
+                    "Using the existing DE weekly snapshot"
+                    if is_en()
+                    else "DE 周报刷新冷却中，使用已有快照"
+                )
+            if requested_platform != "PC":
+                return weekly_reply(
+                    Reply(
+                        ui("rank.riven_refresh_title"),
+                        [
+                            weekly_status,
+                            ui("rank.riven_refresh_pc_only"),
+                        ],
+                        footer=fmt.fmt_platform_footer(platform, source),
+                    )
+                )
+            state, n, total = self.client.start_riven_rt_crawl()
+            state_key = {
+                "started": "rank.riven_state_started",
+                "running": "rank.riven_state_running",
+                "cooldown": "rank.riven_state_cooldown",
+            }.get(state)
+            say = ui(state_key) if state_key else state
+            return Reply(
+                ui("rank.riven_refresh_title"),
+                [
+                    weekly_status,
+                    ui("rank.riven_rt_status", state=say, total=total or ui("rank.counting")),
+                    ui("rank.riven_collected", done=n, total=total or "?"),
+                    ui("rank.riven_columns_tip"),
+                ],
+                footer=fmt.fmt_platform_footer(platform, ui("rank.riven_wm_auctions_source")),
+            )
         weapons = await self.client.wm_riven_weapons()
         zhm = {w.get("en", "").lower(): (w.get("zh") or "") for w in weapons}
         category_id = next(
@@ -1383,46 +1462,6 @@ class MarketCommands:
         cat = _RIVEN_LEGACY.get(category_id, "")
         # 现价抓取只维护PC；主机官方周报不能拼进PC挂单价计算涨跌。
         rt = self.client.riven_realtime_rows() if actual_platform == "PC" else {}
-        if _is_refresh(content):
-            if requested_platform != "PC":
-                return weekly_reply(
-                    Reply(
-                        ui("rank.riven_refresh_title"),
-                        [
-                            ui("rank.riven_refresh_status"),
-                            ui("rank.riven_refresh_pc_only"),
-                        ],
-                        footer=fmt.fmt_platform_footer(platform, source),
-                    )
-                )
-            if not self._is_admin(event):
-                when = fmt.format_time(rt.get("ts"), "%Y-%m-%d %H:%M")
-                return Reply(
-                    ui("rank.riven_refresh_title"),
-                    [
-                        ui("rank.riven_refresh_status"),
-                        ui("rank.riven_refresh_admin_note"),
-                        ui("rank.riven_last_pull", when=when or ui("rank.riven_never")),
-                    ],
-                    footer=fmt.fmt_platform_footer(platform, source),
-                )
-            state, n, total = self.client.start_riven_rt_crawl()
-            state_key = {
-                "started": "rank.riven_state_started",
-                "running": "rank.riven_state_running",
-                "cooldown": "rank.riven_state_cooldown",
-            }.get(state)
-            say = ui(state_key) if state_key else state
-            return Reply(
-                ui("rank.riven_refresh_title"),
-                [
-                    ui("rank.riven_weekly_updated"),
-                    ui("rank.riven_rt_status", state=say, total=total or ui("rank.counting")),
-                    ui("rank.riven_collected", done=n, total=total or "?"),
-                    ui("rank.riven_columns_tip"),
-                ],
-                footer=fmt.fmt_platform_footer(platform, ui("rank.riven_wm_auctions_source")),
-            )
         now = _riven_now_by_name(rt, weapons)
         now_ts = rt.get("ts") or ""
         if not cat:

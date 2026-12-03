@@ -116,7 +116,7 @@
 ## 安装
 
 1. 准备好 AstrBot（≥ 4.x）和消息平台适配器（NapCat / aiocqhttp 等）。
-2. 在 AstrBot 插件市场搜索 **Warframe SDJKBOT** 安装；或者把本仓库放到 `data/plugins/astrbot_plugin_warframe_sdjkbot/`，再执行 `pip install -r requirements.txt`（只有 httpx 和 pillow 两个依赖）。
+2. 在 AstrBot 插件市场搜索 **Warframe SDJKBOT** 安装；或者把本仓库放到 `data/plugins/astrbot_plugin_warframe_sdjkbot/`，再执行 `pip install -r requirements.txt`（插件依赖为 httpx、pillow 和 packaging）。
 3. 重载插件，在群里发 `帮助` 试试。
 4. 按需部署独立引擎。在运维面板「伤害引擎」保存本机空闲端口（如 `8765`），点「下载并部署」。已有兼容服务时填写 AstrBot 可访问的自定义 HTTP(S) 地址及可选令牌，再点「检查已保存服务」。引擎就绪后到「指令开关」启用所需指令。
 
@@ -198,14 +198,14 @@
 
 进入后台「紫卡分析 → 紫卡识别 → 本地紫卡 OCR」。先准备环境，再点「启用本地紫卡 OCR」。启停只更新本地 OCR 的开关。
 
-- **一键下载并部署**适用于使用 CPython 3.12 的 Linux x86_64 和 Windows x86_64 插件主机。点一次即可下载冻结依赖和模型、核对 SHA256 并创建专用 Python 环境。后台自动保存路径并检查解释器、依赖版本、模型和可用内存。完成后显示「已部署（校验通过）」，需要修复时点「重新部署」。
+- **一键下载并部署**要求插件宿主使用 64 位 CPython 3.12。支持 Linux x86_64 和 ARM64（glibc 2.28 及以上）、Windows x86_64，以及使用原生 ARM64 解释器的 Apple Silicon Mac（macOS 14 及以上）。点一次即可下载冻结依赖和模型、核对字节数和 SHA-256，并创建专用 Python 环境。后台自动保存路径并检查解释器、依赖版本、模型和可用内存。完成后显示「已部署（校验通过）」，需要修复时点「重新部署」。
 - **手动使用已有环境**时，展开「高级：手动指定已有本地环境」，选择 RapidOCR，填写插件进程可访问的 Python 解释器和模型目录绝对路径，然后点「保存并检查」。保存路径会关闭本地 OCR，检查通过后可再次启用。
 
 插件启动、打开页面和读取状态都不会下载资源或识别。维护页的「一键安装插件依赖」只安装 `requirements.txt` 里的插件依赖，不包含本地 OCR 组件。
 
 **试识别**：启用后，可以在同一区块上传一张紫卡截图（PNG / JPEG / WebP，不超过 10 MiB），再点一次确认，插件所在机器执行一次本地识别。页面只显示武器名、词条、识别状态和原因：不调用模型 API、不估价、不查询市场，也不发到聊天。选图和预览都不识别，图片不写入浏览器存储。
 
-冻结资源清单见 `core/data/local_ocr_assets.json`：Linux x86_64 和 Windows x86_64 各冻结 25 个 CPython 3.12 可用的 wheel，逐项记录版本、官方 PyPI URL 与 SHA256。两个平台共用以下 3 份模型。手动环境检查要求 RapidOCR 3.10.0、ONNX Runtime 1.31.1；其它平台请准备与其系统和解释器匹配的 wheel。
+冻结资源清单见 `core/data/local_ocr_assets.json`：四个平台各冻结 25 个 wheel，其中 16 个通用，9 个按平台选择。清单逐项记录版本、官方 PyPI 地址、字节数与 SHA-256。四端共用以下 3 份模型。手动环境检查要求 RapidOCR 3.10.0、ONNX Runtime 1.31.1；其它平台请准备与其系统和解释器匹配的 wheel。
 
 | 模型文件 | SHA256 |
 | --- | --- |

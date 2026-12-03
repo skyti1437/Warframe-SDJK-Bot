@@ -9,16 +9,22 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import re
 import secrets
 import time
 from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from importlib import metadata
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from . import i18n
 from .logging_compat import logger
+from .qq_price_card import PRIVATE_HINT, build_price_card
 from .ui_messages import ui
 
 if TYPE_CHECKING:
@@ -55,6 +61,109 @@ class MarkdownDelivery:
 @dataclass
 class ImageDelivery(MarkdownDelivery):
     action_fallback: list[Action] = field(default_factory=list)
+
+
+class PriceCardDelivery(str, Enum):
+    """统一结果出口仅在 FALLBACK 时继续发送 reply 的普通可见正文。"""
+
+    FALLBACK = "fallback"
+    SENT = "sent"
+    TEXT_SENT = "text_sent"
+    NO_FRIEND = "no_friend"
+    EXPIRED = "expired"
+    EXHAUSTED = "exhausted"
+    REFUSED = "refused"
+    UNKNOWN = "unknown"
+
+
+@dataclass
+class _QQWindow:
+    expires: float
+    used: int = 0
+    unconfirmed: int = 0
+    claimed: bool = False
+
+
+class _QQReplyBudget:
+    """由存活的宿主客户端持有，插件热重载期间保留已预留的额度与序号。"""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.windows = {}
+        self.next_cleanup = 0.0
+
+    def reserve(self, key, created, now, limit, purpose):
+        with self.lock:
+            if now >= self.next_cleanup:
+                self.windows = {k: w for k, w in self.windows.items() if w.expires > now}
+                self.next_cleanup = now + 60
+            if created > now:
+                return PriceCardDelivery.REFUSED
+            if now >= created + 3600:
+                return PriceCardDelivery.EXPIRED
+            window = self.windows.setdefault(key, _QQWindow(created + 3600))
+            if now >= window.expires:
+                return PriceCardDelivery.EXPIRED
+            if window.claimed and purpose != "guidance":
+                return PriceCardDelivery.UNKNOWN
+            if purpose == "preview" and window.unconfirmed:
+                # 普通被动回复可能仍在传输，也可能已经耗费了 SDK 的重试额度。
+                window.claimed = True
+                return PriceCardDelivery.UNKNOWN
+            if window.used >= limit:
+                return PriceCardDelivery.EXHAUSTED
+            if purpose == "preview":
+                window.claimed = True
+            elif purpose == "reply":
+                window.unconfirmed += 1
+            window.used += 1
+            # AstrBot 的普通被动回复使用低位序号。
+            return 10000 + window.used
+
+    def confirm_reply(self, key):
+        with self.lock:
+            if window := self.windows.get(key):
+                window.unconfirmed -= 1
+
+
+def _qq_created(raw):
+    # 入站事件带时区的原始时间，重放时不能改用本次接收时间。
+    value = getattr(raw, "timestamp", None)
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return stamp.timestamp() if stamp.tzinfo is not None else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _qq_budget(event):
+    state = vars(event.bot)
+    budget = state.get("_wf_qq_reply_budget")
+    if budget is None:
+        budget = state.setdefault("_wf_qq_reply_budget", _QQReplyBudget())
+    return budget
+
+
+def _qq_receipt(status, body):
+    if not isinstance(body, dict) or not (200 <= status < 300 or 400 <= status < 500):
+        return PriceCardDelivery.UNKNOWN
+    code = str(body.get("code", 0))
+    if status in (200, 202) and code == "0":
+        msg_id = body.get("id")
+        if (
+            isinstance(msg_id, str)
+            and msg_id
+            and msg_id.isprintable()
+            and not re.search(r"\s", msg_id)
+        ):
+            return PriceCardDelivery.SENT
+    return {
+        "40054004": PriceCardDelivery.NO_FRIEND,
+        "40034005": PriceCardDelivery.EXPIRED,
+        "40034128": PriceCardDelivery.EXHAUSTED,
+    }.get(code, PriceCardDelivery.UNKNOWN)
 
 
 @dataclass
@@ -693,16 +802,153 @@ class MessagingBridge:
             self._attempted.reset(attempted)
         return MarkdownDelivery(sent=True)
 
+    def _price_sender(self, event, source, kind):
+        raw = source.raw
+        client = getattr(self._adapter(event), "get_client", None)
+        bot = getattr(event, "bot", None)
+        api = getattr(bot, "api", None)
+        if (
+            self._closed
+            or not source.matches(event)
+            or not callable(client)
+            or client() is not bot
+            or api is None
+            or getattr(raw, "_api", None) is not api
+            or not isinstance(source.instance, str)
+            or not source.instance
+            or not isinstance(source.message_id, str)
+            or not source.message_id.strip()
+            or getattr(raw, "id", None) != source.message_id
+        ):
+            return None
+        author = getattr(raw, "author", None)
+        if kind == "group":
+            if (
+                not isinstance(source.group, str)
+                or source.group != raw.group_openid
+                or not re.fullmatch(r"[\w-]+", source.group, re.ASCII)
+            ):
+                return None
+            sender = getattr(author, "member_openid", None)
+        else:
+            if not source.private:
+                return None
+            sender = getattr(author, "user_openid", None)
+        if (
+            isinstance(sender, str)
+            and re.fullmatch(r"[\w-]+", sender, re.ASCII)
+            and source.sender == sender
+        ):
+            return sender
+        return None
+
+    async def send_price_card(self, event, reply, *, url="", pic_url="") -> PriceCardDelivery:
+        """消费 _h_wm 的私览结果。调用方按 price_card.slug 提供已准入的详情和封面。
+
+        仅 FALLBACK 允许继续普通 reply 输出。缺图走同一单聊端点的文字报价；
+        无好友只在原群剩余额度内提示一次。其余结果均应结束本次输出。
+        """
+        quote = getattr(reply, "price_card", None)
+        if quote is None:
+            return PriceCardDelivery.FALLBACK
+        source = reply.price_source
+        if not source.matches(event):
+            return PriceCardDelivery.REFUSED
+        if source.platform != "qq_official" or not (kind := self._qq_kind(event)):
+            return PriceCardDelivery.FALLBACK
+        if not self._price_sender(event, source, kind):
+            return PriceCardDelivery.REFUSED
+        created = _qq_created(source.raw)
+        if created is None:
+            return PriceCardDelivery.REFUSED
+        try:
+            if metadata.version("qq-botpy") != "1.2.1":
+                return PriceCardDelivery.FALLBACK
+        except metadata.PackageNotFoundError:
+            return PriceCardDelivery.FALLBACK
+        sdk = self._sdk("botpy.http")
+        if sdk is None:
+            return PriceCardDelivery.FALLBACK
+        payload = build_price_card(quote, url=url, pic_url=pic_url)
+        if payload is None:
+            payload = {"msg_type": 0, "content": quote.fallback_text}
+        http = getattr(event.bot.api, "_http", None)
+        if not callable(getattr(http, "check_session", None)):
+            return PriceCardDelivery.REFUSED
+        budget = _qq_budget(event)
+        key = (source.instance, source.message_id)
+
+        async def post_once(*, guidance=False):
+            # 1.2.1 的 BotHttp.request 会在连接重置时递归重投，错误处理还会丢失业务码。
+            # 复用已认证 session，关闭 HTTP 重定向，直接判定一次物理 POST 的回执。
+            seq = budget.reserve(
+                key,
+                created,
+                time.time(),
+                5 if kind == "group" else 4,
+                "guidance" if guidance else "preview",
+            )
+            if not isinstance(seq, int):
+                if guidance and seq == PriceCardDelivery.EXHAUSTED:
+                    return PriceCardDelivery.NO_FRIEND  # 首次拒绝已确认，原群没有提示额度。
+                return seq
+            await http.check_session()
+            sender = self._price_sender(event, source, kind)
+            if not sender or http is not event.bot.api._http:
+                return PriceCardDelivery.REFUSED
+            if time.time() >= created + 3600:
+                return PriceCardDelivery.EXPIRED
+            if guidance:
+                route = sdk.Route(
+                    "POST", "/v2/groups/{group_openid}/messages", group_openid=source.group
+                )
+                body = {"msg_type": 0, "content": PRIVATE_HINT}
+            else:
+                route = sdk.Route("POST", "/v2/users/{user_openid}/messages", user_openid=sender)
+                body = payload
+            route.is_sandbox = http.is_sandbox
+            async with http._session.request(
+                method=route.method,
+                url=route.url,
+                headers=http._headers,
+                timeout=http.timeout,
+                allow_redirects=False,
+                json={**body, "msg_id": source.message_id, "msg_seq": seq},
+            ) as response:
+                return _qq_receipt(response.status, await response.json(content_type=None))
+
+        try:
+            result = await post_once()
+            if result == PriceCardDelivery.NO_FRIEND and kind == "group":
+                guidance = await post_once(guidance=True)
+                if guidance != PriceCardDelivery.SENT:
+                    return guidance
+            if result == PriceCardDelivery.SENT and payload["msg_type"] == 0:
+                return PriceCardDelivery.TEXT_SENT
+            return result
+        except Exception as exc:
+            logger.warning("[warframe] QQ 私览未取得送达凭据（%s）", type(exc).__name__)
+            return PriceCardDelivery.UNKNOWN
+
     async def _post_qq(self, event, payload, *, msg_type=2):
         raw, api = self._raw(event), event.bot.api
         group = self._qq_kind(event) == "group"
         seq_key = (str(event.get_platform_id()), str(event.message_obj.message_id))
         # AstrBot 宿主的被动回复从 1～10000 分配序号，桥接独占高位区间。
-        sequence = self._qq_seq.get(seq_key, 10000) + 1
-        self._qq_seq[seq_key] = sequence
-        self._qq_seq.move_to_end(seq_key)
-        while len(self._qq_seq) > self.MAX_TOKENS:
-            self._qq_seq.popitem(last=False)
+        created = _qq_created(raw)
+        budget = None
+        if created is not None and getattr(raw, "_api", None) is api:
+            budget = _qq_budget(event)
+            sequence = budget.reserve(seq_key, created, time.time(), 5 if group else 4, "reply")
+            if not isinstance(sequence, int):
+                self._attempted.set(True)  # 已无可用预留，禁止继续向当前会话回退正文。
+                raise RuntimeError("QQ 源消息不能再回复")
+        else:
+            sequence = self._qq_seq.get(seq_key, 10000) + 1
+            self._qq_seq[seq_key] = sequence
+            self._qq_seq.move_to_end(seq_key)
+            while len(self._qq_seq) > self.MAX_TOKENS:
+                self._qq_seq.popitem(last=False)
         payload = {
             **payload,
             "msg_id": str(event.message_obj.message_id),
@@ -714,6 +960,8 @@ class MessagingBridge:
             result = await api.post_group_message(group_openid=raw.group_openid, **payload)
         else:
             result = await api.post_c2c_message(openid=raw.author.user_openid, **payload)
+        if budget and _qq_receipt(200, result) == PriceCardDelivery.SENT:
+            budget.confirm_reply(seq_key)
         if not result:
             raise RuntimeError("QQ 接口未返回送达凭据")
 

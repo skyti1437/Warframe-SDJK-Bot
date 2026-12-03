@@ -2708,39 +2708,45 @@ def _rp23(name):
 
 
 def _family_snapshot_race(path):
-    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from concurrent.futures import ThreadPoolExecutor
     from threading import Event
     from unittest.mock import patch
 
     old_data = _json23.dumps({"by_name": {"Probe": "old"}})
     new_data = _json23.dumps({"by_name": {"Probe": "new family"}})
     path.write_text(old_data)
-    captured, release, second_started = Event(), Event(), Event()
+    captured, release, contended = Event(), Event(), Event()
     read = Path.read_text
 
     def delayed_read(p, *args, **kwargs):
         data = read(p, *args, **kwargs)
         if p == path and data == old_data:
             captured.set()
-            assert release.wait(5)
+            assert release.wait(15)
         return data
 
-    def build_new_index():
-        second_started.set()
-        return _M23.family_index_snapshot()
+    lock = _M23._RIVEN_INDEX_LOCK
 
-    with patch.object(Path, "read_text", delayed_read), ThreadPoolExecutor(2) as pool:
+    class ObservedLock:
+        def __enter__(self):
+            if not lock.acquire(blocking=False):
+                contended.set()
+                lock.acquire()
+
+        def __exit__(self, *_):
+            lock.release()
+
+    with (
+        patch.object(Path, "read_text", delayed_read),
+        patch.object(_M23, "_RIVEN_INDEX_LOCK", ObservedLock()),
+        ThreadPoolExecutor(2) as pool,
+    ):
         old = pool.submit(_M23._load_riven_families)
         try:
             assert captured.wait(2)
             path.write_text(new_data)
-            new = pool.submit(build_new_index)
-            assert second_started.wait(2)
-            # 无串行锁时先让新索引发布；串行实现须等旧读者退出才可完成。
-            try:
-                new.result(timeout=0.3)
-            except TimeoutError:
-                pass
+            new = pool.submit(_M23.family_index_snapshot)
+            assert contended.wait(10) and not new.done()
         finally:
             release.set()
         previous, latest = old.result(timeout=2), new.result(timeout=2)

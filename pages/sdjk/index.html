@@ -2641,7 +2641,7 @@
       "asset_auto_download": ["Automatically download registered asset packs", "Downloads the enhanced font pack in the background if suitable full Simplified Chinese regular and bold fonts are missing. Downloads the Wiki pack if Wiki summaries are enabled and the full data is missing. Manual installation and offline import are available. Saving takes effect immediately."],
       "asset_mirror_base_url": ["Asset pack HTTPS mirror", "Enter an HTTPS directory prefix. Release tags and filenames come from the bundled manifest. The mirror can be tried if the official source is unavailable. Leave blank for the default sources. Takes effect when saved."],
       "http_timeout": ["HTTP request timeout", "In seconds."],
-      "proxy": ["Outbound HTTP proxy", "For example http://127.0.0.1:7890. Leave blank to disable."],
+      "proxy": ["Outbound HTTP proxy", "For example http://127.0.0.1:7890. Leave the password field empty to keep the saved proxy. Use Clear saved value to remove it."],
       "super_admins": ["Super administrator sender IDs", "These senders bypass group-management permission checks."],
       "qq_markdown_cards": ["QQ Official Bot: Markdown text cards", "Applies to text replies. Titles, sections, lists and notes use Markdown. Text with characters that could be interpreted incorrectly falls back to plain text. Turn this off if the QQ client cannot display Markdown."],
       "qq_merge_image_actions": ["QQ Official Bot: combine image and buttons", "Puts images and buttons in one Markdown message. Only the last page has buttons. Image media is cached briefly. Upload failure or explicit rejection falls back to separate messages. An uncertain send result is not retried automatically. Disable this for older clients that cannot display Markdown. Saving takes effect immediately."],
@@ -2682,6 +2682,7 @@
     legacyWords.set(zh, id);
     catalog.set(id, { zh, en });
   }
+  legacyWords.set("渠道账号调用额度已用完", "vision.provider_budget");
   const messages = copy.formats.map(([id, zh, en]) => {
     const named = (template) => template.replace(params, (_, i) => "{arg" + i + "}");
     catalog.set(id, { zh: named(zh), en: named(en) });
@@ -3064,7 +3065,7 @@
     ["error.ocr.install.cancelled", "安装已取消，配置未改变", "Installation cancelled. Settings are unchanged."],
     ["error.ocr.install.failed", "准备失败，请查看安装诊断", "Could not prepare local OCR. Check the installation diagnostics."],
     ["error.ocr.install.invalid_manifest", "冻结清单不可用", "The pinned resource manifest is unavailable."],
-    ["error.ocr.install.unsupported", "自动部署支持 Linux x86_64 / Windows x86_64（CPython 3.12）", "Automatic setup supports Linux x86_64 and Windows x86_64 with CPython 3.12."],
+    ["error.ocr.install.unsupported", "自动部署支持 Linux x86_64 和 ARM64（glibc 2.28+）、Windows x86_64、macOS 14+ Apple Silicon，均需 64 位 CPython 3.12", "Automatic setup requires 64-bit CPython 3.12 on Linux x86_64 or ARM64 (glibc 2.28+), Windows x86_64, or macOS 14+ on Apple Silicon."],
     ["error.engine.install.prerequisites", "引擎安装需要 git、bash、cargo 和 rustc", "Installing the engine requires git, bash, cargo, and rustc."],
     ["error.engine.install.portable", "完整模拟引擎安装未完成", "Standalone simulation engine installation failed."],
     ["error.engine.install.download", "下载失败", "Engine download failed."],
@@ -3464,8 +3465,8 @@
     ["fonts.repair", "修复 / 更新完整字库", "Repair / update full fonts", "修復 / 更新完整字庫"],
     ["error.ocr.install.revision_conflict", "配置已变化，请重新读取", "Settings changed. Refresh the status.", "設定已變更，請重新讀取"],
     ["ocr.setup", "第 1 步 · 环境准备", "Step 1 · Prepare the environment", "第 1 步 · 準備環境"],
-    ["ocr.setup.description", "在插件主机上下载依赖和模型，核对 SHA256 并创建专用 Python 环境。", "Downloads dependencies and models on the plugin host, verifies their SHA256 hashes, and creates a dedicated Python environment.", "在外掛主機上下載相依套件與模型，核對 SHA256 並建立專用 Python 環境。"],
-    ["ocr.setup.unsupported", "自动部署支持 Linux x86_64 / Windows x86_64（CPython 3.12）。当前平台请展开下方「高级」手动填写环境路径。", "Automatic setup supports Linux x86_64 and Windows x86_64 with CPython 3.12. On this platform, open Advanced below and enter your environment paths.", "自動部署支援 Linux x86_64 / Windows x86_64（CPython 3.12）。目前平台請展開下方「進階」手動填寫環境路徑。"],
+    ["ocr.setup.description", "在插件主机上下载依赖和模型，核对 SHA256 并创建专用 Python 环境。自动部署支持 Linux x86_64 和 ARM64（glibc 2.28+）、Windows x86_64、macOS 14+ Apple Silicon，均需 64 位 CPython 3.12。", "Downloads dependencies and models on the plugin host, verifies their SHA256 hashes, and creates a dedicated Python environment. Automatic setup requires 64-bit CPython 3.12 on Linux x86_64 or ARM64 (glibc 2.28+), Windows x86_64, or macOS 14+ on Apple Silicon.", "在外掛主機上下載相依套件與模型，核對 SHA256 並建立專用 Python 環境。自動部署支援 Linux x86_64 與 ARM64（glibc 2.28+）、Windows x86_64、macOS 14+ Apple Silicon，皆需 64 位 CPython 3.12。"],
+    ["ocr.setup.unsupported", "自动部署支持 Linux x86_64 和 ARM64（glibc 2.28+）、Windows x86_64、macOS 14+ Apple Silicon，均需 64 位 CPython 3.12。当前平台请展开下方「高级」手动填写环境路径。", "Automatic setup requires 64-bit CPython 3.12 on Linux x86_64 or ARM64 (glibc 2.28+), Windows x86_64, or macOS 14+ on Apple Silicon. On this platform, open Advanced below and enter your environment paths.", "自動部署支援 Linux x86_64 與 ARM64（glibc 2.28+）、Windows x86_64、macOS 14+ Apple Silicon，皆需 64 位 CPython 3.12。目前平台請展開下方「進階」手動填寫環境路徑。"],
     ["ocr.switch", "第 2 步 · 启停与试识别", "Step 2 · Enable and test OCR", "第 2 步 · 啟停與試辨識"],
     ["ocr.deploy", "一键下载并部署", "Download and set up", "一鍵下載並部署"],
     ["ocr.deployed", "已部署（校验通过）", "Deployed and verified", "已部署（驗證通過）"],
@@ -3506,6 +3507,21 @@
     ["engine.page.scan_note", "配卡识卡是实验功能，默认关闭，可在「指令开关」启用。复用识卡结果计算伤害需要独立引擎。", "Build Scan is experimental and off by default. Enable it under Command Switches. Recalculating damage from the scan requires the standalone engine.", "配裝識卡是實驗功能，預設關閉，可在「指令開關」啟用。使用識卡結果計算傷害需要獨立引擎。"],
     ["engine.settings.remote_url.label", "远程引擎地址", "Remote engine address", "遠端引擎位址"],
     ["engine.settings.remote_url.hint", "已有兼容服务时，填写 AstrBot 运行环境可访问的自定义地址。使用自定义地址时优先连接远程服务。", "If you have a compatible service, enter a custom address AstrBot can reach. AstrBot uses the remote service first when a custom address is set.", "已有相容服務時，請填寫 AstrBot 執行環境可存取的自訂位址。設定自訂位址後優先連線至遠端服務。"],
+    ["settings.clear_saved_value", "清除已保存的值", "Clear saved value", "清除已儲存的值"],
+    ["vision.provider_budget", "渠道账号调用额度已用完", "The provider account has reached its call limit.", "管道帳號的呼叫額度已用完"],
+    ["field.qq_price_detail_url.label", "QQ 私聊查价卡详情页地址", "QQ private price card detail URL", "QQ 私聊報價卡詳情頁位址"],
+    ["field.qq_price_detail_url.hint", "填写已获 QQ 准入的公网 HTTPS 地址，路径可用 {slug} 代入物品标识。详情或封面留空时，私聊发送文字报价。", "Enter a public HTTPS URL approved for your QQ bot. Use {slug} in the path for the item. Leave either URL blank to send the quote as private text.", "填寫 QQ 已核准的公開 HTTPS 位址，可在路徑中以 {slug} 代入物品識別碼。詳情或封面留空時，私聊會傳送文字報價。"],
+    ["field.qq_price_cover_url.label", "QQ 私聊查价卡封面图片地址", "QQ private price card cover URL", "QQ 私聊報價卡封面圖片位址"],
+    ["field.qq_price_cover_url.hint", "填写已获 QQ 准入的公网 HTTPS 地址，路径可用 {slug} 代入物品标识。详情或封面留空时，私聊发送文字报价。", "Enter a public HTTPS URL approved for your QQ bot. Use {slug} in the path for the item. Leave either URL blank to send the quote as private text.", "填寫 QQ 已核准的公開 HTTPS 位址，可在路徑中以 {slug} 代入物品識別碼。詳情或封面留空時，私聊會傳送文字報價。"],
+    ["error.field.price_card_url", "请填写有效的公网 HTTPS 地址，物品标识仅可用于路径", "Enter a valid public HTTPS URL with the item identifier in the path only.", "請填寫有效的公開 HTTPS 位址，物品識別碼僅可用於路徑"],
+    ["field.damage_engine_network_policy.label", "引擎网络策略", "Engine network policy", "引擎網路策略"],
+    ["field.damage_engine_network_policy.hint", "默认允许回环和公网 HTTPS。连接内网引擎时选择允许内网。回环之外使用令牌必须启用 HTTPS。", "Allow loopback and public HTTPS by default. Select Allow LAN for internal engines. Tokens require HTTPS outside loopback.", "預設允許回環和公網 HTTPS。連線至內網引擎時請選擇允許內網。回環以外使用權杖必須啟用 HTTPS。"],
+    ["field.damage_engine_network_policy.option.public", "公网", "Public", "公網"],
+    ["field.damage_engine_network_policy.option.lan", "允许内网", "Allow LAN", "允許內網"],
+    ["error.field.proxy_url", "请输入有效的 HTTP(S) 或 SOCKS5 代理地址", "Enter a valid HTTP(S) or SOCKS5 proxy URL.", "請輸入有效的 HTTP(S) 或 SOCKS5 代理位址"],
+    ["error.field.engine_token_requires_https", "非回环引擎使用令牌时必须配置 HTTPS", "A non-loopback engine with a token requires HTTPS.", "非回環引擎使用權杖時必須設定 HTTPS"],
+    ["error.field.engine_address_restricted", "引擎地址不符合已配置的网络策略，请检查地址和 DNS", "Check the engine address and DNS against the configured network policy.", "引擎位址不符合網路策略，請檢查位址和 DNS"],
+    ["error.field.engine_https_required", "请为公网引擎配置 HTTPS，内网 HTTP 需要显式启用 LAN 策略", "Use HTTPS for a public engine, or enable the LAN policy for internal HTTP.", "請為公網引擎設定 HTTPS，內網 HTTP 需要啟用 LAN 策略"],
     ["engine.settings.local_port.label", "本机引擎端口", "Local engine port", "本機引擎連接埠"],
     ["engine.settings.local_port.hint", "填写一个空闲端口（例如 8765），保存后即可下载并部署本机引擎。", "Enter an unused port, such as 8765, and save to download and deploy the local engine.", "填寫未使用的連接埠（例如 8765），儲存後即可下載並部署本機引擎。"],
     ["engine.settings.remote_token.label", "远程引擎令牌（选填）", "Remote engine token (optional)", "遠端引擎權杖（選填）"],
@@ -5093,7 +5109,7 @@
   // 共用 state.edits；保存一页后只清掉这一页刚保存的键，另一页未保存的改动原样保留。
   const VISION_SCOPE = new Set([...VISION_KEYS, "riven_single_ocr", "riven_local_cloud_fallback", "scan_cooldown", "scan_max_concurrent", "scan_detail_mode", "scan_debug_save"]);
   const ENGINE_FIELDS = ["damage_engine_portable_port",
-    "damage_engine_url", "damage_engine_token", "damage_engine_portable_bundle_sha256"];
+    "damage_engine_url", "damage_engine_network_policy", "damage_engine_token", "damage_engine_portable_bundle_sha256"];
   const ENGINE_SCOPE = new Set([...ENGINE_FIELDS, "damage_engine_mode", "vision_provider_id_scan", "vision_provider_id_scan_equipment", "scan_detail_mode", "scan_debug_save"]);
   const scopeOf = (k) => ENGINE_SCOPE.has(k) ? "engine" : VISION_SCOPE.has(k) ? "vision" : "settings";
   const scopeEdits = (scope) => Object.fromEntries(Object.entries(state.edits).filter(([k]) => scopeOf(k) === scope));
@@ -5170,6 +5186,7 @@
   const VNOTSENT = {
     no_candidates: "没有可用渠道，未发送",
     success_stop: "前面的渠道已成功，后面不再发送",
+    provider_budget: "渠道账号调用额度已用完",
     budget_limit: "已到本诊断的调用上限，后面的渠道没有发送",
     panel_closed: "插件已停用，后面的渠道没有发送",
     test_busy: "上一项测试还没结束，未发送",
@@ -5316,7 +5333,11 @@
     return el(tag, { class: "switch" }, el("input", { type: "checkbox", ...attrs }), el("span"));
   }
   function control(f) {
-    const set = (v) => { if (same(v, state.orig[f.key])) delete state.edits[f.key]; else state.edits[f.key] = v; markDirty(); };
+    const set = (v) => {
+      fieldRejections.delete(f.key);
+      if (same(v, state.orig[f.key])) delete state.edits[f.key]; else state.edits[f.key] = v;
+      markDirty();
+    };
     const v = curVal(f.key);
     const label = { "aria-labelledby": "setting-label-" + f.key };
     if (f.secret) {
@@ -5327,7 +5348,7 @@
         el("button", { class: "sm", type: "button", onclick: (e) => {
           e.currentTarget.previousElementSibling.value = "";
           set("");
-        } }, "清除令牌"));
+        } }, templateText("settings.clear_saved_value", {})));
     }
     if (f.type === "bool") {
       return switchControl({ ...label, checked: !!v, onchange: (e) => set(e.target.checked) });
@@ -5519,7 +5540,7 @@
       const f = FIELDS[d.dataset.key];
       if (!f) return;
       const rejected = fieldRejections.get(f.key);
-      if (rejected && !same(rejected.value, curVal(f.key))) fieldRejections.delete(f.key);
+      if (rejected && (!Object.hasOwn(state.edits, f.key) || (!f.secret && !same(rejected.value, curVal(f.key))))) fieldRejections.delete(f.key);
       const err = d.dataset.key in state.edits ? fieldError(f, state.edits[f.key]) : "";
       if (err) bad[scopeOf(f.key)].push([d.querySelector(".lab").firstChild, err]);
       d.classList.toggle("dirty", d.dataset.key in state.edits && !err);
@@ -5620,7 +5641,9 @@
       for (const key of Object.keys(changes)) fieldRejections.delete(key);
       if (!saved.length) {
         for (const row of d?.errors || []) {
-          if (Object.hasOwn(changes, row.field)) fieldRejections.set(row.field, { ...row, value: changes[row.field] });
+          if (Object.hasOwn(changes, row.field) && same(curVal(row.field), changes[row.field])) {
+            fieldRejections.set(row.field, FIELDS[row.field]?.secret ? { code: row.code } : { ...row, value: changes[row.field] });
+          }
         }
         throw panelError(d);
       }
@@ -5630,14 +5653,17 @@
       for (const k of saved) {
         const submitted = changes[k], want = curVal(k);
         const v = Object.hasOwn(d.values || {}, k) ? d.values[k] : submitted;
-        state.orig[k] = FIELDS[k]?.secret ? null : v;
+        const secret = FIELDS[k]?.secret;
+        state.orig[k] = secret ? null : v;
+        if (secret) FIELDS[k].configured = Boolean(submitted);
         if (same(want, submitted) || same(want, v)) {
           delete state.edits[k];
-          if (!same(v, submitted)) {
+          if (secret || !same(v, submitted)) {
             const input = document.querySelector(`[aria-labelledby="setting-label-${k}"]`);
-            if (input) input.value = v;
+            if (input) input.value = secret ? "" : v;
           }
-        } else state.edits[k] = want;
+        } else if (secret && want === null) delete state.edits[k];
+        else state.edits[k] = want;
       }
       markDirty();  // 基线已更新：即使随后重新读取设置失败，未保存标记也按新基线显示
       const lab = (k, lang) => {
@@ -5666,7 +5692,7 @@
     } catch (err) {
       out.className = "result s-stale";
       out.replaceChildren("✗ ", receiptText(err.receipt) || message("error.panel.interrupted"),
-        err.receipt?.diagnostic ? rawText(" · " + err.receipt.diagnostic) : "");
+        err.receipt?.diagnostic && !Object.keys(changes).some(k => FIELDS[k]?.secret) ? rawText(" · " + err.receipt.diagnostic) : "");
     } finally {
       scopeSaves.delete(scope);
       opCount -= 1;
@@ -7855,7 +7881,7 @@
           : p.state === "ready" ? `本次最多调用渠道方法 ${d.provider_call_cap ?? 2} 次；两次之间至少间隔 3 秒，单侧最长约 75 秒；执行时占用测试锁。` : ""))));
   }
   const vcArmed = (key, label, armLabel) => (VC.arm === key ? armLabel : label);
-  const VC_FAIL = new Set(["调用超时", "渠道调用失败", "未发送"]);
+  const VC_FAIL = new Set(["渠道账号调用额度已用完", "调用超时", "渠道调用失败", "未发送"]);
   function vcSide(name, title, s, snap) {
     if (!s || typeof s !== "object") return el("div", { class: "vpCard vcSide" }, el("div", { class: "k" }, el("b", {}, title)), el("div", { class: "s-stale" }, "后端没有返回这一侧的结果"));
     const fail = VC_FAIL.has(s.parse_reason);

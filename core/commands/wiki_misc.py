@@ -18,6 +18,7 @@ from .. import calculators as calc
 from .. import damage_calc as dc
 from .. import damage_engine as de
 from .. import de_worldstate, drops, i18n, matching, wiki_intro
+from .. import loadout_compare
 from .. import formatters as fmt
 from .. import search as search_engine
 from ..api_client import WarframeAPIError
@@ -1212,13 +1213,21 @@ class WikiMiscCommands:
             return prepared
         weapon, spec = prepared
         try:
-            lines = await de.portable_fixed_lines(self, port, weapon, spec)
+            view_event = (
+                None
+                if getattr(parsed, "force_text", False) or getattr(parsed, "force_image", False)
+                else event
+            )
+            lines, replay = await loadout_compare.fixed_lines_for_view(
+                self, view_event, port, weapon, spec
+            )
         except (de.EngineUnreachable, de.EngineVersionMismatch) as exc:
             return Reply(title, [str(exc), de.install_hint()])
         except (de.EngineError, QueueUnavailable) as exc:
             return Reply(title, [str(exc)])
         footer = fmt.fmt_platform_footer(platform, ui("damage.h_damage.uses_selected_loadout"))
-        return self._damage_result(weapon, lines, footer, can_actions)
+        reply = self._damage_result(weapon, lines, footer, can_actions)
+        return await loadout_compare.attach_compare_view(self, reply, event, replay, spec, "damage")
 
     @staticmethod
     def _damage_result(weapon, lines, footer, can_actions):

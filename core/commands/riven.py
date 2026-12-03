@@ -33,10 +33,11 @@ from ..logging_compat import logger
 from ..request_queue import QueueUnavailable
 from ..ui_messages import ui
 from ..parser import RIVEN_STAT_ZH, tc_filter_tokens
-from .base import Action, Reply, _num, err_card
+from .base import Action, Reply, err_card
 from .market import _disp_name
 from .vision import (
     _ImageRejected,
+    _vision_request,
     _vision_slot,
 )
 
@@ -1740,16 +1741,74 @@ class RivenCommands:
     ):
         from .. import riven_ocr_reader as reader
 
-        # 隔离模式按任务冷却；机器总并发预算仍共享，本地 OCR 另有单 worker 硬上限。
-        _last = self._vision_last("riven")
-        _gate, _sender = self._vision_gate(event, ui("riven.analysis.riven_scan"), task="riven")
+        _gate, sender = self._vision_gate(event, ui("riven.analysis.riven_scan"), task="riven")
         if _gate is not None:
             return _gate
-        _stamp = (
-            _last.get(_sender)
-            if _num(getattr(self, "cfg", {}) or {}, "scan_cooldown", 15) > 0
-            else None
-        )
+        with _vision_request(self, event, "riven", sender) as request:
+            data = await self._recognize_riven_image(
+                typed, event, platform, can_actions, started, for_search
+            )
+            if request.denied and (not data or isinstance(data, Reply)):
+                return Reply(raw_text=ui("vision.budget_exhausted"))
+            if isinstance(data, Reply):
+                return data
+            if not data:
+                return err_card(
+                    ui("riven.analysis.image_recognition_failed_vision_channel_unavailable_or"),
+                    ui("riven.analysis.send_it_in_text_form_instead_rivenanalysis"),
+                    title=ui("riven.analysis.riven_analysis"),
+                )
+            if reader.has_upgrade_preview(data):
+                return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
+            local_result = data.get("_local_ocr")
+            if isinstance(local_result, dict):
+                state = local_result.get("state", local_result.get("recognition_state"))
+                if state != "accepted":
+                    local_lines = data.get("lines") or []
+                    local_weapon = data.get("weapon") or ui("riven.analysis.unconfirmed")
+                    if state == "partial" and local_lines:
+                        trace = local_result.get("trace") or {}
+                        positive, negative = (
+                            trace.get("parser_positive", []),
+                            trace.get("parser_negative", []),
+                        )
+                        hint = ""
+                        if (
+                            trace.get("parser_legal") is True
+                            and not trace.get("notes")
+                            and trace.get("semantic_coverage_complete") is True
+                            and len(positive) + len(negative) == len(local_lines)
+                        ):
+                            hint = _tc_weapon_hint(local_weapon, positive, negative)
+                        return Reply(
+                            raw_text="\n".join(
+                                [
+                                    ui("riven.analysis.local_riven_ocr_please_check_the_result"),
+                                    ui("riven.analysis.weapon", local_weapon=local_weapon),
+                                    *[str(line) for line in local_lines[:8]],
+                                    *([hint] if hint else []),
+                                    ui(
+                                        "riven.analysis.after_checking_send_it_as_text_rivenanalysis"
+                                    ),
+                                ]
+                            )
+                        )
+                    return err_card(
+                        ui("riven.analysis.local_riven_ocr_could_not_finish"),
+                        str(
+                            (local_result.get("message") if not uses_tc_pack() else None)
+                            or ui("riven.analysis.check_the_local_environment_models_and_resources")
+                        ),
+                        title=ui("riven.analysis.riven_analysis"),
+                    )
+            request.succeeded = True
+            return data
+
+    async def _recognize_riven_image(
+        self, typed, event, platform, can_actions, started, for_search
+    ):
+        from .. import riven_ocr_reader as reader
+
         # 每请求独立占位；同人同会话在冷却关闭时也不能折叠计数或提前释放别人席位。
         _busy_key = object()
         try:
@@ -1784,7 +1843,6 @@ class RivenCommands:
                 if mode == "local_fallback":
                     data = await self._extract_riven_from_image(imgs[0], read_properties=for_search)
                     if reader.has_upgrade_preview(data):
-                        self._vision_refund(_last, _sender, _stamp)
                         return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
                     observed = (data or {}).get("_local_ocr") or {}
                     state = observed.get("state", observed.get("recognition_state"))
@@ -1806,7 +1864,6 @@ class RivenCommands:
                         provider, imgs[0], validate, self._RIVEN_LINE_PROMPT
                     )
                     if reason:
-                        self._vision_refund(_last, _sender, _stamp)
                         return Reply(raw_text=reader.reason_message(reason))
                     if for_search and data:
                         data["_single_card_pips"] = await self._detect_single_card_pips(imgs[0])
@@ -1824,63 +1881,7 @@ class RivenCommands:
                         local_fallback=True, local_rejected_state=rejected_state
                     )
         except _ImageRejected as exc:
-            self._vision_refund(_last, _sender, _stamp)
             return Reply(raw_text=exc.player_message())
-        except asyncio.CancelledError:
-            self._vision_refund(_last, _sender, _stamp)
-            raise
-        if not data:
-            if _sender:  # 识别失败返还冷却（同识卡口径）
-                self._vision_refund(_last, _sender, _stamp)
-            return err_card(
-                ui("riven.analysis.image_recognition_failed_vision_channel_unavailable_or"),
-                ui("riven.analysis.send_it_in_text_form_instead_rivenanalysis"),
-                title=ui("riven.analysis.riven_analysis"),
-            )
-        if reader.has_upgrade_preview(data):
-            self._vision_refund(_last, _sender, _stamp)
-            return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
-        local_result = data.get("_local_ocr")
-        if isinstance(local_result, dict):
-            state = local_result.get("state", local_result.get("recognition_state"))
-            if state != "accepted":
-                if _sender:
-                    self._vision_refund(_last, _sender, _stamp)
-                local_lines = data.get("lines") or []
-                local_weapon = data.get("weapon") or ui("riven.analysis.unconfirmed")
-                if state == "partial" and local_lines:
-                    trace = local_result.get("trace") or {}
-                    positive, negative = (
-                        trace.get("parser_positive", []),
-                        trace.get("parser_negative", []),
-                    )
-                    hint = ""
-                    if (
-                        trace.get("parser_legal") is True
-                        and not trace.get("notes")
-                        and trace.get("semantic_coverage_complete") is True
-                        and len(positive) + len(negative) == len(local_lines)
-                    ):
-                        hint = _tc_weapon_hint(local_weapon, positive, negative)
-                    return Reply(
-                        raw_text="\n".join(
-                            [
-                                ui("riven.analysis.local_riven_ocr_please_check_the_result"),
-                                ui("riven.analysis.weapon", local_weapon=local_weapon),
-                                *[str(line) for line in local_lines[:8]],
-                                *([hint] if hint else []),
-                                ui("riven.analysis.after_checking_send_it_as_text_rivenanalysis"),
-                            ]
-                        )
-                    )
-                return err_card(
-                    ui("riven.analysis.local_riven_ocr_could_not_finish"),
-                    str(
-                        (local_result.get("message") if not uses_tc_pack() else None)
-                        or ui("riven.analysis.check_the_local_environment_models_and_resources")
-                    ),
-                    title=ui("riven.analysis.riven_analysis"),
-                )
         return data
 
     async def _finish_riven_analysis(

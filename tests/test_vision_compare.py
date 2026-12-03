@@ -57,10 +57,18 @@ SAMPLES = {
 
 
 class ComparisonTests(unittest.IsolatedAsyncioTestCase):
+    async def run_comparison(self, *args, **kwargs):
+        host = VisionCommands()
+        kwargs.setdefault(
+            "reserve_budget",
+            lambda p: host.reserve_vision_provider_budget(host.vision_provider_budget_key(p)),
+        )
+        return await vc.run_comparison(*args, **kwargs)
+
     async def compare(self, task="scan_title", answers=None, **kwargs):
         provider = Provider(answers or [SAMPLES[task], SAMPLES[task]])
         prepared = vc.prepare_image(image_url(), task)
-        result = await vc.run_comparison(
+        result = await self.run_comparison(
             provider, task, prepared, " 原版\n提示词 ", "候选\n提示词", _delay_seconds=0, **kwargs
         )
         return provider, prepared, result
@@ -194,7 +202,7 @@ class ComparisonTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(provider.calls), 1)
 
         with patch.object(vc.asyncio, "sleep", side_effect=gap) as sleep:
-            await vc.run_comparison(provider, "scan_title", prepared, "原", "候")
+            await self.run_comparison(provider, "scan_title", prepared, "原", "候")
         sleep.assert_awaited_once_with(3)
         self.assertEqual(len(provider.calls), 2)
 
@@ -209,8 +217,26 @@ class ComparisonTests(unittest.IsolatedAsyncioTestCase):
         prepared["prepared_sha256"] = "0" * 64
         provider = Provider([])
         with self.assertRaises(ValueError):
-            await vc.run_comparison(provider, "scan_title", prepared, "原", "候")
+            await self.run_comparison(provider, "scan_title", prepared, "原", "候")
         self.assertEqual(provider.calls, [])
+
+    async def test_account_limit_before_each_dispatch(self):
+        for limit in (0, 1):
+            keys = []
+
+            def reserve(provider):
+                keys.append(provider)
+                return len(keys) <= limit
+
+            provider, _, result = await self.compare(reserve_budget=reserve)
+            self.assertEqual(keys, [provider, provider])
+            self.assertEqual(result["attempted"], len(provider.calls))
+            self.assertEqual(len(provider.calls), limit)
+            rejected = result["sides"]["candidate"]
+            self.assertEqual(rejected["not_sent_reason"], "provider_budget")
+            self.assertEqual(rejected["actual_http_requests"], 0)
+            self.assertFalse(rejected["sent"])
+            self.assertFalse(result["completed"])
 
     async def test_stopped_before_call(self):
         provider, _, result = await self.compare(allowed=lambda: False)
@@ -223,7 +249,7 @@ class ComparisonTests(unittest.IsolatedAsyncioTestCase):
     async def test_stop_between_sides(self):
         provider = Provider(["绝路", "绝路"])
         prepared = vc.prepare_image(image_url(), "scan_title")
-        await vc.run_comparison(
+        await self.run_comparison(
             provider,
             "scan_title",
             prepared,
@@ -251,7 +277,7 @@ class ComparisonTests(unittest.IsolatedAsyncioTestCase):
         provider = Waiting([])
         prepared = vc.prepare_image(image_url(), "scan_title")
         task = asyncio.create_task(
-            vc.run_comparison(provider, "scan_title", prepared, "原", "候", _delay_seconds=0)
+            self.run_comparison(provider, "scan_title", prepared, "原", "候", _delay_seconds=0)
         )
         await asyncio.wait_for(entered.wait(), 1)
         task.cancel()
@@ -277,7 +303,7 @@ class ComparisonTests(unittest.IsolatedAsyncioTestCase):
         provider = Waiting([])
         prepared = vc.prepare_image(image_url(), "scan_title")
         task = asyncio.create_task(
-            vc.run_comparison(provider, "scan_title", prepared, "原", "候", _delay_seconds=0)
+            self.run_comparison(provider, "scan_title", prepared, "原", "候", _delay_seconds=0)
         )
         await entered.wait()
         task.cancel()

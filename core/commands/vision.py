@@ -20,13 +20,15 @@ import re
 import stat
 import time
 import unicodedata
-from collections import Counter
+from collections import Counter, deque
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
+from dataclasses import dataclass
 from pathlib import Path
 from functools import partial
 from hashlib import sha256
 from decimal import Decimal, InvalidOperation, localcontext
+from threading import Lock
 from typing import Optional
 
 from .. import i18n
@@ -37,6 +39,7 @@ from .. import pips as pips_engine
 
 from ..logging_compat import logger, private_httpx_stream
 from ..request_queue import RequestQueue
+from ..store import group_scope
 from .base import Reply, _num
 
 
@@ -71,6 +74,91 @@ _CLEANUP_GRACE_S = 0.25
 _VISION_REAPERS = set()
 _SCAN_BUDGET = ContextVar("sdjk_scan_budget", default=None)
 _SLOT_CLEANUP = ContextVar("sdjk_vision_cleanup", default=None)
+
+
+_VISION_REQUEST = ContextVar("sdjk_vision_request", default=None)
+_VISION_WINDOW_S = 60
+_VISION_LIMITS = {"sender": 24, "scope": 96, "provider": 192}
+_VISION_MAX_DISPATCHES = 2048
+
+
+class _VisionBudget:
+    def __init__(self):
+        self.charges = deque()
+        self.counts = Counter()
+        self.lock = Lock()
+
+    def reserve(self, keys) -> bool:
+        # 每个时间戳和它的扣款键一起入队。面板与聊天即使运行在不同线程，也只占用一份额度。
+        with self.lock:
+            now = time.monotonic()
+            while self.charges and self.charges[0][0] <= now - _VISION_WINDOW_S:
+                _, expired = self.charges.popleft()
+                for key in expired:
+                    self.counts[key] -= 1
+                    if not self.counts[key]:
+                        del self.counts[key]
+            if len(self.charges) >= _VISION_MAX_DISPATCHES or any(
+                self.counts[key] >= _VISION_LIMITS[key[0]] for key in keys
+            ):
+                return False
+            self.charges.append((now, keys))
+            self.counts.update(keys)
+            return True
+
+
+@dataclass
+class _VisionRequest:
+    host: VisionCommands
+    sender: str
+    scope: str
+    owner: asyncio.Task
+    dispatched: bool = False
+    closed: bool = False
+    succeeded: bool = False
+    denied: bool = False
+
+
+@contextmanager
+def _vision_request(host, event, task, sender):
+    last = host._vision_last(task)
+    stamp = (
+        last.get(sender) if _num(getattr(host, "cfg", {}) or {}, "scan_cooldown", 15) > 0 else None
+    )
+    try:
+        scope = group_scope(event) or ""
+    except Exception:  # 平台未提供可靠群标识时使用共享桶。
+        scope = ""
+    state = _VisionRequest(host, sender, scope, asyncio.current_task())
+    token = _VISION_REQUEST.set(state)
+    try:
+        yield state
+    finally:
+        state.closed = True
+        _VISION_REQUEST.reset(token)
+        if state.dispatched and stamp is not None:
+            # 同人旧请求也可能晚于新请求完成；后来失败的占位不能退掉这笔冷却。
+            last[sender] = time.monotonic()
+        elif not state.succeeded:
+            host._vision_refund(last, sender, stamp)
+
+
+def _reserve_vision_dispatch(provider):
+    state = _VISION_REQUEST.get()
+    if state is None:
+        return
+    cancelling = getattr(state.owner, "cancelling", None)
+    if state.closed or (cancelling and cancelling()):
+        raise asyncio.CancelledError
+    keys = (
+        ("sender", state.sender),
+        ("scope", state.scope),
+        ("provider", state.host.vision_provider_budget_key(provider)),
+    )
+    if not state.host._reserve_vision_buckets(keys):
+        state.denied = True
+        raise ValueError("视觉调用已达窗口上限")
+    state.dispatched = True
 
 
 @contextmanager
@@ -129,18 +217,21 @@ async def _vision_chat(provider, **kwargs):
     if budget and budget.now() >= budget.deadline:
         raise asyncio.TimeoutError
     owner = _SLOT_CLEANUP.get()
-    if owner is None:
-        response = await provider.text_chat(**kwargs)
-    else:
+    chat = provider.text_chat
+    if not callable(chat):
+        raise ValueError("视觉渠道不可用")
+    if owner is not None:
         pending, _, channels = owner
         provider_id = _prov_id(provider)
         key = id(provider) if provider_id == "?" else provider_id
         if pending and channels[key]:
             raise asyncio.TimeoutError
         channels[key] += 1
-        try:
-            response = await provider.text_chat(**kwargs)
-        finally:
+    try:
+        _reserve_vision_dispatch(provider)
+        response = await chat(**kwargs)
+    finally:
+        if owner is not None:
             channels[key] -= 1
             if not channels[key]:
                 del channels[key]
@@ -271,8 +362,8 @@ def _prov_id(prov) -> str:
     """
     try:
         raw_id = prov.meta().id
-        pid = str(raw_id) if raw_id is not None else ""
-        return pid if pid.strip() else "?"
+        pid = str(raw_id).strip() if type(raw_id) in (str, int) else ""
+        return pid or "?"
     except Exception:  # noqa: BLE001 —— 取不到 id 绝不能影响识图
         return "?"
 
@@ -315,6 +406,26 @@ def _route_warning(host, message, *args):
 class VisionCommands:
     """Mixin：识别链设施（挂载于 main.WarframeSDJK；消费者为 riven 域与 scan 段）。"""
 
+    @staticmethod
+    def vision_provider_budget_key(provider) -> str:
+        """优先按 AstrBot 的连接来源合并模型渠道；旧部署沿用稳定的 provider ID。"""
+        config = getattr(provider, "provider_config", None)
+        source = config.get("provider_source_id") if isinstance(config, dict) else None
+        if isinstance(source, str) and source.strip():
+            return "source:" + source.strip()
+        pid = _prov_id(provider)
+        return "provider:" + pid if pid != "?" else ""
+
+    def reserve_vision_provider_budget(self, provider_key: str) -> bool:
+        """面板在事件循环内、实际调用前同步预留一次；False 表示零派发。空键共用一桶。"""
+        return self._reserve_vision_buckets((("provider", provider_key),))
+
+    def _reserve_vision_buckets(self, keys) -> bool:
+        budget = getattr(self, "_vision_budget", None)
+        if budget is None:
+            budget = self.__dict__.setdefault("_vision_budget", _VisionBudget())
+        return budget.reserve(keys)
+
     def _vision_routes_isolated(self) -> bool:
         """缺省保留旧路由；隔离标记损坏或拒读时禁止退回自动选云渠道。"""
         try:
@@ -345,7 +456,7 @@ class VisionCommands:
     @staticmethod
     def _vision_refund(last: dict, sender: str, stamp) -> None:
         """只退还本请求写入的冷却，不删除另一任务或后来请求的记录。"""
-        if sender and stamp is not None and last.get(sender) == stamp:
+        if sender and stamp is not None and last.get(sender) is stamp:
             last.pop(sender, None)
 
     def _scan_requests(self) -> RequestQueue:
@@ -365,7 +476,7 @@ class VisionCommands:
         ① 同一发送者冷却 scan_cooldown 秒（默认 15，设 0 关闭）—— 识卡与紫卡识图
            旧模式共用，隔离模式按任务分别记录；
         ② 机器共享并发上限按 _ocr_busy 计数。识卡入队时由队列检查实时空位。
-        放行时即记下本次时刻；调用方在识别失败时可 pop 掉以返还冷却。
+        准入时写入占位；请求结束时按实际派发状态结算。
         """
         _cfg = getattr(self, "cfg", None) or {}  # 绕过 __init__ 构造的实例（单测桩）也能用
         _cd = _num(_cfg, "scan_cooldown", 15)
@@ -373,7 +484,7 @@ class VisionCommands:
         last = self._vision_last(task)
         if _cd > 0 and _sender:
             _last = last.get(_sender, 0.0)
-            _left = _cd - (time.time() - _last)
+            _left = _cd - (time.monotonic() - _last)
             if _last and _left > 0:
                 return (
                     Reply(
@@ -387,7 +498,7 @@ class VisionCommands:
                 )
             # 顺手清掉过期记录，避免长期运行把字典撑大
             if len(last) > 512:
-                _now = time.time()
+                _now = time.monotonic()
                 for _k in [k for k, v in last.items() if _now - v > max(_cd * 4, 120)]:
                     last.pop(_k, None)
         _cap = self._vision_limit()
@@ -401,7 +512,7 @@ class VisionCommands:
                 _sender,
             )
         if _cd > 0 and _sender:
-            last[_sender] = time.time()
+            last[_sender] = time.monotonic()
         return None, _sender
 
     @staticmethod

@@ -148,6 +148,7 @@ from core.api_client import WarframeClient  # noqa: E402
 class _RtClient(WarframeClient):
     def __init__(self):
         self.runs = 0
+        self.entered, self.release = asyncio.Event(), asyncio.Event()
         self.store = {"rows": {"a": {}}, "total": 3}
 
     def riven_realtime_rows(self):
@@ -155,20 +156,30 @@ class _RtClient(WarframeClient):
 
     async def _crawl_riven_realtime(self, limit=None):
         self.runs += 1
-        await asyncio.sleep(0.05)
+        self.entered.set()
+        await self.release.wait()
         return 1
 
 
 async def _manual():
     c = _RtClient()
     s1 = c.start_riven_rt_crawl()
+    await asyncio.wait_for(c.entered.wait(), 10)
     s2 = c.start_riven_rt_crawl()
+    c.release.set()
     await c._riven_rt_crawl_task
     s3 = c.start_riven_rt_crawl()
     s4 = c.start_riven_rt_crawl(force=True)
     await c._riven_rt_crawl_task
     c2 = _RtClient()
-    await asyncio.gather(c2.crawl_riven_realtime(), c2.crawl_riven_realtime())
+    first = asyncio.create_task(c2.crawl_riven_realtime())
+    try:
+        await asyncio.wait_for(c2.entered.wait(), 10)
+        await asyncio.wait_for(c2.crawl_riven_realtime(), 10)
+        assert not first.done()
+    finally:
+        c2.release.set()
+        await first
     return c, (s1, s2, s3, s4), c2.runs
 
 

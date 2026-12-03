@@ -10,7 +10,7 @@ import math
 import time
 import uuid
 from bisect import bisect_left
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -132,20 +132,31 @@ class JsonStore:
         write_json_atomic(self.path, snapshot, indent=1, replace=self._replace)
 
 
+def _legacy_group_parts(event):
+    """只使用已知适配器的成员、群组合格式。"""
+    try:
+        sep = {"aiocqhttp": "_", "slack": "_", "matrix": "_", "lark": "%"}.get(
+            event.get_platform_name()
+        )
+        group = event.get_group_id()
+        if sep and group:
+            return f"{event.get_platform_id()}:GroupMessage:", sep, str(group)
+    except Exception:
+        pass
+    return None
+
+
 def legacy_group_scope(event):
     """只接受能由当前事件独立重建，且同时绑定成员与群的旧键。"""
-    platform = getattr(event, "get_platform_name", None)
-    sender = getattr(event, "get_sender_id", None)
-    instance = getattr(event, "get_platform_id", None)
-    group = getattr(event, "get_group_id", None)
-    if not all(callable(getter) for getter in (platform, sender, instance, group)):
-        return None
-    sep = {"aiocqhttp": "_", "slack": "_", "matrix": "_", "lark": "%"}.get(platform())
-    user, group_id = sender(), group()
-    if sep and user and group_id:
-        origin = f"{instance()}:GroupMessage:{user}{sep}{group_id}"
-        if origin == event.unified_msg_origin:
-            return origin
+    parts = _legacy_group_parts(event)
+    if parts:
+        prefix, sep, group = parts
+        try:
+            user = event.get_sender_id()
+        except Exception:
+            return None
+        if user and event.unified_msg_origin == f"{prefix}{user}{sep}{group}":
+            return event.unified_msg_origin
     return None
 
 
@@ -497,6 +508,7 @@ class Subscription:
     region: str = "intl"
     rule_spec: dict | None = None
     group_key: str = ""
+    quota_scope: str = ""  # 仅沿用旧成员级推送设置时，另记可核对的共享群键
 
     @property
     def scope(self) -> str:
@@ -510,6 +522,8 @@ class Subscription:
 
     def to_dict(self) -> dict:
         result = asdict(self)
+        if not self.quota_scope:
+            result.pop("quota_scope")
         if not self.group_key:
             result.pop("group_key")
         if self.rule_spec is None:
@@ -541,7 +555,7 @@ class Subscription:
         sub.lang = requested or i18n.DEFAULT_LANG
         if sub.region != "intl":
             sub.region = "intl"
-        for name in ("rule", "created_by", "group_key"):
+        for name in ("rule", "created_by", "group_key", "quota_scope"):
             if getattr(sub, name) is None:
                 setattr(sub, name, "")
             if not isinstance(getattr(sub, name), str):
@@ -603,6 +617,37 @@ class Subscription:
             self.hits_left -= 1
             return self.hits_left > 0
         return not self.once
+
+
+def _subscription_condition(sub):
+    from .push import decoded_rule
+
+    spec = decoded_rule(sub)
+    if spec is None:
+        rule = " ".join(sub.rule.casefold().split())
+    elif sub.event_id == "fissures":
+        # 每个分支内部各字段同时满足，只忽略 OR 的顺序和重复项。
+        branches = []
+        for group in spec["branches"]:
+            branch = {}
+            for key, value in group.items():
+                if isinstance(value, list):
+                    value = sorted(set(value))
+                elif key == "substr":
+                    value = value.casefold()
+                branch[key] = value
+            branches.append(json.dumps(branch, sort_keys=True))
+        rule = frozenset(branches)
+    else:
+        rule = {k: frozenset(v) for k, v in spec.items() if k != "version"}
+    return sub.platform, sub.region, sub.event_id, rule, sub.time_window()
+
+
+@dataclass(frozen=True)
+class SubscriptionUpsert:
+    status: str
+    sid: str = ""
+    hits_left: int | None = None
 
 
 class SubscriptionStore(JsonStore):
@@ -667,6 +712,72 @@ class SubscriptionStore(JsonStore):
                 return False
             await self._write_locked([*self._data, sub.to_dict()], publish=True)
             return True
+
+    OWNER_LIMIT = 5
+    SCOPE_LIMIT = 60
+
+    async def upsert_chat(self, sub: Subscription, *, event=None) -> SubscriptionUpsert:
+        """聊天创建和等价更新与推送消费共用一把锁，磁盘替换成功后发布。"""
+        if not isinstance(sub.created_by, str) or not sub.created_by.strip():
+            return SubscriptionUpsert("missing_owner")
+        scope = sub.quota_scope or sub.scope
+        legacy_parts = _legacy_group_parts(event) if event is not None else None
+        if legacy_parts:
+            prefix, sep, group = legacy_parts
+            if scope != prefix + group:
+                legacy_parts = None
+        async with self._lock:
+            condition = _subscription_condition(sub)
+            scope_count = owner_count = 0
+            for index, row in enumerate(self._data):
+                current = self._load_one(row)
+                if current is None:
+                    continue
+                current_scope = current.quota_scope or current.scope
+                if current_scope != scope:
+                    if not legacy_parts or current.quota_scope or current.group_key:
+                        continue
+                    # 旧成员级 UMO 需能由同一实例、群及已知成员完整重建。
+                    # 空 owner 最多按当前事件的原投递键计入群总数。
+                    if current.created_by:
+                        legacy_origin = f"{prefix}{current.created_by}{sep}{group}"
+                    else:
+                        legacy_origin = legacy_group_scope(event)
+                    if current.umo != legacy_origin:
+                        continue
+                    if current.created_by == sub.created_by and legacy_origin != sub.umo:
+                        # 相似的原生会话键不能成为跨会话更新的依据。
+                        scope_count += 1
+                        owner_count += 1
+                        continue
+                scope_count += 1
+                if current.created_by != sub.created_by:
+                    continue
+                owner_count += 1
+                if _subscription_condition(current) != condition:
+                    continue
+                hits = sub.hits_left
+                if current.hits_left is not None and hits is not None:
+                    hits = min(current.hits_left, hits)
+                updated = replace(
+                    sub,
+                    sid=current.sid,
+                    created_at=current.created_at,
+                    umo=current.umo,
+                    group_key=sub.scope if sub.scope != current.umo else "",
+                    notified=current.notified,
+                    hits_left=hits,
+                )
+                rows = self._data.copy()
+                rows[index] = updated.to_dict()
+                await self._write_locked(rows, publish=True)
+                return SubscriptionUpsert("updated", updated.sid, hits)
+            if owner_count >= self.OWNER_LIMIT:
+                return SubscriptionUpsert("owner_limit")
+            if scope_count >= self.SCOPE_LIMIT:
+                return SubscriptionUpsert("scope_limit")
+            await self._write_locked([*self._data, sub.to_dict()], publish=True)
+            return SubscriptionUpsert("created", sub.sid, sub.hits_left)
 
     async def _replace_rows(self, rows: list, retain_on_failure: bool) -> None:
         if retain_on_failure:

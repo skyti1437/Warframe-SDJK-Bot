@@ -3,6 +3,8 @@
 import asyncio
 import gzip
 import json
+import os
+from itertools import count
 import sys
 import tempfile
 import threading
@@ -178,8 +180,25 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(spec["unknown"], ["原有", "xx", "cc"])
 
 
+# 受控 runner 设置 WF_STARTUP_PERF=1，同时验真实 50 ms 心跳延迟。
+_MEASURE_LATENCY = os.environ.get("WF_STARTUP_PERF") == "1"
+
+
+async def pulse():
+    if _MEASURE_LATENCY:
+        loop = asyncio.get_running_loop()
+        due = loop.time() + 0.05
+        await asyncio.sleep(0.05)
+        lag = loop.time() - due
+        print(f"启动心跳延迟 {lag * 1000:.2f} ms")
+        if lag > 0.5:
+            raise AssertionError("事件循环心跳超时")
+    else:
+        await asyncio.sleep(0)
+
+
 class WorkerGate:
-    """工作线程必须等到事件循环连续推进两个 50ms 心跳后才能继续。"""
+    """工作线程等待事件循环连续推进后再继续。"""
 
     def __init__(self):
         self.loop = asyncio.get_running_loop()
@@ -188,17 +207,14 @@ class WorkerGate:
 
     def wait(self):
         self.loop.call_soon_threadsafe(self.entered.set)
-        if not self.release.wait(2):
+        if not self.release.wait(10):
             raise AssertionError("工作期间事件循环未推进")
 
     async def heartbeat(self):
         try:
-            await asyncio.wait_for(self.entered.wait(), timeout=2)
+            await asyncio.wait_for(self.entered.wait(), timeout=10)
             for _ in range(2):
-                due = self.loop.time() + 0.05
-                await asyncio.sleep(0.05)
-                if self.loop.time() - due > 0.5:
-                    raise AssertionError("事件循环心跳超时")
+                await pulse()
         finally:
             self.release.set()
 
@@ -207,6 +223,31 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_cpu_bound_cold_index_allows_heartbeats(self):
         search._index.cache_clear()
         self.addCleanup(search._index.cache_clear)
+        if not _MEASURE_LATENCY:
+            # 在冷建真正交出线程的两个批次，各等一次事件循环回执。
+            gates = [WorkerGate(), WorkerGate()]
+            pending = iter(gates)
+
+            def yield_batch(_delay):
+                gate = next(pending, None)
+                if gate is not None:
+                    gate.wait()
+
+            clock = SimpleNamespace(monotonic=count().__next__, sleep=yield_batch)
+            with patch.object(search, "time", clock):
+                building = asyncio.create_task(asyncio.to_thread(search._index))
+                try:
+                    for gate in gates:
+                        await asyncio.wait_for(gate.entered.wait(), 10)
+                        await pulse()
+                        self.assertFalse(building.done())
+                        gate.release.set()
+                finally:
+                    for gate in gates:
+                        gate.release.set()
+                    await building
+            return
+
         self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
         sys.setswitchinterval(1)
         loop = asyncio.get_running_loop()
@@ -230,9 +271,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await asyncio.wait_for(entered.wait(), timeout=5)
                 for _ in range(2):
-                    due = loop.time() + 0.05
-                    await asyncio.sleep(0.05)
-                    self.assertLess(loop.time() - due, 0.5)
+                    await pulse()
                     self.assertFalse(building.done(), "CPU 冷建期间未收到心跳")
             finally:
                 await building
