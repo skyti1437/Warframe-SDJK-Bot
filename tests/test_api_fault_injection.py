@@ -3310,7 +3310,7 @@ async def t_wm_bounded_gate():
     try:
         tasks = [asyncio.create_task(c.wm_orders(str(i), "pc")) for i in range(3)]
         await asyncio.wait_for(occupied.wait(), 10)
-        clock.value = c._wm_last + 1
+        clock.value = float(int(c._wm_last) + 2)
         acquire = c._wm_slots.acquire
 
         async def acquire_slot():

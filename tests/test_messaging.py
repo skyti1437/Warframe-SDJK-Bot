@@ -39,7 +39,7 @@ def deadline_after(signal, expected_timeout):
     async def wait(coro, timeout):
         task = asyncio.ensure_future(coro)
         try:
-            assert timeout == expected_timeout
+            assert abs(timeout - expected_timeout) <= 1e-9, (timeout, expected_timeout)
             await asyncio.wait_for(signal.wait(), 10)
             assert not task.done()
             return await asyncio.wait_for(task, 0)
