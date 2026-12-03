@@ -692,7 +692,11 @@ async def _damage_queues_keep_fast_commands_responsive():
                 arrivals.append(level)
                 if level == 100:
                     active.set()
-                    await finish.wait()
+                    try:
+                        await finish.wait()
+                    except asyncio.CancelledError:
+                        await finish.wait()
+                        raise
                 if level == 101 and not timed_out:
                     timed_out = True
                     raise damage_engine.EngineError("测试超时")

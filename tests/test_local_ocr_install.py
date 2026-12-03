@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import urlsplit
 
@@ -44,8 +45,15 @@ def simulated_host(
         patch.object(install.platform, "machine", return_value=machine),
         patch.object(install.platform, "python_implementation", return_value=implementation),
         patch.dict(os.environ, {"PROCESSOR_ARCHITEW6432": machine}),
-        patch.object(sys, "version_info", version),
-        patch.object(sys, "maxsize", 2 ** (bits - 1) - 1),
+        patch.object(
+            install,
+            "sys",
+            SimpleNamespace(
+                version_info=version,
+                maxsize=2 ** (bits - 1) - 1,
+                executable=sys.executable,
+            ),
+        ),
         patch.object(install, "_host_tags", return_value=tags),
     ):
         yield
