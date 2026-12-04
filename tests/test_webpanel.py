@@ -1905,7 +1905,7 @@ check("页面目录名不含 ops（开源打包会按 ops 段排除）", "ops" n
 i18n = json.loads((ROOT / ".astrbot-plugin/i18n/zh-CN.json").read_text(encoding="utf-8"))
 check(
     "新旧宿主均可读取本地化面板标题",
-    i18n["views"]["sdjk"]["title"] == i18n["pages"]["sdjk"]["title"] == "SDJKBOT 运维面板",
+    i18n["views"]["00-sdjk"]["title"] == i18n["pages"]["sdjk"]["title"] == "SDJKBOT 运维面板",
 )
 host_schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
 check(
@@ -4867,6 +4867,13 @@ async def _background_overview_checks():
                 and corrected["last_success"] is None
                 and corrected["next_run"] is None,
             )
+            host._background_status["rank"].update(state="waiting", result="ok")
+            host._auto_task.cancel()
+            cancelling = next(r for r in panel.background_rows() if r["key"] == "rank")
+            check(
+                "等待中的任务正在取消时保留进行状态与取消说明",
+                cancelling["state"] == "running" and cancelling["detail"] == "正在取消并释放资源",
+            )
         finally:
             for task in tasks:
                 if not task.done():
@@ -4881,6 +4888,64 @@ check(
     and "renderBackground(ov.background)" in html
     and "最近正常检查" in html
     and "不是数据更新时间" in html,
+)
+
+
+def _background_status_dom():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        print("[SKIP] 后台任务状态渲染需 Node.js")
+        return
+    start = html.index("  function backgroundDetail(")
+    end = html.index("  // 待办链接：", start)
+    program = r"""
+const assert = require("node:assert/strict");
+const source = require("node:fs").readFileSync(0, "utf8");
+const table = {replaceChildren(...rows) { this.rows = rows; }};
+const $ = () => table, unchanged = () => false, fmtTime = x => String(x);
+const el = (tag, attrs, ...children) => ({tag, attrs, children});
+const catalog = new Set(["background.result.ok", "background.result.degraded", "background.result.error"]);
+const templateText = (id, _, fallback) => fallback ?? (id === "word.healthy" ? "正常" : id);
+const render = eval(source + "\nrenderBackground");
+const healthy = {state: "waiting", result: "ok", status: "ok", detail: "本地数据仍有效", next_run: 37};
+render([healthy, {...healthy, result: "degraded", status: "warn", detail: "检查失败"},
+  {...healthy, state: "running", detail: "正在取消并释放资源"},
+  {state: "failed", result: "error", status: "stale", last_error: "RuntimeError"},
+  {state: "unknown", status: "info"}]);
+const [normal, degraded, cancelling, failed, unknown] = table.rows;
+const status = row => row.children[1].children;
+assert.deepEqual(status(normal), [{tag: "span", attrs: {class: "tag s-ok"}, children: ["正常"]}]);
+assert.equal(normal.children[5].children[0], "37");
+assert.equal(status(degraded)[2].children[0], "检查失败");
+assert.equal(status(cancelling)[2].children[0], "正在取消并释放资源");
+assert.equal(status(failed)[0].children[0], "background.state.failed");
+assert.equal(failed.children[6].children[0], "RuntimeError");
+assert.equal(status(unknown)[0].children[0], "background.state.unknown");
+"""
+    result = subprocess.run(
+        [node, "-e", program], input=html[start:end], text=True, capture_output=True, timeout=10
+    )
+    check("正常等待态只显示正常，时间及异常状态保留", result.returncode == 0, result.stderr)
+
+
+_background_status_dom()
+
+
+_compact_targets = set(re.findall(r'data-i18n-text="(panel\.compact\.[a-z_]+)"', html))
+_compact_entries = [
+    json.loads(line.strip().removesuffix(","))
+    for line in html.splitlines()
+    if line.strip().startswith('["panel.compact.')
+]
+check(
+    "精简面板文案逐条内置简中、英文和繁中",
+    bool(_compact_targets)
+    and len(_compact_targets) == len(_compact_entries)
+    and _compact_targets == {row[0] for row in _compact_entries}
+    and all(len(row) == 4 and all(text.strip() for text in row[1:]) for row in _compact_entries),
 )
 
 
@@ -10915,8 +10980,9 @@ def _check_web_baseline_probes():
         check("Web S4 生产 JS 探针", False, exc.stderr)
         return
     check(
-        "S4 英文无外部字典：55 路由边界与 48 个设置键",
-        rendered["standalone"] == {"fields": 48, "routes": 55},
+        "S4 英文无外部字典：55 路由边界与 50 个设置键",
+        rendered["standalone"] == {"fields": 50, "routes": 55},
+        str(rendered["standalone"]),
     )
     zh = rendered["zh"]
     check(

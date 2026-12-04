@@ -30,7 +30,7 @@ tags:
   - push
 category: game
 views:
-  - name: sdjk
+  - name: 00-sdjk
     target: plugin_page
     title: SDJKBOT 运维面板
   - name: fissure-watch

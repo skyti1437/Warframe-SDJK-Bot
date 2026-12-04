@@ -1844,10 +1844,15 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
 
         await self.put("locale-tc")
         registry = await self.locales.request()
-        source = Path(
-            os.environ.get("SDJK_TC_SOURCE", PAGE.parents[2] / "kb_src/asset-packs/locale-tc")
-        )
-        frozen_terms = _read_sources(source)[:3]
+        root = PAGE.parents[2]
+        source_override = os.environ.get("SDJK_TC_SOURCE")
+        frozen_terms = None
+        # 开源包使用正式资产验证推送，私有构建额外对照冻结词源。
+        if source_override or (root / "dist/package_release.py").is_file():
+            source = (
+                Path(source_override) if source_override else root / "kb_src/asset-packs/locale-tc"
+            )
+            frozen_terms = _read_sources(source)[:3]
         now = datetime.fromtimestamp(STAMP, timezone.utc)
         start = int(now.timestamp())
         expiry = de_worldstate._iso((start + 1800) * 1000)
@@ -1998,17 +2003,18 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(tc_title, sections["tc"])
                     for value in fields:
                         self.assertIn(value, sections["tc"])
-                    report = {
-                        "route": "push",
-                        "title": "",
-                        "footer": "",
-                        "lines": sections["tc"].splitlines(),
-                        "text": [],
-                        "actions": [],
-                        "pages": [],
-                        "terms": terms,
-                    }
-                    self.assertEqual(tc_field_findings(report, frozen_terms, []), [])
+                    if frozen_terms is not None:
+                        report = {
+                            "route": "push",
+                            "title": "",
+                            "footer": "",
+                            "lines": sections["tc"].splitlines(),
+                            "text": [],
+                            "actions": [],
+                            "pages": [],
+                            "terms": terms,
+                        }
+                        self.assertEqual(tc_field_findings(report, frozen_terms, []), [])
                     other = PushDaemon(
                         client,
                         SubscriptionStore(store_path),

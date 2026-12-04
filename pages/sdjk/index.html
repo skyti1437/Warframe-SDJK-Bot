@@ -554,7 +554,7 @@
   </section>
   <section class="panel" id="background-panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>后台任务</h3><span class="ext"></span></div>
-    <div class="hint">这里显示任务是否运行及最近一次检查结果；「最近正常检查」不是数据更新时间，数据是否有效仍看「数据」页。</div>
+    <div class="hint" data-i18n-text="panel.compact.background">数据更新时间和时效见「数据」页。</div>
     <div class="scroll"><table class="cards"><thead><tr><th>任务</th><th>状态</th><th>最近尝试</th><th>最近结束</th><th>最近正常检查</th><th>下次计划</th><th>最近异常</th></tr></thead><tbody id="background"></tbody></table></div>
   </section>
 </section>
@@ -564,7 +564,7 @@
   <div class="pagehead"><h2>数据</h2><span class="desc">各数据快照是否新鲜；过期的卡片会提示或不再展示</span></div>
   <section class="panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle fresh-title"><h3>数据新鲜度</h3><div class="fresh-actions"><button id="crawlRiven">拉紫卡 WM 现价</button><button id="crawlWm">抓价格排行</button><button id="pull">从源头重抓</button><button class="primary" id="refresh">刷新社区快照</button></div></div>
-    <details class="adv tip"><summary>四个按钮分别做什么</summary><div class="hint">「刷新社区快照」从社区快照（默认本项目公开仓 bot-data，可在「设置 → 社区数据地址」换成自己的）拉元素加成、言录使货单、仲裁评级、奸商到访历史；只有比本地新的才会替换。<br>「从源头重抓」不等定时、也不管本地是否还新鲜，立即从 wiki 重抓元素加成、言录使货单（需要 FlareSolverr，抓不到会回落社区快照）；wiki 还没人更新时不会覆盖，结果里会写明。<br>「拉紫卡 WM 现价」（不自动抓，大更后手动拉一次，「紫卡排行」周报卡会多出现价对比两列）与「抓价格排行」在后台从 warframe.market 抓，进度看下表对应行；耗时随候选数量、网络和共用额度变化，不保证固定时间。<br>抓取与群里的 wm / wr / xh、紫卡分析的价格参考共用同一份 warframe.market 额度（拍卖搜索更严格），抓取期间这些查询可能变慢或提示额度繁忙。两次重抓之间有保护时间：价格排行 30 分钟、紫卡现价 10 分钟，从上次开始和结束分别计算，自动批次刚结束、上次失败或取消也计入；按钮与群里的「排行 刷新」「紫卡排行 刷新」同样受限，保护期内会显示「未启动」及原因，页面不会自动重试。</div></details>
+    <details class="adv tip"><summary>四个按钮分别做什么</summary><div class="hint"><span data-i18n-text="panel.compact.refresh_community">刷新社区快照：只采用比本地更新的数据。社区地址可在设置中修改。</span><br><span data-i18n-text="panel.compact.refresh_source">从源头重抓：用 FlareSolverr 读取 Wiki；失败时尝试社区快照。</span><br><span data-i18n-text="panel.compact.refresh_market">紫卡现价需手动拉取。两类抓取共用 warframe.market 额度，聊天里的市场查询可能变慢。</span><br><span data-i18n-text="panel.compact.refresh_cooldown">重抓间隔：价格排行 30 分钟，紫卡现价 10 分钟。自动抓取、失败和取消也计入；受限时会显示原因。</span></div></details>
     <div id="refreshResult" class="result"></div>
     <div class="scroll"><table id="freshTable">
       <thead><tr><th>数据</th><th>状态</th><th>快照时间</th><th>用于</th><th>说明</th></tr></thead>
@@ -573,7 +573,7 @@
   </section>
   <section class="panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>社区快照通道</h3><span class="hint" id="commSrc"></span><span class="ext"></span></div>
-    <div class="hint">本机最近一次检查每份社区快照的结论：走的哪条通道、有没有采用、为什么没采用。插件重启后清空，下次检查时重新记录。</div>
+    <div class="hint" data-i18n-text="panel.compact.community">显示各社区快照的最近检查结果。插件重启后重新记录。</div>
     <div class="row" id="commCustom" hidden></div>
     <div class="scroll"><table class="cards">
       <thead><tr><th>数据</th><th>结论</th><th>通道</th><th>数据时间</th><th>检查时间</th><th>说明</th></tr></thead>
@@ -582,7 +582,7 @@
   </section>
   <section class="panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>有效数据账本</h3><span class="hint" id="ledgerHint"></span><span class="ext"></span></div>
-    <div class="hint">逐份对照「运行目录副本」与「随包种子」，说明插件此刻实际读到的是哪一份。只列正在生效或需要处理的；账本只读，不会改名、删除或写入任何数据文件。</div>
+    <div class="hint" data-i18n-text="panel.compact.ledger">显示插件正在使用的数据，以及需要处理的文件。</div>
     <div class="scroll"><table class="cards">
       <thead><tr><th>文件</th><th>实际采用</th><th>运行副本时间</th><th>种子时间</th><th>结论</th><th>建议</th></tr></thead>
       <tbody id="ledger"></tbody>
@@ -590,7 +590,7 @@
   </section>
   <section class="panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>数据登记</h3><span class="ext"></span></div>
-    <div class="hint">每份随包数据文件的来源、生产器与判定方式。「不按时间判」= 稳定表，上游变了才重建；「来源未确认」= 登记表里查不到来源。</div>
+    <div class="hint" data-i18n-text="panel.compact.registry">标为「不按时间判」的表只在上游变化时重建。</div>
     <div class="scroll"><table class="cards" id="registryTable">
       <thead><tr><th>分组</th><th>文件</th><th>判定方式</th><th>状态</th><th>内容时间</th><th>说明</th></tr></thead>
       <tbody id="reg"></tbody>
@@ -609,7 +609,7 @@
     <div class="ptitle"><h3>蹲订阅</h3><span class="hint" id="subsSummary"></span><span class="ext"></span>
       <input type="text" id="subsFilter" class="subsFilter" placeholder="筛选：群 / 事件 / 条件 / 订阅人" aria-label="筛选订阅" hidden />
       <label class="hint toggleLabel" title="默认打码；勾选后显示平台给的原始会话 / 用户标识"><span class="switch"><input type="checkbox" id="reveal" /><span></span></span>显示完整标识</label></div>
-    <div class="hint" style="margin-bottom:8px">会话与订阅人显示的是聊天平台给的标识（默认打码）：QQ 官方机器人是群 / 成员 OpenID，不是真实群号或 QQ 号。群推送关闭时，该群的订阅暂停推送但不会被删除；连续发送失败的群会被暂停推送（可点「恢复推送」，或到点自动重试）。删除订阅要点两次确认。</div>
+    <div class="hint" style="margin-bottom:8px" data-i18n-text="panel.compact.subscriptions">标识默认打码。QQ 官方机器人显示 OpenID。关闭推送会保留订阅；因失败暂停时，可手动恢复或等待自动重试。</div>
     <div id="subs"></div>
   </section>
 </section>
@@ -635,7 +635,7 @@
         <th scope="col">失败率</th><th scope="col">平均</th><th scope="col">P50</th><th scope="col">P95</th></tr></thead>
       <tbody id="statsRows"></tbody>
     </table></div>
-    <p class="hint">耗时仅统计指令处理，不含消息发送。P50 和 P95 由分桶估算；所选时段含旧记录时，该指令的平均耗时留空。失败率合计接口错误与内部错误。</p>
+    <p class="hint" data-i18n-text="panel.compact.stats">耗时不含发送。P50、P95 为估算值；含旧记录时平均耗时留空。失败率含接口和内部错误。</p>
   </section>
 </section>
 
@@ -660,7 +660,7 @@
 
 <!-- ============ 设置 ============ -->
 <section data-view="settings">
-  <div class="pagehead"><h2>设置</h2><span class="desc">管理输出、推送、聊天平台与权限。截图识别分设在「伤害引擎」与「紫卡分析」。此处与 AstrBot 插件配置共用，标「需重载」的设置在重载后生效。</span></div>
+  <div class="pagehead"><h2>设置</h2><span class="desc" data-i18n-text="panel.compact.settings">与 AstrBot 的插件配置共用。标「需重载」的设置在重载后生效。</span></div>
   <div class="crossNote" id="settingsCross" hidden></div>
   <div id="settingsForm"></div>
   <div class="savebar" id="savebar"><span id="saveInfo"></span><span class="grow"></span>
@@ -670,7 +670,7 @@
 
 <!-- ============ 外观 ============ -->
 <section data-view="appearance">
-  <div class="pagehead"><h2>外观</h2><span class="desc">图片卡片的配色、背景图、角标与字体（保存后新出的卡片立即生效，不用重载）</span></div>
+  <div class="pagehead"><h2>外观</h2><span class="desc" data-i18n-text="panel.compact.appearance">保存后立即用于新卡片。</span></div>
   <section class="panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>配色</h3><span class="ext"></span></div>
     <ol class="guide">
@@ -707,7 +707,7 @@
         <div class="hint">推荐：PNG / JPG / WebP，不超过 15 MB。整张背景用横图，宽 2000–2400 px
           （更大的会自动缩到最长边 2400）；平铺用 256–512 px 的无缝纹理；偏暗、低对比的图文字更清楚。</div>
         <div class="slider"><span class="hint">背景压暗</span><input type="range" id="bgDim" disabled min="0" max="0.95" step="0.05" /><span id="bgDimV" class="hint"></span>
-          <span class="hint">越大背景越暗、文字越清楚</span></div>
+          </div>
         <div class="slider"><span class="hint">面板不透明度</span><input type="range" id="panelAlpha" disabled min="0.3" max="1" step="0.05" /><span id="panelAlphaV" class="hint"></span>
           <span class="hint">有背景图时生效；1 = 不透明</span></div>
         <div class="imgrow">
@@ -780,7 +780,7 @@
   <details class="panel grp vtask" id="vScan" data-vtask="scan" data-required-commands="scan scandamage" open><i class="c1"></i><i class="c2"></i>
     <summary class="ptitle"><h3>配卡识卡</h3><span class="tag dim commandDisabled" hidden>相关指令已关闭</span><span class="ext"></span></summary>
     <div class="hint vnote" id="engineScanNote"></div>
-    <div class="hint vnote">配卡截图左上角的标题可能是玩家自定义的武器名：按原文读取，不根据 MOD 或紫卡名称推测官方武器。</div>
+    <div class="hint vnote" data-i18n-text="panel.compact.scan_name">自定义武器名按截图原文显示。</div>
     <div id="vScanStatus" class="vtaskStatus"></div>
     <div class="vsub"><b>模型渠道</b><span class="hint">通过模型 API 读图；只列宿主已加载的渠道，列出来不代表支持识图</span></div>
     <div id="vScanChan"></div>
@@ -804,8 +804,8 @@
   </section>
   <details class="panel grp vtask" id="vRiven" data-vtask="riven" data-required-commands="analysis" open><i class="c1"></i><i class="c2"></i>
     <summary class="ptitle"><h3>紫卡识别</h3><span class="tag dim commandDisabled" hidden>相关指令已关闭</span><span class="ext"></span></summary>
-    <div class="hint vnote">紫卡读卡面首行的官方武器名或模块部件名；名称后面的拉丁部分是紫卡词缀，不计入武器名。</div>
-    <div class="hint vnote">卡面词条按 DE 基值与倾向区间核对。独立引擎可在同一靶标下比较带卡与无紫卡配装的伤害收益。出售参考使用「设置」中配置的周快照。</div>
+    <div class="hint vnote" data-i18n-text="panel.compact.riven_name">从卡面首行读取武器或部件名，自动去掉词缀。</div>
+    <div class="hint vnote" data-i18n-text="panel.compact.riven_source">词条按 DE 的基值和倾向核对。独立引擎可对比带卡收益；出售参考来自设置中的周快照。</div>
     <div id="vMode" class="vmode"></div>
     <div id="vRivenStatus" class="vtaskStatus"></div>
     <div class="vsub"><b>模型渠道</b><span class="hint">通过模型 API 读图（包括 OCR 类模型）；只列宿主已加载的渠道，列出来不代表支持识图</span></div>
@@ -816,12 +816,12 @@
   </details>
   <section class="panel" id="vMig"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>渠道隔离（主动迁移）</h3><span class="tag s-info" id="vMigPhase">读取中…</span><span class="ext"></span></div>
-    <div class="hint">迁移前保留旧兼容行为：紫卡与识卡留空的渠道继承兼容主渠道。预览并主动确认迁移后，两类严格独立：只用各自的专用渠道，留空就停止该任务。打开页面、读取状态和预览都不会迁移、不挑模型、不写配置、不调用模型。冷却与失败退款分开记录，但机器总并发预算仍由两类共享，忙时仍可能互相等待。</div>
+    <div class="hint" data-i18n-text="panel.compact.vision_migration">迁移前，留空时用兼容主渠道。确认迁移后，各用专用渠道，留空即停用。预览不会写配置或调用模型。</div>
     <div id="vMigBody"></div>
   </section>
   <section class="panel" id="vBehavior"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>两类共用</h3><span class="ext"></span></div>
-    <div class="hint">冷却秒数与并发上限两类共用同一设置：迁移前冷却按发送者合计计时，主动迁移确认后紫卡与识卡分别计时；并发上限始终是两类合计。</div>
+    <div class="hint" data-i18n-text="panel.compact.vision_limits">迁移前，两类任务按发送者共用冷却；迁移后分开计时。并发上限始终共用。</div>
     <div id="vBehBody"></div>
   </section>
   <div id="visionAdvBox" hidden>
@@ -876,12 +876,12 @@
       <tbody id="deps"></tbody>
     </table></div>
     <div class="row"><button id="depsInstall">安装 / 修复依赖</button>
-      <span class="hint">按 requirements.txt 和 AstrBot 的 pip 设置安装依赖，完成后重载插件。本地 OCR 在「紫卡分析 → 紫卡识别」单独部署。</span>
+      <span class="hint" data-i18n-text="panel.compact.dependencies">安装依赖后请重载插件。本地 OCR 在「紫卡分析 → 紫卡识别」安装。</span>
       <span class="result" id="r-deps"></span></div>
   </section>
   <section class="panel" id="maint-conn"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>连通性</h3><span class="ext"></span></div>
-    <div class="hint">只检查插件所在机器能否连上各个数据源：不解析内容、不写入数据、不触发刷新或抓取；数据是否有效仍看「数据」页。同一项 30 秒内再测会直接给出上次结果。</div>
+    <div class="hint" data-i18n-text="panel.compact.connections">这里仅测试连通性，数据时效见「数据」。30 秒内复测会沿用上次结果。</div>
     <div class="row"><button data-test="worldstate">世界状态</button>
       <span class="hint">按「设置 → 世界状态来源」测 DE 官方或 warframestat.us</span><div class="result" id="r-worldstate"></div></div>
     <div class="row"><button data-test="community">社区数据</button>
@@ -3507,6 +3507,26 @@
     ["engine.page.scan_note", "配卡识卡是实验功能，默认关闭，可在「指令开关」启用。复用识卡结果计算伤害需要独立引擎。", "Build Scan is experimental and off by default. Enable it under Command Switches. Recalculating damage from the scan requires the standalone engine.", "配裝識卡是實驗功能，預設關閉，可在「指令開關」啟用。使用識卡結果計算傷害需要獨立引擎。"],
     ["engine.settings.remote_url.label", "远程引擎地址", "Remote engine address", "遠端引擎位址"],
     ["engine.settings.remote_url.hint", "已有兼容服务时，填写 AstrBot 运行环境可访问的自定义地址。使用自定义地址时优先连接远程服务。", "If you have a compatible service, enter a custom address AstrBot can reach. AstrBot uses the remote service first when a custom address is set.", "已有相容服務時，請填寫 AstrBot 執行環境可存取的自訂位址。設定自訂位址後優先連線至遠端服務。"],
+    ["panel.compact.background", "数据更新时间和时效见「数据」页。", "See Data for update times and freshness.", "資料更新時間與時效請見「資料」頁。"],
+    ["panel.compact.community", "显示各社区快照的最近检查结果。插件重启后重新记录。", "Latest check for each community snapshot. Records reset when the plugin restarts.", "顯示各社群快照的最近檢查結果。外掛重新啟動後重新記錄。"],
+    ["panel.compact.ledger", "显示插件正在使用的数据，以及需要处理的文件。", "Shows data in use and files that need attention.", "顯示外掛正在使用的資料，以及需要處理的檔案。"],
+    ["panel.compact.registry", "标为「不按时间判」的表只在上游变化时重建。", "Tables without a time limit are rebuilt when upstream data changes.", "標為「不按時間判定」的表只在上游變更時重建。"],
+    ["panel.compact.subscriptions", "标识默认打码。QQ 官方机器人显示 OpenID。关闭推送会保留订阅；因失败暂停时，可手动恢复或等待自动重试。", "IDs are masked by default. Official QQ bots show OpenIDs. Turning off push keeps subscriptions. After failures pause push, resume it or wait for a retry.", "識別碼預設遮蔽。QQ 官方機器人顯示 OpenID。關閉推播會保留訂閱；因失敗暫停時，可手動恢復或等待自動重試。"],
+    ["panel.compact.stats", "耗时不含发送。P50、P95 为估算值；含旧记录时平均耗时留空。失败率含接口和内部错误。", "Times exclude sending. P50 and P95 are estimates. Averages are blank when older logs are included. Failures include API and internal errors.", "耗時不含傳送。P50、P95 為估算值；包含舊紀錄時平均耗時留空。失敗率包含介面和內部錯誤。"],
+    ["panel.compact.settings", "与 AstrBot 的插件配置共用。标「需重载」的设置在重载后生效。", "Shares settings with the AstrBot plugin configuration. Reload to apply settings marked Reload required.", "與 AstrBot 的外掛設定共用。標為「需重新載入」的設定會在重新載入後生效。"],
+    ["panel.compact.appearance", "保存后立即用于新卡片。", "Saved changes apply immediately to new cards.", "儲存後立即套用到新卡片。"],
+    ["panel.compact.scan_name", "自定义武器名按截图原文显示。", "Custom weapon names are shown as written on the screenshot.", "自訂武器名稱會照截圖原文顯示。"],
+    ["panel.compact.riven_name", "从卡面首行读取武器或部件名，自动去掉词缀。", "Reads the weapon or part name from the first line and strips the Riven suffix.", "從卡面首行讀取武器或部件名稱，並去除紫卡詞綴。"],
+    ["panel.compact.riven_source", "词条按 DE 的基值和倾向核对。独立引擎可对比带卡收益；出售参考来自设置中的周快照。", "Stats are checked against DE base values and disposition. The engine compares damage with and without the Riven. Sale estimates use the configured weekly snapshot.", "詞條依 DE 的基礎數值和傾向核對。獨立引擎可比較裝上紫卡的效益；出售參考來自設定中的每週快照。"],
+    ["panel.compact.vision_migration", "迁移前，留空时用兼容主渠道。确认迁移后，各用专用渠道，留空即停用。预览不会写配置或调用模型。", "Before migration, blank fields use the shared provider. After confirmation, each task uses its own provider and is disabled if left blank. Preview does not save settings or call a model.", "遷移前，欄位留空會使用共用管道。確認遷移後，各任務使用專用管道，留空即停用。預覽不會儲存設定或呼叫模型。"],
+    ["panel.compact.vision_limits", "迁移前，两类任务按发送者共用冷却；迁移后分开计时。并发上限始终共用。", "Before migration, both tasks share a cooldown per sender. After migration, each has its own cooldown. They always share one concurrency limit.", "遷移前，兩類任務依傳送者共用冷卻；遷移後分開計時。兩類始終共用並行上限。"],
+    ["panel.compact.dependencies", "安装依赖后请重载插件。本地 OCR 在「紫卡分析 → 紫卡识别」安装。", "Reload the plugin after installing dependencies. Install local OCR under Riven Analysis → Riven Recognition.", "安裝相依套件後請重新載入外掛。本機 OCR 請至「紫卡分析 → 紫卡辨識」安裝。"],
+    ["panel.compact.connections", "这里仅测试连通性，数据时效见「数据」。30 秒内复测会沿用上次结果。", "This checks connectivity only. See Data for freshness. Retests within 30 seconds reuse the last result.", "這裡只測試連線，資料時效請見「資料」。30 秒內重測會沿用上次結果。"],
+    ["panel.compact.refresh_community", "刷新社区快照：只采用比本地更新的数据。社区地址可在设置中修改。", "Refresh community snapshots: use only newer data. Set the community URL in Settings.", "重新整理社群快照：只採用比本機更新的資料。社群位址可以在設定中修改。"],
+    ["panel.compact.refresh_source", "从源头重抓：用 FlareSolverr 读取 Wiki；失败时尝试社区快照。", "Fetch from source: uses FlareSolverr to read the Wiki and falls back to the community snapshot.", "從來源重新抓取：透過 FlareSolverr 讀取 Wiki；失敗時嘗試使用社群快照。"],
+    ["panel.compact.refresh_market", "紫卡现价需手动拉取。两类抓取共用 warframe.market 额度，聊天里的市场查询可能变慢。", "Live Riven prices are fetched manually. Both jobs share the warframe.market limit and may slow market queries in chat.", "紫卡現價須手動抓取。兩類抓取共用 warframe.market 額度，聊天中的市場查詢可能變慢。"],
+    ["panel.compact.refresh_cooldown", "重抓间隔：价格排行 30 分钟，紫卡现价 10 分钟。自动抓取、失败和取消也计入；受限时会显示原因。", "Fetch cooldowns: 30 min for rankings, 10 min for live Riven prices. Automatic, failed and cancelled fetches count. The UI explains any block.", "重新抓取間隔：價格排行 30 分鐘，紫卡現價 10 分鐘。自動抓取、失敗和取消也會計入；受限時會顯示原因。"],
+    ["settings.proxy_hint", "留空保留已保存的代理。清除并保存后改为直连。", "A blank field keeps the saved proxy. Clear it and save to connect directly.", "欄位留空會保留已儲存的代理。清除並儲存後改為直接連線。"],
     ["settings.clear_saved_value", "清除已保存的值", "Clear saved value", "清除已儲存的值"],
     ["vision.provider_budget", "渠道账号调用额度已用完", "The provider account has reached its call limit.", "管道帳號的呼叫額度已用完"],
     ["field.qq_price_detail_url.label", "QQ 私聊查价卡详情页地址", "QQ private price card detail URL", "QQ 私聊報價卡詳情頁位址"],
@@ -3645,6 +3665,12 @@
     }
     if (node.nodeType !== Node.ELEMENT_NODE || node.closest("[data-raw]")) return;
     localeAttributes(node);
+    const textId = node.getAttribute("data-i18n-text");
+    if (textId) {
+      const text = message(textId);
+      if (text != null && node.textContent !== text) node.textContent = text;
+      return;
+    }
     if (node.matches("pre, textarea")) return;
     for (const child of node.childNodes) localize(child);
   }
@@ -4630,14 +4656,20 @@
   }
   function renderBackground(rows) {
     if (unchanged("background", rows)) return;
-    $("background").replaceChildren(...(rows || []).map((r) => el("tr", {},
-      el("td", { class: "nw" }, templateText("background.label." + r.key, {}, r.label)),
-      el("td", {}, el("span", { class: "tag s-" + ({ ok: "ok", warn: "warn", stale: "stale", info: "info" }[r.status] || "info") },
-        templateText("background.state." + r.state, {})),
+    $("background").replaceChildren(...(rows || []).map((r) => {
+      const healthy = r.state === "waiting" && r.result === "ok" && r.status === "ok";
+      const tagColor = { ok: "ok", warn: "warn", stale: "stale", info: "info" }[r.status] || "info";
+      const detail = healthy ? [] : [
         r.result ? el("div", { class: "dim" }, templateText("background.result." + r.result, {})) : "",
-        r.detail ? el("div", { class: "dim" }, backgroundDetail(r)) : ""),
-      ...["last_attempt", "last_finished", "last_success", "next_run"].map((key) => el("td", { class: "nw dim" }, r[key] ? fmtTime(r[key]) : "—")),
-      el("td", { class: "dim" }, r.last_error ? `${r.last_error}${r.last_error_at ? " · " + fmtTime(r.last_error_at) : ""}` : "—"))));
+        r.detail ? el("div", { class: "dim" }, backgroundDetail(r)) : "",
+      ];
+      return el("tr", {},
+        el("td", { class: "nw" }, templateText("background.label." + r.key, {}, r.label)),
+        el("td", {}, el("span", { class: "tag s-" + tagColor },
+          templateText(healthy ? "word.healthy" : "background.state." + r.state, {})), ...detail),
+        ...["last_attempt", "last_finished", "last_success", "next_run"].map((key) => el("td", { class: "nw dim" }, r[key] ? fmtTime(r[key]) : "—")),
+        el("td", { class: "dim" }, r.last_error ? `${r.last_error}${r.last_error_at ? " · " + fmtTime(r.last_error_at) : ""}` : "—"));
+    }));
   }
   // 待办链接：普通值是页面路由；以 # 开头的是本页内的区块（后台任务就在概览页下方）
   function todoLink(go, act) {
@@ -5397,9 +5429,11 @@
   function fieldRow(f, title0 = "", route = "") {
     FIELDS[f.key] = f;
     const [t1, m1] = splitLabel(f.label);
-    const titleId = f.label_key || "field." + f.key + ".label", hintId = f.hint_key || "field." + f.key + ".hint";
+    const titleId = f.label_key || "field." + f.key + ".label";
+    const proxy = f.key === "proxy";
+    const hintId = proxy ? "settings.proxy_hint" : f.hint_key || "field." + f.key + ".hint";
     const title = title0 || localText(t1, message(titleId, {}, "en") ?? t1, titleId);
-    const originalHelp = [title0 ? f.label : m1, f.hint].filter(Boolean).join(" ");
+    const originalHelp = proxy ? message(hintId, {}, "zh") : [title0 ? f.label : m1, f.hint].filter(Boolean).join(" ");
     const englishHelp = message(hintId, {}, "en") ?? originalHelp;
     const help = localText(originalHelp, englishHelp, hintId);
     const reset = el("button", { class: "sm def", title: "恢复为默认值：" + JSON.stringify(f.default), onclick: () => {

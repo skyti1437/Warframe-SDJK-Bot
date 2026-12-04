@@ -2856,7 +2856,7 @@ class WebPanel:
             if alive:
                 state = "waiting" if state == "waiting" else "running"
                 if getattr(task, "cancelling", lambda: 0)():
-                    detail = "正在取消并释放资源"
+                    state, detail = "running", "正在取消并释放资源"
                 if result == "ok":
                     status = OK
             elif task is not None:

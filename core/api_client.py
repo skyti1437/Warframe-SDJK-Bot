@@ -1588,6 +1588,23 @@ class _DEWorldstateRejected(WarframeAPIError):
     """该 DE 地址或原包未通过校验，可继续尝试后备地址。"""
 
 
+class _CommunitySnapshotTimeError(WarframeAPIError):
+    def __init__(self, *, expired: bool):
+        self.expired = expired
+        detail = (
+            "社区世界状态不可用：快照时间戳过期"
+            if expired
+            else "社区世界状态不可用：快照时间戳超前"
+        )
+        super().__init__(detail)
+
+
+class _WorldstateFallbackError(WarframeAPIError):
+    def __init__(self, community: WarframeAPIError):
+        self.community = community
+        super().__init__(f"DE 世界状态拒绝访问（HTTP 403）；{community}")
+
+
 _MAX_JSON_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
@@ -1765,6 +1782,7 @@ _ERR_SOURCES: tuple[tuple[str, str], ...] = (
     ("valence", "Warframe wiki（言录使数据）"),
     ("倾向表", "Warframe wiki（紫卡倾向表）"),
     ("warframe.com", "DE 官方接口"),
+    ("社区世界状态", "社区世界状态"),
     ("世界状态", "DE 官方接口"),
 )
 # 这些前缀的报错文本里拼了上游原文（URL / 异常串 / 内网地址）⇒ 整句换成通用提示
@@ -1777,7 +1795,7 @@ _ERR_RAW_PREFIXES = (
     "valence ",
     "wiki 倾向表解析异常",
     "社区世界状态不可用：",
-    "社区世界状态暂不可用：",
+    "社区世界状态暂不可用",
     "wiki HTTP 不可用且 FlareSolverr 已关闭：",
 )
 
@@ -1806,6 +1824,7 @@ _ERR_SOURCES_EN = {
     "DE 世界状态": "DE world state",
     "FlareSolverr（CF 绕过代理）": "FlareSolverr (CF bypass proxy)",
     "DE 官方接口": "The DE official API",
+    "社区世界状态": "Community world state",
     "DE 官方紫卡周报": "The DE official Riven weekly report",
     "灰机 wiki": "Huiji wiki",
     "Warframe wiki（言录使数据）": "Warframe wiki (Acrithis data)",
@@ -1895,6 +1914,7 @@ _ERR_SOURCE_KEYS = {
     "DE 世界状态": "api.source_de_ws",
     "FlareSolverr（CF 绕过代理）": "api.source_flaresolverr",
     "DE 官方接口": "api.source_de_api",
+    "社区世界状态": "api.source_community_ws",
     "DE 官方紫卡周报": "api.source_riven_weekly",
     "灰机 wiki": "api.source_huiji",
     "Warframe wiki（言录使数据）": "api.source_valence",
@@ -1991,6 +2011,14 @@ def public_error_text(exc: BaseException | str) -> str:
     """
     if isinstance(exc, BaseException) and not isinstance(exc, WarframeAPIError):
         return ui("api.error_generic")
+    if isinstance(exc, _WorldstateFallbackError):
+        return "\n".join((ui("api.de_worldstate_denied"), public_error_text(exc.community)))
+    if isinstance(exc, WarframeAPIError) and isinstance(exc.__cause__, _CommunitySnapshotTimeError):
+        exc = exc.__cause__
+    if isinstance(exc, _CommunitySnapshotTimeError):
+        if exc.expired:
+            return ui("api.community_snapshot_expired")
+        return ui("api.community_snapshot_future")
     msg = str(exc).strip()
     if i18n.uses_tc_pack():
         return _public_error_text_tc(msg)
@@ -2295,9 +2323,10 @@ class WarframeClient:
         self._ws_parse_tasks: dict[tuple, asyncio.Task] = {}
         self._ws_lock = asyncio.Lock()
         self._de_url_retry_at: dict[str, float] = {}
+        self._de_denied_urls: set[str] = set()
         self._de_retry_at = 0.0
         self._de_retry_allows_private = self.allow_private_urls
-        self._ws_failure_until: dict[str, tuple[float, str]] = {}
+        self._ws_failure_until: dict[str, tuple[float, str, bool | None]] = {}
         self._ws_last_good: dict[str, dict] = {}
 
     @property
@@ -2980,8 +3009,9 @@ class WarframeClient:
             if not isinstance(data, dict):
                 raise ValueError("整包不是对象")
             stamp = _community_time(data["timestamp"])
-            if not -120 <= time.time() - stamp.timestamp() <= 600:
-                raise ValueError("时间戳过期或超前")
+            age = time.time() - stamp.timestamp()
+            if age > 600 or age < -120:
+                raise _CommunitySnapshotTimeError(expired=age > 600)
             for key, typ in (
                 ("fissures", list),
                 ("sortie", dict),
@@ -3045,6 +3075,10 @@ class WarframeClient:
         if len(cache) > self.WS_CACHE_LIMIT:
             del cache[next(iter(cache))]
 
+    def _remember_community_failure(self, key: str, exc: Exception) -> None:
+        expired = exc.expired if isinstance(exc, _CommunitySnapshotTimeError) else None
+        self._remember_ws(self._ws_failure_until, key, (time.monotonic() + 30, str(exc), expired))
+
     async def _community_ws_bundle(self, platform: str, *, fallback: bool = True) -> dict:
         # 整包缓存身份同时包含源地址、平台、语言；校验失败不进入缓存。
         self._ensure_open()
@@ -3056,16 +3090,22 @@ class WarframeClient:
         data = None
         cooldown = self._ws_failure_until.get(key)
         if cooldown is not None and time.monotonic() < cooldown[0]:
+            _, reason, expired = cooldown
             cached = self._ws_last_good.get(key)
             if cached is not None:
                 try:
                     self._validate_community_ws(cached)
                     data = cached
+                except _CommunitySnapshotTimeError as exc:
+                    if expired is None:
+                        expired = exc.expired
                 except WarframeAPIError:
                     pass
             if data is None:
+                if expired is not None:
+                    raise _CommunitySnapshotTimeError(expired=expired)
                 raise WarframeAPIError("社区世界状态暂不可用，请稍后重试") from WarframeAPIError(
-                    cooldown[1]
+                    reason
                 )
         try:
             if data is None:
@@ -3087,13 +3127,13 @@ class WarframeClient:
                     if cached is None:
                         raise
                     self._validate_community_ws(cached)
-                    self._remember_ws(
-                        self._ws_failure_until, key, (time.monotonic() + 30, str(exc))
-                    )
+                    self._remember_community_failure(key, exc)
                     data = cached
             self._remember_ws(self._ws_last_good, key, data)
         except (WarframeAPIError, KeyError, ValueError, TypeError, AttributeError) as exc:
-            self._remember_ws(self._ws_failure_until, key, (time.monotonic() + 30, str(exc)))
+            self._remember_community_failure(key, exc)
+            if isinstance(exc, _CommunitySnapshotTimeError):
+                raise
             raise WarframeAPIError(f"社区世界状态暂不可用：{exc}") from exc
 
         return await self._parsed_ws_bundle(data, key, fallback=fallback)
@@ -3512,9 +3552,11 @@ class WarframeClient:
             retained = {url for url in urls if not policy_changed or url == DEFAULT_DE_WORLDSTATE}
             for stale in self._de_url_retry_at.keys() - retained:
                 del self._de_url_retry_at[stale]
+            self._de_denied_urls.intersection_update(retained)
             for index, url in enumerate(urls, 1):
                 if time.monotonic() < self._de_url_retry_at.get(url, 0):
                     continue
+                self._de_denied_urls.discard(url)
                 try:
                     bundle = await self._de_bundle(url)
                     self._de_url_retry_at.pop(url, None)
@@ -3524,9 +3566,21 @@ class WarframeClient:
                     if not self._temporary_de_error(exc):
                         raise
                     self._de_url_retry_at[url] = time.monotonic() + 120
+                    cause = exc.__cause__
+                    if (
+                        isinstance(cause, httpx.HTTPStatusError)
+                        and cause.response.status_code == 403
+                    ):
+                        self._de_denied_urls.add(url)
                     logger.warning("[sdjk] DE 世界状态地址 %d 本轮不可用：%s", index, exc)
             self._de_retry_at = min(self._de_url_retry_at[url] for url in urls)
-        return await self._community_ws_bundle(platform)
+            denied = bool(self._de_denied_urls)
+        try:
+            return await self._community_ws_bundle(platform)
+        except WarframeAPIError as exc:
+            if denied:
+                raise _WorldstateFallbackError(exc) from exc
+            raise
 
     async def _de_bundle(self, url: str | None = None) -> dict:
         raw = await self._de_raw() if url is None else await self._de_raw(url)

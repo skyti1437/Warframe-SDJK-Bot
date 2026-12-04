@@ -256,7 +256,7 @@ class DailyCommands:
         semantic = CardPage("voidtrader", "baro", "VOID TRADER")
         title, lines = fmt.fmt_void_trader(data, semantic=semantic)
         if baro.visits():
-            lines.append(ui("baro.forecast_hint", value_1=f"{len(baro.visits())}"))
+            lines.append(ui("baro.forecast_hint.tc_command", value_1=f"{len(baro.visits())}"))
         return Reply(
             title,
             lines,

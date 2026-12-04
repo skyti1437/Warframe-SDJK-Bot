@@ -142,7 +142,7 @@ check(
     sum(1 for ln in lines if ln.startswith("· [") and "杜卡德" in ln) == len(rows),
     str(lines[:6]),
 )
-check("末尾声明「不是官方预测」", any("不是官方预测" in ln for ln in lines), str(lines[-3:]))
+check("末尾声明「非官方预测」", any("非官方预测" in ln for ln in lines), str(lines[-3:]))
 check(
     "正文不含 markdown 星号（卡片会原样显示）",
     not any("**" in ln for ln in lines),

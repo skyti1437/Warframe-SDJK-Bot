@@ -1146,7 +1146,7 @@ class WikiMiscCommands:
                     ui(
                         "valence.elements_same"
                         if len(res["options"]) == 1
-                        else "valence.elements_choose",
+                        else "valence.choose_element",
                         elements=choices,
                     )
                 )
@@ -1165,8 +1165,8 @@ class WikiMiscCommands:
                     + (" → ≥58% 直接进位 60%" if res["percent"] >= 60 else "")
                 )
             )
-            lines.append(ui("valence.item_note"))
-            lines.append(ui("valence.receiver_note"))
+            lines.append(ui("valence.same_weapon"))
+            lines.append(ui("valence.keep_investment"))
             lines.append(ui("valence.cap_note"))
             return Reply(ui("valence.title"), lines)
 

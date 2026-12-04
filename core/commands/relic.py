@@ -711,7 +711,7 @@ class RelicCommands:
             for r in chunk:
                 per_tier.setdefault(r["tier"], (r["tier_cn"], r["unv"]))
             lines.append(
-                ui("relic_open.drops")
+                ui("relic_open.compact_drops")
                 + " · ".join(
                     ui("relic_open.tier_count", v1=cn, v2=n)
                     for _t, (cn, n) in sorted(
@@ -739,11 +739,11 @@ class RelicCommands:
         if not lines:
             lines = [ui("relic_open.empty")]
         if ground_shown or not storm_shown:
-            lines.append(ui("relic_open.order_note"))
+            lines.append(ui("relic_open.compact_order"))
         if storm_shown:
-            lines.append(ui("relic_open.storm_note"))
+            lines.append(ui("relic_open.compact_storm"))
         if total > len(chunk):
-            lines.append(ui("relic_open.limit", v1=total, v2=len(chunk)))
+            lines.append(ui("relic_open.compact_limit", v1=total, v2=len(chunk)))
         if state and not _varzia_stock_known(varzia):
             lines.append("※ " + _varzia_unknown())
         flt = ui("relic_open.filters_separator").join(

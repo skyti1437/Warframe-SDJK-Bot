@@ -6255,6 +6255,22 @@ _MESSAGES = {
 }
 # 三语均有内置文案。旧版协议 2 语言包装载时仍校验其原有必填消息。
 _BUILTIN_MESSAGES = {
+    "api.source_community_ws": ("社区世界状态", "Community world state", "社群世界狀態"),
+    "api.de_worldstate_denied": (
+        "DE 数据源拒绝访问（HTTP 403）。",
+        "A DE data source denied access (HTTP 403).",
+        "DE 資料源拒絕存取（HTTP 403）。",
+    ),
+    "api.community_snapshot_expired": (
+        "社区世界状态快照已过期，请稍后再试。",
+        "The community world state snapshot has expired. Please try again later.",
+        "社群世界狀態快照已過期，請稍後再試。",
+    ),
+    "api.community_snapshot_future": (
+        "社区世界状态快照的时间超前，请稍后再试。",
+        "The community world state snapshot is dated in the future. Please try again later.",
+        "社群世界狀態快照的時間超前，請稍後再試。",
+    ),
     "vision.budget_exhausted": (
         "视觉调用次数已达上限，请稍后再试。",
         "The vision call limit has been reached. Please try again shortly.",
@@ -6447,9 +6463,79 @@ _BUILTIN_MESSAGES = {
         "{amount} 萬現金",
     ),
     "baro.forecast_hint.tc_command": (
-        "※ 想查看下期可能出售的商品，请发送「奸商 预测」（依据 Wiki 的 {value_1} 次到访记录）",
-        "※ Send baro predict to see possible stock for the next visit (based on {value_1} Wiki visits).",
-        "※ 想查看下期可能販售的商品，請傳送「虛空商人 預測」（依據 Wiki 的 {value_1} 次到訪紀錄）",
+        "※ 下期预测：奸商 预测（Wiki 记录 {value_1} 次）",
+        "※ Next visit: baro predict ({value_1} Wiki records)",
+        "※ 下期預測：虛空商人 預測（Wiki 記錄 {value_1} 次）",
+    ),
+    "baro.predict_row_compact": (
+        "　上次 {last} ｜ 已隔 {silent} 次（平均 {gap}）｜ 回归度 {score}",
+        "　Last {last} ｜ {silent} visits since (avg. {gap}) ｜ Return score {score}",
+        "　上次 {last} ｜ 已隔 {silent} 次（平均 {gap}）｜ 回歸度 {score}",
+    ),
+    "baro.predict_compact_note": (
+        "※ 非官方预测。回归度 = 缺席次数 ÷ 平均上架间隔，越接近 1 越可能回归。",
+        "※ Unofficial forecast. Return score = missed visits ÷ average listing gap. Closer to 1 means more likely to return.",
+        "※ 非官方預測。回歸度 = 缺席次數 ÷ 平均上架間隔，越接近 1 越可能回歸。",
+    ),
+    "rank.overview_price_note": (
+        "※ 真实成交：当前取近 48 小时中位价，上期取前一 48 小时。挂单用「wm 物品名」。",
+        "※ Completed trades. Current and previous medians cover consecutive 48h periods. For listings, use wm <item>.",
+        "※ 實際成交：目前取近 48 小時中位價，上期取前一個 48 小時。掛單請用「wm 物品名」。",
+    ),
+    "rank.list_price_note": (
+        "※ 真实成交：当前和上期各取 48 小时中位价，MOD 按 0 级统计。",
+        "※ Completed trades. Current and previous medians cover 48h each. MODs count at rank 0.",
+        "※ 實際成交：目前和上期各取 48 小時中位價，MOD 以 0 級成交統計。",
+    ),
+    "rank.compact_leader": (
+        "◆ 榜首：{v1}｜{v2}",
+        "◆ Top: {v1}｜{v2}",
+        "◆ 第一名：{v1}｜{v2}",
+    ),
+    "rank.compact_list_heading": (
+        "◆ 前 {v1} 名",
+        "◆ Top {v1}",
+        "◆ 前 {v1} 名",
+    ),
+    "relic_open.compact_drops": (
+        "◆ 各纪元可刷遗物：",
+        "◆ Farmable relics by era: ",
+        "◆ 各紀元可刷遺物：",
+    ),
+    "valence.choose_element": (
+        "◆ 元素：{elements}（任选一种）",
+        "◆ Element: {elements} (choose one)",
+        "◆ 元素：{elements}（擇一）",
+    ),
+    "rank.trade_threshold": (
+        "※ 近 48 小时至少成交 {count} 笔才入榜。",
+        "※ Rankings require at least {count} trades in the past 48h.",
+        "※ 近 48 小時至少成交 {count} 筆才列入排行。",
+    ),
+    "relic_open.compact_order": (
+        "※ 同纪元无尽优先。无尽每轮可开遗物，第 5 / 10 轮另送遗物。只开一两把可选速刷。",
+        "※ Endless comes first within each era. Open a relic each round, with bonus relics at rounds 5 and 10. Pick Quick for one or two relics.",
+        "※ 同紀元優先列無盡。每輪可開遺物，第 5／10 輪另送遺物。只開一兩把可選速刷。",
+    ),
+    "relic_open.compact_storm": (
+        "※ 九重天裂隙有额外奖励。导航台可接下一场，速刷优先地球 / 土星前哨战。",
+        "※ Void Storms give a bonus reward. Start the next one from navigation. For quick runs, pick Earth / Saturn Proxima Skirmish.",
+        "※ 虛空風暴有額外獎勵。導航台可接下一場，速刷優先選地球／土星前哨戰。",
+    ),
+    "relic_open.compact_limit": (
+        "※ 共 {v1} 场，显示前 {v2} 场。",
+        "※ Showing the first {v2} of {v1} fissures.",
+        "※ 共 {v1} 場，顯示前 {v2} 場。",
+    ),
+    "valence.same_weapon": (
+        "※ 只可融合两把同款武器。",
+        "※ Fusion requires two copies of the same weapon.",
+        "※ 只能融合兩把同款武器。",
+    ),
+    "valence.keep_investment": (
+        "※ 保留投入较多的武器。材料的催化剂、Forma、架式 Forma 和透镜不会转移。",
+        "※ Keep the more invested weapon. The donor's Catalyst, Forma, Stance Forma and Lens do not transfer.",
+        "※ 保留投入較多的武器。材料上的催化劑、Forma、架式 Forma 和專精晶體不會轉移。",
     ),
     "language.tc_install_guide": (
         i18n.TC_INSTALL_GUIDE,

@@ -205,6 +205,7 @@ MARKET_SKIP_FILES = {
 # Phase 0B-1 Wiki 中英文、旧 Bold 和遗物反查移出运行包。
 # 紫卡官繁武器名与分析显示词表新增 2 个运行文件。
 # 移除三个标准靶档位的离线配装及词条表和旧紫卡对照，市场运行文件 175 → 168。
+# 运维视图统一使用 views/00-sdjk，市场运行文件数不变。
 EXPECTED_MARKET_ENTRIES = 174
 # 2026-10-23 紫卡词条池补抽样批：118 → 119（+core/data/de/riven_pools_survey.json；
 #   scripts/ 不进市场件）
@@ -290,10 +291,15 @@ def market_files(files: dict[str, bytes]) -> dict[str, bytes]:
         "CHANGELOG.md",
         "core/__init__.py",
         "pages/sdjk/index.html",
-        "views/sdjk/index.html",
         "views/fissure-watch/index.html",
         "views/loadout-compare/index.html",
     }
+    # 历史开源投影仍使用原视图名，按各自声明验证入口。
+    metadata = out.get("metadata.yaml", b"")
+    if re.search(rb"(?m)^[ \t]*-[ \t]+name:[ \t]+00-sdjk[ \t]*\r?$", metadata):
+        required.add("views/00-sdjk/index.html")
+    else:
+        required.add("views/sdjk/index.html")
     missing = sorted(required - out.keys())
     if missing:
         raise ValueError("市场包缺少必选入口：" + "、".join(missing))

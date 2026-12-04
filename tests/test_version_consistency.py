@@ -124,28 +124,39 @@ def check_panel_metadata(text, root):
     check("宿主最低版本范围", data.get("astrbot_version") == ">=4.0.0")
     check("市场分类为游戏 slug", data["category"] == "game")
     specs = [
-        {"name": "sdjk", "target": "plugin_page", "title": "SDJKBOT 运维面板"},
+        {"name": "00-sdjk", "target": "plugin_page", "title": "SDJKBOT 运维面板"},
         fissure_view.VIEW_SPEC,
         loadout_compare.VIEW_SPEC,
     ]
-    check("三视图目标、标题、版本和动作与处理器契约一致", data["views"] == specs)
+    check("视图目标、标题、版本和动作与处理器契约一致", data["views"] == specs)
+    entries = sorted(entry.parent.name for entry in (root / "views").glob("*/index.html"))
+    declarations = {spec["name"]: spec["target"] for spec in specs}
+    check(
+        "旧宿主分组中只有一个运维入口且排第一",
+        entries == ["00-sdjk", "fissure-watch", "loadout-compare"],
+    )
+    check(
+        "新版侧栏只列运维面板",
+        [name for name in entries if declarations.get(name, "plugin_page") == "plugin_page"]
+        == ["00-sdjk"],
+    )
     for spec in specs:
         check(
             f"{spec['name']} 有视图入口", (root / "views" / spec["name"] / "index.html").is_file()
         )
     check(
         "新旧运维面板入口逐字节一致",
-        (root / "views/sdjk/index.html").read_bytes()
-        == (root / "pages/sdjk/index.html").read_bytes(),
+        (root / "pages/sdjk/index.html").read_bytes()
+        == (root / "views/00-sdjk/index.html").read_bytes(),
     )
     for locale in (root / ".astrbot-plugin/i18n").glob("*.json"):
         catalog = json.loads(locale.read_text(encoding="utf-8"))
         if locale.stem == "zh-CN":
             check(
-                "三视图中文标题与声明一致",
+                "视图中文标题与声明一致",
                 all(catalog["views"][spec["name"]]["title"] == spec["title"] for spec in specs),
             )
-        view = catalog["views"]["sdjk"]
+        view = catalog["views"]["00-sdjk"]
         check(
             f"{locale.stem} 新旧面板标题与简介相同",
             view == catalog["pages"]["sdjk"]

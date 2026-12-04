@@ -1056,6 +1056,7 @@ async def main():
     await t_cancelled_worldstate_parsing()
     await t_custom_de_generation()
     await t_de_mirror_failover()
+    await t_worldstate_failure_messages()
     await virtual_wm_test(t_bad_wm_orders_recover)
     await t_manual_crawl_lifecycle()
     await t_manual_crawl_round_results()
@@ -2738,6 +2739,57 @@ async def t_de_community_fallback():
             check("社区坏结构/过期/未来拒绝", False)
         except WarframeAPIError:
             check("社区坏结构/过期/未来拒绝", True)
+
+
+async def t_worldstate_failure_messages():
+    from core import i18n
+    from core.api_client import DEFAULT_DE_WORLDSTATE, public_error_text
+
+    for de_status, stamp, hint in (
+        (403, "2000-01-01T00:00:00Z", "社区世界状态快照已过期"),
+        (429, "2000-01-01T00:00:00Z", "社区世界状态快照已过期"),
+        (403, "2100-01-01T00:00:00Z", "社区世界状态快照的时间超前"),
+        (None, "2000-01-01T00:00:00Z", "社区世界状态快照已过期"),
+    ):
+        host_calls = []
+
+        def respond(request):
+            host_calls.append(request.url.host)
+            if str(request.url) == DEFAULT_DE_WORLDSTATE:
+                return httpx.Response(de_status)
+            return httpx.Response(200, json=community_payload(timestamp=stamp))
+
+        client = make_client(worldsource="de" if de_status else "warframestat")
+        await client._http.aclose()
+        client._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        try:
+            messages = []
+            for _ in range(2):
+                try:
+                    await client.fissures("pc")
+                except WarframeAPIError as exc:
+                    with i18n.use_lang("zh"):
+                        zh = public_error_text(exc)
+                    with i18n.use_lang("en"):
+                        en = public_error_text(exc)
+                        repeated_failure = "expired" if "2000-" in stamp else "future"
+                        check(
+                            "英文分别展示社区快照成因与 DE 403",
+                            repeated_failure in en and ("HTTP 403" in en) == (de_status == 403),
+                        )
+                    messages.append(zh)
+            check(
+                f"DE {de_status} 社区时间异常在真实裂隙入口及冷却期间均保留",
+                len(messages) == 2
+                and messages[0] == messages[1]
+                and hint in messages[0]
+                and ("HTTP 403" in messages[0]) == (de_status == 403)
+                and "https://" not in messages[0]
+                and len(host_calls) == (2 if de_status else 1),
+                repr(messages),
+            )
+        finally:
+            await client.close()
 
 
 async def t_de_mirror_failover():

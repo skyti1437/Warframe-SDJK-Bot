@@ -709,7 +709,7 @@ if MK.is_file():
 
     view_entries = {
         "pages/sdjk/index.html",
-        "views/sdjk/index.html",
+        "views/00-sdjk/index.html",
         "views/fissure-watch/index.html",
         "views/loadout-compare/index.html",
     }
@@ -761,9 +761,10 @@ if MK.is_file():
             f"stage {len(projection)} / 市场 {len(market)}",
         )
         check(
-            "四个页面随公开投影逐字节保留",
+            "四个页面入口随公开投影逐字节保留且没有重复入口",
             all(projection[name] == (ROOT / name).read_bytes() for name in view_entries)
-            and projection["views/sdjk/index.html"] == projection["pages/sdjk/index.html"],
+            and "views/sdjk/index.html" not in projection
+            and projection["pages/sdjk/index.html"] == projection["views/00-sdjk/index.html"],
         )
         archive_path = root / "market.zip"
         with redirect_stdout(io.StringIO()):
@@ -775,7 +776,7 @@ if MK.is_file():
                 if not item.is_dir()
             }
             check(
-                "市场 ZIP 有四个完整页面且排除维护工具、测试及 OCR 下载件",
+                "市场 ZIP 有四个完整页面入口且排除维护工具、测试及 OCR 下载件",
                 all(archive.read(entries[name]) == projection[name] for name in view_entries)
                 and not any(
                     name.startswith(("scripts/", "tests/")) or name.endswith((".whl", ".onnx"))
@@ -823,6 +824,7 @@ if MK.is_file():
         "build_de_data.py": b"",
         "build_stances.py": b"",
     }
+    archive_keep["metadata.yaml"] += b"views:\n  - name: 00-sdjk\n    target: plugin_page\n"
     archive_input = {**archive_keep, **archive_drop}
     for name in view_entries:
         try:

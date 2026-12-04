@@ -1421,14 +1421,14 @@ def fmt_baro_predict(
         lines.append(f"· [{grp}]{S}⟦w⟧{nm(r)}⟦/w⟧{S}{cost}")
         lines.append(
             ui(
-                "baro.predict_row_meta",
+                "baro.predict_row_compact",
                 last=r["last"],
                 silent=r["silent"],
                 gap=r["gap"],
                 score=r["score"],
             )
         )
-    lines.append(ui("baro.predict_disclaimer"))
+    lines.append(ui("baro.predict_compact_note"))
     if snapshot:
         tail = ui("baro.predict_missed_tail", missed=missed) if missed else ""
         lines.append(ui("baro.predict_snapshot", snapshot=snapshot, tail=tail))
@@ -6484,10 +6484,9 @@ def fmt_rank_overview(rows: list[dict]) -> tuple[str, list[str]]:
     # ★ 2026-10-03 口径注脚（选 A）：数据源 = statistics_closed 真实成交，
     #   不是 statistics_live 挂单价（第三方「加权平均价」实为后者，实测高 13~15%）。
     lines.insert(0, ui("rank.leaders") + "｜".join(tops))
-    lines.append(ui("rank.price_note"))
-    lines.append(ui("rank.history_note"))
+    lines.append(ui("rank.overview_price_note"))
     lines.append(ui("rank.categories_note"))
-    lines.append(ui("rank.minimum_trades", count=RANK_MIN_VOL48))
+    lines.append(ui("rank.trade_threshold", count=RANK_MIN_VOL48))
     return (ui("rank.overview_title"), lines)
 
 
@@ -6517,8 +6516,8 @@ def fmt_rank_table(category: str, rows: list[dict]) -> tuple[str, list[str]]:
         )
     _top = sel[0]
     lines = [
-        ui("rank.leader", v1=_item_name(_top), v2=_fmt_p(_top.get("median48")), v3=len(sel)),
-        ui("rank.current_top", v1=len(sel)),
+        ui("rank.compact_leader", v1=_item_name(_top), v2=_fmt_p(_top.get("median48"))),
+        ui("rank.compact_list_heading", v1=len(sel)),
         ui("rank.columns"),
     ]
     for r in sel:
@@ -6536,8 +6535,8 @@ def fmt_rank_table(category: str, rows: list[dict]) -> tuple[str, list[str]]:
             )
         )
     # ★ 2026-10-03 口径注脚（同上）：真实成交↔挂单价 必须写明，防与挂单站对比误判。
-    lines.append(ui("rank.current_note"))
-    lines.append(ui("rank.minimum_trades", count=RANK_MIN_VOL48))
+    lines.append(ui("rank.list_price_note"))
+    lines.append(ui("rank.trade_threshold", count=RANK_MIN_VOL48))
     return (cat_title, lines)
 
 

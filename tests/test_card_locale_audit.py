@@ -4553,7 +4553,10 @@ async def probe_font_decode(host, args, root):
         host, "status", command, "tc", args.artifacts, label="font-control"
     )
     verify_tc_draws(control, descriptor)
-    host.renderer.force_faces = replace(correct, bold=sc, _cache={})
+    # The control has already cached TC Bold at these sizes.
+    host.renderer.force_faces = replace(
+        correct, bold=sc, bold_cmap=render._tc_cmap(sc), _cache=render._FontSizeCache()
+    )
     try:
         bad = await player_replay(
             host, "status", command, "tc", args.artifacts, label="font-mutant"

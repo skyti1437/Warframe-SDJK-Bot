@@ -51,7 +51,7 @@ LOCAL_FILES: dict[str, str | bytes] = {
     "metadata.yaml": "name: t\nversion: 1.2.3\n",
     "requirements.txt": "requests\n",
     "pages/sdjk/index.html": "<html></html>\n",
-    "views/sdjk/index.html": "<html></html>\n",
+    "views/00-sdjk/index.html": "<html></html>\n",
     "views/fissure-watch/index.html": "<html></html>\n",
     "views/loadout-compare/index.html": "<html></html>\n",
     ".astrbot-plugin/i18n/zh-CN.json": '{"a": "b"}\n',
@@ -790,7 +790,7 @@ else:
             *(p.relative_to(ROOT).as_posix() for p in (ROOT / "core/commands").glob("*.py")),
             "core/data/rotations.json",
             "pages/sdjk/index.html",
-            "views/sdjk/index.html",
+            "views/00-sdjk/index.html",
             "views/fissure-watch/index.html",
             "views/loadout-compare/index.html",
             ".astrbot-plugin/i18n/zh-CN.json",
@@ -808,7 +808,13 @@ else:
                     _write(src, rel, content)
             if bad_version:
                 _write(src, "metadata.yaml", "name: fixture")
-            for rel in ("._old", "__pycache__/old.pyc", "old.log", "data/._keep"):
+            for rel in (
+                "._old",
+                "__pycache__/old.pyc",
+                "old.log",
+                "data/._keep",
+                "views/sdjk/index.html",
+            ):
                 _write(dst, rel, b"keep until deployment")
             script = _SRC.replace(_DST_LINE, f'DST="{dst}"')
             if script == _SRC:
@@ -829,7 +835,7 @@ else:
                 if real_rsync
                 else (
                     'case " $* " in *" --dry-run "*) echo "dry-run main.py"; exit 0;; esac\n'
-                    'cp -R "$SRC_TEST/." "$DST_TEST" && /bin/rm -f "$DST_TEST/old.log"'
+                    'cp -R "$SRC_TEST/." "$DST_TEST" && /bin/rm -f "$DST_TEST/old.log" "$DST_TEST/views/sdjk/index.html"'
                 )
             )
             for command, action in {
@@ -882,7 +888,7 @@ else:
         "core/messaging.py",
         "core/cache.py",
         "pages/sdjk/index.html",
-        "views/sdjk/index.html",
+        "views/00-sdjk/index.html",
         "views/fissure-watch/index.html",
         "views/loadout-compare/index.html",
     ):
@@ -904,6 +910,10 @@ else:
             and _after["main.py"] == hashlib.md5(runtime["main.py"]).hexdigest()
             and "门面版本一致（目标" in _out
             and "old.log" not in _after
+            and "views/sdjk/index.html" in _before
+            and "views/sdjk/index.html" not in _after
+            and _after["views/00-sdjk/index.html"]
+            == hashlib.md5(runtime["views/00-sdjk/index.html"]).hexdigest()
             and "._old" not in _after
             and "__pycache__/old.pyc" not in _after
             and _after["data/._keep"] == _before["data/._keep"]

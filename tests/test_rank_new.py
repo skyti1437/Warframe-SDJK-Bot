@@ -698,7 +698,7 @@ check(
     "★ 成交不足 3 笔的天价单不进榜、注脚写明",
     not any("Steam Pinnacle" in x for x in _lv)
     and any("膛室 Prime" in x for x in _lv)
-    and any("不足 3 笔" in x for x in _lv),
+    and any("至少成交 3 笔" in x for x in _lv),
     str(_lv),
 )
 

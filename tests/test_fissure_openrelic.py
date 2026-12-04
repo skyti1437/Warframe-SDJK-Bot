@@ -225,7 +225,7 @@ async def _openrelic_lines(text: str) -> tuple[str, list[str]]:
 async def _main() -> None:
     _t, o_lines = await _openrelic_lines("开核桃")
     # 正文行 = 「· 」列表行（★ 2026-10-11 改版：「可掉落 N 种」是纪元级数字，已汇总进卡首
-    #   「◆ 各类裂隙可开的任务掉落遗物」答案行，不再逐行重复）
+    #   「◆ 各纪元可刷遗物」答案行，不再逐行重复）
     _body = [ln for ln in o_lines if ln.startswith("· ")]
     check("开核桃有三行", len(_body) == 3, str(o_lines))
     check("开核桃带派系 Grineer", any("Grineer" in ln for ln in _body), str(_body[:1]))
@@ -246,7 +246,7 @@ async def _main() -> None:
     )
     check(
         "卡首汇总各类裂隙可开的任务掉落遗物数",
-        any(ln.startswith("◆ 各类裂隙可开的任务掉落遗物：") and "种" in ln for ln in o_lines),
+        any(ln.startswith("◆ 各纪元可刷遗物：") and "种" in ln for ln in o_lines),
         str(o_lines[:2]),
     )
     # 行内不得出现「· ·」双点（任务类型为空时的拼接瑕疵）
