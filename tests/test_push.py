@@ -2709,6 +2709,7 @@ async def t_terminate_cancellation():
     """真实卸载方法与实际 client/push：卸载请求取消后仍须完成收尾。"""
     import ast
     from core.api_client import WarframeClient
+    from core.webpanel import cancel_background_task
 
     source = Path(__file__).resolve().parent.parent / "main.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
@@ -2722,7 +2723,7 @@ async def t_terminate_cancellation():
     cls = ast.ClassDef(name="Host", bases=[], keywords=[], body=[method], decorator_list=[])
     module = ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[]))
     log = RecordingLogger()
-    scope = {"asyncio": asyncio, "logger": log}
+    scope = {"asyncio": asyncio, "logger": log, "cancel_background_task": cancel_background_task}
     exec(compile(module, str(source), "exec"), scope)
     Host = scope["Host"]
     loop = asyncio.get_running_loop()

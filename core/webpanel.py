@@ -81,6 +81,12 @@ from .vision_prompts import MAX_PROMPT_LENGTH, TASKS, PromptConflict
 OK, WARN, STALE, INFO = "ok", "warn", "stale", "info"
 
 
+def cancel_background_task(task: asyncio.Future) -> None:
+    """请求取消，并记录 Python 3.10 无法从 Task 查询的状态。"""
+    if task.cancel() and isinstance(task, asyncio.Task):
+        task._wf_cancel_requested = True
+
+
 def _png_data_url(size: int = 32) -> str:
     """纯色方图 PNG（data URL），不含任何用户数据。
 
@@ -2324,7 +2330,7 @@ class WebPanel:
                     pending.add(asyncio.shield(worker))
             for task in (*self._operations, self._compare_task, self._font_task):
                 if task is not None and not task.done():
-                    task.cancel()
+                    cancel_background_task(task)
                     pending.add(task)
             if not self._render_tasks:
                 self._preview_r = None
@@ -2855,7 +2861,10 @@ class WebPanel:
             status = STALE if result == "error" else WARN if result == "degraded" else INFO
             if alive:
                 state = "waiting" if state == "waiting" else "running"
-                if getattr(task, "cancelling", lambda: 0)():
+                if (
+                    getattr(task, "_wf_cancel_requested", False)
+                    or getattr(task, "cancelling", lambda: 0)()
+                ):
                     state, detail = "running", "正在取消并释放资源"
                 if result == "ok":
                     status = OK

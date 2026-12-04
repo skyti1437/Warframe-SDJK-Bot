@@ -94,7 +94,12 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core.game_terms import locale_name_pairs
     from .core.ui_messages import localized_help_topics
     from .core.render import font_notice
-    from .core.webpanel import COMMAND_DESCRIPTIONS, WebPanel, _global_disabled_commands
+    from .core.webpanel import (
+        COMMAND_DESCRIPTIONS,
+        WebPanel,
+        _global_disabled_commands,
+        cancel_background_task,
+    )
 except ImportError as _imp_err:  # pragma: no cover
     # ★ 2026-09-25 事故修正：**只在确实不是包上下文时**才回退到绝对导入
     #   （脱离 AstrBot 单独跑脚本/测试的情形）。包内导入失败 = 真错误，
@@ -162,7 +167,12 @@ except ImportError as _imp_err:  # pragma: no cover
     from core.game_terms import locale_name_pairs
     from core.ui_messages import localized_help_topics
     from core.render import font_notice
-    from core.webpanel import COMMAND_DESCRIPTIONS, WebPanel, _global_disabled_commands
+    from core.webpanel import (
+        COMMAND_DESCRIPTIONS,
+        WebPanel,
+        _global_disabled_commands,
+        cancel_background_task,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1453,13 +1463,13 @@ class WarframeSDJK(
             ):
                 task = getattr(self, name, None)
                 if task and not task.done():
-                    task.cancel()
+                    cancel_background_task(task)
                     pending.append(task)
             # 手动触发的爬取：「排行 刷新」全量价格榜、「紫卡排行 刷新」紫卡 WM 现价（含面板按钮）
             for name in ("_rank_crawl_task", "_riven_rt_crawl_task"):
                 crawl = getattr(self.client, name, None)
                 if crawl and not crawl.done():
-                    crawl.cancel()
+                    cancel_background_task(crawl)
                     pending.append(crawl)
             unfinished = set()
             if pending:

@@ -2131,7 +2131,11 @@ async def _font_shutdown_checks():
         and f.name in ("terminate", "_log_task_death")
     ]
     cls = ast.ClassDef(name="Host", bases=[], keywords=[], body=methods, decorator_list=[])
-    scope = {"asyncio": asyncio, "logger": W.logger}
+    scope = {
+        "asyncio": asyncio,
+        "logger": W.logger,
+        "cancel_background_task": W.cancel_background_task,
+    }
     exec(
         compile(
             ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])),
@@ -4868,11 +4872,17 @@ async def _background_overview_checks():
                 and corrected["next_run"] is None,
             )
             host._background_status["rank"].update(state="waiting", result="ok")
-            host._auto_task.cancel()
+            W.cancel_background_task(host._auto_task)
             cancelling = next(r for r in panel.background_rows() if r["key"] == "rank")
             check(
                 "等待中的任务正在取消时保留进行状态与取消说明",
                 cancelling["state"] == "running" and cancelling["detail"] == "正在取消并释放资源",
+            )
+            await asyncio.gather(host._auto_task, return_exceptions=True)
+            cancelled = next(r for r in panel.background_rows() if r["key"] == "rank")
+            check(
+                "收尾完成后显示已取消",
+                cancelled["state"] == "cancelled" and not cancelled["alive"],
             )
         finally:
             for task in tasks:
