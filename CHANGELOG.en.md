@@ -6,6 +6,14 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.1
+
+**Admin panel compatibility, display text, and world state fixes**
+
+- Fixed the admin panel entry order and duplicate entries. In AstrBot 4.29.4, a single admin panel entry appears first. On AstrBot 4.30, supported chat results can open Fissure Watch and Loadout Compare.
+- Shortened background task status text and selected card notes in Simplified Chinese, English, and Traditional Chinese. Healthy tasks show “Healthy,” and problems still show their cause. Task cancellation is visible on Python 3.10. Ranking, Baro, relic opening, and Valence cards retain the guidance needed to use them.
+- Improved world state errors. A DE access denial (HTTP 403) and an expired community snapshot now have distinct messages.
+
 ## v1.4.0
 
 **AstrBot v4.30 interactive player views, 4-platform Local Riven OCR, QQ private price card prototype, and security hardening**
