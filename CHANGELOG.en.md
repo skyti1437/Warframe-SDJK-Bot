@@ -6,6 +6,15 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.2
+
+**Dual-stack network fallback, Windows Riven OCR install, and loadout wait fixes**
+
+- Improved dual-stack network reliability: direct public requests try IPv4 first, automatically fail over to IPv6 on connection errors or HTTP 403 responses while sticking to whichever address family succeeds (with automatic switchback if it later fails), and fall back to the community world state snapshot if both fail.
+- Fixed Windows local Riven OCR wheel file-size verification so dependency installation is no longer blocked.
+- Extended the standard loadout build wait timeout to 630 seconds to match the standalone damage engine's 600-second standard budget and prevent premature timeouts on complex builds.
+- Fixed file permissions for saved public rotation and static game caches to avoid permission errors across host or multi-process setups.
+
 ## v1.4.1
 
 **Admin panel compatibility, display text, and world state fixes**
