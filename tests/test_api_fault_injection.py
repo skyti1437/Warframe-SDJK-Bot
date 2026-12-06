@@ -4695,9 +4695,15 @@ async def t_public_source_transport():
         "93.184.216.34",
         "2606:2800:220:1:248:1893:25c8:1946",
     )
+    assert api_client._order_pinned_ips(
+        ("93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"), prefer_v6=True
+    ) == (
+        "2606:2800:220:1:248:1893:25c8:1946",
+        "93.184.216.34",
+    )
     dual_dns_calls = []
     dual_attempts = []
-    fail_v4 = {"on": False}
+    fail_family = {"v4": False, "v6": False}
 
     class DualWire(httpcore.AsyncNetworkStream):
         def __init__(self, payload: bytes):
@@ -4727,8 +4733,10 @@ async def t_public_source_transport():
             self, host, port, timeout=None, local_address=None, socket_options=None
         ):
             dual_attempts.append(host)
-            if fail_v4["on"] and ":" not in host:
+            if fail_family["v4"] and ":" not in host:
                 raise httpcore.ConnectError("no ipv4 route")
+            if fail_family["v6"] and ":" in host:
+                raise httpcore.ConnectError("no ipv6 route")
             return DualWire(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"WorldSeed":2}')
 
         async def sleep(self, seconds):
@@ -4745,18 +4753,39 @@ async def t_public_source_transport():
     try:
         with patch.object(asyncio.get_running_loop(), "getaddrinfo", dual_dns):
             async with httpx.AsyncClient(transport=tr) as hc:
+                # 1. 默认优先 IPv4
                 r1 = await hc.get("https://dual.fixture.invalid/worldstate")
                 assert r1.status_code == 200 and dual_attempts == ["93.184.216.34"]
-                fail_v4["on"] = True
+                # 2. IPv4 失败回退 IPv6，并记住连通的 IPv6
+                fail_family["v4"] = True
                 r2 = await hc.get("https://dual.fixture.invalid/worldstate")
                 assert r2.status_code == 200 and dual_attempts[-2:] == [
                     "93.184.216.34",
                     "2606:2800:220:1:248:1893:25c8:1946",
                 ]
-                assert len(dual_dns_calls) == 2
+                # 3. 后续同域名与新双栈域名均直接沿用 IPv6（不再重复吃 IPv4 失败）
+                r3 = await hc.get("https://dual.fixture.invalid/worldstate")
+                assert r3.status_code == 200 and dual_attempts[-1:] == [
+                    "2606:2800:220:1:248:1893:25c8:1946"
+                ]
+                r4 = await hc.get("https://other-dual.fixture.invalid/worldstate")
+                assert r4.status_code == 200 and dual_attempts[-1:] == [
+                    "2606:2800:220:1:248:1893:25c8:1946"
+                ]
+                # 4. 当 IPv6 不可达且 IPv4 恢复时，回退到 IPv4 并切回保持 IPv4
+                fail_family["v4"] = False
+                fail_family["v6"] = True
+                r5 = await hc.get("https://dual.fixture.invalid/worldstate")
+                assert r5.status_code == 200 and dual_attempts[-2:] == [
+                    "2606:2800:220:1:248:1893:25c8:1946",
+                    "93.184.216.34",
+                ]
+                r6 = await hc.get("https://dual.fixture.invalid/worldstate")
+                assert r6.status_code == 200 and dual_attempts[-1:] == ["93.184.216.34"]
+                assert len(dual_dns_calls) == 6
     finally:
         await tr.aclose()
-    check("双栈公网固定传输优先 IPv4 并在建连失败时仅在已校验地址内回退 IPv6", True)
+    check("双栈公网固定传输默认优先 IPv4、失败回退并保持当前连通协议族", True)
 
 
 async def t_builtin_public_hops():

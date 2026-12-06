@@ -269,12 +269,12 @@ def official_asset_proxy_transport(proxy: str):
         raise httpx.ProxyError("官方资产代理配置无效") from None
 
 
-def _order_pinned_ips(ips: tuple[str, ...]) -> tuple[str, ...]:
-    """双栈域名优先尝试首个已校验 IPv4，建连失败时仅回退首个已校验 IPv6（不重解析 DNS）。"""
+def _order_pinned_ips(ips: tuple[str, ...], *, prefer_v6: bool = False) -> tuple[str, ...]:
+    """双栈域名默认优先尝试首个已校验 IPv4，建连失败时仅回退首个已校验 IPv6（不重解析 DNS）；可按上次连通协议族保持优先。"""
     v4 = next((ip for ip in ips if ":" not in ip), None)
     v6 = next((ip for ip in ips if ":" in ip), None)
     if v4 and v6:
-        return (v4, v6)
+        return (v6, v4) if prefer_v6 else (v4, v6)
     return (ips[0],)
 
 
@@ -376,6 +376,8 @@ def public_url_transport(
             self.pools = {}
             self.connecting = set()
             self.closed = False
+            self._preferred_family: dict[tuple[str, int | None], int] = {}
+            self._default_family = 4
 
         async def handle_async_request(self, request):
             if self.closed:
@@ -402,8 +404,10 @@ def public_url_transport(
             if selected is None and not proxy_bypass(request.url.netloc.decode("ascii")):
                 selected = environment.get(request.url.scheme) or environment.get("all")
             parsed_proxy = httpx.Proxy(selected) if selected else None
-            # 仅尝试本次单次解析且全部通过公网校验的地址；直连双栈优先 IPv4 并按已校验列表回退 IPv6。
-            candidates = (ips[0],) if parsed_proxy else _order_pinned_ips(ips)
+            # 仅尝试本次单次解析且全部通过公网校验的地址；直连双栈默认优先 IPv4，建连切换后保持连通协议族，失败时仍可回退另一族。
+            host_key = (request.url.host, request.url.port)
+            prefer_v6 = self._preferred_family.get(host_key, self._default_family) == 6
+            candidates = (ips[0],) if parsed_proxy else _order_pinned_ips(ips, prefer_v6=prefer_v6)
             headers = [(k, v) for k, v in request.headers.raw if k.lower() != b"host"]
             if bearer_token:
                 headers.append((b"Authorization", ("Bearer " + bearer_token).encode("ascii")))
@@ -475,6 +479,16 @@ def public_url_transport(
                 )
                 try:
                     response = await pool.handle_async_request(req)
+                    if not parsed_proxy and len(candidates) > 1:
+                        family = 6 if ":" in ip else 4
+                        if (
+                            host_key not in self._preferred_family
+                            and len(self._preferred_family) >= 64
+                        ):
+                            self._preferred_family.pop(next(iter(self._preferred_family)), None)
+                        self._preferred_family[host_key] = family
+                        if idx > 0:
+                            self._default_family = family
                     break
                 except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
                     if idx + 1 < len(candidates):
