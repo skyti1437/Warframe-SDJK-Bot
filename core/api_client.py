@@ -416,6 +416,7 @@ def public_url_transport(
             base_extensions.pop("sni_hostname", None)  # 两层代理 TLS 由 Stream 分别处理。
             base_extensions.setdefault("trace", redact_httpcore_trace)
             response = None
+            fallback_403 = None
             for idx, ip in enumerate(candidates):
                 key = (request.url.scheme, request.url.host, request.url.port, ip, selected)
                 pool = self.pools.get(key)
@@ -479,7 +480,17 @@ def public_url_transport(
                 )
                 try:
                     response = await pool.handle_async_request(req)
-                    if not parsed_proxy and len(candidates) > 1:
+                    if (
+                        response.status == 403
+                        and request.method in ("GET", "HEAD")
+                        and idx + 1 < len(candidates)
+                    ):
+                        fallback_403 = response
+                        continue
+                    if fallback_403 is not None:
+                        await fallback_403.aclose()
+                        fallback_403 = None
+                    if not parsed_proxy and len(candidates) > 1 and response.status != 403:
                         family = 6 if ":" in ip else 4
                         if (
                             host_key not in self._preferred_family
@@ -493,8 +504,14 @@ def public_url_transport(
                 except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
                     if idx + 1 < len(candidates):
                         continue
+                    if fallback_403 is not None:
+                        response = fallback_403
+                        fallback_403 = None
+                        break
                     raise mapped(exc, request) from exc
                 except core_errors as exc:
+                    if fallback_403 is not None:
+                        await fallback_403.aclose()
                     raise mapped(exc, request) from exc
             return httpx.Response(
                 response.status,

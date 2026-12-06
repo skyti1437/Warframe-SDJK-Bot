@@ -4703,7 +4703,7 @@ async def t_public_source_transport():
     )
     dual_dns_calls = []
     dual_attempts = []
-    fail_family = {"v4": False, "v6": False}
+    fail_family = {"v4": False, "v6": False, "v4_403": False, "v6_403": False}
 
     class DualWire(httpcore.AsyncNetworkStream):
         def __init__(self, payload: bytes):
@@ -4737,6 +4737,10 @@ async def t_public_source_transport():
                 raise httpcore.ConnectError("no ipv4 route")
             if fail_family["v6"] and ":" in host:
                 raise httpcore.ConnectError("no ipv6 route")
+            if fail_family["v4_403"] and ":" not in host:
+                return DualWire(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 6\r\n\r\ndenied")
+            if fail_family["v6_403"] and ":" in host:
+                return DualWire(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 6\r\n\r\ndenied")
             return DualWire(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"WorldSeed":2}')
 
         async def sleep(self, seconds):
@@ -4782,10 +4786,29 @@ async def t_public_source_transport():
                 ]
                 r6 = await hc.get("https://dual.fixture.invalid/worldstate")
                 assert r6.status_code == 200 and dual_attempts[-1:] == ["93.184.216.34"]
-                assert len(dual_dns_calls) == 6
+                # 5. IPv4 返回 HTTP 403 而 IPv6 返回 200 时，自动切到 IPv6 并记住 IPv6
+                fail_family["v6"] = False
+                fail_family["v4_403"] = True
+                r7 = await hc.get("https://dual.fixture.invalid/worldstate")
+                assert r7.status_code == 200 and dual_attempts[-2:] == [
+                    "93.184.216.34",
+                    "2606:2800:220:1:248:1893:25c8:1946",
+                ]
+                r8 = await hc.get("https://dual.fixture.invalid/worldstate")
+                assert r8.status_code == 200 and dual_attempts[-1:] == [
+                    "2606:2800:220:1:248:1893:25c8:1946"
+                ]
+                # 6. IPv4 与 IPv6 均返回 403 时，如实返回 403 以触发上层社区源回退
+                fail_family["v6_403"] = True
+                r9 = await hc.get("https://dual.fixture.invalid/worldstate")
+                assert r9.status_code == 403 and dual_attempts[-2:] == [
+                    "2606:2800:220:1:248:1893:25c8:1946",
+                    "93.184.216.34",
+                ]
+                assert len(dual_dns_calls) == 9
     finally:
         await tr.aclose()
-    check("双栈公网固定传输默认优先 IPv4、失败回退并保持当前连通协议族", True)
+    check("双栈公网固定传输默认优先 IPv4、403/建连失败回退并保持当前连通协议族", True)
 
 
 async def t_builtin_public_hops():
