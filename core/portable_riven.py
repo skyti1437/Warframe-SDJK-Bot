@@ -68,6 +68,8 @@ _LIVE_CACHE_FORMAT = 3
 _SLOT_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sdjk-slots")
 LIVE_CACHE_ENTRY_BYTES = 512 * 1024
 SOLVE_TIMEOUT_S = 600
+# 标准配卡的引擎预算为 600 秒，额外留 30 秒接收结果。
+BUILD_SOLVE_TIMEOUT_S = 630
 SOLVE_QUEUE_TIMEOUT_S = 180
 _TRAIT_MATRIX_ENDPOINT = "/api/trait-matrix"
 _TRAIT_FLAGS = {
@@ -953,7 +955,9 @@ async def _reference_build(host, event, port, mode, catalog_weapon, options, *, 
             if on_solve is not None:
                 await on_solve()
             reply = await damage_engine._finish_compute(
-                damage_engine.portable_request(port, "/api/build", request, timeout=SOLVE_TIMEOUT_S)
+                damage_engine.portable_request(
+                    port, "/api/build", request, timeout=BUILD_SOLVE_TIMEOUT_S
+                )
             )
             engine = _LiveEngineIdentity(service, port)
             reply = await engine.verify(reply)
@@ -1383,7 +1387,9 @@ async def build_riven(
             await service.ensure_portable(port)
             await on_solve()
             reply = await damage_engine._finish_compute(
-                damage_engine.portable_request(port, "/api/build", request, timeout=SOLVE_TIMEOUT_S)
+                damage_engine.portable_request(
+                    port, "/api/build", request, timeout=BUILD_SOLVE_TIMEOUT_S
+                )
             )
             engine = _LiveEngineIdentity(service, port)
             reply = await engine.verify(reply)

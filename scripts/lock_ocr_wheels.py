@@ -25,9 +25,11 @@ from core.local_ocr_install import (  # noqa: E402
     PURE_WHEEL,
     WHEEL_COUNT,
     frozen_wheel_tags,
+    platform_assets,
 )
 
-MANIFEST = ROOT / "core/data/local_ocr_assets.json"
+MANIFEST_PATH = "core/data/local_ocr_assets.json"
+MANIFEST = ROOT / MANIFEST_PATH
 ARM_PLATFORMS = ("darwin-arm64", "linux-arm64")
 
 
@@ -107,6 +109,61 @@ def select_wheel(pin, release, key):
     if pure and best[0] != pin:
         raise ValueError(f"{identity} 通用文件与顶层冻结记录不一致")
     return best[0]
+
+
+def check_frozen_wheels(manifest, client):
+    """按正式清单的精确文件名查 PyPI，逐平台比对 URL、字节数和 SHA-256。"""
+    releases = {}
+    expected_pins = None
+    problems = []
+    checked = 0
+    for key in PLATFORMS:
+        entries = platform_assets(manifest, key)["dependencies"]
+        pins = {(canonicalize_name(e["name"]), Version(e["version"])) for e in entries}
+        if len(entries) != WHEEL_COUNT or len(pins) != WHEEL_COUNT:
+            raise ValueError(f"{key} 应冻结 {WHEEL_COUNT} 个不同的依赖")
+        if expected_pins is None:
+            expected_pins = pins
+        elif pins != expected_pins:
+            raise ValueError(f"{key} 依赖及版本与顶层清单不一致")
+        allowed_tags = set(frozen_wheel_tags(key))
+        for entry in entries:
+            filename = entry["filename"]
+            if not allowed_tags.intersection(validate_file(entry)):
+                raise ValueError(f"{key} wheel 标签不匹配：{filename}")
+            source = metadata_source(entry)
+            if source not in releases:
+                response = client.get(source)
+                response.raise_for_status()
+                releases[source] = response.json()["urls"]
+            matches = [row for row in releases[source] if row["filename"] == filename]
+            if len(matches) != 1:
+                problems.append(f"{key} {filename}：PyPI 精确文件匹配数 {len(matches)}")
+                continue
+            row = matches[0]
+            if row["packagetype"] != "bdist_wheel" or row["yanked"] is not False:
+                problems.append(f"{key} {filename}：PyPI 文件类型不符或已撤回")
+                continue
+            for field, actual in (
+                ("bytes", row["size"]),
+                ("sha256", row["digests"]["sha256"]),
+                ("url", row["url"]),
+            ):
+                if entry[field] != actual:
+                    problems.append(f"{key} {filename}：{field} 清单 {entry[field]}，PyPI {actual}")
+            checked += 1
+    if problems:
+        raise ValueError("\n".join(problems))
+    return checked
+
+
+def verify_release_wheels(data):
+    """核对待分发的清单字节。上游不可用时让发布预检失败。"""
+    try:
+        with httpx.Client(timeout=15) as client:
+            return check_frozen_wheels(json.loads(data), client)
+    except (AttributeError, KeyError, TypeError, httpx.HTTPError) as exc:
+        raise ValueError(f"无法完成 OCR wheel 的 PyPI 对拍：{exc}") from exc
 
 
 def verify_download(client, entry):

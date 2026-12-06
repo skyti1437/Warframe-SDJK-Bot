@@ -24,7 +24,7 @@
     python scripts/make_market_zip.py [输出路径]
     python scripts/make_market_zip.py --github-archive [输出路径]
 
-对应默认后缀为 -market.zip / -github.zip。正式发版使用 --github-archive。
+对应默认后缀为 -market.zip / -github.zip。正式发版使用 --github-archive，按 PyPI 元数据校验 OCR wheel。
 """
 
 from __future__ import annotations
@@ -43,6 +43,10 @@ import zipfile
 from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts.lock_ocr_wheels import MANIFEST_PATH, verify_release_wheels  # noqa: E402
+
 OSS_DIR = ROOT / "dist" / "opensource" / "astrbot_plugin_warframe_sdjkbot"
 # GitHub 归档用十进制 16 MB 上限，平铺包沿用 16 MiB 上限。
 MAX_MARKET_BYTES = 16_000_000
@@ -126,8 +130,6 @@ except Exception:  # noqa: BLE001
 # 效价动态字段残留 / 静态骨架损坏 / 言录使动态货单残留均拒绝，不提供 bypass。
 def _seed_problems(files: dict[str, bytes]) -> list[str]:
     """校验已读取的投影字节，与归档共享同一份快照。"""
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
     from core.asset_packs import MANIFEST, parse_manifest
     from core.data_registry import acrithis_seed_problems, valence_seed_problems
 
@@ -583,6 +585,9 @@ def main() -> int:
         bound = ROOT if args.public_checkout else OSS_DIR
         if out.is_relative_to(bound.resolve()):
             raise ValueError("归档输出须位于公开 checkout / 开源 stage 之外")
+        if args.github_archive:
+            checked = verify_release_wheels(expected[MANIFEST_PATH])
+            print(f"✓ PyPI 对拍：{checked} 条 OCR wheel 记录一致")
         options = dict(budget=args.budget_bytes, enforce=args.enforce_budget, top=args.top)
         if args.public_checkout:
             _publish_github(ROOT, commit, files, out, **options)
@@ -592,6 +597,7 @@ def main() -> int:
             make_flat_archive(expected, out)
     except (
         OSError,
+        KeyError,
         ValueError,
         RuntimeError,
         zipfile.BadZipFile,

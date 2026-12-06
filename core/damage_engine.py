@@ -174,6 +174,55 @@ class PortableArcane(PortableRankedEquipment, total=False):
     uptime: float
 
 
+class PortableWarframeContext(TypedDict, total=False):
+    """预留的战甲上下文接口（独立引擎已校验结构，待后续预算接入具体技能模型）。"""
+
+    path: str
+    abilityStrength: float
+    abilityDuration: float
+    abilityEfficiency: float
+    abilityRange: float
+    buffs: list[str | dict[str, object]]
+
+
+class PortableCompanionLoadout(TypedDict, total=False):
+    """预留的同伴配装接口（独立引擎已校验结构，待后续预算接入同伴 DPS 模型）。"""
+
+    path: str
+    weaponPath: str
+    mods: list[str | dict[str, object]]
+    bonds: list[str | dict[str, object]]
+
+
+class PortableCombatState(TypedDict, total=False):
+    gaugeChargingHeadshots: bool
+    reinforcedBond: bool
+    tenaciousBond: bool
+    companion: bool
+    companionPlayerStacks: bool
+    incarnonMeleeActive: bool
+    nearbyEnemies: int
+    nearbyRadius: float
+    equippedWeapons: list[str]
+    emptySlots: list[Literal["primary", "secondary", "melee"]]
+    punchthroughTargets: int
+    frameArmor: float
+    frameShield: float
+    energyPool: float
+    sprintMultiplier: float
+    overshields: bool
+    channeling: bool
+    abilityUses: int
+    abilityUseAt: float
+    abilityUseInterval: float
+    energySpent: float
+    energySpendPerSecond: float
+    equipFromPrimaryAt: float
+    equipFromPrimaryInterval: float
+    warframe: PortableWarframeContext
+    companionLoadout: PortableCompanionLoadout
+
+
 class PortableCombatScenario(TypedDict, total=False):
     aiming: bool
     heavyAttack: bool
@@ -184,7 +233,7 @@ class PortableCombatScenario(TypedDict, total=False):
     modelSpread: bool
     cloaked: bool
     triggerPolicy: Literal["emergent", "assumed_max"]
-    combatState: dict[str, object]
+    combatState: PortableCombatState | dict[str, object]
     detonationDelaySeconds: float
     detonationBatchSize: int
 
@@ -335,6 +384,12 @@ def _validate_portable_context(values, *, analysis=False):
             ui("engine.validate_portable_context.weak_point_charge"),
             ui("engine.validation.boolean"),
         )
+    for flag in ("reinforcedBond", "tenaciousBond", "companion", "companionPlayerStacks"):
+        if flag in state and type(state[flag]) is not bool:
+            raise _field_error(flag, ui("engine.validation.boolean"))
+    for ctx_key in ("warframe", "companionLoadout"):
+        if ctx_key in state and not isinstance(state[ctx_key], dict):
+            raise EngineError(ui("engine.validate_portable_context.combat_state_must_be_an_object"))
     for key, label in (
         ("armourStrip", ui("engine.validate_portable_context.armor_strip_fraction")),
         (
@@ -431,6 +486,41 @@ def with_gauge_charging_headshots(request):
             "scenario": {**scenario, "combatState": {**state, "gaugeChargingHeadshots": True}},
         }
     return request
+
+
+def with_companion_bonds(request, *, reinforced: bool = False, tenacious: bool = False):
+    """在请求工况中启用已建模的同伴连结（强化连结 / 坚韧连结）。"""
+    scenario = request.get("scenario") or {}
+    state = dict(scenario.get("combatState") or {})
+    if reinforced:
+        state["reinforcedBond"] = True
+    if tenacious:
+        state["tenaciousBond"] = True
+    if not state:
+        return request
+    return {**request, "scenario": {**scenario, "combatState": state}}
+
+
+def with_reserved_loadout_context(
+    request,
+    *,
+    warframe: PortableWarframeContext | None = None,
+    companion_loadout: PortableCompanionLoadout | None = None,
+):
+    """写入预留的战甲/同伴上下文结构，便于后续版本直接接入完整联动模型。"""
+    scenario = request.get("scenario") or {}
+    state = dict(scenario.get("combatState") or {})
+    if warframe is not None:
+        if not isinstance(warframe, dict):
+            raise EngineError(ui("engine.validate_portable_context.combat_state_must_be_an_object"))
+        state["warframe"] = dict(warframe)
+    if companion_loadout is not None:
+        if not isinstance(companion_loadout, dict):
+            raise EngineError(ui("engine.validate_portable_context.combat_state_must_be_an_object"))
+        state["companionLoadout"] = dict(companion_loadout)
+    if not state:
+        return request
+    return {**request, "scenario": {**scenario, "combatState": state}}
 
 
 def weakpoint_target_option(tokens):

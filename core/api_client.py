@@ -269,6 +269,15 @@ def official_asset_proxy_transport(proxy: str):
         raise httpx.ProxyError("官方资产代理配置无效") from None
 
 
+def _order_pinned_ips(ips: tuple[str, ...]) -> tuple[str, ...]:
+    """双栈域名优先尝试首个已校验 IPv6，建连失败时仅回退首个已校验 IPv4（不重解析 DNS）。"""
+    v6 = next((ip for ip in ips if ":" in ip), None)
+    v4 = next((ip for ip in ips if ":" not in ip), None)
+    if v6 and v4:
+        return (v6, v4)
+    return (ips[0],)
+
+
 class PublicURLRejected(httpx.RequestError if httpx is not None else RuntimeError):
     """地址未通过公网检查，尚未尝试连接。"""
 
@@ -389,73 +398,90 @@ def public_url_transport(
                 raise httpx.ConnectTimeout("公网地址解析超时", request=request) from None
             if reason:
                 raise PublicURLRejected(reason, request=request)
-            ip = ips[0]  # 失败关闭；不回退域名重解析或未经校验的地址。
             selected = proxy
             if selected is None and not proxy_bypass(request.url.netloc.decode("ascii")):
                 selected = environment.get(request.url.scheme) or environment.get("all")
             parsed_proxy = httpx.Proxy(selected) if selected else None
-            key = (request.url.scheme, request.url.host, request.url.port, ip, selected)
-            pool = self.pools.get(key)
-            if pool is None:
-                names = []
-                if parsed_proxy and parsed_proxy.url.scheme == "https":
-                    names.append(parsed_proxy.url.host)
-                if request.url.scheme == "https":
-                    names.append(request.url.host)
-                opts = dict(
-                    ssl_context=context,
-                    network_backend=Backend(names),
-                    http2=False,
-                    max_keepalive_connections=0,
-                )
-                if parsed_proxy:
-                    pu = parsed_proxy.url
-                    opts.update(
-                        proxy_url=httpcore.URL(
-                            scheme=pu.raw_scheme, host=pu.raw_host, port=pu.port, target=pu.raw_path
-                        ),
-                        proxy_auth=parsed_proxy.raw_auth,
-                    )
-                    if pu.scheme in ("http", "https"):
-                        pool = httpcore.AsyncHTTPProxy(
-                            **opts,
-                            proxy_headers=parsed_proxy.headers.raw,
-                            proxy_ssl_context=parsed_proxy.ssl_context,
-                        )
-                    elif pu.scheme in ("socks5", "socks5h"):
-                        pool = httpcore.AsyncSOCKSProxy(**opts)
-                    else:
-                        raise httpx.ProxyError("不支持的公网下载代理类型", request=request)
-                else:
-                    pool = httpcore.AsyncConnectionPool(**opts)
-                self.pools[key] = pool
-            # HTTPcore 1.x 的代理 authority 不自动括 IPv6；仅代理的远端目标需括号。
-            host = ip
-            if parsed_proxy and parsed_proxy.url.scheme in ("http", "https") and ":" in ip:
-                host = f"[{ip}]"
+            # 仅尝试本次单次解析且全部通过公网校验的地址；直连双栈优先 IPv6 并按已校验列表回退。
+            candidates = (ips[0],) if parsed_proxy else _order_pinned_ips(ips)
             headers = [(k, v) for k, v in request.headers.raw if k.lower() != b"host"]
             if bearer_token:
                 headers.append((b"Authorization", ("Bearer " + bearer_token).encode("ascii")))
             headers.append((b"Host", request.headers["Host"].encode("ascii")))
-            extensions = dict(request.extensions)
-            extensions.pop("sni_hostname", None)  # 两层代理 TLS 由 Stream 分别处理。
-            extensions.setdefault("trace", redact_httpcore_trace)
-            req = httpcore.Request(
-                method=request.method,
-                url=httpcore.URL(
-                    scheme=request.url.raw_scheme,
-                    host=host.encode("ascii"),
-                    port=request.url.port,
-                    target=request.url.raw_path,
-                ),
-                headers=headers,
-                content=request.stream,
-                extensions=extensions,
-            )
-            try:
-                response = await pool.handle_async_request(req)
-            except core_errors as exc:
-                raise mapped(exc, request) from exc
+            base_extensions = dict(request.extensions)
+            base_extensions.pop("sni_hostname", None)  # 两层代理 TLS 由 Stream 分别处理。
+            base_extensions.setdefault("trace", redact_httpcore_trace)
+            response = None
+            for idx, ip in enumerate(candidates):
+                key = (request.url.scheme, request.url.host, request.url.port, ip, selected)
+                pool = self.pools.get(key)
+                if pool is None:
+                    names = []
+                    if parsed_proxy and parsed_proxy.url.scheme == "https":
+                        names.append(parsed_proxy.url.host)
+                    if request.url.scheme == "https":
+                        names.append(request.url.host)
+                    opts = dict(
+                        ssl_context=context,
+                        network_backend=Backend(names),
+                        http2=False,
+                        max_keepalive_connections=0,
+                    )
+                    if parsed_proxy:
+                        pu = parsed_proxy.url
+                        opts.update(
+                            proxy_url=httpcore.URL(
+                                scheme=pu.raw_scheme,
+                                host=pu.raw_host,
+                                port=pu.port,
+                                target=pu.raw_path,
+                            ),
+                            proxy_auth=parsed_proxy.raw_auth,
+                        )
+                        if pu.scheme in ("http", "https"):
+                            pool = httpcore.AsyncHTTPProxy(
+                                **opts,
+                                proxy_headers=parsed_proxy.headers.raw,
+                                proxy_ssl_context=parsed_proxy.ssl_context,
+                            )
+                        elif pu.scheme in ("socks5", "socks5h"):
+                            pool = httpcore.AsyncSOCKSProxy(**opts)
+                        else:
+                            raise httpx.ProxyError("不支持的公网下载代理类型", request=request)
+                    else:
+                        pool = httpcore.AsyncConnectionPool(**opts)
+                    self.pools[key] = pool
+                # HTTPcore 1.x 的代理 authority 不自动括 IPv6；仅代理的远端目标需括号。
+                host = ip
+                if parsed_proxy and parsed_proxy.url.scheme in ("http", "https") and ":" in ip:
+                    host = f"[{ip}]"
+                extensions = dict(base_extensions)
+                if idx + 1 < len(candidates):
+                    t = dict(extensions.get("timeout") or {})
+                    cur_connect = t.get("connect")
+                    t["connect"] = 2.0 if cur_connect is None else min(cur_connect, 2.0)
+                    extensions["timeout"] = t
+                req = httpcore.Request(
+                    method=request.method,
+                    url=httpcore.URL(
+                        scheme=request.url.raw_scheme,
+                        host=host.encode("ascii"),
+                        port=request.url.port,
+                        target=request.url.raw_path,
+                    ),
+                    headers=headers,
+                    content=request.stream,
+                    extensions=extensions,
+                )
+                try:
+                    response = await pool.handle_async_request(req)
+                    break
+                except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                    if idx + 1 < len(candidates):
+                        continue
+                    raise mapped(exc, request) from exc
+                except core_errors as exc:
+                    raise mapped(exc, request) from exc
             return httpx.Response(
                 response.status,
                 headers=response.headers,
@@ -4141,6 +4167,7 @@ class WarframeClient:
         paths.atomic_write_text(
             paths.write_path(ACRITHIS_WEEK_NAME),
             json.dumps(out, ensure_ascii=False, indent=1) + "\n",
+            mode=0o644,
         )
         logger.info(
             "[sdjk] 言录使本周货单已自动刷新（observed %s，%d 件）", parsed["observed"], len(items)
@@ -4192,6 +4219,7 @@ class WarframeClient:
         paths.atomic_write_text(
             paths.write_path(ACRITHIS_WEEK_NAME),
             json.dumps(out, ensure_ascii=False, indent=1) + "\n",
+            mode=0o644,
         )
         logger.info(
             "[sdjk] 言录使本周货单已从社区快照刷新（observed %s，%d 件）",
@@ -7488,7 +7516,9 @@ class WarframeClient:
             return "not-updated"
         self._ensure_open()
         paths.atomic_write_text(
-            paths.write_path("rotations.json"), json.dumps(rot, ensure_ascii=False, indent=1)
+            paths.write_path("rotations.json"),
+            json.dumps(rot, ensure_ascii=False, indent=1),
+            mode=0o644,
         )
         return "refreshed"
 
@@ -7869,7 +7899,9 @@ class WarframeClient:
                 out[name] = "unavailable"
                 continue
             paths.atomic_write_text(
-                paths.write_path(spec["local"]), json.dumps(payload, ensure_ascii=False, indent=1)
+                paths.write_path(spec["local"]),
+                json.dumps(payload, ensure_ascii=False, indent=1),
+                mode=0o644,
             )
             _invalidate_static(name)
             out[name] = f"refreshed {payload.get(spec['stamp'])}"
@@ -8427,7 +8459,9 @@ class WarframeClient:
         ):
             return "no-community"
         paths.atomic_write_text(
-            paths.write_path("rotations.json"), json.dumps(rot, ensure_ascii=False, indent=1)
+            paths.write_path("rotations.json"),
+            json.dumps(rot, ensure_ascii=False, indent=1),
+            mode=0o644,
         )
         if used_community:
             self._note_comm("valence.json", "adopted", f"批次 {labels[bi]}", snap)

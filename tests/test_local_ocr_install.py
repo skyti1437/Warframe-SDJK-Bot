@@ -65,7 +65,7 @@ class FrozenPlatformTests(unittest.TestCase):
         frozen = json.loads(installer.manifest_path.read_bytes())
         legacy = {
             "linux-x86_64": "e885fbe20300ada0bf7cadc6fdc12caf15e0e08b6926c4d3d35f970ed554c933",
-            "windows-x86_64": "280149eef3baf3043d6bdf9aa2ae59f8122301d38acdb9e0d44c032214610ece",
+            "windows-x86_64": "d945826558f63a2bec9623f407208435bd5f3c0b50e7e141899678d0b8632681",
         }
         pins = {e["name"]: e["version"] for e in frozen["dependencies"]}
         common = [e for e in frozen["dependencies"] if e["filename"].endswith("-none-any.whl")]
@@ -163,6 +163,44 @@ class FrozenPlatformTests(unittest.TestCase):
             entry = locker.select_wheel(pin, {"urls": rows}, key)
             self.assertEqual(entry["filename"], best["filename"])
             self.assertEqual(entry["sha256"], best["digests"]["sha256"])
+
+    def test_release_preflight_rejects_wrong_metadata_for_the_exact_windows_wheel(self):
+        manifest = json.loads(locker.MANIFEST.read_bytes())
+        releases = {}
+        for key in install.PLATFORMS:
+            for entry in install.platform_assets(manifest, key)["dependencies"]:
+                releases.setdefault(entry["metadata_source"], {})[entry["filename"]] = {
+                    "filename": entry["filename"],
+                    "packagetype": "bdist_wheel",
+                    "yanked": False,
+                    "size": entry["bytes"],
+                    "digests": {"sha256": entry["sha256"]},
+                    "url": entry["url"],
+                }
+        windows = manifest["additional_platforms"]["windows-x86_64"]["dependencies"]
+        pin = next(e for e in windows if e["name"] == "numpy")
+        linux = next(e for e in manifest["dependencies"] if e["name"] == "numpy")
+        requests = []
+
+        def respond(request):
+            self.assertEqual(request.url.host, "pypi.org")
+            requests.append(str(request.url))
+            return httpx.Response(200, json={"urls": list(releases[str(request.url)].values())})
+
+        with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+            self.assertEqual(locker.check_frozen_wheels(manifest, client), 100)
+            self.assertEqual(len(requests), 25)
+            for field, wrong in (
+                ("bytes", linux["bytes"]),
+                ("sha256", linux["sha256"]),
+                ("url", pin["url"].replace("/packages/", "/packages/wrong/")),
+            ):
+                with self.subTest(field=field), patch.dict(pin, {field: wrong}):
+                    with self.assertRaisesRegex(ValueError, f"windows-x86_64 .*{field}"):
+                        locker.check_frozen_wheels(manifest, client)
+            releases[pin["metadata_source"]].pop(pin["filename"])
+            with self.assertRaisesRegex(ValueError, "windows-x86_64 .*匹配数 0"):
+                locker.check_frozen_wheels(manifest, client)
 
     def test_lock_verifies_actual_response_bytes_and_digest(self):
         content = b"wheel"

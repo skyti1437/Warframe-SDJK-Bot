@@ -271,7 +271,7 @@ class _FakeAPI:
         return [c for c in self.calls if c[0] in ("POST", "PATCH", "PUT", "DELETE")]
 
 
-def _run_main(fake, src: Path, *, push: bool = True, gates: bool = True) -> int:
+def _run_main(fake, src: Path, *, push=True, gates=True, pypi_error=None) -> int:
     """用假 API + 临时 SRC 跑一次 main()（全程无网络、无真实仓库）。
 
     ★ 2026-09-25：main() 多了本地/远端闸门（仓库干净 / stage==HEAD 投影 /
@@ -284,7 +284,8 @@ def _run_main(fake, src: Path, *, push: bool = True, gates: bool = True) -> int:
         S.local_gates = lambda *a, **k: (True, ["（测试打桩：本地闸门跳过）"])
         S.remote_gate = lambda *a, **k: (True, ["（测试打桩：远端闸门跳过）"])
     try:
-        return S.main()
+        with patch.object(S, "verify_release_wheels", return_value=100, side_effect=pypi_error):
+            return S.main()
     finally:
         (S.api, S.SRC, S.PUSH, S.local_gates, S.remote_gate) = orig
 
@@ -406,6 +407,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check(
         "★ 端到端：dry-run 不发任何 POST/PATCH（远端毫发无损）", not fake.writes, str(fake.writes)
     )
+
+with tempfile.TemporaryDirectory() as tmp:
+    directory = Path(tmp)
+    _mk(directory, [S.MANIFEST_PATH], b"approved-manifest")
+    fake = _FakeAPI([])
+    error = ValueError("Windows wheel 的 bytes 不符")
+    check(
+        "PyPI 对拍失败在任何公开写入之前拦截",
+        _run_main(fake, directory, pypi_error=error) == 1 and not fake.writes,
+    )
+
 
 # 6e. 本地目录不存在 → 立即拒绝，连读请求都不发
 fake = _FakeAPI([])
@@ -825,6 +837,7 @@ if MK.is_file():
         "build_stances.py": b"",
     }
     archive_keep["metadata.yaml"] += b"views:\n  - name: 00-sdjk\n    target: plugin_page\n"
+    archive_keep[M.MANIFEST_PATH] = (ROOT / M.MANIFEST_PATH).read_bytes()
     archive_input = {**archive_keep, **archive_drop}
     for name in view_entries:
         try:
@@ -1026,6 +1039,7 @@ if MK.is_file():
         public_zip = Path(temp) / "public.zip"
         with (
             patch.object(M, "ROOT", public_repo),
+            patch.object(M, "verify_release_wheels", return_value=100),
             patch.object(
                 sys,
                 "argv",
@@ -1070,6 +1084,7 @@ if MK.is_file():
             before = public_zip.read_bytes()
             with (
                 patch.object(M, "ROOT", public_repo),
+                patch.object(M, "verify_release_wheels", return_value=100),
                 patch.object(
                     sys,
                     "argv",
@@ -1089,6 +1104,7 @@ if MK.is_file():
             unsafe = public_repo / "main.py"
             with (
                 patch.object(M, "ROOT", public_repo),
+                patch.object(M, "verify_release_wheels", return_value=100),
                 patch.object(
                     sys, "argv", [str(MK), "--github-archive", "--public-checkout", str(unsafe)]
                 ),
@@ -1146,6 +1162,7 @@ if MK.is_file():
             patch.object(M, "_seed_problems", return_value=[]),
             patch.object(M, "EXPECTED_STAGE_FILES", len(archive_input)),
             patch.object(M, "EXPECTED_MARKET_ENTRIES", len(archive_keep)),
+            patch.object(M, "verify_release_wheels", return_value=100) as pypi_check,
         ):
             with patch.object(sys, "argv", [str(MK), "--github-archive", str(cli_zip)]):
                 result = M.main()
@@ -1167,10 +1184,20 @@ if MK.is_file():
                 "  GitHub 归档只采用闸门已校验的内存快照",
                 result == 0
                 and raced_zip.read_bytes() == cli_zip.read_bytes()
-                and stage_main.read_bytes() == replacement_main,
+                and stage_main.read_bytes() == replacement_main
+                and pypi_check.call_args.args == (archive_keep[M.MANIFEST_PATH],),
                 f"退出码 {result}",
             )
             stage_main.write_bytes(original_main)
+            prior_archive = cli_zip.read_bytes()
+            with (
+                patch.object(sys, "argv", [str(MK), "--github-archive", str(cli_zip)]),
+                patch.object(M, "verify_release_wheels", side_effect=ValueError("PyPI HTTP 503")),
+            ):
+                check(
+                    "PyPI 对拍失败阻断市场归档并保留已有输出",
+                    M.main() == 1 and cli_zip.read_bytes() == prior_archive,
+                )
 
             flat = Path(temp) / "flat.zip"
             with patch.object(sys, "argv", [str(MK), str(flat)]):

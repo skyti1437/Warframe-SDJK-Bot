@@ -4689,6 +4689,77 @@ async def t_public_source_transport():
         await client.close()
     check("运行数据源仅连接单次校验的公网 IP，并保留域名语义与私网设置隔离", True)
 
+    assert api_client._order_pinned_ips(
+        ("93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946")
+    ) == (
+        "2606:2800:220:1:248:1893:25c8:1946",
+        "93.184.216.34",
+    )
+    dual_dns_calls = []
+    dual_attempts = []
+    fail_v6 = {"on": False}
+
+    class DualWire(httpcore.AsyncNetworkStream):
+        def __init__(self, payload: bytes):
+            self._payload = payload
+            self._done = False
+
+        async def write(self, buffer, timeout=None):
+            pass
+
+        async def read(self, max_bytes, timeout=None):
+            if self._done:
+                return b""
+            self._done = True
+            return self._payload
+
+        async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            return self
+
+        async def aclose(self):
+            pass
+
+        def get_extra_info(self, info):
+            return None
+
+    class DualBackend(httpcore.AsyncNetworkBackend):
+        async def connect_tcp(
+            self, host, port, timeout=None, local_address=None, socket_options=None
+        ):
+            dual_attempts.append(host)
+            if fail_v6["on"] and ":" in host:
+                raise httpcore.ConnectError("no ipv6 route")
+            return DualWire(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"WorldSeed":2}')
+
+        async def sleep(self, seconds):
+            await asyncio.sleep(0)
+
+    async def dual_dns(host, port, *args, **kwargs):
+        dual_dns_calls.append((host, port))
+        return [
+            (None, None, None, None, ("93.184.216.34", port)),
+            (None, None, None, None, ("2606:2800:220:1:248:1893:25c8:1946", port)),
+        ]
+
+    tr = original_transport("", network_backend=DualBackend())
+    try:
+        with patch.object(asyncio.get_running_loop(), "getaddrinfo", dual_dns):
+            async with httpx.AsyncClient(transport=tr) as hc:
+                r1 = await hc.get("https://dual.fixture.invalid/worldstate")
+                assert r1.status_code == 200 and dual_attempts == [
+                    "2606:2800:220:1:248:1893:25c8:1946"
+                ]
+                fail_v6["on"] = True
+                r2 = await hc.get("https://dual.fixture.invalid/worldstate")
+                assert r2.status_code == 200 and dual_attempts[-2:] == [
+                    "2606:2800:220:1:248:1893:25c8:1946",
+                    "93.184.216.34",
+                ]
+                assert len(dual_dns_calls) == 2
+    finally:
+        await tr.aclose()
+    check("双栈公网固定传输优先 IPv6 并在建连失败时仅在已校验地址内回退 IPv4", True)
+
 
 async def t_builtin_public_hops():
     from unittest.mock import patch

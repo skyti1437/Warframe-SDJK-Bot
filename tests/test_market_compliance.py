@@ -205,15 +205,19 @@ with tempfile.TemporaryDirectory() as temp:
     checkout = Path(temp).resolve() / "checkout"
     checkout.mkdir()
     (checkout / "linked.zip").symlink_to(checkout / "inside.zip")
-    files = {"metadata.yaml": b"version: v1.3.6\n"}
+    files = {
+        "metadata.yaml": b"version: v1.3.6\n",
+        market.MANIFEST_PATH: (ROOT / market.MANIFEST_PATH).read_bytes(),
+    }
     args = ["make_market_zip.py", "--github-archive", "--public-checkout"]
     old_cwd = Path.cwd()
     try:
         os.chdir(checkout)
         with (
             patch.object(market, "ROOT", checkout),
-            patch.object(market, "EXPECTED_STAGE_FILES", 1),
-            patch.object(market, "EXPECTED_MARKET_ENTRIES", 1),
+            patch.object(market, "EXPECTED_STAGE_FILES", len(files)),
+            patch.object(market, "EXPECTED_MARKET_ENTRIES", len(files)),
+            patch.object(market, "verify_release_wheels", return_value=100) as pypi_check,
             patch.object(market, "_public_tree", return_value=("a" * 40, files)),
             patch.object(market, "_git", return_value=b".git/info/attributes\n"),
             patch.object(market, "_seed_problems", return_value=[]),
@@ -232,6 +236,11 @@ with tempfile.TemporaryDirectory() as temp:
                 with patch.object(sys, "argv", [*args, output]):
                     check(f"公开 checkout 拒绝解析后落在仓内的 {output}", market.main() == 1)
             check("仓内目标从未调用归档发布", publish.call_count == before)
+            check(
+                "PyPI 对拍读取公开提交的 OCR 清单且仅校验有效输出目标",
+                pypi_check.call_count == 1
+                and pypi_check.call_args.args == (files[market.MANIFEST_PATH],),
+            )
     finally:
         os.chdir(old_cwd)
 

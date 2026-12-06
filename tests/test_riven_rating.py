@@ -1069,7 +1069,8 @@ async def test_live_recommendations_use_separate_routes_and_persistent_cache():
     async def engine(_, endpoint, body=None, *, timeout):
         if endpoint == "/api/catalog":
             return _live_catalog(burston, nikana, magistar, glaive, toxocyst)
-        assert timeout == 600 and body["profile"] == "standard"
+        assert timeout == (630 if endpoint == "/api/build" else 600)
+        assert body["profile"] == "standard"
         assert host.damage_engine.simulations.active == 1
         calls.append((endpoint, body))
         if endpoint == "/api/build":
@@ -2530,7 +2531,7 @@ async def test_full_rank_riven_build_validation_and_cache():
         calls = []
 
         async def engine(_port, endpoint, body, **kwargs):
-            assert endpoint == "/api/build" and kwargs["timeout"] == 600
+            assert endpoint == "/api/build" and kwargs["timeout"] == 630
             calls.append(body)
             reply = _build_reply(body)
             fixed = body["exilus"]
@@ -3215,6 +3216,36 @@ def test_portable_optional_equipment_and_context():
     no_spread = build({"scenario": {"distance": 65, "modelSpread": False}})
     assert len({damage_engine.portable_replay_fingerprint(q) for q in (near, far, no_spread)}) == 3
     assert build(combat_options={"distance": 5, "modelSpread": True}) == near
+    bonded = damage_engine.with_companion_bonds(near, reinforced=True, tenacious=True)
+    assert bonded["scenario"]["combatState"] == {"reinforcedBond": True, "tenaciousBond": True}
+    reserved = damage_engine.with_reserved_loadout_context(
+        bonded,
+        warframe={"path": "/Lotus/Powersuits/Rhino/Rhino", "abilityStrength": 2.0},
+        companion_loadout={"path": "/Lotus/Types/Sentinels/SentinelPowersuits/NautilusPowerSuit"},
+    )
+    assert reserved["scenario"]["combatState"]["warframe"]["abilityStrength"] == 2.0
+    assert (
+        reserved["scenario"]["combatState"]["companionLoadout"]["path"]
+        == "/Lotus/Types/Sentinels/SentinelPowersuits/NautilusPowerSuit"
+    )
+    assert (
+        build({"scenario": {"combatState": reserved["scenario"]["combatState"]}})["scenario"][
+            "combatState"
+        ]
+        == reserved["scenario"]["combatState"]
+    )
+    for invalid_state in (
+        {"reinforcedBond": 1},
+        {"tenaciousBond": "yes"},
+        {"warframe": "Rhino"},
+        {"companionLoadout": []},
+    ):
+        try:
+            build({"scenario": {"combatState": invalid_state}})
+        except damage_engine.EngineError:
+            pass
+        else:
+            raise AssertionError(invalid_state)
     for key, values in (
         ("distance", (-1, True, "4m", float("inf"), float("nan"))),
         ("nearestEnemyDistance", (-1, "3", None)),

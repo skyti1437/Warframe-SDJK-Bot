@@ -196,7 +196,13 @@ def table_index(*names: str):
 
 
 def atomic_write_text(
-    path, text: str, encoding: str = "utf-8", *, sync=False, replace=None
+    path,
+    text: str,
+    encoding: str = "utf-8",
+    *,
+    sync=False,
+    replace=None,
+    mode: int | None = None,
 ) -> None:
     """通过同目录独占临时文件提交文本；失败时保留旧件。"""
     p = Path(path)
@@ -216,6 +222,8 @@ def atomic_write_text(
             if sync:
                 stream.flush()
                 os.fsync(stream.fileno())
+        if mode is not None and os.name != "nt":
+            os.chmod(tmp, mode)
         if replace is None:
             tmp.replace(p)
         else:

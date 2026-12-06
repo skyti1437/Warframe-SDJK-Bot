@@ -403,6 +403,23 @@ def _atomic_write_recovery():
             "原子写两种失败后仍可完整提交新文件",
             target.read_text() == '{"revision":3}' and list(target.parent.iterdir()) == [target],
         )
+        import os
+
+        if os.name != "nt":
+            import stat
+
+            check(
+                "原子写默认保持仅属主读写权限",
+                stat.S_IMODE(target.stat().st_mode) == 0o600,
+                oct(stat.S_IMODE(target.stat().st_mode)),
+            )
+            pub = Path(tmp) / "nested" / "public_cache.json"
+            atomic_write_text(pub, '{"ok":true}', mode=0o644)
+            check(
+                "原子写显式指定 mode 时保留公开缓存可读权限",
+                stat.S_IMODE(pub.stat().st_mode) == 0o644,
+                oct(stat.S_IMODE(pub.stat().st_mode)),
+            )
 
 
 _atomic_write_recovery()
