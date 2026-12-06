@@ -463,7 +463,8 @@ class EngineNetworkTests(unittest.IsolatedAsyncioTestCase):
                 endpoint = de.portable_endpoint(cfg)
                 self.assertTrue((await de.portable_request(endpoint, "/api/health"))["ok"])
                 self.assertTrue((await de._request(cfg, "/healthz"))["ok"])
-                self.assertEqual(connections[-2:], [(addresses[0], 8443)] * 2)
+                expected_ip = next((ip for ip in addresses if ":" not in ip), addresses[0])
+                self.assertEqual(connections[-2:], [(expected_ip, 8443)] * 2)
                 for invalid in (["8.8.8.8", "10.0.0.5"], ["127.0.0.1"], ["169.254.169.254"], []):
                     answers[:] = invalid
                     count = len(connections)

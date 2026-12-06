@@ -270,11 +270,11 @@ def official_asset_proxy_transport(proxy: str):
 
 
 def _order_pinned_ips(ips: tuple[str, ...]) -> tuple[str, ...]:
-    """双栈域名优先尝试首个已校验 IPv6，建连失败时仅回退首个已校验 IPv4（不重解析 DNS）。"""
-    v6 = next((ip for ip in ips if ":" in ip), None)
+    """双栈域名优先尝试首个已校验 IPv4，建连失败时仅回退首个已校验 IPv6（不重解析 DNS）。"""
     v4 = next((ip for ip in ips if ":" not in ip), None)
-    if v6 and v4:
-        return (v6, v4)
+    v6 = next((ip for ip in ips if ":" in ip), None)
+    if v4 and v6:
+        return (v4, v6)
     return (ips[0],)
 
 
@@ -402,7 +402,7 @@ def public_url_transport(
             if selected is None and not proxy_bypass(request.url.netloc.decode("ascii")):
                 selected = environment.get(request.url.scheme) or environment.get("all")
             parsed_proxy = httpx.Proxy(selected) if selected else None
-            # 仅尝试本次单次解析且全部通过公网校验的地址；直连双栈优先 IPv6 并按已校验列表回退。
+            # 仅尝试本次单次解析且全部通过公网校验的地址；直连双栈优先 IPv4 并按已校验列表回退 IPv6。
             candidates = (ips[0],) if parsed_proxy else _order_pinned_ips(ips)
             headers = [(k, v) for k, v in request.headers.raw if k.lower() != b"host"]
             if bearer_token:
