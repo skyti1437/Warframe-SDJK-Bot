@@ -2,23 +2,23 @@
  "_note": "社区实测（arbi.wf.wiki 排行榜），非官方数据，仅供参考；★ 实测值（尤其「生存 / 中断」）吃队伍熟练度——来自上传记录的高水平队伍，普通队伍未必打得到",
  "_source": "https://arbi.wf.wiki/api/leaderboard?board=browse&nodeId=<key>",
  "_rule": "每节点 perHour 中位数（按记录 id 去重，剔除 <300，n>=3）；S>=800 / A+>=700 / A>=600 / A->=450 / F<450",
- "_updated": "2026-12-01",
+ "_updated": "2026-12-08",
  "nodes": {
   "ClanNode0": {
    "name": "Romula",
    "system": "金星",
    "mission": "防御",
-   "n": 87,
-   "median": 555.3,
+   "n": 88,
+   "median": 555.0,
    "tier": "A-"
   },
   "ClanNode1": {
    "name": "Malva",
    "system": "金星",
    "mission": "生存",
-   "n": 25,
-   "median": 691.9,
-   "tier": "A"
+   "n": 29,
+   "median": 721.0,
+   "tier": "A+"
   },
   "ClanNode10": {
    "name": "Memphis",
@@ -52,23 +52,23 @@
    "name": "Amarna",
    "system": "赛德娜",
    "mission": "生存",
-   "n": 41,
-   "median": 862.8,
+   "n": 50,
+   "median": 866.2,
    "tier": "S"
   },
   "ClanNode15": {
    "name": "Sangeru",
    "system": "赛德娜",
    "mission": "防御",
-   "n": 77,
-   "median": 461.3,
+   "n": 80,
+   "median": 459.8,
    "tier": "A-"
   },
   "ClanNode16": {
    "name": "Ur",
    "system": "天王星",
    "mission": "中断",
-   "n": 169,
+   "n": 183,
    "median": 873.7,
    "tier": "S"
   },
@@ -76,32 +76,32 @@
    "name": "Assur",
    "system": "天王星",
    "mission": "生存",
-   "n": 29,
-   "median": 884.9,
+   "n": 32,
+   "median": 885.4,
    "tier": "S"
   },
   "ClanNode18": {
    "name": "Akkad",
    "system": "阋神星",
    "mission": "防御",
-   "n": 294,
-   "median": 605.5,
+   "n": 365,
+   "median": 608.9,
    "tier": "A"
   },
   "ClanNode19": {
    "name": "Zabala",
    "system": "阋神星",
    "mission": "生存",
-   "n": 7,
-   "median": 693.6,
+   "n": 8,
+   "median": 696.5,
    "tier": "A"
   },
   "ClanNode2": {
    "name": "Coba",
    "system": "地球",
    "mission": "防御",
-   "n": 85,
-   "median": 599.2,
+   "n": 84,
+   "median": 598.0,
    "tier": "A-"
   },
   "ClanNode20": {
@@ -114,15 +114,15 @@
    "name": "Kelashin",
    "system": "海王星",
    "mission": "生存",
-   "n": 10,
-   "median": 779.1,
-   "tier": "A+"
+   "n": 14,
+   "median": 804.8,
+   "tier": "S"
   },
   "ClanNode22": {
    "name": "Seimeni",
    "system": "谷神星",
    "mission": "防御",
-   "n": 1689,
+   "n": 1686,
    "median": 651.8,
    "tier": "A"
   },
@@ -130,16 +130,16 @@
    "name": "Gabii",
    "system": "谷神星",
    "mission": "生存",
-   "n": 18,
-   "median": 811.8,
+   "n": 23,
+   "median": 853.9,
    "tier": "S"
   },
   "ClanNode24": {
    "name": "Sechura",
    "system": "冥王星",
    "mission": "防御",
-   "n": 612,
-   "median": 619.0,
+   "n": 611,
+   "median": 618.9,
    "tier": "A"
   },
   "ClanNode25": {
@@ -158,8 +158,8 @@
    "name": "Sinai",
    "system": "木星",
    "mission": "防御",
-   "n": 337,
-   "median": 638.1,
+   "n": 428,
+   "median": 642.3,
    "tier": "A"
   },
   "ClanNode5": {
@@ -172,8 +172,8 @@
    "name": "Larzac",
    "system": "欧罗巴",
    "mission": "防御",
-   "n": 664,
-   "median": 620.5,
+   "n": 687,
+   "median": 621.1,
    "tier": "A"
   },
   "ClanNode7": {
@@ -186,8 +186,8 @@
    "name": "卡迪什圣地",
    "system": "火星",
    "mission": "防御",
-   "n": 290,
-   "median": 603.0,
+   "n": 353,
+   "median": 606.5,
    "tier": "A"
   },
   "ClanNode9": {
@@ -202,25 +202,25 @@
    "name": "Gulliver",
    "system": "火卫一",
    "mission": "防御",
-   "n": 25,
-   "median": 464.4,
+   "n": 26,
+   "median": 482.1,
    "tier": "A-"
   },
   "SettlementNode3": {
    "name": "Stickney",
    "system": "火卫一",
    "mission": "生存",
-   "n": 16,
-   "median": 707.4,
+   "n": 17,
+   "median": 703.2,
    "tier": "A+"
   },
   "SolNode100": {
    "name": "Elara",
    "system": "木星",
    "mission": "生存",
-   "n": 4,
-   "median": 731.5,
-   "tier": "A+"
+   "n": 5,
+   "median": 694.2,
+   "tier": "A"
   },
   "SolNode101": {
    "name": "Kiliken",
@@ -232,24 +232,24 @@
    "name": "暗猎区",
    "system": "火星",
    "mission": "拦截",
-   "n": 1682,
-   "median": 797.8,
+   "n": 1680,
+   "median": 798.4,
    "tier": "A+"
   },
   "SolNode118": {
    "name": "Laomedeia",
    "system": "海王星",
    "mission": "中断",
-   "n": 107,
-   "median": 816.3,
+   "n": 128,
+   "median": 823.0,
    "tier": "S"
   },
   "SolNode122": {
    "name": "Stephano",
    "system": "天王星",
    "mission": "防御",
-   "n": 230,
-   "median": 555.8,
+   "n": 229,
+   "median": 556.0,
    "tier": "A-"
   },
   "SolNode123": {
@@ -264,15 +264,15 @@
    "name": "Io",
    "system": "木星",
    "mission": "防御",
-   "n": 231,
-   "median": 577.9,
+   "n": 244,
+   "median": 579.0,
    "tier": "A-"
   },
   "SolNode130": {
    "name": "神守基地",
    "system": "水星",
    "mission": "防御",
-   "n": 147,
+   "n": 149,
    "median": 457.1,
    "tier": "A-"
   },
@@ -280,24 +280,24 @@
    "name": "Draco",
    "system": "谷神星",
    "mission": "生存",
-   "n": 12,
-   "median": 728.0,
+   "n": 14,
+   "median": 785.0,
    "tier": "A+"
   },
   "SolNode147": {
    "name": "Cinxia",
    "system": "谷神星",
    "mission": "拦截",
-   "n": 1669,
-   "median": 626.8,
+   "n": 1868,
+   "median": 629.6,
    "tier": "A"
   },
   "SolNode149": {
    "name": "Casta",
    "system": "谷神星",
    "mission": "防御",
-   "n": 1409,
-   "median": 644.5,
+   "n": 1655,
+   "median": 646.9,
    "tier": "A"
   },
   "SolNode16": {
@@ -310,31 +310,31 @@
    "name": "Kala-azar",
    "system": "阋神星",
    "mission": "防御",
-   "n": 376,
-   "median": 604.0,
+   "n": 398,
+   "median": 605.1,
    "tier": "A"
   },
   "SolNode166": {
    "name": "Nimus",
    "system": "阋神星",
    "mission": "生存",
-   "n": 3,
-   "median": 750.5,
+   "n": 4,
+   "median": 792.1,
    "tier": "A+"
   },
   "SolNode167": {
    "name": "Oestrus",
    "system": "阋神星",
    "mission": "INFESTED 资源回收",
-   "n": 284,
-   "median": 636.7,
+   "n": 299,
+   "median": 637.8,
    "tier": "A"
   },
   "SolNode17": {
    "name": "Proteus",
    "system": "海王星",
    "mission": "防御",
-   "n": 23,
+   "n": 25,
    "median": 513.0,
    "tier": "A-"
   },
@@ -342,15 +342,15 @@
    "name": "Xini",
    "system": "阋神星",
    "mission": "拦截",
-   "n": 839,
-   "median": 750.4,
+   "n": 901,
+   "median": 757.8,
    "tier": "A+"
   },
   "SolNode177": {
    "name": "Kappa",
    "system": "赛德娜",
    "mission": "中断",
-   "n": 169,
+   "n": 207,
    "median": 874.7,
    "tier": "S"
   },
@@ -372,32 +372,32 @@
    "name": "Selkie",
    "system": "赛德娜",
    "mission": "生存",
-   "n": 3,
-   "median": 683.1,
+   "n": 4,
+   "median": 667.0,
    "tier": "A"
   },
   "SolNode195": {
    "name": "Hydron",
    "system": "赛德娜",
    "mission": "防御",
-   "n": 816,
-   "median": 590.0,
+   "n": 894,
+   "median": 591.2,
    "tier": "A-"
   },
   "SolNode211": {
    "name": "Ose",
    "system": "欧罗巴",
    "mission": "拦截",
-   "n": 464,
-   "median": 563.8,
+   "n": 501,
+   "median": 565.5,
    "tier": "A-"
   },
   "SolNode212": {
    "name": "Paimon",
    "system": "欧罗巴",
    "mission": "防御",
-   "n": 202,
-   "median": 552.1,
+   "n": 232,
+   "median": 554.8,
    "tier": "A-"
   },
   "SolNode216": {
@@ -418,16 +418,16 @@
    "name": "奥丁平原",
    "system": "水星",
    "mission": "拦截",
-   "n": 625,
-   "median": 546.8,
+   "n": 646,
+   "median": 547.9,
    "tier": "A-"
   },
   "SolNode23": {
    "name": "Cytherean",
    "system": "金星",
    "mission": "拦截",
-   "n": 897,
-   "median": 770.2,
+   "n": 949,
+   "median": 773.3,
    "tier": "A+"
   },
   "SolNode230": {
@@ -454,16 +454,16 @@
    "name": "Callisto",
    "system": "木星",
    "mission": "拦截",
-   "n": 1432,
-   "median": 806.5,
+   "n": 1540,
+   "median": 807.0,
    "tier": "S"
   },
   "SolNode26": {
    "name": "Lith",
    "system": "地球",
    "mission": "防御",
-   "n": 43,
-   "median": 584.1,
+   "n": 67,
+   "median": 596.5,
    "tier": "A-"
   },
   "SolNode30": {
@@ -486,16 +486,16 @@
    "name": "Stöfler",
    "system": "月球",
    "mission": "防御",
-   "n": 28,
-   "median": 437.9,
+   "n": 30,
+   "median": 442.6,
    "tier": "F"
   },
   "SolNode308": {
    "name": "Apollo",
    "system": "月球",
    "mission": "中断",
-   "n": 106,
-   "median": 724.0,
+   "n": 123,
+   "median": 743.4,
    "tier": "A+"
   },
   "SolNode309": {
@@ -514,39 +514,39 @@
    "name": "雷争塔",
    "system": "虚空",
    "mission": "防御",
-   "n": 228,
-   "median": 578.0,
+   "n": 227,
+   "median": 578.7,
    "tier": "A-"
   },
   "SolNode405": {
    "name": "阿尼塔",
    "system": "虚空",
    "mission": "生存",
-   "n": 97,
-   "median": 918.7,
+   "n": 110,
+   "median": 918.1,
    "tier": "S"
   },
   "SolNode408": {
    "name": "光神塔",
    "system": "虚空",
    "mission": "防御",
-   "n": 199,
-   "median": 589.2,
+   "n": 196,
+   "median": 588.2,
    "tier": "A-"
   },
   "SolNode409": {
    "name": "死灵塔",
    "system": "虚空",
    "mission": "生存",
-   "n": 92,
-   "median": 866.1,
+   "n": 111,
+   "median": 901.7,
    "tier": "S"
   },
   "SolNode412": {
    "name": "光理塔",
    "system": "虚空",
    "mission": "拦截",
-   "n": 279,
+   "n": 291,
    "median": 533.5,
    "tier": "A-"
   },
@@ -554,32 +554,32 @@
    "name": "Helene",
    "system": "土星",
    "mission": "防御",
-   "n": 755,
-   "median": 590.5,
+   "n": 786,
+   "median": 590.8,
    "tier": "A-"
   },
   "SolNode43": {
    "name": "Cerberus",
    "system": "冥王星",
    "mission": "拦截",
-   "n": 29,
-   "median": 388.0,
+   "n": 30,
+   "median": 388.5,
    "tier": "F"
   },
   "SolNode450": {
    "name": "Tyana Pass",
    "system": "火星",
    "mission": "镜像防御",
-   "n": 960,
-   "median": 920.7,
+   "n": 955,
+   "median": 919.2,
    "tier": "S"
   },
   "SolNode46": {
    "name": "战矛基地",
    "system": "火星",
    "mission": "防御",
-   "n": 299,
-   "median": 591.3,
+   "n": 392,
+   "median": 593.0,
    "tier": "A-"
   },
   "SolNode6": {
@@ -592,7 +592,7 @@
    "name": "Umbriel",
    "system": "天王星",
    "mission": "拦截",
-   "n": 161,
+   "n": 171,
    "median": 647.4,
    "tier": "A"
   },
@@ -600,16 +600,16 @@
    "name": "Hyf",
    "system": "火卫二",
    "mission": "防御",
-   "n": 1100,
-   "median": 591.3,
+   "n": 1172,
+   "median": 591.5,
    "tier": "A-"
   },
   "SolNode711": {
    "name": "Terrorem",
    "system": "火卫二",
    "mission": "生存",
-   "n": 288,
-   "median": 905.5,
+   "n": 336,
+   "median": 921.5,
    "tier": "S"
   },
   "SolNode718": {
@@ -624,16 +624,16 @@
    "name": "墓垒",
    "system": "火卫二",
    "mission": "镜像防御",
-   "n": 702,
-   "median": 727.2,
+   "n": 857,
+   "median": 732.0,
    "tier": "A+"
   },
   "SolNode72": {
    "name": "Outer Terminus",
    "system": "冥王星",
    "mission": "防御",
-   "n": 203,
-   "median": 547.9,
+   "n": 215,
+   "median": 547.5,
    "tier": "A-"
   },
   "SolNode81": {
@@ -656,15 +656,15 @@
    "name": "Ganymede",
    "system": "木星",
    "mission": "中断",
-   "n": 47,
-   "median": 789.7,
-   "tier": "A+"
+   "n": 53,
+   "median": 804.6,
+   "tier": "S"
   },
   "SolNode94": {
    "name": "阿波罗多罗斯撞击坑",
    "system": "水星",
    "mission": "生存",
-   "n": 63,
+   "n": 79,
    "median": 816.0,
    "tier": "S"
   },
@@ -672,9 +672,9 @@
    "name": "Titan",
    "system": "土星",
    "mission": "生存",
-   "n": 11,
-   "median": 792.0,
-   "tier": "A+"
+   "n": 12,
+   "median": 829.2,
+   "tier": "S"
   }
  },
  "schema": 1
