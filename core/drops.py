@@ -389,6 +389,9 @@ _FAST_MISSIONS = (
     "救援",
     "移动防御",
     "破坏（航道星舰）",
+    "Convoy",
+    "Racket",
+    "Mayhem",
 )
 
 _TIER_CN_FROM_EN = {
@@ -580,6 +583,9 @@ _PLACE_PLANET_EN = {
     "扎里曼": "Zariman",
     "双衍王境": "Duviri",
     "霍瓦尼亚": "Höllvania",
+    "佩里塔": "Perita",
+    "圣殿": "Sanctuary",
+    "深溯池，火卫二": "Dark Refractory, Deimos",
 }
 
 

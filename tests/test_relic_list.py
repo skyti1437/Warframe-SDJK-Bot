@@ -441,7 +441,11 @@ check(
 )
 
 _uv_keys = drops_db.droppable_keys()
-check("可掉落遗物键集合非空（34 把左右）", 30 <= len(_uv_keys) <= 40, str(len(_uv_keys)))
+check(
+    "可掉落遗物键集合非空（含 Prime Legends 约 58 把）",
+    30 <= len(_uv_keys) <= 80,
+    str(len(_uv_keys)),
+)
 
 
 def _piece_rows(piece: str) -> list[dict]:
@@ -855,14 +859,14 @@ for _code in ("Axi A2", "Axi A5", "Axi M5", "Axi V8", "Neo O1"):
         and "◆ 获取来源" in _text,
         _text[:100],
     )
-_result = asyncio.run(_make_obj([])._h_relic(_parse_command("遗物 Lith A13"), None, "pc"))
+_result = asyncio.run(_make_obj([])._h_relic(_parse_command("遗物 Neo A17"), None, "pc"))
 check("R6 Hemocyte 活动来源进入卡面", "Hemocyte" in _txt(_result) and "活动开放时" in _txt(_result))
-_event_reply = asyncio.run(_make_obj([])._h_relic(_parse_command("遗物 Axi A21"), None, "pc"))
+_event_reply = asyncio.run(_make_obj([])._h_relic(_parse_command("遗物 Axi K14"), None, "pc"))
 _event_text = _txt(_event_reply)
 check("R6 Event 前缀进入卡面", "活动 · " in _event_text)
 _regular_example = next(
     x
-    for x in drops_db.relic_source_lines("axi a21 relic")
+    for x in drops_db.relic_source_lines("axi k14 relic")
     if not x.startswith(("活动 · ", "奸商 · ", "敌人 · "))
 )
 check("R6 常规可刷地点不会被历史活动挤掉", _regular_example in _event_text)
@@ -1419,7 +1423,7 @@ def s1_legacy_source_identity():
             {"uniqueName": eterna + "Other", "name": "Requiem Relic"},
         ]
     ) == {eterna.lower(): "requiem eterna"}
-    first = drops_db.relic_source_records("axi a21 relic")
+    first = drops_db.relic_source_records("axi k14 relic")
     assert any(
         row.chance and row.place.rotations and row.place.region and row.place.mission
         for row in first
@@ -1444,7 +1448,7 @@ def s1_legacy_source_identity():
         paths.write_path("legacy_term_ids.json").write_text(
             '{"schema":1,"rewards":{"Citrine Prime 蓝图":{"missing":true}}}'
         )
-        assert drops_db.relic_source_records("axi a21 relic") == first
+        assert drops_db.relic_source_records("axi k14 relic") == first
         assert drops_db.relic_asset_identity(path)["relic_key"] == "lith k5"
         assert drops_db.relic_asset_identity(path.replace("ABronze", "UnknownBronze")) == {}
         keys, rewards = drops_db.relic_identity_view()
@@ -1488,6 +1492,144 @@ for raw, expected in (
     ("AxiA12 Prime", ""),
 ):
     check(f"完整遗物代号跨语种归一 {raw}", drops_db.relic_lookup_key(raw) == expected)
+
+# Update 45: Tau 首波掉落与新遗物回归（Kullervo Prime / 锐铁 Prime / 金璃剑 Prime / Brysko）
+for _relic_code, _slot, _part in (
+    ("中纪 Neo A17", "常见", "Kullervo Prime 蓝图"),
+    ("古纪 Lith A14", "罕见", "Kullervo Prime 机体蓝图"),
+    ("前纪 Meso S16", "罕见", "Kullervo Prime 系统蓝图"),
+    ("后纪 Axi K14", "稀有", "Kullervo Prime 头部神经光元蓝图"),
+    ("古纪 Lith R6", "稀有", "锐铁 Prime 蓝图"),
+    ("前纪 Meso V20", "稀有", "金璃剑 Prime 握柄"),
+):
+    check(
+        f"U45 新遗物 {_relic_code} 收录 {_part}",
+        _part in IDX.get(_relic_code, {}).get(_slot, []),
+        repr(IDX.get(_relic_code)),
+    )
+    check(
+        f"U45 新遗物 {_relic_code} 标为可掉落",
+        fmt.relic_en_key(_relic_code) in _uv_keys,
+    )
+_raw_drops = drops_db.load()
+check(
+    "U45 官方掉落日期已更新至 09 December, 2026",
+    _raw_drops.get("updated") == "09 December, 2026",
+    str(_raw_drops.get("updated")),
+)
+for _brysko_part in (
+    "brysko systems blueprint",
+    "brysko chassis blueprint",
+    "brysko neuroptics blueprint",
+):
+    _rows = _raw_drops.get("items", {}).get(_brysko_part) or []
+    check(
+        f"U45 Tau 赏金收录 {_brysko_part}",
+        bool(_rows) and any("Tau Fornax" in _raw_drops["places"].get(str(r[0]), "") for r in _rows),
+    )
+
+# U45 Prime Legends 整只成品守护（搬运者 Prime / 蛟龙 Prime）+ 佩里塔 Convoy 刷取点
+_carrier_plan = _rc._farm_plan(
+    sorted(_rc._farm_bases(_INV)[_rc.matching.normalize_name("搬运者 Prime")][1]),
+    _INV,
+    _uv_keys,
+    set(),
+)
+check(
+    "U45 整只成品守护：刷搬运者 Prime 收敛到单把成品遗物 后纪 B13（不算 5 部件/不报蓝图入库）",
+    len(_carrier_plan["parts"]) == 1
+    and _carrier_plan["parts"][0]["key"] == "搬运者 Prime"
+    and _carrier_plan["parts"][0]["relic"] == "后纪 B13"
+    and _carrier_plan["parts"][0]["state"] == "drop",
+    repr(_carrier_plan),
+)
+_wyrm_plan = _rc._farm_plan(
+    sorted(_rc._farm_bases(_INV)[_rc.matching.normalize_name("蛟龙 Prime")][1]),
+    _INV,
+    _uv_keys,
+    set(),
+)
+check(
+    "U45 整只成品守护：刷蛟龙 Prime 收敛到 前纪 V19 且佩里塔 Convoy 给出常规刷取点",
+    len(_wyrm_plan["parts"]) == 1
+    and _wyrm_plan["parts"][0]["relic"] == "前纪 V19"
+    and bool(_wyrm_plan["picks"][0]["places"])
+    and "佩里塔 · Basalt · Convoy" == _wyrm_plan["picks"][0]["places"][0][0],
+    repr(_wyrm_plan),
+)
+check(
+    "U45 佩里塔刷取点英文模式不含中文",
+    drops_db.place_en("佩里塔 · Basalt · Convoy") == "Perita · Basalt · Convoy",
+    drops_db.place_en("佩里塔 · Basalt · Convoy"),
+)
+_carrier_vaulted = _rc._farm_plan(
+    sorted(_rc._farm_bases(_INV)[_rc.matching.normalize_name("搬运者 Prime")][1]),
+    _INV,
+    set(),
+    set(),
+)
+check(
+    "U45 成品遗物入库时自动退回 4 个散件（不重复计数）",
+    len(_carrier_vaulted["parts"]) == 4
+    and all(p["key"] != "搬运者 Prime" for p in _carrier_vaulted["parts"]),
+    repr(_carrier_vaulted["parts"]),
+)
+_carrier_cerebrum = asyncio.run(
+    _make_obj([])._h_farm(_parse_farm("刷 搬运者 Prime 头部"), None, "pc")
+)
+check(
+    "U45 显式查单个守护散件仍命中 前纪 C16",
+    "前纪 C16" in _txt(_carrier_cerebrum),
+    _txt(_carrier_cerebrum)[:200],
+)
+_full_al = load_aliases()
+for _q_alias, _want_base in (
+    ("刀哥", "Kullervo Prime"),
+    ("刀哥p", "Kullervo Prime"),
+    ("牢哥p", "Kullervo Prime"),
+    ("扎刀甲p", "Kullervo Prime"),
+    ("库勒沃p", "Kullervo Prime"),
+    ("狼母p", "Voruna Prime"),
+    ("四头狼p", "Voruna Prime"),
+    ("电妹p", "Gyre Prime"),
+):
+    _hit_a = _rc._farm_resolve(
+        _q_alias, _INV, _full_al.get("wm_items") or {}, wiki_aliases=_full_al.get("wiki") or {}
+    )
+    check(
+        f"普通甲黑话延伸 + p 后缀：刷 {_q_alias} -> {_want_base}",
+        _hit_a is not None and _hit_a[0] == _want_base,
+        repr(_hit_a),
+    )
+_kullervo_bp_reply = asyncio.run(
+    _make_obj([])._h_relic(_parse_command("遗物 刀哥p 蓝图"), None, "pc")
+)
+check(
+    "普通甲黑话延伸部件反查：遗物 刀哥p 蓝图 -> Kullervo Prime 蓝图",
+    _kullervo_bp_reply.title == "部件出处：Kullervo Prime 蓝图",
+    _kullervo_bp_reply.title,
+)
+_carrier_piece_reply = asyncio.run(
+    _make_obj([])._h_parts(_parse_command("部件 搬运者 Prime"), None, "pc")
+)
+_carrier_piece_txt = _txt(_carrier_piece_reply)
+check(
+    "窄来源遗物部件卡给真实专属刷取点（佩里塔），不误导去常规虚空图",
+    "佩里塔 · Coral · 防御" in _carrier_piece_txt and "Marduk" not in _carrier_piece_txt,
+    _carrier_piece_txt,
+)
+with _i18n.use_lang("en"):
+    _, _en_narrow_lines = fmt.fmt_relic_piece(
+        "Carrier Prime",
+        [{"relic": "后纪 Axi B13", "rarity": "常见", "state": "drop"}],
+        farm_hints=drops_db.farm_hints(),
+    )
+    check(
+        "窄来源遗物部件卡英文模式指向 Perita 且无中文残留",
+        any("Perita · Coral · Defense" in ln for ln in _en_narrow_lines)
+        and not any(re.search(r"[\u4e00-\u9fff]", ln) for ln in _en_narrow_lines),
+        repr(_en_narrow_lines),
+    )
 
 if FAILED:
     print(f"✗ {len(FAILED)} 项失败：" + "、".join(FAILED))

@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "core" / "data" / "drops.json"
-WFCD_REF = "3263b2dff8bc1b434a191f0364395b156bd26561"
+WFCD_REF = "ffed4600e5dfe0ce202147eaa37278bce5b67052"
 SRC_URL = f"https://raw.githubusercontent.com/WFCD/warframe-drop-data/{WFCD_REF}/data/all.slim.json"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts/kb"))
@@ -65,6 +65,10 @@ PLANET_ZH = {
     "Kuva Fortress": "女皇要塞",
     "Zariman": "扎利曼",
     "Höllvania": "霍瓦尼亚",
+    "Duviri": "双衍王境",
+    "Sanctuary": "圣殿",
+    "Dark Refractory, Deimos": "深溯池，火卫二",
+    "Perita": "佩里塔",
     "Earth Proxima": "地球比邻星域",
     "Venus Proxima": "金星比邻星域",
     "Saturn Proxima": "土星比邻星域",
@@ -78,7 +82,17 @@ PLANET_ZH = {
 # DE 官方任务词表单源；仅补充该词表没有的奖励点类别。
 MODE_ZH = {k.title(): v for k, v in MISSION_CN.items()}
 MODE_ZH.update(
-    {"Caches": "储藏库", "Vault": "宝藏", "Volatile": "爆发", "Conjunction Survival": "交汇生存"}
+    {
+        "Caches": "储藏库",
+        "Vault": "宝藏",
+        "Volatile": "爆发",
+        "Conjunction Survival": "交汇生存",
+        "Arena": "竞技场",
+        "Shrine Defense": "祈运坛防御",
+        "The Circuit": "无尽回廊",
+        "The Perita Rebellion": "佩里塔叛乱",
+        "Follie's Hunt": "Follie 的狩猎",
+    }
 )
 # 「Level a - b X」形态的模式：保留等级前缀 + 译尾（与旧数据既有标签同风格，
 # 例：'Level 30 - 40 隔离库' —— 旧标签就是这么写的，这里把它**按模式**写对）
@@ -170,13 +184,28 @@ def mission_identity(place: str) -> tuple:
     return planet.casefold(), node.casefold(), mode.casefold()
 
 
+def official_tau_bounty_rows(html: str) -> list[dict]:
+    """解析 DE 官方页 tauRewards 节（WFCD all.slim.json 尚未覆盖的 Tau 赏金）。"""
+    rows, place = [], ""
+    for cells in official_sections(html).get("tauRewards", []):
+        if len(cells) == 1 and cells[0]:
+            place = cells[0]
+        elif place and len(cells) == 3 and cells[1] and (m := CHANCE_RE.fullmatch(cells[2])):
+            rows.append({"place": place, "item": cells[1], "rarity": m[1], "chance": float(m[2])})
+    return rows
+
+
 def apply_patches(slim: list, html: str) -> list:
     """官方任务表覆盖同名 WFCD 表；动态补缺表，避免硬编码奖励过期。"""
     official = official_mission_rows(html)
-    identities = {mission_identity(r["place"]) for r in official}
+    tau_bounties = official_tau_bounty_rows(html)
+    identities = {mission_identity(r["place"]) for r in official + tau_bounties}
     kept = [r for r in slim if mission_identity(r["place"]) not in identities]
-    print(f"官方任务校准：WFCD {len(slim) - len(kept)} 行 → DE {len(official)} 行")
-    return kept + official
+    print(
+        f"官方任务校准：WFCD {len(slim) - len(kept)} 行 → DE {len(official)} 行"
+        + (f"（+ Tau 赏金 {len(tau_bounties)} 行）" if tau_bounties else "")
+    )
+    return kept + official + tau_bounties
 
 
 def special_sources(html: str) -> dict:
@@ -276,6 +305,7 @@ def build(slim: list, html: str, old: dict, source_names: dict[str, str] | None 
         item = row["item"].strip().lower()
         if item:
             new_rewards[parse_any(row["place"])].add((item, row["rarity"], row["chance"]))
+    old_relic_places = old.get("relic_places") or {}
     key_pid, used = {}, set()
     for index, label_of in ((old_ids, place_label), (translated_ids, labels.__getitem__)):
         for key in keys:
@@ -285,6 +315,23 @@ def build(slim: list, html: str, old: dict, source_names: dict[str, str] | None 
             ids = sorted(pid for pid in group if pid not in used)
             if ids and len(group) > 1:
                 matches = [pid for pid in ids if old_rewards[pid] == new_rewards[key]]
+                if not matches and key[0] != ":raw":
+                    want = (
+                        key[0].removeprefix("Event: ").casefold(),
+                        key[1].casefold(),
+                        key[2].casefold(),
+                    )
+                    matches = [
+                        pid
+                        for pid in ids
+                        if isinstance(rp := old_relic_places.get(str(pid)), dict)
+                        and (
+                            (rp.get("region") or "").casefold(),
+                            (rp.get("node") or "").casefold(),
+                            (rp.get("mission") or "").casefold(),
+                        )
+                        == want
+                    ]
                 if not matches:
                     raise ValueError(f"同名来源无法按奖励唯一接回旧编号：{label_of(key)}")
                 # 完整奖励相同的候选互换不改变产物；仍按原编号排序保证幂等。

@@ -718,9 +718,9 @@ _FACTION_HIDE = {"", "?", "Tenno", "Duviri", "Anarch"}
 
 
 def _fissure_faction(f: dict) -> str:
-    """裂隙行的派系显示名（无数据/非敌对派系时返回空串）。"""
+    """裂隙行的派系显示名（无数据/非敌对派系或未收录节点键泄露时返回空串）。"""
     raw = (f.get("enemy") or "").strip()
-    if raw in _FACTION_HIDE:
+    if raw in _FACTION_HIDE or de_worldstate._NODE_KEY_RE.fullmatch(raw):
         return ""
     if raw.casefold() == "crossfire":
         return faction_name(raw)
@@ -8639,9 +8639,30 @@ def fmt_relic_piece(
     for r in rows:
         if r["state"] == "drop" and r["tier"] not in tiers:
             tiers.append(r["tier"])
+    from . import drops as _drops
+
     hinted = 0
     for t in tiers:
-        hints = (farm_hints or {}).get(t) or (farm_hints or {}).get(_tier_disp(t)) or []
+        tier_drops = [r for r in rows if r["state"] == "drop" and r["tier"] == t]
+        narrow_keys = [ek + " relic" for r in tier_drops if (ek := relic_en_key(r["cn"]))]
+        hints: list[str] = []
+        if narrow_keys and all(_drops.special_source(rk) for rk in narrow_keys):
+            # 该纪元下所有可掉落遗物均属窄来源（如 Prime Legends 佩里塔或九重天储藏库）：
+            # 改用这批遗物自己的真实刷取点，交给 _fit_hints 统一按语言与宽度裁剪。
+            for rk in narrow_keys:
+                best = _drops.relic_best_places(rk, top=2)
+                cands = (
+                    [head for head, _rot, _pct in best]
+                    if best
+                    else [
+                        place.legacy for place in _drops.relic_source_places(rk)[:2] if place.legacy
+                    ]
+                )
+                for loc in cands:
+                    if loc and loc not in hints:
+                        hints.append(loc)
+        if not hints:
+            hints = (farm_hints or {}).get(t) or (farm_hints or {}).get(_tier_disp(t)) or []
         if not hints:
             continue
         # 纪元名放在括号里：写成「古纪推荐刷取：」读着像机器话，

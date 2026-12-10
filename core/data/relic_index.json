@@ -181,6 +181,20 @@
    "电幻步枪 Prime 蓝图"
   ]
  },
+ "古纪 Lith A14": {
+  "常见": [
+   "Forma 蓝图",
+   "布莱顿 Prime 枪托",
+   "欧特鲁斯 Prime 握柄"
+  ],
+  "罕见": [
+   "Kullervo Prime 机体蓝图",
+   "阿索代 Prime 枪机"
+  ],
+  "稀有": [
+   "电幻步枪 Prime 枪托"
+  ]
+ },
  "古纪 Lith B1": {
   "常见": [
    "Forma 蓝图",
@@ -923,6 +937,34 @@
    "Gyre Prime 头部神经光元蓝图"
   ]
  },
+ "古纪 Lith G15": {
+  "常见": [
+   "狼牙 Prime 刀刃",
+   "野马双枪 Prime 蓝图",
+   "雷克斯 Prime 枪机"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "帕里斯 Prime 弓身"
+  ],
+  "稀有": [
+   "Gyre Prime 头部神经光元蓝图"
+  ]
+ },
+ "古纪 Lith G16": {
+  "常见": [
+   "Rhino Prime 系统蓝图",
+   "暗杀者 Prime 蓝图",
+   "野马 Prime 枪机"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "螺钉步枪 Prime 枪机"
+  ],
+  "稀有": [
+   "战刃 Prime 蓝图"
+  ]
+ },
  "古纪 Lith H1": {
   "常见": [
    "Saryn Prime 系统蓝图",
@@ -1497,6 +1539,34 @@
    "咀嚼金杖 Prime 刀刃"
   ]
  },
+ "古纪 Lith M11": {
+  "常见": [
+   "Forma 蓝图",
+   "玻之武杖 Prime 蓝图",
+   "蛟龙 Prime 头部"
+  ],
+  "罕见": [
+   "Volt Prime 系统蓝图",
+   "觉醒双枪 Prime 连接器"
+  ],
+  "稀有": [
+   "Mag Prime 蓝图"
+  ]
+ },
+ "古纪 Lith M12": {
+  "常见": [
+   "Forma 蓝图",
+   "Mag Prime 系统蓝图",
+   "玻之武杖 Prime 饰物"
+  ],
+  "罕见": [
+   "Nyx Prime 机体蓝图",
+   "守望者 Prime 蓝图"
+  ],
+  "稀有": [
+   "Mesa Prime 头部神经光元蓝图"
+  ]
+ },
  "古纪 Lith N1": {
   "常见": [
    "Nekros Prime 机体蓝图",
@@ -1763,6 +1833,20 @@
    "鹦鹉螺 Prime 头部"
   ]
  },
+ "古纪 Lith N27": {
+  "常见": [
+   "Forma 蓝图",
+   "收割者 Prime 蓝图",
+   "飞扬 Prime 星镖"
+  ],
+  "罕见": [
+   "Ash Prime 蓝图",
+   "达克拉 Prime 蓝图"
+  ],
+  "稀有": [
+   "Nova Prime 机体蓝图"
+  ]
+ },
  "古纪 Lith O1": {
   "常见": [
    "伯斯顿 Prime 蓝图",
@@ -1817,6 +1901,20 @@
   ],
   "稀有": [
    "翁 Prime 蓝图"
+  ]
+ },
+ "古纪 Lith O8": {
+  "常见": [
+   "Loki Prime 头部神经光元蓝图",
+   "拉特昂 Prime 枪机",
+   "救赎者 Prime 刀刃"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "Mesa Prime 系统蓝图"
+  ],
+  "稀有": [
+   "陨蜓 Prime 机翼蓝图"
   ]
  },
  "古纪 Lith P1": {
@@ -1945,6 +2043,20 @@
    "Protea Prime 系统蓝图"
   ]
  },
+ "古纪 Lith P10": {
+  "常见": [
+   "Caliban Prime 机体蓝图",
+   "Forma 蓝图",
+   "伯斯顿 Prime 蓝图"
+  ],
+  "罕见": [
+   "Yareli Prime 蓝图",
+   "大久和弓 Prime 下弓臂"
+  ],
+  "稀有": [
+   "月面狂风 Prime 枪管"
+  ]
+ },
  "古纪 Lith Q1": {
   "常见": [
    "Wisp Prime 系统蓝图",
@@ -2055,6 +2167,20 @@
   ],
   "稀有": [
    "Revenant Prime 蓝图"
+  ]
+ },
+ "古纪 Lith R6": {
+  "常见": [
+   "Styanax Prime 蓝图",
+   "卡帕压力枪 Prime 蓝图",
+   "月面狂风 Prime 枪托"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "狼牙 Prime 握柄"
+  ],
+  "稀有": [
+   "锐铁 Prime 蓝图"
   ]
  },
  "古纪 Lith S1": {
@@ -2687,6 +2813,34 @@
    "Voruna Prime 系统蓝图"
   ]
  },
+ "古纪 Lith V12": {
+  "常见": [
+   "布莱顿 Prime 蓝图",
+   "帕里斯 Prime 弓弦",
+   "野马 Prime 枪机"
+  ],
+  "罕见": [
+   "瓦德雅 Prime 枪管",
+   "石晶之花 Prime 枪托"
+  ],
+  "稀有": [
+   "Voruna Prime 系统蓝图"
+  ]
+ },
+ "古纪 Lith V20": {
+  "常见": [
+   "Mag Prime 头部神经光元蓝图",
+   "Volt Prime 蓝图",
+   "拉特昂 Prime 枪托"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "蛟龙 Prime 系统"
+  ],
+  "稀有": [
+   "守望者 Prime 枪机"
+  ]
+ },
  "古纪 Lith W1": {
   "常见": [
    "Forma 蓝图",
@@ -3135,6 +3289,20 @@
    "螺钉步枪 Prime 蓝图"
   ]
  },
+ "前纪 Meso B14": {
+  "常见": [
+   "Forma 蓝图",
+   "甲龙双拳 Prime 蓝图",
+   "野马双枪 Prime 蓝图"
+  ],
+  "罕见": [
+   "Rhino Prime 机体蓝图",
+   "战刃 Prime 圆盘"
+  ],
+  "稀有": [
+   "螺钉步枪 Prime 蓝图"
+  ]
+ },
  "前纪 Meso C1": {
   "常见": [
    "Forma 蓝图",
@@ -3289,6 +3457,20 @@
    "Citrine Prime 蓝图"
   ]
  },
+ "前纪 Meso C16": {
+  "常见": [
+   "Ember Prime 机体蓝图",
+   "野猪 Prime 蓝图",
+   "陨蜓 Prime 系统蓝图"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "Ash Prime 头部神经光元蓝图"
+  ],
+  "稀有": [
+   "搬运者 Prime 头部"
+  ]
+ },
  "前纪 Meso D1": {
   "常见": [
    "2X Forma 蓝图",
@@ -3415,6 +3597,20 @@
    "佐伦双斧 Prime 刀刃"
   ]
  },
+ "前纪 Meso D10": {
+  "常见": [
+   "Forma 蓝图",
+   "Gyre Prime 系统蓝图",
+   "月面狂风 Prime 蓝图"
+  ],
+  "罕见": [
+   "Voruna Prime 机体蓝图",
+   "沙罗之牙 Prime 蓝图"
+  ],
+  "稀有": [
+   "大久和弓 Prime 弓身"
+  ]
+ },
  "前纪 Meso E1": {
   "常见": [
    "Frost Prime 机体蓝图",
@@ -3525,6 +3721,20 @@
   ],
   "稀有": [
    "葬铭 Prime 枪机"
+  ]
+ },
+ "前纪 Meso E9": {
+  "常见": [
+   "Forma 蓝图",
+   "搬运者 Prime 外壳",
+   "觉醒双枪 Prime 蓝图"
+  ],
+  "罕见": [
+   "Nyx Prime 系统蓝图",
+   "玻之武杖 Prime 握柄"
+  ],
+  "稀有": [
+   "Ember Prime 蓝图"
   ]
  },
  "前纪 Meso F1": {
@@ -5011,6 +5221,48 @@
    "旋刃飞刀 Prime 镖袋"
   ]
  },
+ "前纪 Meso S16": {
+  "常见": [
+   "电幻步枪 Prime 枪机",
+   "野马 Prime 枪管",
+   "闪劫 Prime 蓝图"
+  ],
+  "罕见": [
+   "Kullervo Prime 系统蓝图",
+   "脉纹 Prime 蓝图"
+  ],
+  "稀有": [
+   "石晶之花 Prime 枪管"
+  ]
+ },
+ "前纪 Meso S23": {
+  "常见": [
+   "Nova Prime 系统蓝图",
+   "搬运者 Prime 系统",
+   "飞扬 Prime 镖袋"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "野猪 Prime 枪管"
+  ],
+  "稀有": [
+   "月神 Prime 枪托"
+  ]
+ },
+ "前纪 Meso S24": {
+  "常见": [
+   "Forma 蓝图",
+   "螺钉步枪 Prime 枪管",
+   "野马 Prime 蓝图"
+  ],
+  "罕见": [
+   "Rhino Prime 头部神经光元蓝图",
+   "甲龙双拳 Prime 刀刃"
+  ],
+  "稀有": [
+   "暗杀者 Prime 枪机"
+  ]
+ },
  "前纪 Meso T1": {
   "常见": [
    "伯斯顿 Prime 枪机",
@@ -5359,6 +5611,48 @@
   ],
   "稀有": [
    "Voruna Prime 系统蓝图"
+  ]
+ },
+ "前纪 Meso V18": {
+  "常见": [
+   "伯斯顿 Prime 枪机",
+   "锐铁 Prime 枪管",
+   "阿索代 Prime 蓝图"
+  ],
+  "罕见": [
+   "Caliban Prime 蓝图",
+   "欧特鲁斯 Prime 刀刃"
+  ],
+  "稀有": [
+   "瓦德雅 Prime 蓝图"
+  ]
+ },
+ "前纪 Meso V19": {
+  "常见": [
+   "月神 Prime 蓝图",
+   "蛟龙 Prime",
+   "达克拉 Prime 握柄"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "守望者 Prime 枪托"
+  ],
+  "稀有": [
+   "Volt Prime 头部神经光元蓝图"
+  ]
+ },
+ "前纪 Meso V20": {
+  "常见": [
+   "帕里斯 Prime 上弓臂",
+   "瓦德雅 Prime 蓝图",
+   "红隼 Prime 刀刃"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "卡帕压力枪 Prime 枪机"
+  ],
+  "稀有": [
+   "金璃剑 Prime 握柄"
   ]
  },
  "前纪 Meso W1": {
@@ -5781,6 +6075,34 @@
    "阿索代 Prime 枪管"
   ]
  },
+ "中纪 Neo A17": {
+  "常见": [
+   "Kullervo Prime 蓝图",
+   "大久和弓 Prime 弓弦",
+   "沙罗之牙 Prime 握柄"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "电幻步枪 Prime 枪管"
+  ],
+  "稀有": [
+   "圣英 Prime 蓝图"
+  ]
+ },
+ "中纪 Neo A26": {
+  "常见": [
+   "Frost Prime 机体蓝图",
+   "Loki Prime 蓝图",
+   "野猪 Prime 枪机"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "月神 Prime 枪机"
+  ],
+  "稀有": [
+   "Ash Prime 系统蓝图"
+  ]
+ },
  "中纪 Neo B1": {
   "常见": [
    "Trinity Prime 系统蓝图",
@@ -6061,6 +6383,20 @@
    "Caliban Prime 系统蓝图"
   ]
  },
+ "中纪 Neo C12": {
+  "常见": [
+   "Forma 蓝图",
+   "伯斯顿 Prime 蓝图",
+   "雷克斯 Prime 枪机"
+  ],
+  "罕见": [
+   "Gyre Prime 蓝图",
+   "金璃剑 Prime 刀刃"
+  ],
+  "稀有": [
+   "Caliban Prime 系统蓝图"
+  ]
+ },
  "中纪 Neo D1": {
   "常见": [
    "Mag Prime 系统蓝图",
@@ -6199,6 +6535,20 @@
   ],
   "稀有": [
    "大久和弓 Prime 弓身"
+  ]
+ },
+ "中纪 Neo D11": {
+  "常见": [
+   "Forma 蓝图",
+   "Nova Prime 头部神经光元蓝图",
+   "瓦斯托 Prime 枪管"
+  ],
+  "罕见": [
+   "Loki Prime 机体蓝图",
+   "觉醒双枪 Prime 枪机"
+  ],
+  "稀有": [
+   "达克拉 Prime 刀刃"
   ]
  },
  "中纪 Neo E1": {
@@ -6745,6 +7095,20 @@
   ],
   "稀有": [
    "翠雀 Prime 枪管"
+  ]
+ },
+ "中纪 Neo L9": {
+  "常见": [
+   "Forma 蓝图",
+   "月神 Prime 枪管",
+   "蛟龙 Prime 外壳"
+  ],
+  "罕见": [
+   "<ARCHWING> 陨蜓 Prime 蓝图",
+   "Mesa Prime 蓝图"
+  ],
+  "稀有": [
+   "Loki Prime 系统蓝图"
   ]
  },
  "中纪 Neo M1": {
@@ -7473,6 +7837,48 @@
   ],
   "稀有": [
    "救赎者 Prime 握柄"
+  ]
+ },
+ "中纪 Neo R6": {
+  "常见": [
+   "Citrine Prime 机体蓝图",
+   "布莱顿 Prime 枪管",
+   "帕里斯 Prime 下弓臂"
+  ],
+  "罕见": [
+   "Voruna Prime 头部神经光元蓝图",
+   "野马双枪 Prime 连接器"
+  ],
+  "稀有": [
+   "锐铁 Prime 枪机"
+  ]
+ },
+ "中纪 Neo R7": {
+  "常见": [
+   "Forma 蓝图",
+   "Nyx Prime 蓝图",
+   "陨蜓 Prime 外甲蓝图"
+  ],
+  "罕见": [
+   "Ember Prime 系统蓝图",
+   "拉特昂 Prime 蓝图"
+  ],
+  "稀有": [
+   "救赎者 Prime 握柄"
+  ]
+ },
+ "中纪 Neo R8": {
+  "常见": [
+   "暗杀者 Prime 枪管",
+   "甲龙双拳 Prime 拳套",
+   "螺钉步枪 Prime 枪托"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "战刃 Prime 刀刃"
+  ],
+  "稀有": [
+   "Rhino Prime 蓝图"
   ]
  },
  "中纪 Neo S1": {
@@ -8623,6 +9029,48 @@
    "轻灵月神双枪 Prime 连接器"
   ]
  },
+ "后纪 Axi A24": {
+  "常见": [
+   "Yareli Prime 机体蓝图",
+   "野马 Prime 蓝图",
+   "金璃剑 Prime 蓝图"
+  ],
+  "罕见": [
+   "圣英 Prime 枪管",
+   "大久和弓 Prime 上弓臂"
+  ],
+  "稀有": [
+   "电幻步枪 Prime 蓝图"
+  ]
+ },
+ "后纪 Axi A25": {
+  "常见": [
+   "狼牙 Prime 蓝图",
+   "脉纹 Prime 握柄",
+   "闪劫 Prime 枪托"
+  ],
+  "罕见": [
+   "Styanax Prime 系统蓝图",
+   "瓦德雅 Prime 枪机"
+  ],
+  "稀有": [
+   "阿索代 Prime 枪管"
+  ]
+ },
+ "后纪 Axi A27": {
+  "常见": [
+   "Ember Prime 头部神经光元蓝图",
+   "Forma 蓝图",
+   "飞扬 Prime 蓝图"
+  ],
+  "罕见": [
+   "Mag Prime 机体蓝图",
+   "分裂斩斧 Prime 握柄"
+  ],
+  "稀有": [
+   "觉醒双枪 Prime 枪管"
+  ]
+ },
  "后纪 Axi B1": {
   "常见": [
    "Ash Prime 机体蓝图",
@@ -8761,6 +9209,20 @@
   ],
   "稀有": [
    "布里斯提卡 Prime 蓝图"
+  ]
+ },
+ "后纪 Axi B13": {
+  "常见": [
+   "Mesa Prime 机体蓝图",
+   "守望者 Prime 枪管",
+   "搬运者 Prime"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "Frost Prime 系统蓝图"
+  ],
+  "稀有": [
+   "野猪 Prime 枪托"
   ]
  },
  "后纪 Axi C1": {
@@ -8931,6 +9393,34 @@
    "Citrine Prime 头部神经光元蓝图"
   ]
  },
+ "后纪 Axi C13": {
+  "常见": [
+   "Forma 蓝图",
+   "沙罗之牙 Prime 握柄",
+   "野马 Prime 枪管"
+  ],
+  "罕见": [
+   "Voruna Prime 机体蓝图",
+   "布莱顿 Prime 枪机"
+  ],
+  "稀有": [
+   "Caliban Prime 头部神经光元蓝图"
+  ]
+ },
+ "后纪 Axi C14": {
+  "常见": [
+   "伯斯顿 Prime 枪托",
+   "大久和弓 Prime 蓝图",
+   "瓦德雅 Prime 枪托"
+  ],
+  "罕见": [
+   "2X Forma 蓝图",
+   "月面狂风 Prime 枪机"
+  ],
+  "稀有": [
+   "Citrine Prime 蓝图"
+  ]
+ },
  "后纪 Axi D1": {
   "常见": [
    "Chroma Prime 蓝图",
@@ -9083,6 +9573,20 @@
   ],
   "稀有": [
    "雷霆 Prime 枪机"
+  ]
+ },
+ "后纪 Axi F6": {
+  "常见": [
+   "Forma 蓝图",
+   "拉特昂 Prime 枪管",
+   "野马 Prime 枪管"
+  ],
+  "罕见": [
+   "收割者 Prime 刀刃",
+   "救赎者 Prime 蓝图"
+  ],
+  "稀有": [
+   "Frost Prime 蓝图"
   ]
  },
  "后纪 Axi G1": {
@@ -9617,6 +10121,34 @@
    "凯洛斯特 Prime 刀刃"
   ]
  },
+ "后纪 Axi K13": {
+  "常见": [
+   "Caliban Prime 机体蓝图",
+   "Styanax Prime 蓝图",
+   "石晶之花 Prime 枪机"
+  ],
+  "罕见": [
+   "红隼 Prime 蓝图",
+   "锐铁 Prime 枪托"
+  ],
+  "稀有": [
+   "卡帕压力枪 Prime 枪管"
+  ]
+ },
+ "后纪 Axi K14": {
+  "常见": [
+   "圣英 Prime 握柄",
+   "帕里斯 Prime 蓝图",
+   "雷克斯 Prime 枪管"
+  ],
+  "罕见": [
+   "Gyre Prime 机体蓝图",
+   "卡帕压力枪 Prime 枪机"
+  ],
+  "稀有": [
+   "Kullervo Prime 头部神经光元蓝图"
+  ]
+ },
  "后纪 Axi L1": {
   "常见": [
    "拉特昂 Prime 蓝图",
@@ -9979,6 +10511,20 @@
   ],
   "稀有": [
    "鹦鹉螺 Prime 头部"
+  ]
+ },
+ "后纪 Axi N26": {
+  "常见": [
+   "Forma 蓝图",
+   "收割者 Prime 握柄",
+   "瓦斯托 Prime 枪机"
+  ],
+  "罕见": [
+   "Volt Prime 机体蓝图",
+   "分裂斩斧 Prime 蓝图"
+  ],
+  "稀有": [
+   "Nyx Prime 头部神经光元蓝图"
   ]
  },
  "后纪 Axi O1": {
@@ -10553,6 +11099,20 @@
   ],
   "稀有": [
    "石晶之花 Prime 枪管"
+  ]
+ },
+ "后纪 Axi S22": {
+  "常见": [
+   "Ash Prime 机体蓝图",
+   "Forma 蓝图",
+   "Frost Prime 头部神经光元蓝图"
+  ],
+  "罕见": [
+   "Nova Prime 蓝图",
+   "瓦斯托 Prime 蓝图"
+  ],
+  "稀有": [
+   "分裂斩斧 Prime 刀刃"
   ]
  },
  "后纪 Axi T1": {

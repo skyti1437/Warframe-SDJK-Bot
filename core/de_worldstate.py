@@ -1016,7 +1016,7 @@ def planet_name(planet_en: str) -> str:
 
 
 _PLANET_RE = re.compile(r"\(([^)]+)\)\s*$")
-_NODE_KEY_RE = re.compile(r"(?:SolNode|EventNode|ClanNode|SettlementNode|HubNode)\d+.*")
+_NODE_KEY_RE = re.compile(r"(?:SolNode|EventNode|ClanNode|SettlementNode|HubNode|TauNode)\d+.*")
 _TC_NODE_NAME_UNAVAILABLE = "節點名稱暫缺"
 
 
@@ -1407,6 +1407,19 @@ def _fissure_mission_names() -> dict[str, tuple[str, str]]:
     return names
 
 
+def _humanize_unknown_mission(raw: str) -> str:
+    """将未知 MT_* 或带下划线的社区任务模式规整为可读英文（如 Convoy_defense -> Convoy Defense）。"""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    if text.startswith("MT_"):
+        text = text[3:]
+    elif "_" not in text:
+        return text
+    words = [w for w in text.replace("_", " ").split() if w]
+    return " ".join(w if w.isupper() and len(w) <= 3 else w.capitalize() for w in words)
+
+
 def fissure_mission(node: str, *reported: str) -> tuple[str, str]:
     """返回当前语言任务名与稳定英文键，只有缺值或泛称时才补节点模式。"""
     names = _fissure_mission_names()
@@ -1414,6 +1427,8 @@ def fissure_mission(node: str, *reported: str) -> tuple[str, str]:
         value = value.strip() if isinstance(value, str) else ""
         if value and value.casefold() not in {"mt_railjack", "railjack"}:
             match = names.get(value.casefold())
+            if match is None and ("_" in value and not value.startswith("MT_")):
+                match = names.get(value.replace("_", " ").casefold())
             zh, en = match or (value, value)
             if i18n.uses_tc_pack():
                 official_en = en if match else sol_node(node).get("type") or ""
@@ -1423,6 +1438,9 @@ def fissure_mission(node: str, *reported: str) -> tuple[str, str]:
             localized = (
                 term(value, "name").text if i18n.locale_view() and value.startswith("MT_") else ""
             )
+            if match is None and not localized:
+                pretty = _humanize_unknown_mission(value)
+                return pretty, pretty
             return localized or (en if i18n.is_en() else zh), en
     en = ((_load("nodes_en.json") or {}).get(node) or {}).get("type") or sol_node(node).get(
         "type", ""

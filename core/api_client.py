@@ -3086,10 +3086,13 @@ class WarframeClient:
         """按社区节点原值或完整显示名精确反查节点键。"""
         if not value:
             return ""
+        stripped = value.strip()
         nodes = de_worldstate._load("solNodes.json") or {}
         localized = de_worldstate.nodes_zh()
         if value in nodes or value in localized:
             return value
+        if de_worldstate._NODE_KEY_RE.fullmatch(stripped):
+            return stripped
         normalized = re.sub(r"\s*（", " (", value.strip()).replace("）", ")")
         if key := de_worldstate.node_display_keys().get(normalized.casefold()):
             return key

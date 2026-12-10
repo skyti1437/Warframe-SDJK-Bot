@@ -167,10 +167,31 @@ def load_names() -> dict:
     return names
 
 
+# 当官方掉落页已上线新 Prime 遗物、但 WFCD Relics.json 尚未发布新路径时的官方基名兜底：
+# 所有基名均来自 DE 官方导出 dict.zh.json（Kullervo / 锐铁 / 金璃剑 / 搬运者 Prime / 蛟龙 Prime）。
+# 上游 WFCD 更新出完整资产路径后，上方官方路径表自动优先。
+OFFICIAL_REWARD_FALLBACK = {
+    "Carrier Prime": "搬运者 Prime",
+    "Wyrm Prime": "蛟龙 Prime",
+    "Kullervo Prime Blueprint": "Kullervo Prime 蓝图",
+    "Kullervo Prime Chassis Blueprint": "Kullervo Prime 机体蓝图",
+    "Kullervo Prime Neuroptics Blueprint": "Kullervo Prime 头部神经光元蓝图",
+    "Kullervo Prime Systems Blueprint": "Kullervo Prime 系统蓝图",
+    "Rauta Prime Blueprint": "锐铁 Prime 蓝图",
+    "Rauta Prime Barrel": "锐铁 Prime 枪管",
+    "Rauta Prime Receiver": "锐铁 Prime 枪机",
+    "Rauta Prime Stock": "锐铁 Prime 枪托",
+    "Vitrica Prime Blueprint": "金璃剑 Prime 蓝图",
+    "Vitrica Prime Blade": "金璃剑 Prime 刀刃",
+    "Vitrica Prime Handle": "金璃剑 Prime 握柄",
+}
+
+
 def translated(name: str, paths: dict, names: dict, *, quantity: bool = True) -> str:
     # 上游数量前缀不属于物品路径；同一路径的 1/2 张 Forma 蓝图必须分键。
     m = re.fullmatch(r"(\d+)X\s+(.+)", name)
-    path = paths.get(name) or paths.get(m[2] if m else name)
+    base_name = m[2] if m else name
+    path = paths.get(name) or paths.get(base_name)
     zh = names.get(path)
     if path and path.endswith("blueprint"):
         component = names.get(path.removesuffix("blueprint") + "component")
@@ -178,6 +199,8 @@ def translated(name: str, paths: dict, names: dict, *, quantity: bool = True) ->
             zh = component + "蓝图"
     if zh and name.endswith("Neuroptics Blueprint"):
         zh = re.sub(r"头盔\s*蓝图$", "头部神经光元蓝图", zh)
+    if not zh:
+        zh = OFFICIAL_REWARD_FALLBACK.get(base_name)
     if not zh:
         raise ValueError(f"缺少官方简中译名：{name}（{path}）")
     return f"{m[1]}X {zh}" if m and quantity else zh

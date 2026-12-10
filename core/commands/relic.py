@@ -378,14 +378,25 @@ class RelicCommands:
             #     （「水晶甲p 蓝图」）→ 拼装前剥掉 rest 前导的 p/prime；
             #   · 只在直接匹配失败后兜底，不改变既有命中路径。
             #   ★ C1：两侧都用 normalize_name（大小写/空格无关）。
-            _tbl = (getattr(self.client, "_aliases", None) or {}).get("wm_items") or {}
+            _all_aliases = getattr(self.client, "_aliases", None) or {}
+            _tbl = _all_aliases.get("wm_items") or {}
+            _wiki_tbl = _all_aliases.get("wiki") or {}
             _lower = {matching.normalize_name(k): k for k in inv}
             for _i in range(len(q_nospace) - 1, 0, -1):
-                _slug = _tbl.get(q_nospace[:_i].lower())
-                if not _slug:
+                _prefix = q_nospace[:_i]
+                _slug = _tbl.get(_prefix.lower())
+                _en = ""
+                if _slug:
+                    _en = re.sub(r"_set$", "", _slug).replace("_", " ").title()
+                elif isinstance(
+                    _w := _wiki_tbl.get(_prefix) or _wiki_tbl.get(_prefix.lower()), dict
+                ):
+                    _title = (_w.get("title") or "").strip()
+                    if _title:
+                        _en = _title if "prime" in _title.lower() else f"{_title} Prime"
+                if not _en:
                     continue
                 _rest = re.sub(r"^(?:prime|p)(?=[\u4e00-\u9fff])", "", q_nospace[_i:], flags=re.I)
-                _en = re.sub(r"_set$", "", _slug).replace("_", " ").title()
                 q = _lower.get(matching.normalize_name(_en + _rest)) or q
                 if q in inv:
                     break
@@ -782,8 +793,10 @@ class RelicCommands:
                 title=title,
             )
         _idx, inv = self._relic_db()
-        aliases = (getattr(self.client, "_aliases", None) or {}).get("wm_items") or {}
-        hit = _farm_resolve(q, inv, aliases)
+        all_aliases = getattr(self.client, "_aliases", None) or {}
+        aliases = all_aliases.get("wm_items") or {}
+        wiki_aliases = all_aliases.get("wiki") or {}
+        hit = _farm_resolve(q, inv, aliases, wiki_aliases=wiki_aliases)
         if hit is None:
             if chat_like:
                 return None
@@ -985,20 +998,37 @@ def _farm_bases(inv) -> dict[str, tuple[str, list[str]]]:
     return out
 
 
-def _farm_name_cands(head: str, aliases: dict) -> list[str]:
-    """一段输入可能对应的归一化物品名（原样 / 补 Prime / p→Prime / 英文名转中文 / 黑话）。"""
+def _farm_name_cands(head: str, aliases: dict, wiki_aliases: dict | None = None) -> list[str]:
+    """一段输入可能对应的归一化物品名（原样 / 补 Prime / p→Prime / 英文名转中文 / 黑话）。
+
+    同时支持两类自然延伸：
+      1. 普通甲/武器黑话 + p/prime 后缀（如「狼母p」「刀哥p」「电妹p」）自动剥尾再查黑话表；
+      2. ``aliases.json["wiki"]`` 中普通甲黑话（如「刀哥」「四头狼」）自动延伸到对应 Prime。
+    """
     english = tc_query_english(head)
     raw: list[str] = [english] if english == head else [english, head]
     zh = _en_name_to_zh(english)
     if zh:
         raw.append(zh)
-    slug = aliases.get(head.lower()) or aliases.get(matching.normalize_name(head))
+    lookup_keys = [head.lower(), matching.normalize_name(head)]
+    stripped = re.sub(r"(?:\s*(?:prime|p))$", "", head.strip(), flags=re.I).strip()
+    if stripped and stripped != head.strip():
+        lookup_keys.extend((stripped.lower(), matching.normalize_name(stripped)))
+    slug = next((aliases[k] for k in lookup_keys if k in aliases), None)
     if slug:
         en = re.sub(r"_set$", "", slug).replace("_", " ").title()
         raw.append(en)
         zh2 = _en_name_to_zh(en)
         if zh2:
             raw.append(zh2)
+    if wiki_aliases:
+        for k in (head.strip(), stripped, *lookup_keys):
+            entry = wiki_aliases.get(k) if k else None
+            if isinstance(entry, dict) and (title := (entry.get("title") or "").strip()):
+                raw.append(title)
+                if zh_w := _en_name_to_zh(title):
+                    raw.append(zh_w)
+                break
     out: list[str] = []
     for r in raw:
         n = matching.normalize_name(r)
@@ -1039,7 +1069,7 @@ def _farm_part_match(keys: list[str], words: list[str]) -> list[str]:
     return picked
 
 
-def _farm_resolve(q: str, inv, aliases: dict):
+def _farm_resolve(q: str, inv, aliases: dict, *, wiki_aliases: dict | None = None):
     """输入 → (物品名, [部件反查键], 认不出的部件词)；物品都认不出返回 None。
 
     从最长前缀开始试：前段当物品名，剩下的当部件词（「刷 圣英 prime 枪管」）。
@@ -1050,7 +1080,7 @@ def _farm_resolve(q: str, inv, aliases: dict):
     toks = q.split()
     for k in range(len(toks), 0, -1):
         head, rest = " ".join(toks[:k]), toks[k:]
-        for c in _farm_name_cands(head, aliases):
+        for c in _farm_name_cands(head, aliases, wiki_aliases=wiki_aliases):
             if c not in bases:
                 continue
             base, keys = bases[c]
@@ -1114,11 +1144,27 @@ def _farm_plan(keys: list[str], inv, droppable: set, varzia: set | None) -> dict
     每轮选「新覆盖部件最多」的一把；同数时选部件所在槽位更常见的（出货率高），
     再同则选低纪元（古纪最好刷）。刷不到的部件看阿耶商店，都没有就算已入库。
 
+    特例（Prime Legends 整只成品守护，如搬运者 Prime / 蛟龙 Prime）：
+    当整套列表同时含「整件成品键（无部件后缀）」和散件键时，若整件成品当前可掉落
+    或阿耶在售，则整套规划直接指向该成品遗物，避免把旧蓝图/散件混算成 5 个部件；
+    若成品本身已入库，则退回散件规划，不重复计数。
+
     Returns:
         ``{"parts": [{"key", "state", "relic", "rarity", "others"}],
         "picks": [{"relic", "tier", "keys", "places"}]}``；
         ``relic`` 为卡面写法（「后纪 A21」），``tier`` 为中文纪元。
     """
+    complete = [k for k in keys if not _farm_base(k)[1]]
+    if len(complete) == 1 and len(keys) > 1:
+        whole = complete[0]
+        whole_base = _farm_base(whole)[0]
+        if all(_farm_base(k)[0] == whole_base for k in keys):
+            whole_live = any(
+                _relic_state(o.get("relic") or "", droppable, varzia) in {"drop", "varzia"}
+                for o in inv.get(whole) or []
+            )
+            keys = [whole] if whole_live else [k for k in keys if k != whole]
+
     by_relic: dict[str, dict[str, str]] = {}  # 可掉落遗物 → {部件键: 槽位}
     varzia_of: dict[str, list[tuple[str, str]]] = {}
     for k in keys:

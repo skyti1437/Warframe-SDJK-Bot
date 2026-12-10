@@ -489,7 +489,7 @@ asyncio.run(s1_partial_varzia_stock())
 def s1_isolation_vault_sources():
     from core import drops
 
-    key = "meso d8 relic"
+    key = "meso v18 relic"
     legacy = "火卫二 · 魔胎之境 · Level 30 - 40 隔离库"
     places = [place for place in drops.relic_source_places(key) if place.legacy == legacy]
     assert [(place.mission, place.rotations) for place in places] == [
@@ -503,10 +503,40 @@ def s1_isolation_vault_sources():
     assert [line for line in drops.relic_source_lines(key) if line.startswith(legacy)] == [
         legacy + "（A轮）"
     ]
-    print("[PASS] Meso D8 的两种隔离库来源各自保留，简中旧行保持原样")
+    print("[PASS] Meso V18 的两种隔离库来源各自保留，简中旧行保持原样")
+
+
+def s1_u45_tau_fissures():
+    from core import api_client, de_worldstate, i18n
+
+    check("TauNode156 简中不泄露原始键", de_worldstate._node_name("TauNode156") == "节点名称暂缺")
+    with i18n.use_lang("en"):
+        check(
+            "TauNode156 英文不泄露原始键",
+            de_worldstate._node_name("TauNode156") == "Node name unavailable",
+        )
+    check(
+        "TauNode156 派系泄露已屏蔽",
+        fmt._fissure_faction({"enemy": "TauNode156"}) == "",
+    )
+    check(
+        "Convoy_defense 规整为可读模式名",
+        de_worldstate.fissure_mission("TauNode156", "Convoy_defense")
+        == ("Convoy Defense", "Convoy Defense"),
+    )
+    check(
+        "MT_CONVOY_DEFENSE 规整为可读模式名",
+        de_worldstate.fissure_mission("TauNode156", "MT_CONVOY_DEFENSE")
+        == ("Convoy Defense", "Convoy Defense"),
+    )
+    check(
+        "社区源 TauNode 键交由 _node_name 兜底",
+        api_client.WarframeClient._community_node_key("TauNode156") == "TauNode156",
+    )
 
 
 s1_isolation_vault_sources()
+s1_u45_tau_fissures()
 asyncio.run(availability_filters())
 asyncio.run(_main())
 

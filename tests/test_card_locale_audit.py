@@ -310,7 +310,7 @@ BASELINE_EXPECTATIONS = {
     "splice": ("image", "◆ 适用：步枪", "◆ Applies to: Rifle"),
     "relic": ("image", "觉醒双枪 Prime 枪管", "Akjagara Prime Barrel"),
     "parts": ("image", "古纪 N15", "Lith N15"),
-    "farm": ("image", "前纪 Y2", "Meso Y2"),
+    "farm": ("image", "前纪 D10", "Meso D10"),
     "ducats": ("image", "100杜　8p　12.5", "100 Ducats　8p　12.5"),
     "dun": ("image", "钢铁 生存", "Steel Path + Survival"),
 }
@@ -1618,7 +1618,7 @@ def verify_business(row):
         assert i18n.L("女娲之矿", "Nu-gua Mines") in row["lines"][1]
         assert i18n.L("歼灭", "Exterminate") in row["lines"][1]
     if route == "farm":
-        assert all(key in blob for key in ("A13", "G14", "Y2", "S21"))
+        assert all(key in blob for key in ("G15", "D10", "C12", "K14"))
         assert i18n.L("九重天裂隙", "Void Storm Fissures") in blob
     if route == "relic" and label == "main":
         assert relic_business(row) == [

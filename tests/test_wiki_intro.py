@@ -564,11 +564,11 @@ check(
     len(_exc_pids) == 3 and all(any(f"{r}轮" in x for x in _exc_labels) for r in "ABC"),
     str(_exc_labels),
 )
-_a21 = [(str(r[0]), r[2]) for r in (_drops.get("items", {}).get("axi a21 relic") or [])]
+_k14 = [(str(r[0]), r[2]) for r in (_drops.get("items", {}).get("axi k14 relic") or [])]
 check(
-    "★ 补丁：items['axi a21 relic'] 含挖掘 C 轮 11.06% 来源（官方页真值）",
-    any(p in _exc_pids and ch == 11.06 for p, ch in _a21),
-    str(_a21[:6]),
+    "★ 补丁：items['axi k14 relic'] 含挖掘 C 轮 9.68% 来源（官方页真值）",
+    any(p in _exc_pids and ch == 9.68 for p, ch in _k14),
+    str(_k14[:6]),
 )
 _e400 = [(str(r[0]), r[2]) for r in (_drops.get("items", {}).get("400 endo") or [])]
 check(
