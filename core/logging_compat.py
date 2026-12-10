@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from logging import INFO, Filter, Logger
+import sys
 from threading import Lock, get_ident
 
 try:
@@ -98,9 +98,12 @@ def _request_log_owner():
         return get_ident()
 
 
-class _HTTPXRequestLogFilter(Filter):
+_HTTPX_INFO_LEVEL = 20
+
+
+class _HTTPXRequestLogFilter:
     def __init__(self):
-        super().__init__("httpx")
+        self.name = "httpx"
         self.owner = ContextVar("warframe_httpx_request_log_owner", default=None)
         self.lock = Lock()
         self.users = 0
@@ -110,7 +113,7 @@ class _HTTPXRequestLogFilter(Filter):
         return not (
             owner is not None
             and record.name == "httpx"
-            and record.levelno == INFO
+            and record.levelno == _HTTPX_INFO_LEVEL
             and isinstance(record.msg, str)
             and record.msg.startswith("HTTP Request: ")
             and owner == _request_log_owner()
@@ -120,11 +123,22 @@ class _HTTPXRequestLogFilter(Filter):
 _httpx_request_log_filter = _HTTPXRequestLogFilter()
 
 
+def _existing_httpx_logger():
+    httpx_mod = sys.modules.get("httpx")
+    client_mod = getattr(httpx_mod, "_client", None) if httpx_mod is not None else None
+    candidate = getattr(client_mod, "logger", None) if client_mod is not None else None
+    if callable(getattr(candidate, "addFilter", None)) and callable(
+        getattr(candidate, "removeFilter", None)
+    ):
+        return candidate
+    return None
+
+
 @contextmanager
 def suppress_httpx_request_log():
     """仅关闭当前任务范围内含 URL 的 HTTPX 请求日志。"""
-    httpx_logger = Logger.manager.loggerDict.get("httpx")
-    if not isinstance(httpx_logger, Logger):
+    httpx_logger = _existing_httpx_logger()
+    if httpx_logger is None:
         yield
         return
     request_filter = _httpx_request_log_filter

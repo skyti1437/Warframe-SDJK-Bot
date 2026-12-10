@@ -53,13 +53,32 @@ offenders = []
 for p in runtime_sources:
     if not p.is_file():
         continue
-    for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+    src = p.read_text(encoding="utf-8")
+    for i, line in enumerate(src.splitlines(), 1):
         stripped = line.strip()
         if stripped.startswith("#"):
             continue
-        if "logging.getLogger(" in line or re.match(r"^import logging\b", stripped):
+        if "logging.getLogger(" in line or re.match(r"^(?:import|from)\s+logging\b", stripped):
             offenders.append(f"{p.relative_to(ROOT)}:{i}")
-check("运行期代码无 logging.getLogger / import logging", not offenders, "、".join(offenders))
+    tree = ast.parse(src, filename=str(p))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(
+            a.name == "logging" or a.name.startswith("logging.") for a in node.names
+        ):
+            tag = f"{p.relative_to(ROOT)}:{node.lineno}"
+            if tag not in offenders:
+                offenders.append(tag)
+        elif isinstance(node, ast.ImportFrom) and (
+            node.module == "logging" or (node.module or "").startswith("logging.")
+        ):
+            tag = f"{p.relative_to(ROOT)}:{node.lineno}"
+            if tag not in offenders:
+                offenders.append(tag)
+check(
+    "运行期代码无 logging.getLogger / import logging / from logging",
+    not offenders,
+    "、".join(offenders),
+)
 
 lc = ROOT / "core" / "logging_compat.py"
 check(

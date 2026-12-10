@@ -368,7 +368,10 @@ def _resolve_data_dir() -> Path:
 def _official_data_dir() -> Path | None:
     try:
         try:
-            from astrbot.core.star.star_tools import StarTools
+            try:
+                from astrbot.api.star import StarTools
+            except ImportError:
+                from astrbot.core.star.star_tools import StarTools
         except ImportError:
             # 旧宿主如已使用临时目录存档，继续沿用，避免切换后找不到用户数据。
             previous = Path(tempfile.gettempdir()) / PLUGIN_NAME
@@ -687,7 +690,10 @@ class WarframeSDJK(
         data_dir = official_data_dir if official_data_dir is not None else _resolve_data_dir()
         self.data_dir = data_dir
         try:
-            from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+            try:
+                from astrbot.api.util import get_astrbot_temp_path
+            except ImportError:
+                from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
             self._scan_attachment_dir = Path(get_astrbot_temp_path()).resolve(strict=False)
         except (ImportError, OSError, ValueError):
