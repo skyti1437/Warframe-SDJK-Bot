@@ -6,6 +6,14 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.5
+
+**Update 45: Tau Fornax (Fornax Alliance) bounties and official 45.0.1 localization**
+
+- Added **Fornax (Fornax Alliance)** syndicate bounties and watch subscriptions: displays all 3 hubs (**Manifold 90-BF**, **Elder Rustgarden**, and **Lastbloom Lounge**) across 4 difficulty tiers (Lv 70-75 to 100-105, 12 bounties total) with live mission types, challenges, objectives, and full reward pools (including **Brysko** part blueprints, Fornax Alliance cards, and regional resources). Supports `bounty fornax`, `bounty tau`, `熔城`, `熔城联盟`, `焚市`, and `subscribe bounties fornax racket`.
+- Synced official DE `45.0.1` localization across nodes, mission types, factions, challenges, and items: all 12 Fornax and Perita star-chart nodes, new mission modes (`Racket`, `Mayhem`, `Convoy`), new factions (`Fornax Drowners`, `Sump Dazannah`), and new gear/arcanes/mods (`Vondar`, `Dabormu`, `Rain & Shine`, `Corecracker`, `Arcane Glacier`, `Arcane Excision`, `Arcane Rapport`, `Primary Darkshot`, etc.) now render with official names in fissures, bounties, drop lookups, translations, and search.
+- Updated the bundled CJK font subset for all new `45.0.1` characters and synchronized the admin WebPanel command descriptions with Fornax / 熔城 search keywords.
+
 ## v1.4.4
 
 **AstrBot runtime API compliance fix (includes all v1.4.3 Update 45: Tau updates)**
