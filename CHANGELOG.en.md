@@ -6,6 +6,13 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.4
+
+**AstrBot runtime API compliance fix (includes all v1.4.3 Update 45: Tau updates)**
+
+- Aligned runtime logging and path resolution with AstrBot plugin guidelines: removed direct stdlib `logging` imports while keeping HTTPX sensitive URL log suppression intact, and prioritized official `astrbot.api` helpers for plugin data and temp paths.
+- Includes all v1.4.3 Update 45: Tau updates (official 09 December, 2026 drop tables & Tau Fornax bounties, 40 new relics for Kullervo Prime / Rauta Prime / Vitrica Prime / Prime Legends, built Sentinel farming plans, base-to-Prime alias resolution, and `TauNode*` / `Convoy_defense` live fissure fixes).
+
 ## v1.4.3
 
 **Update 45: Tau first-wave drop tables & relics, built Sentinel farm planning, and live fissure fixes**

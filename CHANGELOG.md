@@ -8,6 +8,13 @@
 > 插件市场详情页的「更新日志」Tab（提交发布包时由平台解析入库）。
 > 因此**每次发版都要在这里补一条**，否则市场那一片是空的。
 
+## v1.4.4
+
+**AstrBot 规范兼容修复（含 v1.4.3 Update 45：Tau 首波全部更新）**
+
+- 遵循 AstrBot 插件日志与路径 API 规范：移除运行期对 Python 内置 `logging` 模块的导入（完整保留 HTTPX 请求隐私 URL 屏蔽能力），并优先通过官方 `astrbot.api` 接口解析数据与临时目录。
+- 包含 v1.4.3 全部 Update 45：Tau 更新内容（2026-12-09 官方掉落表与 Tau Fornax 赏金、Kullervo Prime / 锐铁 Prime / 金璃剑 Prime / Prime Legends 40 把新遗物、成品守护刷取规划、普通甲黑话延伸与 `TauNode*` / `Convoy_defense` 裂隙适配）。
+
 ## v1.4.3
 
 **Update 45：Tau 首波掉落与新遗物同步、成品守护刷取规划与实时裂隙适配**
