@@ -6,6 +6,15 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.3
+
+**Update 45: Tau first-wave drop tables & relics, built Sentinel farm planning, and live fissure fixes**
+
+- Synced official drop tables through 09 December, 2026, including Tau Fornax bounties and 40 new U45 Void Relics (839 relics total, 58 currently droppable): supports **Kullervo Prime** (Lith A14 / Meso S16 / Neo A17 / Axi K14), **Rauta Prime**, **Vitrica Prime**, **Prime Legends** relics, and new U45 drops such as **Brysko**, **Vondar**, **Dabormu**, and **Sensate**.
+- Adapted farming plans for Prime Legends built Sentinel relics (`Axi B13` Carrier Prime, `Meso V19` Wyrm Prime): whole-item `farm` queries plan directly to the built Sentinel relic instead of listing legacy parts or a vaulted blueprint, while keeping per-part queries intact and adding Perita regular missions (including `Convoy`) to recommended farming spots.
+- Improved alias and part-source lookups: `farm` and `relic`/`parts` queries now extend base Warframe aliases to their Prime counterparts and strip trailing `p`/`prime` suffixes; narrow-source relics (such as Perita-only or Railjack caches) display their actual drop locations on `parts` cards instead of generic era spots.
+- Fixed Update 45 live Void Fissure and community-fallback display: prevents unlisted `TauNode*` internal keys from leaking into node or faction columns and formats underscore mission codes such as `Convoy_defense` cleanly.
+
 ## v1.4.2
 
 **Dual-stack network fallback, Windows Riven OCR install, and loadout wait fixes**
