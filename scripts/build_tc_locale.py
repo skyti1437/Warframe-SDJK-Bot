@@ -221,6 +221,17 @@ CLIENT_LANGUAGE_KEYS = {
     "/Lotus/Language/Upgrades/WeaponFactionDamageInfestedDesc",
     "/Lotus/Language/Upgrades/WeaponProjectileSpeedModDesc",
     "/Lotus/Language/WorldStateWindow/VoidStormHeader",
+    "/Lotus/Language/TauMafia/FornaxTitle",
+    "/Lotus/Language/TauFornaxSyndicate/TauFornaxSyndicateName",
+    "/Lotus/Language/TauMafia/HubDocksName",
+    "/Lotus/Language/TauMafia/HubJunkyardName",
+    "/Lotus/Language/TauMafia/HubCasinoName",
+    "/Lotus/Language/TauHighMoon/TauHighMoonName",
+    "/Lotus/Language/Missions/MissionName_Racket",
+    "/Lotus/Language/Missions/MissionName_Mayhem",
+    "/Lotus/Language/Missions/MissionName_ConvoyDefense",
+    "/Lotus/Language/Factions/Faction_TauSentientUC",
+    "/Lotus/Language/Factions/Faction_DazannahUC",
 }
 
 

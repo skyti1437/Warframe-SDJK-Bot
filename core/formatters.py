@@ -713,6 +713,9 @@ _FACTION_ZH = {
     "Narmer": "合一众",
     "Scaldra": "炽蛇军",
     "Techrot": "科腐者",
+    "Fornax Drowners": "熔城溺亡党",
+    "FORNAX DROWNERS": "熔城溺亡党",
+    "Sump Dazannah": "污沼派达扎纳",
 }
 _FACTION_HIDE = {"", "?", "Tenno", "Duviri", "Anarch"}
 
@@ -2307,6 +2310,7 @@ SYNDICATE_BOUNTY = {
     "EntratiLab": "解剖圣所（实验室）",
     "HexCity": "霍瓦尼亚（1999）",
     "Holdfasts": "羽化之穹（扎里曼）",
+    "TauFornax": "熔城（熔城联盟）",
 }
 
 _SYNDICATE_BOUNTY_EN = {
@@ -2317,6 +2321,7 @@ _SYNDICATE_BOUNTY_EN = {
     "EntratiLab": "Sanctum Anatomica (Lab)",
     "HexCity": "Höllvania (1999)",
     "Holdfasts": "Chrysalith (Zariman)",
+    "TauFornax": "Fornax (Fornax Alliance)",
 }
 
 
@@ -2345,6 +2350,10 @@ _BOUNTY_LOCATIONS = {
     "Holdfasts": (
         "/Lotus/Language/Zariman/ZarimanHubName",
         "/Lotus/Language/Zariman/ZarimanRegionName",
+    ),
+    "TauFornax": (
+        "/Lotus/Language/TauMafia/FornaxTitle",
+        "/Lotus/Language/TauFornaxSyndicate/TauFornaxSyndicateName",
     ),
 }
 
@@ -2427,6 +2436,21 @@ _POOL_FIXED_EN = {
     "辐光弩炮蓝图": "Mandonel Blueprint",
     "雷霆暴君蓝图": "Korumm Blueprint",
     "风鸣蓝图": "Aeolak Blueprint",
+    "通用羊水": "Universal Amniotika",
+    "液压流体": "Hydraulystic Fluid",
+    "终绽图章": "Lastbloom Signet",
+    "熔城联盟 J 牌": "Fornax Alliance Jack Card",
+    "熔城联盟 Q 牌": "Fornax Alliance Queen Card",
+    "熔城联盟 K 牌": "Fornax Alliance King Card",
+    "熔城联盟 A 牌": "Fornax Alliance Ace Card",
+    "嵌合蒸馏液": "Chimeric Distillate",
+    "筹码": "Chips",
+    "阿耶檀识 Ayr 塑像": "Ayatan Ayr Sculpture",
+    "阿耶檀识 Piv 塑像": "Ayatan Piv Sculpture",
+    "阿耶檀识 Orta 塑像": "Ayatan Orta Sculpture",
+    "Brysko系统蓝图": "Brysko Systems Blueprint",
+    "Brysko机体蓝图": "Brysko Chassis Blueprint",
+    "Brysko头部神经光元蓝图": "Brysko Neuroptics Blueprint",
 }
 _POOL_RELIC_TIER_EN = {"古纪": "Lith", "前纪": "Meso", "中纪": "Neo", "后纪": "Axi"}
 
@@ -2800,6 +2824,12 @@ _CONTINENT_TARGET = {
     "hex": "HexCity",
     "hollvania": "HexCity",
     "höllvania": "HexCity",
+    "fornax alliance": "TauFornax",
+    "fornax": "TauFornax",
+    "tau": "TauFornax",
+    "manifold": "TauFornax",
+    "rustgarden": "TauFornax",
+    "lastbloom": "TauFornax",
     "地球": "Ostrons",
     "夜灵": "Ostrons",
     "希图斯": "Ostrons",
@@ -2824,6 +2854,17 @@ _CONTINENT_TARGET = {
     "扎里曼": "Holdfasts",
     "羽化": "Holdfasts",
     "虚空天使": "Holdfasts",
+    "熔城联盟": "TauFornax",
+    "熔城": "TauFornax",
+    "万生巢": "TauFornax",
+    "长者锈园": "TauFornax",
+    "终绽休息室": "TauFornax",
+    "焚市聯盟": "TauFornax",
+    "焚市联盟": "TauFornax",
+    "焚市": "TauFornax",
+    "生成場": "TauFornax",
+    "長老鏽苑": "TauFornax",
+    "末花貴賓室": "TauFornax",
 }
 
 
@@ -2866,7 +2907,17 @@ def _resolve_bounty_pool(syndicate: str, job: dict) -> tuple[dict, str, str]:
 
 # 用户关心的只有这几类：MOD（★）/ 部件·蓝图（▣）/ 债券 / 遗物 / 各地区特色资源。
 # 现金匣、内融核心、聚魂晶体、赤毒、各种鱼和矿石每档都一样，列出来只会淹掉重点。
-_HV_KEEP_KW = ("债券", "遗物", "绒翎", "音魂", "浆质", "阿耶檀识琥珀星", "赋能槽连接器")
+_HV_KEEP_KW = (
+    "债券",
+    "遗物",
+    "绒翎",
+    "音魂",
+    "浆质",
+    "阿耶檀识琥珀星",
+    "赋能槽连接器",
+    "熔城联盟",
+    "塑像",
+)
 # ▣ 是渲染层按关键词猜的，个别资源会被误标成「部件」——这里再摘掉。
 _HV_DROP_KW = ("神经元", "奥罗金电池")
 
@@ -2912,7 +2963,11 @@ def _region_tier_keys(pool: dict) -> list[str]:
     keep = [
         k
         for k in pool
-        if k.startswith("阶段") or k.startswith("等级") or k == "合一众" or k.startswith("隔离库")
+        if k.startswith("阶段")
+        or k.startswith("等级")
+        or k == "合一众"
+        or k.startswith("隔离库")
+        or k.startswith(("万生巢 ", "长者锈园 ", "终绽休息室 "))
     ]
     return _ordered_tier_keys({k: pool[k] for k in keep})
 
@@ -2940,6 +2995,7 @@ _ORACLE_REGIONS: tuple[tuple[str, str, str], ...] = (
     ("Holdfasts", "ZarimanSyndicate", "羽化之穹（扎里曼）"),
     ("EntratiLab", "EntratiLabSyndicate", "解剖圣所（实验室）"),
     ("HexCity", "HexSyndicate", "霍瓦尼亚（1999）"),
+    ("TauFornax", "TauFornaxSyndicate", "熔城（熔城联盟）"),
 )
 # ★ C2（2026-10-03）：公开别名供 push 的「蹲 赏金」复用（同源一处）。
 ORACLE_REGIONS = _ORACLE_REGIONS
@@ -2963,6 +3019,7 @@ _BOUNTY_REGION_ORDER: tuple[str, ...] = (
     "Holdfasts",  # 羽化之穹（扎里曼，2022）
     "EntratiLab",  # 解剖圣所（实验室，2023）
     "HexCity",  # 霍瓦尼亚（1999，2024）
+    "TauFornax",  # 熔城（熔城联盟，2026）
 )
 
 _DE_ZH_CACHE: dict[str, dict] = {}
@@ -3489,6 +3546,8 @@ def _oracle_summary(
     tiers = _ordered_tier_keys(region_pool)
 
     def _lv_txt(key: str) -> str:
+        if " " in key and re.search(r"\d+-\d+$", key):
+            key = "等级" + key.rsplit(" ", 1)[-1]
         if i18n.uses_tc_pack():
             if key.startswith("等级"):
                 body = key.removeprefix("等级")
@@ -3505,8 +3564,36 @@ def _oracle_summary(
     _bounty_region(lines, semantic, title, expiry, tag)
     lines.extend(_rot_lines(region_pool, rot))
     if not bounties:
+        if pool_key == "TauFornax":
+            for hub_id in ("docks", "junkyard", "casino"):
+                hub_meta = _tents.FORNAX_HUB_META[hub_id]
+                lines.append(
+                    f"{_BOUNTY_HEAD_PREFIX}{game_label(*hub_meta)}｜{_lv_txt('等级100-105')}"
+                )
+            return lines
         for lv in tiers[-_OVERVIEW_N:]:
             lines.append(f"{_BOUNTY_HEAD_PREFIX}{_lv_txt(lv)}")
+        return lines
+    if pool_key == "TauFornax":
+        # 熔城三据点各自取最高档（100-105级），一览保持三行紧凑样式。
+        picked = []
+        seen_hubs: set[str] = set()
+        for b in reversed(bounties):
+            hub = b.get("hub") or ""
+            if hub and hub not in seen_hubs:
+                seen_hubs.add(hub)
+                picked.append(b)
+        picked.reverse()
+        for b in picked or bounties[-_OVERVIEW_N:]:
+            lv = b.get("pool_tier") or (tiers[-1] if tiers else "")
+            facts = oracle_bounty_facts(b)
+            hub_meta = _tents.FORNAX_HUB_META.get(b.get("hub") or "")
+            hub_label = game_label(*hub_meta) if hub_meta else ""
+            mtype = _one_word(facts["mission"])
+            cname = _one_word(facts["name"])
+            detail = " ".join(filter(None, (mtype, cname)))
+            head = " · ".join(filter(None, (hub_label, detail))) or ui("term.missing")
+            lines.append(f"{_BOUNTY_HEAD_PREFIX}{head}｜{_lv_txt(lv)}")
         return lines
     # oracle 的节点列表本来就是等级升序，取末尾 N 个即「等级最高的 N 档」
     for i, b in list(enumerate(bounties))[-_OVERVIEW_N:]:
@@ -3551,6 +3638,8 @@ def _oracle_region_block(
     tiers = _ordered_tier_keys(region_pool)
 
     def _lv_txt(key: str) -> str:
+        if " " in key and re.search(r"\d+-\d+$", key):
+            key = "等级" + key.rsplit(" ", 1)[-1]
         if i18n.uses_tc_pack():
             if key.startswith("等级"):
                 body = key.removeprefix("等级")
@@ -3565,7 +3654,8 @@ def _oracle_region_block(
 
     lines = [] if lines is None else lines
     start = len(lines)
-    _bounty_region(lines, semantic, title, expiry, tag)
+    if not (pool_key == "TauFornax" and bounties and any(b.get("hub") for b in bounties)):
+        _bounty_region(lines, semantic, title, expiry, tag)
     if not bounties:
         # oracle 拿不到 → 按等级档列全部奖励（rot="" 时 _pool_at_rot 合并 A/B/C）
         for lv in tiers:
@@ -3581,8 +3671,18 @@ def _oracle_region_block(
                 semantic.records.pop()
         return lines
 
+    current_hub = None
     for i, b in enumerate(bounties):
-        lv = tiers[i] if i < len(tiers) else (tiers[-1] if tiers else "")
+        hub_id = b.get("hub") or ""
+        if pool_key == "TauFornax" and hub_id and hub_id != current_hub:
+            hub_meta = _tents.FORNAX_HUB_META.get(hub_id)
+            hub_label = game_label(*hub_meta) if hub_meta else hub_id
+            if current_hub is None:
+                _bounty_region(lines, semantic, f"{title} · {hub_label}", expiry, tag)
+            else:
+                _bounty_region(lines, semantic, hub_label, "", tag)
+            current_hub = hub_id
+        lv = b.get("pool_tier") or (tiers[i] if i < len(tiers) else (tiers[-1] if tiers else ""))
         node_key = b.get("node") or ""
         facts = oracle_bounty_facts(b)
         node_name = facts["node"]
@@ -3784,6 +3884,12 @@ def fmt_bounties(
             boards.add(synd)
             de_by_synd[synd] = s
 
+    # 熔城（TauFornaxSyndicate）：DE 下发世界种子，本地确定性推算三据点 12 档赏金。
+    fornax_seed, fornax_expiry = _tents.fornax_seed_of(syndicates)
+    fornax_list = oracle.get("TauFornaxSyndicate") or (
+        _tents.fornax_bounties(fornax_seed) if fornax_seed is not None else []
+    )
+
     for pool_key in _BOUNTY_REGION_ORDER:
         boards.add(pool_key)
         if target and pool_key != target:
@@ -3791,14 +3897,17 @@ def fmt_bounties(
         title = _synd_title(pool_key)
         tag = _ORACLE_TAGS.get(pool_key)
         if tag is not None:
-            # ② DE 不下发 Jobs、只能靠 oracle 拿节点与挑战的地区
-            bounty_list = oracle.get(tag) or []
+            # ② DE 不下发 Jobs、靠 oracle 或世界种子推算节点与挑战的地区
+            bounty_list = fornax_list if pool_key == "TauFornax" else (oracle.get(tag) or [])
+            region_expiry = (fornax_expiry or cyc_expiry) if pool_key == "TauFornax" else cyc_expiry
             if detailed:
                 _oracle_region_block(
-                    pool_key, tag, title, bounty_list, rot, cyc_expiry, lines, semantic
+                    pool_key, tag, title, bounty_list, rot, region_expiry, lines, semantic
                 )
             else:
-                _oracle_summary(pool_key, tag, title, bounty_list, rot, cyc_expiry, lines, semantic)
+                _oracle_summary(
+                    pool_key, tag, title, bounty_list, rot, region_expiry, lines, semantic
+                )
             continue
         # ① DE 直接下发 Jobs 的地区：地球 / 金星 / 火卫二
         s = de_by_synd.get(pool_key)

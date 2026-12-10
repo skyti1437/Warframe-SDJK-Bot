@@ -1478,7 +1478,11 @@ _COMMAND_GROUPS = {
             "Check open-world cycles",
         ),
         _Command(
-            "bounty", "赏金", "Bounties", "查各地区赏金与奖励", "Find regional bounties and rewards"
+            "bounty",
+            "赏金",
+            "Bounties",
+            "查各地区赏金与奖励（含熔城 / 熔城联盟）",
+            "Find regional bounties and rewards (incl. Fornax)",
         ),
         _Command(
             "fissures", "裂隙", "Void Fissures", "筛选当前虚空裂隙", "Filter active Void Fissures"

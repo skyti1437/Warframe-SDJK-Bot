@@ -276,16 +276,22 @@ _BOUNTY_REGION_WORDS: tuple[tuple[str, str, str], ...] = (
     ("圣所", "EntratiLabSyndicate", "解剖圣所（实验室）"),
     ("1999", "HexSyndicate", "霍瓦尼亚（1999）"),
     ("霍瓦尼亚", "HexSyndicate", "霍瓦尼亚（1999）"),
+    ("熔城", "TauFornaxSyndicate", "熔城（熔城联盟）"),
+    ("熔城联盟", "TauFornaxSyndicate", "熔城（熔城联盟）"),
+    ("焚市", "TauFornaxSyndicate", "熔城（熔城联盟）"),
+    ("焚市聯盟", "TauFornaxSyndicate", "熔城（熔城联盟）"),
+    ("焚市联盟", "TauFornaxSyndicate", "熔城（熔城联盟）"),
 )
 
 # challenge 路径子串 → 任务类型（玩家口径）。
-# 来源：core/data/de/challenges_zh.json 的 Zariman*/EntratiLab*/Hex* 挑战族命名
+# 来源：core/data/de/challenges_zh.json 的 Zariman*/EntratiLab*/Hex*/Tau* 挑战族命名
 # （如 ZarimanExterminateFastComplete=高效歼灭、ZarimanSurvivalAbove50、
 #  EntratiLabAlchemy…=炼金），逐族人工核对（2026-10-03）。
 _BOUNTY_TYPE_HINTS: tuple[tuple[str, str], ...] = (
     ("Exterminate", "歼灭"),
     ("Survival", "生存"),
     ("MobDef", "移动防御"),
+    ("Assassination", "刺杀"),
     ("Assassinate", "刺杀"),
     ("Cascade", "级联"),
     ("Flood", "洪流"),
@@ -300,6 +306,8 @@ _BOUNTY_TYPE_HINTS: tuple[tuple[str, str], ...] = (
     ("Rescue", "救援"),
     ("Spy", "间谍"),
     ("Disruption", "中断"),
+    ("Racket", "黑产"),
+    ("Mayhem", "作乱"),
     ("Void", "虚空"),
 )
 
@@ -342,16 +350,45 @@ _BOUNTY_REGION_IDS = {
     "hex": "HexSyndicate",
     "hollvania": "HexSyndicate",
     "höllvania": "HexSyndicate",
+    "fornax": "TauFornaxSyndicate",
+    "fornax alliance": "TauFornaxSyndicate",
+    "tau": "TauFornaxSyndicate",
 }
 _BOUNTY_TASK_IDS = {
-    alias.casefold(): ("Defense" if key == "Defend" else key)
+    alias.casefold(): (
+        "Defense" if key == "Defend" else "Assassinate" if key == "Assassination" else key
+    )
     for key, zh in _BOUNTY_TYPE_HINTS
     for alias in (zh, key, _BOUNTY_TYPE_EN.get(key, key))
 }
 _BOUNTY_POOL_TAGS = {pool: tag for pool, tag, _ in ORACLE_REGIONS}
 _BOUNTY_TASK_IDS.update(
-    mobile_defense="MobDef", void_cascade="Cascade", void_flood="Flood", assassination="Assassinate"
+    mobile_defense="MobDef",
+    void_cascade="Cascade",
+    void_flood="Flood",
+    assassination="Assassinate",
+    虚空覆涌="Cascade",
+    追討="Racket",
+    搗毀="Mayhem",
 )
+_BOUNTY_MT_TO_TASK = {
+    "MT_EXTERMINATION": "Exterminate",
+    "MT_SURVIVAL": "Survival",
+    "MT_MOBILE_DEFENSE": "MobDef",
+    "MT_ASSASSINATION": "Assassinate",
+    "MT_VOID_CASCADE": "Cascade",
+    "MT_CORRUPTION": "Flood",
+    "MT_ALCHEMY": "Alchemy",
+    "MT_DEFENSE": "Defense",
+    "MT_EXCAVATE": "Excavation",
+    "MT_CAPTURE": "Capture",
+    "MT_SABOTAGE": "Sabotage",
+    "MT_RESCUE": "Rescue",
+    "MT_INTEL": "Spy",
+    "MT_ARTIFACT": "Disruption",
+    "MT_RACKET": "Racket",
+    "MT_MAYHEM": "Mayhem",
+}
 
 
 _BOUNTY_TASK_PHRASES = re.compile(
@@ -396,7 +433,14 @@ def parse_bounty_rule(rule: str) -> dict:
     }
 
 
-def bounty_rule_hit(rule: str | dict, tag: str, challenge_name: str, challenge_path: str) -> bool:
+def bounty_rule_hit(
+    rule: str | dict,
+    tag: str,
+    challenge_name: str,
+    challenge_path: str,
+    *,
+    mission_key: str = "",
+) -> bool:
     """匹配地区、同路径挑战、任务与历史自由词。"""
     r = parse_bounty_rule(rule) if isinstance(rule, str) else rule
     if (r["tags"] and tag not in r["tags"]) or (
@@ -406,6 +450,10 @@ def bounty_rule_hit(rule: str | dict, tag: str, challenge_name: str, challenge_p
     task = next((key for key, _ in _BOUNTY_TYPE_HINTS if key in challenge_path), "")
     if task == "Defend":
         task = "Defense"
+    elif task == "Assassination":
+        task = "Assassinate"
+    if not task and mission_key:
+        task = _BOUNTY_MT_TO_TASK.get(mission_key, "")
     if r["tasks"] and any(value != task for value in r["tasks"]):
         return False
     if not r["words"] and not r["qualifiers"]:
@@ -423,7 +471,12 @@ def bounty_rule_hit(rule: str | dict, tag: str, challenge_name: str, challenge_p
         or any("高效" in name or "efficient" in name for name in names)
     ):
         return False
-    aliases = {word.casefold() for key, word in _BOUNTY_TYPE_HINTS if key == task}
+    aliases = {
+        word.casefold()
+        for key, word in _BOUNTY_TYPE_HINTS
+        if ("Defense" if key == "Defend" else "Assassinate" if key == "Assassination" else key)
+        == task
+    }
     return all(any(word.casefold() in alias for alias in names | aliases) for word in r["words"])
 
 
@@ -466,7 +519,7 @@ PUSH_EVENTS: dict[str, tuple[str, bool]] = {
     "终幕": ("Coda 终幕武器批次轮换（A/B 两批每 96 小时）", True),
     "钢精兑换": ("Teshin 钢精兑换周轮换（每周一 00:00 UTC，8 件循环）", True),
     "碎银兑换": ("Palladino 裂罅碎块商店每周限购重置（周一 00:00 UTC）", True),
-    "赏金": ("赏金轮换（扎里曼/实验室/1999；可筛 地区+任务，如 扎里曼 高效歼灭）", True),
+    "赏金": ("赏金轮换（扎里曼/实验室/1999/熔城；可筛 地区+任务，如 熔城 黑产）", True),
     "阿耶兑换": ("Prime 宝库轮换（Regal Aya 兑换包）", True),
     "电波": ("午夜电波每日/每周挑战刷新", True),
 }
@@ -2609,9 +2662,11 @@ class PushDaemon:
             last["sliver_reset"] = key
 
         async def _ev_bounty() -> None:
-            # ★ C2（2026-10-03）：oracle 三地区（扎里曼/实验室/1999）的赏金
+            # ★ C2（2026-10-03）：oracle 三地区（扎里曼/实验室/1999）+ 熔城种子推算的赏金
             #   轮换。每条赏金一个事件（key 带本轮 expiry ⇒ 换轮才重推，
             #   notified 去重兜底）；首轮只建基线不推（与裂隙同口径）。
+            from . import tents as _tents
+
             _cyc = await self.client.bounty_cycle()
             _exp, end = _bounty_round(_cyc)
             _bs = _cyc.get("bounties")
@@ -2626,6 +2681,18 @@ class PushDaemon:
             # 全部赏金产出事件，窗口外的订阅进入窗口后会把「当前轮」补推一遍。
             _prev_exp = last.get("bounty_exp")
             if _prev_exp is not None and _prev_exp != _exp:
+                _bs = dict(_bs)
+                if "TauFornaxSyndicate" not in _bs and any(
+                    not (tags := decoded_rule(s).get("tags")) or "TauFornaxSyndicate" in tags
+                    for s in _bounty_subs
+                ):
+                    try:
+                        _synds = await self.client.syndicate_missions(platform)
+                        _fseed, _ = _tents.fornax_seed_of(_synds)
+                        if _fseed is not None:
+                            _bs["TauFornaxSyndicate"] = _tents.fornax_bounties(_fseed)
+                    except Exception:  # noqa: BLE001 - 熔城种子不可达不影响其余地区
+                        pass
                 _lines: list[tuple[set, str]] = []  # (命中的 sub.sid 集合, 一条赏金文本)
                 for _pool, _tag, _title in ORACLE_REGIONS:
                     for _b in _bs.get(_tag) or []:
@@ -2636,7 +2703,13 @@ class PushDaemon:
                         hit = {
                             s.sid
                             for s in _bounty_subs
-                            if bounty_rule_hit(decoded_rule(s), _tag, facts["filter_name"], _ck)
+                            if bounty_rule_hit(
+                                decoded_rule(s),
+                                _tag,
+                                facts["filter_name"],
+                                _ck,
+                                mission_key=facts.get("mission_key", ""),
+                            )
                         }
                         if hit:
                             _desc = facts["desc"]

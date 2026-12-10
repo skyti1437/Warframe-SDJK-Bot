@@ -2,6 +2,38 @@
  "_note": "双语名称对照表（B1「翻译」指令数据）。构建期由 core/data/_cache/dict.en/zh.json（DE 官方 language 表同键对）筛选生成：命名空间 Mods/Weapons/Suits/Items，排除描述类键尾，仅收短名（en≤60/zh≤30、zh 含 CJK 且与 en 不同）。重新生成：python scripts/build_name_bilingual.py",
  "pairs": [
   [
+   "(Hold) Shield Satellites",
+   "（长按）护盾卫星"
+  ],
+  [
+   "(Tap) Shrapnel Vortex",
+   "（轻按）破片漩涡"
+  ],
+  [
+   "+ Critical Chance",
+   "+ 暴击几率"
+  ],
+  [
+   "+ Damage",
+   "+ 伤害"
+  ],
+  [
+   "+ Damage Per Hit",
+   "+ 每次命中伤害"
+  ],
+  [
+   "+ Status Chance",
+   "+ 触发几率"
+  ],
+  [
+   "1,000 Credits Cache",
+   "1,000 现金匣"
+  ],
+  [
+   "1,000 Salvage",
+   "1,000 回收金属"
+  ],
+  [
    "1,500 Credits Cache",
    "1,500 现金匣"
   ],
@@ -70,6 +102,18 @@
    "5,000 现金匣"
   ],
   [
+   "50% chance to deal |val|% Damage on non-critical hits",
+   "有 50% 的几率在非暴击时造成 |val|% 伤害"
+  ],
+  [
+   "500 Credits Cache",
+   "500 现金匣"
+  ],
+  [
+   "500 Salvage",
+   "500 回收金属"
+  ],
+  [
    "7 Day Affinity Booster",
    "7 天经验值加成"
   ],
@@ -122,6 +166,10 @@
    "<ARCHWING> 克纳克斯"
   ],
   [
+   "<ARCHWING> ODONATA",
+   "<ARCHWING> 陨蜓"
+  ],
+  [
    "<ARCHWING> Odonata",
    "<ARCHWING> 陨蜓"
   ],
@@ -146,12 +194,48 @@
    "<ARCHWING> 真理巨剑"
   ],
   [
+   "<NIGHTMARE_RAID> THE LAW OF RETRIBUTION (NIGHTMARE)",
+   "<NIGHTMARE_RAID> 复仇法则 （噩梦）"
+  ],
+  [
+   "<PROBLEM> MOTE LOCKED",
+   "<PROBLEM> 尘埃未解锁"
+  ],
+  [
+   "<PROBLEM> TRAP LOCKED",
+   "<PROBLEM> 陷阱已锁定"
+  ],
+  [
+   "<RAID> THE JORDAS VERDICT",
+   "<RAID> JORDAS 的审判"
+  ],
+  [
+   "<RAID> THE LAW OF RETRIBUTION",
+   "<RAID> 复仇法则"
+  ],
+  [
    "Abating Link",
    "耗弱链接"
   ],
   [
    "Abbera Prime Syandana",
    "迷幻 Prime 披饰"
+  ],
+  [
+   "Abiding Hold",
+   "定式收势"
+  ],
+  [
+   "Ability Strength",
+   "技能强度"
+  ],
+  [
+   "Ability Unlocked at |RANK|",
+   "技能解锁在 |RANK|"
+  ],
+  [
+   "Ability Upgrade at |RANK|",
+   "技能升级在 |RANK|"
   ],
   [
    "Able to hang from walls |MULT|x longer than normal.",
@@ -162,12 +246,28 @@
    "磨蚀披饰"
   ],
   [
+   "Absolute Dominion",
+   "绝对主宰"
+  ],
+  [
+   "Absolute Valor",
+   "绝对勇气"
+  ],
+  [
    "Absorb",
    "聚合吸收"
   ],
   [
+   "Absorb Threshold",
+   "聚合吸收阈值"
+  ],
+  [
    "Abundant Mutation",
    "增生突变"
+  ],
+  [
+   "Abyssal Automaton",
+   "深渊机器"
   ],
   [
    "Acanthus Prime Chest Plate",
@@ -194,6 +294,10 @@
    "加速充能"
   ],
   [
+   "Accelerating Volley",
+   "加速齐发"
+  ],
+  [
    "Acceltra",
    "迅发电浆炮"
   ],
@@ -216,6 +320,10 @@
   [
    "Accumulating Whipclaw",
    "蓄积长鞭"
+  ],
+  [
+   "Accuse",
+   "指责"
   ],
   [
    "Acid Shells",
@@ -254,8 +362,20 @@
    "阿克里德"
   ],
   [
+   "Acrobat",
+   "特技"
+  ],
+  [
+   "Actuators",
+   "促动机"
+  ],
+  [
    "Adaptation",
    "适应"
+  ],
+  [
+   "Adaptive Armor",
+   "适应装甲"
   ],
   [
    "Adarza Kavat",
@@ -274,12 +394,32 @@
    "Adau TennoGen 组合包"
   ],
   [
+   "Add Layer",
+   "添加图层"
+  ],
+  [
+   "Added Duration",
+   "增加持续时间"
+  ],
+  [
+   "Added Range",
+   "增加范围"
+  ],
+  [
    "additional appearance config slot for this item",
    "为这件物品解锁额外的外观配置槽位"
   ],
   [
+   "Additional Bolts / Death",
+   "额外飞刃/击杀"
+  ],
+  [
    "additional mod config slot for this item",
    "为这件物品解锁额外的 MOD 配置槽位"
+  ],
+  [
+   "Adept Reflexes",
+   "熟练反射"
   ],
   [
    "Adept Surge",
@@ -378,6 +518,14 @@
    "圣英 Prime 握柄"
   ],
   [
+   "Affinity Amp",
+   "经验增幅"
+  ],
+  [
+   "Affinity Bonus",
+   "经验值加成"
+  ],
+  [
    "Affinity Booster",
    "经验值加成"
   ],
@@ -422,8 +570,16 @@
    "机动瞄准"
   ],
   [
+   "Agile Executor",
+   "矫捷行刑者"
+  ],
+  [
    "Agility Drift",
    "矫捷窜升"
+  ],
+  [
+   "Air Burst",
+   "空爆"
   ],
   [
    "Air Martial",
@@ -622,16 +778,32 @@
    "雪花石膏外观"
   ],
   [
+   "Alacrity",
+   "轻灵"
+  ],
+  [
    "Alad Blue",
-   "Alad 蓝"
+   "阿拉德蓝"
   ],
   [
    "Alad V Glyph",
-   "Alad V 浮印"
+   "阿拉德 V 浮印"
+  ],
+  [
+   "Alchemist's Wrath",
+   "炼金术士之怒"
+  ],
+  [
+   "Alchemy of War",
+   "战争奇术"
   ],
   [
    "Alliance Emblem",
    "联盟徽章"
+  ],
+  [
+   "Allies Bonus Armor",
+   "队友护甲加成"
   ],
   [
    "Alloy Plate",
@@ -644,6 +816,10 @@
   [
    "Alpha Instruments",
    "Alpha 乐器"
+  ],
+  [
+   "Alternate Fire Drain",
+   "次要射击消耗"
   ],
   [
    "Alternox",
@@ -672,6 +848,10 @@
   [
    "Altra Syandana",
    "阿尔特拉披饰"
+  ],
+  [
+   "Alumeti Prime Sugatra",
+   "矾茂 Prime 坠饰"
   ],
   [
    "Amalgam Argonak Metal Auger",
@@ -726,6 +906,10 @@
    "天薙刀 压迫点"
   ],
   [
+   "Amar Set Bonus",
+   "欺谋狼主 Mod 组合加成"
+  ],
+  [
    "Amar's Anguish",
    "欺谋狼主之苦"
   ],
@@ -774,6 +958,10 @@
    "紫水晶解毒剂"
   ],
   [
+   "Amethyst Antitoxin Formula",
+   "紫水晶解毒剂配方"
+  ],
+  [
    "Ammo Case",
    "弹药储转箱"
   ],
@@ -806,6 +994,10 @@
    "双头蛇"
   ],
   [
+   "Amphors",
+   "元素瓶"
+  ],
+  [
    "Amprex",
    "安培克斯"
   ],
@@ -830,12 +1022,24 @@
    "聚精滑翔"
   ],
   [
+   "Ancient Fusion Core",
+   "远古融合核心"
+  ],
+  [
    "Ancient Green",
    "远古绿"
   ],
   [
    "Ancient Protector Specter",
    "远古守护者魅影"
+  ],
+  [
+   "and |val|% Ability Range for 4 seconds",
+   "并且增加 |val|% 技能范围，持续 4 秒。"
+  ],
+  [
+   "and |val|% Damage Resistance while Airborne for 4s",
+   "并且在空中抵抗 |val|% 受到的伤害4秒。"
   ],
   [
    "Anemic Agility",
@@ -864,6 +1068,10 @@
   [
    "Animo Nav Beacon",
    "Animo 导航信标"
+  ],
+  [
+   "Ankle Grinder",
+   "磨足削踝"
   ],
   [
    "Anku",
@@ -922,8 +1130,16 @@
    "反物质地雷"
   ],
   [
+   "Antiserum",
+   "抗血清药剂"
+  ],
+  [
    "Antiserum Injector Fragment",
    "抗血清注射器的碎片"
+  ],
+  [
+   "Antitoxin",
+   "解毒剂"
   ],
   [
    "Antitoxin",
@@ -978,6 +1194,10 @@
    "电弧线圈"
   ],
   [
+   "Arc Trap",
+   "电弧陷阱"
+  ],
+  [
    "Arca Plasmor",
    "弧电离子枪"
   ],
@@ -988,6 +1208,10 @@
   [
    "Arca Titron",
    "弧电振子锤"
+  ],
+  [
+   "Arcane",
+   "赋能"
   ],
   [
    "Arcane Acceleration",
@@ -1070,6 +1294,14 @@
    "赋能·解毒"
   ],
   [
+   "Arcane Distiller",
+   "赋能萃聚器"
+  ],
+  [
+   "Arcane Emergence",
+   "赋能·浮现"
+  ],
+  [
    "Arcane Energize",
    "赋能·充沛"
   ],
@@ -1106,6 +1338,10 @@
    "赋能·保卫者"
   ],
   [
+   "Arcane Guide",
+   "赋能·驱动"
+  ],
+  [
    "Arcane Healing",
    "赋能·复原"
   ],
@@ -1132,6 +1368,10 @@
   [
    "Arcane Menticide Helmet",
    "灭神 秘奥头盔"
+  ],
+  [
+   "Arcane Mercy",
+   "赋能·怜悯"
   ],
   [
    "Arcane Meridian Helmet",
@@ -1182,6 +1422,10 @@
    "脉冲 秘奥头盔"
   ],
   [
+   "Arcane Purity",
+   "赋能·纯净"
+  ],
+  [
    "Arcane Rage",
    "赋能·愤怒"
   ],
@@ -1212,6 +1456,10 @@
   [
    "Arcane Strike",
    "赋能·速攻"
+  ],
+  [
+   "Arcane Support",
+   "赋能·承受"
   ],
   [
    "Arcane Survival",
@@ -1266,6 +1514,10 @@
    "赋能·温暖"
   ],
   [
+   "Arcata",
+   "阿卡塔"
+  ],
+  [
    "Arcata Riv Skin",
    "阿卡塔 Riv 外观"
   ],
@@ -1314,6 +1566,10 @@
    "执刑官 生命力"
   ],
   [
+   "Archwing",
+   "曲翼"
+  ],
+  [
    "Archwing Launcher",
    "曲翼发射器"
   ],
@@ -1324,6 +1580,10 @@
   [
    "Arcsphere",
    "电弧球"
+  ],
+  [
+   "Ardent Trigger",
+   "炽热先机"
   ],
   [
    "Argent Scourge",
@@ -1374,8 +1634,40 @@
    "奥克鲁特基因伪装包"
   ],
   [
+   "Armed Inspiration",
+   "武装激发"
+  ],
+  [
    "Armilla Emblem",
    "楷模徽章"
+  ],
+  [
+   "Armor / Radiation Status",
+   "护甲 / 辐射异常状态"
+  ],
+  [
+   "Armor / Targets",
+   "护甲 / 目标"
+  ],
+  [
+   "Armor Boost Per Melee Kill",
+   "每次近战击杀的护甲加成"
+  ],
+  [
+   "Armor Buff Cap",
+   "护甲增益上限"
+  ],
+  [
+   "Armor Buff Duration",
+   "护甲增益持续时间"
+  ],
+  [
+   "Armor Duration",
+   "护甲持续时间"
+  ],
+  [
+   "Armor Multiplier",
+   "护甲倍率"
   ],
   [
    "Armored Acrobatics",
@@ -1388,6 +1680,10 @@
   [
    "Armored Evade",
    "闪避装甲"
+  ],
+  [
+   "Armored Finisher",
+   "护甲终结者"
   ],
   [
    "Armored Recovery",
@@ -1422,6 +1718,10 @@
    "工艺 Prime 披饰"
   ],
   [
+   "Artillery Multiplier Cap",
+   "炮击倍率上限"
+  ],
+  [
    "Arum Spinosa",
    "疆南星刺"
   ],
@@ -1442,8 +1742,16 @@
    "纱织披饰"
   ],
   [
+   "Ascaris Bolt",
+   "蛔虫装置"
+  ],
+  [
    "Ascaris Negator",
    "蛔虫移除装置"
+  ],
+  [
+   "Ascaris Negator Blueprint",
+   "蛔虫移除装置蓝图"
   ],
   [
    "Aseron Sekhara",
@@ -1562,6 +1870,10 @@
    "突击步枪"
   ],
   [
+   "Assault Saw",
+   "突击锯"
+  ],
+  [
    "Assimilate",
    "同化"
   ],
@@ -1608,6 +1920,10 @@
   [
    "Astral Twilight",
    "星界微光"
+  ],
+  [
+   "At Max Energy, |val| to Mobility and",
+   "能量全满时，提升 |val| 移动力与"
   ],
   [
    "Atavist Prime Chest Plate",
@@ -1726,6 +2042,10 @@
    "钻石响尾蛇基因伪装包"
   ],
   [
+   "Attack",
+   "攻击"
+  ],
+  [
    "Atterax",
    "阿特拉克斯"
   ],
@@ -1736,6 +2056,14 @@
   [
    "Attica Obsidian Skin",
    "阿提卡 黑曜石外观"
+  ],
+  [
+   "Attuned Accuracy",
+   "调和精准"
+  ],
+  [
+   "Auger",
+   "落月"
   ],
   [
    "Auger Strike",
@@ -1770,8 +2098,16 @@
    "预言 探求"
   ],
   [
+   "Aura Helmet Conversion",
+   "预言 头盔转换"
+  ],
+  [
    "Aurimus Prime Syandana",
    "金魂 Prime 披饰"
+  ],
+  [
+   "Aurora Helmet Conversion",
+   "极光 头盔转换"
   ],
   [
    "Auto Breach",
@@ -1794,8 +2130,16 @@
    "雪崩"
   ],
   [
+   "Avalon Helmet Conversion",
+   "阿瓦隆 头盔转换"
+  ],
+  [
    "Averal Gene-Masking Kit",
    "挨维奥基因伪装包"
+  ],
+  [
+   "Avex",
+   "致瞋"
   ],
   [
    "Avia Prime Armor Set",
@@ -1824,6 +2168,14 @@
   [
    "Awakened Luna Cache",
    "月苏储藏箱"
+  ],
+  [
+   "Awakened Readiness",
+   "觉醒备战"
+  ],
+  [
+   "Axi Relic",
+   "后纪遗物"
   ],
   [
    "Axios Javelin",
@@ -1882,6 +2234,22 @@
    "溶灵尊"
   ],
   [
+   "Backbeat",
+   "反拍"
+  ],
+  [
+   "Backbeat Bonus",
+   "反拍加成"
+  ],
+  [
+   "Backdraft Helmet Conversion",
+   "复燃 头盔转换"
+  ],
+  [
+   "Balanced Stagger",
+   "均衡硬直"
+  ],
+  [
    "Balefire",
    "野火燎原"
   ],
@@ -1932,6 +2300,10 @@
   [
    "Ballistica Tekelu Skin",
    "布里斯提卡 提奇鲁外观"
+  ],
+  [
+   "Bandolier",
+   "子弹带"
   ],
   [
    "Bane of Corpus",
@@ -2086,6 +2458,10 @@
    "Baruuk Prime 系统"
   ],
   [
+   "Base Liset",
+   "基础 Liset"
+  ],
+  [
    "Basic Gene-Masking Kit",
    "基本版基因伪装包"
   ],
@@ -2102,12 +2478,28 @@
    "力场牢狱"
   ],
   [
+   "Battered Thread",
+   "暴虐风暴"
+  ],
+  [
    "Battering Maneuver",
    "机动冲撞"
   ],
   [
+   "Battering Roots",
+   "敏若灵猴"
+  ],
+  [
+   "Battery",
+   "电池"
+  ],
+  [
    "Baurahn Prime Ephemera",
    "爆燃 Prime 幻纹"
+  ],
+  [
+   "Bayonet",
+   "刺刀"
   ],
   [
    "Baza",
@@ -2154,12 +2546,20 @@
    "绿宝石解毒剂"
   ],
   [
+   "Beryl Antitoxin Formula",
+   "绿宝石解毒剂配方"
+  ],
+  [
    "Beta Corruptor",
    "Beta 污染物"
   ],
   [
    "Beta Instruments",
    "Beta 乐器"
+  ],
+  [
+   "Beta Recipe",
+   "Beta 配方"
   ],
   [
    "Bhisaj-Bal",
@@ -2190,6 +2590,14 @@
    "剑刃风暴"
   ],
   [
+   "Blade Twister",
+   "刀口旋风"
+  ],
+  [
+   "Bladed Harmony",
+   "刀锋和谐"
+  ],
+  [
    "Bladed Rounds",
    "尖刃弹头"
   ],
@@ -2206,8 +2614,16 @@
    "炽烈炮击"
   ],
   [
+   "Blazing Barrel",
+   "炽热枪管"
+  ],
+  [
    "Blazing Chakram",
    "乾坤火圈"
+  ],
+  [
+   "Blazing Glory",
+   "炽烈荣耀"
   ],
   [
    "Blazing Pillage",
@@ -2246,6 +2662,10 @@
    "祝福"
   ],
   [
+   "Blind Charges",
+   "致盲充能"
+  ],
+  [
    "Blind Justice",
    "无明制裁"
   ],
@@ -2262,8 +2682,24 @@
    "致盲掠夺"
   ],
   [
+   "Blink",
+   "闪瞬"
+  ],
+  [
+   "Block Chance",
+   "格挡几率"
+  ],
+  [
+   "Blockade",
+   "封锁"
+  ],
+  [
    "Blood Altar",
    "鲜血祭坛"
+  ],
+  [
+   "Blood Anointed",
+   "鲜血膏抹"
   ],
   [
    "Blood For Ammo",
@@ -2296,6 +2732,38 @@
   [
    "Bloomer",
    "高爆弹"
+  ],
+  [
+   "Blueprint can be acquired from Alert missions.",
+   "蓝图可以通过警报任务获得。"
+  ],
+  [
+   "Blueprint can be acquired from Nightwave Cred Offerings.",
+   "蓝图可以从货币兑换处换取。"
+  ],
+  [
+   "Blueprint can be purchased from Cephalon Simaris.",
+   "蓝图可以从中枢 Simaris 处购买"
+  ],
+  [
+   "Blueprint for the Korumm can be found in Narmer Bounties.",
+   "雷霆暴君的蓝图可在合一众赏金任务中找到。"
+  ],
+  [
+   "Blueprint for the Nepheri can be found in Narmer Bounties.",
+   "赤炎流星的蓝图可在合一众赏金任务中找到。"
+  ],
+  [
+   "Blueprint for the Verdilac can be found in Narmer Bounties.",
+   "蝰首骨妖的蓝图可在合一众赏金任务中找到。"
+  ],
+  [
+   "Blueprint is acquired by defeating Kela De Thaym.",
+   "蓝图可以通过击败 Kela De Thaym 获得。"
+  ],
+  [
+   "Blueprint Owned",
+   "已拥有蓝图"
   ],
   [
    "Blunderbuss",
@@ -2342,6 +2810,14 @@
    "痈裂者红"
   ],
   [
+   "Bolkor Grattler",
+   "博寇葛拉特勒"
+  ],
+  [
+   "Bolt Type Locked",
+   "箭矢类型未解锁"
+  ],
+  [
    "Boltace",
    "螺钉拐刃"
   ],
@@ -2382,8 +2858,104 @@
    "家蚕披饰"
   ],
   [
+   "Bondi K-Drive",
+   "Bondi K 式悬浮板"
+  ],
+  [
+   "Bonus / Radiation Status",
+   "加成 / 辐射异常状态"
+  ],
+  [
+   "Boost the amount of damage done with Freeze.",
+   "提升冻结造成的伤害量。"
+  ],
+  [
+   "Boost the amount of damage you can absorb.",
+   "增加你可以吸收的伤害数量"
+  ],
+  [
+   "Boost the distance your Ice Wave travels",
+   "提高冰浪行进的距离"
+  ],
+  [
+   "Boost the number of daggers thrown",
+   "增加发射的飞刃数量"
+  ],
+  [
+   "Boost the range of the chaos you create.",
+   "提高您造成混乱的范围。"
+  ],
+  [
+   "Boosting this ability greatly increases the damage dealt.",
+   "提高这种能力将大大增加伤害。"
+  ],
+  [
+   "Boosting this ability increases its area of effect.",
+   "提高此能力将扩大影响范围。"
+  ],
+  [
+   "Boosting this ability increases its area of effect.",
+   "提升此能力会增加影响范围。"
+  ],
+  [
+   "Boosting this ability increases its duration and damage.",
+   "提高此能力将增加持续时间和伤害。"
+  ],
+  [
+   "Boosting this ability increases its duration.",
+   "提高这种能力会延长其持续时间。"
+  ],
+  [
+   "Boosting this ability increases its duration.",
+   "提高这种能力会增加其持续时间。"
+  ],
+  [
+   "Boosting this ability increases its duration.",
+   "提升此能力可以延长持续时间。"
+  ],
+  [
+   "Boosting this ability increases its range.",
+   "提高这种能力会增加它的范围"
+  ],
+  [
+   "Boosting this ability increases its range.",
+   "提升此能力会增加射程。"
+  ],
+  [
+   "Boosting this ability increases its range.",
+   "提升此能力可以增加释放范围。"
+  ],
+  [
+   "Boosting this ability increases the damage dealt.",
+   "提升此能力可以增加的伤害。"
+  ],
+  [
+   "Boosting this ability increases the damage negated.",
+   "提高此技能可增加伤害抵抗量。"
+  ],
+  [
+   "Boosting this ability increases the initial slam damage.",
+   "提升此技能将增加初始震地攻击伤害。"
+  ],
+  [
+   "Boosting this ability increases the jump height.",
+   "提升此能力，增加跳跃高度。"
+  ],
+  [
+   "Boosting this ability increases the life-time of the shield.",
+   "强化此能力来增加屏障的持续时间。"
+  ],
+  [
+   "Boosting this ability increases the lifetime of the decoy.",
+   "提高这个能力会增加诱饵的持续时间。"
+  ],
+  [
    "Bore",
    "枪膛"
+  ],
+  [
+   "Boreal Set Bonus",
+   "诡文枭主 Mod 组合加成"
   ],
   [
    "Boreal's Anguish",
@@ -2466,12 +3038,20 @@
    "裂口涌流"
   ],
   [
+   "Breacher's Opportunity",
+   "突破者之机遇"
+  ],
+  [
    "Breeding Grounds Emblem",
    "清巢行动徽章"
   ],
   [
    "Brief Respite",
    "快速休整"
+  ],
+  [
+   "Brigand's Frenzy",
+   "强盗狂热"
   ],
   [
    "Brightbonnet",
@@ -2482,12 +3062,20 @@
    "硫磺"
   ],
   [
+   "Brimstone Multiplier Cap",
+   "硫磺倍率上限"
+  ],
+  [
    "Brindle Fur Pattern",
    "虎斑毛皮花纹"
   ],
   [
    "Broad Eye",
    "广域之视"
+  ],
+  [
+   "Broken",
+   "破碎"
   ],
   [
    "Broken Scepter",
@@ -2514,6 +3102,10 @@
    "野马 Prime"
   ],
   [
+   "Bronco Variant",
+   "野马 变体"
+  ],
+  [
    "Bronze Fusion Pack",
    "青铜融合核心包"
   ],
@@ -2526,20 +3118,92 @@
    "病变虫母徽章"
   ],
   [
+   "Brood's Oversurge",
+   "毒裔之涌"
+  ],
+  [
    "Bruja Kubrow Armor",
    "女巫库狛护甲"
+  ],
+  [
+   "BRUSH STROKES",
+   "笔触"
+  ],
+  [
+   "Brutal Edge",
+   "残暴锋缘"
+  ],
+  [
+   "Brutal Efficiency",
+   "残暴效率"
   ],
   [
    "Brutal Tide",
    "残暴浪潮"
   ],
   [
+   "Brute",
+   "残虐兽性"
+  ],
+  [
+   "Brysko Chassis",
+   "Brysko 机体"
+  ],
+  [
+   "Brysko Chimera Helmet",
+   "Brysko 奇美拉头盔"
+  ],
+  [
+   "Brysko Chimera Skin",
+   "Brysko 奇美拉外观"
+  ],
+  [
+   "Brysko Helmet",
+   "Brysko 头盔"
+  ],
+  [
+   "Brysko Neuroptics",
+   "Brysko 头部神经光元"
+  ],
+  [
+   "Brysko Quarryhunter Helmet",
+   "Brysko 追猎人头盔"
+  ],
+  [
+   "Brysko Skin",
+   "Brysko 外观"
+  ],
+  [
+   "Brysko Systems",
+   "Brysko 系统"
+  ],
+  [
+   "Bstl",
+   "牢狱"
+  ],
+  [
    "Bubonico",
    "横痃重炮"
   ],
   [
+   "Buckshot",
+   "鹿弹"
+  ],
+  [
+   "Buff Cap",
+   "增益上限"
+  ],
+  [
    "Bullet Dance",
    "刀锋弹舞"
+  ],
+  [
+   "Bullseye Reload",
+   "靶心装填"
+  ],
+  [
+   "Bulwark",
+   "大地堡垒"
   ],
   [
    "Bunraku",
@@ -2564,6 +3228,10 @@
   [
    "Burst Laser Prime",
    "激光点发 Prime"
+  ],
+  [
+   "Burst Shot",
+   "爆发射击"
   ],
   [
    "Bursting Mass",
@@ -2706,12 +3374,36 @@
    "冷静与疯狂"
   ],
   [
+   "Cannon Status Chance",
+   "火炮触发几率"
+  ],
+  [
    "Cannonade",
    "狂轰滥炸"
   ],
   [
+   "Cannot equip |ITEMB| while |ITEMA| is equipped!",
+   "当目前正装备着|ITEMA| 时无法装备|ITEMB|！"
+  ],
+  [
+   "Cannot have an empty canvas. Reset to default and close?",
+   "画布不能为空。是否重置为默认设置并关闭？"
+  ],
+  [
+   "Cannot Transform While Mounted",
+   "骑乘时无法转换"
+  ],
+  [
    "Cantare",
    "歌颂"
+  ],
+  [
+   "Canvas Dark Mode",
+   "画布深色模式"
+  ],
+  [
+   "Canvas Light Mode",
+   "画布浅色模式"
   ],
   [
    "Capacitance",
@@ -2728,6 +3420,10 @@
   [
    "Captain Vor Glyph",
    "沃尔上尉浮印"
+  ],
+  [
+   "Caput Mortuum",
+   "死亡首级"
   ],
   [
    "Carabus Dethcube",
@@ -2754,12 +3450,20 @@
    "嫣红·潘塔 枪托"
   ],
   [
+   "Carnage Reign",
+   "屠杀统治"
+  ],
+  [
    "Carnis Carapace",
    "肉碾虫 壳甲"
   ],
   [
    "Carnis Mandible",
    "肉碾虫 巨颚"
+  ],
+  [
+   "Carnis Set Bonus",
+   "肉碾虫 Mod 组合加成"
   ],
   [
    "Carnis Stinger",
@@ -2784,6 +3488,10 @@
   [
    "Carrier Skin",
    "搬运者 外观"
+  ],
+  [
+   "Carving Carcass",
+   "尸体雕刻"
   ],
   [
    "Carving Mantis",
@@ -2970,8 +3678,20 @@
    "天仓·悲痛之刃"
   ],
   [
+   "Chain Shatter",
+   "连锁破碎"
+  ],
+  [
+   "Chamber Cascade",
+   "弹膛迸发"
+  ],
+  [
    "Champion's Blessing",
    "强者祝福"
+  ],
+  [
+   "CHANGE BACKGROUND COLOR",
+   "更改背景颜色"
   ],
   [
    "Chaos",
@@ -3006,6 +3726,10 @@
    "寻猎型库狛"
   ],
   [
+   "Chesa Kubrow Imprint",
+   "寻猎型库狛基因印记"
+  ],
+  [
    "Chilling Globe",
    "冰封护罩"
   ],
@@ -3022,12 +3746,20 @@
    "几丁质外壳"
   ],
   [
+   "Chlora Helmet Conversion",
+   "氯毒 头盔转换"
+  ],
+  [
    "Cholla Prime Sugatra",
    "仙人掌 Prime 坠饰"
   ],
   [
    "Chordalla Prime",
    "寇达菈 Prime"
+  ],
+  [
+   "Chorus Helmet Conversion",
+   "合音 头盔转换"
   ],
   [
    "Chroma Agile Animation Set",
@@ -3102,6 +3834,10 @@
    "华彩刀剑"
   ],
   [
+   "Chronicler's Mark",
+   "编年史学家之印"
+  ],
+  [
    "Chrysalis Sentinel Wings",
    "蝶蛹守护飞翼"
   ],
@@ -3146,8 +3882,32 @@
    "破解器"
   ],
   [
+   "Cipher Pack Blueprint",
+   "破解器包 蓝图"
+  ],
+  [
+   "Cipher-I",
+   "破解器-I"
+  ],
+  [
+   "Cipher-II",
+   "破解器-II"
+  ],
+  [
+   "Cipher-III",
+   "破解器-III"
+  ],
+  [
+   "Circle of pain Radius",
+   "痛苦之环范围"
+  ],
+  [
    "Circuits",
    "电路"
+  ],
+  [
+   "Cirtine Antitoxin Formula",
+   "黄水晶解毒剂配方"
   ],
   [
    "Citadella Prime Syandana",
@@ -3166,12 +3926,60 @@
    "Citrine 盐烁头盔"
   ],
   [
+   "Citrine Prime Adornments",
+   "Citrine Prime 饰物"
+  ],
+  [
+   "Citrine Prime Chassis",
+   "Citrine Prime 机体"
+  ],
+  [
+   "Citrine Prime Glyph - Bright",
+   "Citrine Prime 浮印 - 明亮"
+  ],
+  [
+   "Citrine Prime Glyph - Dark",
+   "Citrine Prime 浮印 - 黑暗"
+  ],
+  [
+   "Citrine Prime Helmet",
+   "Citrine Prime 头盔"
+  ],
+  [
+   "Citrine Prime Neuroptics",
+   "Citrine Prime 头部神经光元"
+  ],
+  [
+   "Citrine Prime Skin",
+   "Citrine Prime 外观"
+  ],
+  [
+   "Citrine Prime Systems",
+   "Citrine Prime 系统"
+  ],
+  [
    "Clan Emblem",
    "氏族徽章"
   ],
   [
    "Clan Key",
    "氏族钥匙"
+  ],
+  [
+   "Clan Masked",
+   "蒙面氏族纹章"
+  ],
+  [
+   "Clan Sigil",
+   "氏族纹章"
+  ],
+  [
+   "Clan Sigil Add",
+   "新增氏族纹章"
+  ],
+  [
+   "Clan Two Tone",
+   "二调氏族纹章"
   ],
   [
    "Clashing Forest",
@@ -3210,6 +4018,10 @@
    "净化低语者"
   ],
   [
+   "CLEAR CANVAS",
+   "清空画布"
+  ],
+  [
    "Clearvoy Prime Hood",
    "明见者 Prime 头罩"
   ],
@@ -3240,6 +4052,18 @@
   [
    "Clip Delegation",
    "弹能过继"
+  ],
+  [
+   "Cloak Arrow",
+   "隐蔽之箭"
+  ],
+  [
+   "Clone Cooldown",
+   "分身冷却时间"
+  ],
+  [
+   "Clone Duration",
+   "分身持续时间"
   ],
   [
    "Clotra Stim",
@@ -3286,6 +4110,14 @@
    "认知中继"
   ],
   [
+   "Cogron",
+   "克戎"
+  ],
+  [
+   "Coil Helmet Conversion",
+   "线圈 头盔转换"
+  ],
+  [
    "Coil Horizon",
    "旋爆视界"
   ],
@@ -3294,12 +4126,40 @@
    "旋爆电击"
   ],
   [
+   "Coiling Impale",
+   "蟠龙一击"
+  ],
+  [
    "Coiling Viper",
    "毒蛇螺旋"
   ],
   [
+   "Col A",
+   "色彩 A"
+  ],
+  [
+   "Col B",
+   "色彩 B"
+  ],
+  [
+   "Col D",
+   "色彩 D"
+  ],
+  [
+   "Cold Front",
+   "冷锋护罩"
+  ],
+  [
    "Cold Snap",
    "寒流来袭"
+  ],
+  [
+   "Cold Status / Second",
+   "冰冻异常状态 / 秒"
+  ],
+  [
+   "Cold Wave",
+   "冰冻音浪"
   ],
   [
    "Collective Curse",
@@ -3374,6 +4234,30 @@
    "彗星弹头"
   ],
   [
+   "Commodore's Fortune",
+   "准将沐福"
+  ],
+  [
+   "Community",
+   "玩家社区"
+  ],
+  [
+   "Community Guidelines",
+   "《社区准则》"
+  ],
+  [
+   "Competitive Advantage",
+   "竞争优势"
+  ],
+  [
+   "Complete Robotics Set",
+   "机器人整合包"
+  ],
+  [
+   "Components for the Velox are hidden in the Granum Void.",
+   "「逐电」的组件隐藏在格拉努虚空之中。"
+  ],
+  [
    "Concealed Explosives",
    "内置炸药"
   ],
@@ -3382,8 +4266,16 @@
    "集中箭矢"
   ],
   [
+   "Conclave Loadout Slot",
+   "武形秘仪​​配置槽位"
+  ],
+  [
    "Conculyst Brown",
    "震荡使棕"
+  ],
+  [
+   "Conculyst Damage",
+   "震荡使伤害"
   ],
   [
    "Concussion Rounds",
@@ -3414,8 +4306,28 @@
    "指挥家"
   ],
   [
+   "Conduit Key",
+   "导管钥匙"
+  ],
+  [
+   "Config Slot",
+   "配置槽位"
+  ],
+  [
+   "Conflagration",
+   "炽烈灼烧"
+  ],
+  [
+   "Constellation",
+   "众星"
+  ],
+  [
    "Constitution",
    "百折不挠"
+  ],
+  [
+   "Consume",
+   "亡魂吞噬"
   ],
   [
    "Contagion Cloud",
@@ -3458,12 +4370,32 @@
    "导热聚焦枪"
   ],
   [
+   "Convergence Explosion",
+   "汇聚爆炸"
+  ],
+  [
    "Convulsion",
    "痉挛"
   ],
   [
    "Coolant Leak",
    "冷却液外泄"
+  ],
+  [
+   "Cooldown Cap",
+   "冷却时间上限"
+  ],
+  [
+   "Copy layer color and opacity into currently selected layer.",
+   "将图层颜色和不透明度复制到当前选定图层。"
+  ],
+  [
+   "Copy Selected Layer",
+   "复制选定图层"
+  ],
+  [
+   "Core Exposure",
+   "外露核心"
   ],
   [
    "Core Vent",
@@ -3518,8 +4450,16 @@
    "Corpus 虚空钥匙"
   ],
   [
+   "Corralizer Armament",
+   "锁敌炮塔军备"
+  ],
+  [
    "Corrosive Projection",
    "腐蚀投射"
+  ],
+  [
+   "Corrosive Wave",
+   "腐蚀音浪"
   ],
   [
    "Corrupt Charge",
@@ -3542,6 +4482,22 @@
    "闪劫"
   ],
   [
+   "Corufell Prime",
+   "闪劫 Prime"
+  ],
+  [
+   "Corufell Prime Handle",
+   "闪劫 Prime 握柄"
+  ],
+  [
+   "Corufell Prime Receiver",
+   "闪劫 Prime 枪机"
+  ],
+  [
+   "Corufell Prime Stock",
+   "闪劫 Prime 枪托"
+  ],
+  [
    "Corvas",
    "黑鸦"
   ],
@@ -3562,6 +4518,10 @@
    "黑鸦 Prime 枪托"
   ],
   [
+   "Cosmic Armor",
+   "神力之甲"
+  ],
+  [
    "Cosmic Crush",
    "星体震荡"
   ],
@@ -3572,6 +4532,10 @@
   [
    "Cosmic Specter Regiment",
    "魅影无极军团"
+  ],
+  [
+   "Councilor Vay Hek Assassinate",
+   "奥罗金遗迹 刺杀"
   ],
   [
    "Counter Pulse",
@@ -3590,12 +4554,32 @@
    "庇佑圣约"
   ],
   [
+   "Covenant",
+   "誓约"
+  ],
+  [
+   "Covenant Retaliation",
+   "誓约反击"
+  ],
+  [
    "Covert Bond",
    "隐蔽连结"
   ],
   [
    "Covert Lethality",
    "致命匿杀"
+  ],
+  [
+   "Covert Recon",
+   "隐蔽侦查"
+  ],
+  [
+   "Crack Shot",
+   "精准射手"
+  ],
+  [
+   "Crafted",
+   "已制造"
   ],
   [
    "Crash Course",
@@ -3638,8 +4622,36 @@
    "深红鼻子花纹"
   ],
   [
+   "Crimson Orbit",
+   "绯红剑影"
+  ],
+  [
+   "Crimson Overture",
+   "猩红序曲"
+  ],
+  [
    "Crinoid Prime Syandana",
    "羽星 Prime 披饰"
+  ],
+  [
+   "Critical Chance",
+   "暴击几率加成"
+  ],
+  [
+   "Critical Chance / Bounce",
+   "暴击几率 / 反弹"
+  ],
+  [
+   "Critical Chance / Clashes",
+   "暴击几率/冲突"
+  ],
+  [
+   "Critical Chance Duration",
+   "暴击几率持续时间"
+  ],
+  [
+   "Critical Coefficient",
+   "暴击系数"
   ],
   [
    "Critical Deceleration",
@@ -3650,12 +4662,24 @@
    "关键延迟"
   ],
   [
+   "Critical Flow",
+   "暴击洪流"
+  ],
+  [
    "Critical Focus",
    "关键焦点"
   ],
   [
+   "Critical Forte",
+   "致命强攻"
+  ],
+  [
    "Critical Mutation",
    "关键突变"
+  ],
+  [
+   "Critical Parallel",
+   "临界平行"
   ],
   [
    "Critical Precision",
@@ -3682,6 +4706,10 @@
    "人群驱散"
   ],
   [
+   "Crowd Fall",
+   "天星殒落"
+  ],
+  [
    "Crucible Blast",
    "堆芯迸发"
   ],
@@ -3690,8 +4718,16 @@
    "粉碎"
   ],
   [
+   "Crushing Reach",
+   "破碎突"
+  ],
+  [
    "Crushing Ruin",
    "月落乌啼"
+  ],
+  [
+   "Crushing Verdict",
+   "碾压式判决"
   ],
   [
    "Cryo Coating",
@@ -3734,6 +4770,14 @@
    "狡诈窜升"
   ],
   [
+   "Curative Undertow",
+   "疗愈漩涡"
+  ],
+  [
+   "Cutting Arches",
+   "刀锋无极"
+  ],
+  [
    "Cutting Edge",
    "切割刃缘"
   ],
@@ -3768,6 +4812,18 @@
   [
    "Cyte-09 Skin",
    "Cyte-09 外观"
+  ],
+  [
+   "Dabormu",
+   "达博姆"
+  ],
+  [
+   "Dabormu Blade",
+   "达博姆 刀刃"
+  ],
+  [
+   "Dabormu Handle",
+   "达博姆 握柄"
   ],
   [
    "Daedalus Armor Bundle",
@@ -3854,8 +4910,52 @@
    "达克拉 Prime"
   ],
   [
+   "Damage / Mutation Stack",
+   "伤害 / 突变适性"
+  ],
+  [
+   "Damage / Pulse",
+   "伤害 / 脉冲"
+  ],
+  [
+   "Damage Boost Per Ranged Kill",
+   "每次远程击杀的伤害加成"
+  ],
+  [
    "Damage Decoy",
    "易伤诱饵"
+  ],
+  [
+   "Damage Loss / Ricochet",
+   "伤害损失/弹射"
+  ],
+  [
+   "Damage Multiplier",
+   "伤害倍率"
+  ],
+  [
+   "Damage Multiplier / Clashes",
+   "伤害倍率/冲突"
+  ],
+  [
+   "Damage On Lifted",
+   "浮空时的伤害"
+  ],
+  [
+   "Damage Prevented",
+   "伤害防止"
+  ],
+  [
+   "Damage Reduction / Particle",
+   "伤害减免 / 粒子"
+  ],
+  [
+   "Damage Reduction / Second",
+   "伤害减免/秒"
+  ],
+  [
+   "Damage Reflected",
+   "反射伤害"
   ],
   [
    "Daman Prime Sugatra",
@@ -3910,8 +5010,16 @@
    "轻型艇炮台"
   ],
   [
+   "Daring Reverie",
+   "勇敢梦想"
+  ],
+  [
    "Dark Dagger",
    "暗黑匕首"
+  ],
+  [
+   "Dark Dagger Day of the Dead Skin",
+   "暗黑匕首亡灵节外观"
   ],
   [
    "Dark Propagation",
@@ -3942,8 +5050,16 @@
    "Darvo 蓝"
   ],
   [
+   "Dashwire Arrow",
+   "悬丝之箭"
+  ],
+  [
    "Data-Parse Widget",
    "数据解析改造器"
+  ],
+  [
+   "Datamass",
+   "数据块"
   ],
   [
    "Daurus Prime Chest Plate",
@@ -3956,6 +5072,10 @@
   [
    "Daurus Prime Shoulder Plates",
    "达斯 Prime 肩甲"
+  ],
+  [
+   "Dax Retribution",
+   "禁卫惩戒"
   ],
   [
    "Day of the Dead Rides",
@@ -3986,6 +5106,10 @@
    "破晓"
   ],
   [
+   "Dbk",
+   "破晓"
+  ],
+  [
    "Dead Eye",
    "死亡之眼"
   ],
@@ -3994,16 +5118,64 @@
    "死寂组合包"
   ],
   [
+   "Deadhead",
+   "死亡头颅"
+  ],
+  [
    "Deadly Efficiency",
    "致命效率"
+  ],
+  [
+   "Deadly Pace",
+   "致命步伐"
   ],
   [
    "Deal x|DAMAGE| Damage to incapacitated enemies.",
    "对失去行动能力的敌人造成 x|DAMAGE| 伤害。"
   ],
   [
+   "Death Knell",
+   "死神丧钟"
+  ],
+  [
+   "Death Orb",
+   "死亡宝珠"
+  ],
+  [
+   "Death Sender",
+   "死亡使者"
+  ],
+  [
+   "Death's Gate",
+   "死亡之门"
+  ],
+  [
+   "Death's Harvest",
+   "死亡收割"
+  ],
+  [
+   "Deathbringer",
+   "死亡使者"
+  ],
+  [
+   "Deathtrap Trigger",
+   "死陷触发"
+  ],
+  [
+   "Debuff Threshold",
+   "减益阈值"
+  ],
+  [
+   "Decaying",
+   "衰减中"
+  ],
+  [
    "Decaying Dragon Key",
    "腐朽龙钥"
+  ],
+  [
+   "DECAYS IN |TIME|",
+   "衰减倒计时 |TIME|"
   ],
   [
    "Deceptive Bond",
@@ -4012,6 +5184,10 @@
   [
    "Decisive Judgement",
    "果断裁决"
+  ],
+  [
+   "Decisive Stature",
+   "果断之姿"
   ],
   [
    "Deconstructor",
@@ -4026,8 +5202,16 @@
    "诱饵"
   ],
   [
+   "Deep Cuts",
+   "深削重切"
+  ],
+  [
    "Deep Freeze",
    "深层冷冻"
+  ],
+  [
+   "Defense Capsule",
+   "防御装置"
   ],
   [
    "Defiled Reckoning",
@@ -4046,12 +5230,24 @@
    "死命顽抗"
   ],
   [
+   "Deja Vu",
+   "既视感"
+  ],
+  [
+   "Delete Selected Layer",
+   "删除选定图层"
+  ],
+  [
    "Delta Beacon",
    "Delta 信标"
   ],
   [
    "Delta Instruments",
    "Delta 乐器"
+  ],
+  [
+   "Demon Health Drain",
+   "恶魔生命消耗"
   ],
   [
    "Demonium",
@@ -4076,6 +5272,10 @@
   [
    "Dendra Shoulder Guard",
    "登德拉护肩"
+  ],
+  [
+   "Deny",
+   "否认"
   ],
   [
    "Depleted Reload",
@@ -4104,6 +5304,10 @@
   [
    "Derelict Black",
    "遗迹黑"
+  ],
+  [
+   "Derelict Emissary Assassinate",
+   "遗迹 使徒 刺杀"
   ],
   [
    "Derelict White",
@@ -4214,6 +5418,10 @@
    "死亡魔方 外观"
   ],
   [
+   "Detonation Injector",
+   "爆震喷射器"
+  ],
+  [
    "Detonite Ampule",
    "爆燃安瓿"
   ],
@@ -4230,8 +5438,24 @@
    "德特昂 闪电迷彩外观"
   ],
   [
+   "Devastating Attrition",
+   "毁灭损耗"
+  ],
+  [
+   "Devastating Mercy",
+   "致命仁慈"
+  ],
+  [
+   "Devastation Cascade",
+   "毁灭连锁"
+  ],
+  [
    "Devotee Noggle Bundle",
    "拥护者摇头娃娃组合包"
+  ],
+  [
+   "Devouring Attrition",
+   "压制损耗"
   ],
   [
    "Dex Dakra",
@@ -4270,12 +5494,28 @@
    "挖掘"
   ],
   [
+   "Directed Force",
+   "定向力量"
+  ],
+  [
    "Diriga",
    "电气浮囊"
   ],
   [
+   "Diriga Prime",
+   "电气浮囊 Prime"
+  ],
+  [
+   "Diriga Prime Skin",
+   "电气浮囊 Prime 外观"
+  ],
+  [
    "Diriga Skin",
    "电气浮囊 外观"
+  ],
+  [
+   "Disarm",
+   "解除武装"
   ],
   [
    "Disarray",
@@ -4326,6 +5566,10 @@
    "精粹采集机 Prime"
   ],
   [
+   "Distilling Extractor Prime Blueprint",
+   "精粹采集机 Prime 蓝图"
+  ],
+  [
    "Dive Bomb",
    "俯冲轰炸"
   ],
@@ -4358,20 +5602,48 @@
    "引灵"
   ],
   [
+   "Djinn Prime",
+   "引灵 Prime"
+  ],
+  [
+   "Djinn Prime Skin",
+   "引灵 Prime 外观"
+  ],
+  [
    "Djinn Skin",
    "引灵 外观"
+  ],
+  [
+   "Djo",
+   "道场"
   ],
   [
    "Dkdiamantes Glyph",
    "Dkdiamantes 浮印"
   ],
   [
+   "DNA Stabilizer",
+   "DNA 稳定剂"
+  ],
+  [
    "DNA Stabilizers",
    "DNA 稳定剂组"
   ],
   [
+   "Dogmandan Glyph",
+   "Dogmandan 浮印"
+  ],
+  [
    "Dojo",
    "道场"
+  ],
+  [
+   "Dojo Color Green",
+   "道场绿"
+  ],
+  [
+   "Dojo Color Red",
+   "道场红"
   ],
   [
    "Dome Sentinel Wings",
@@ -4384,6 +5656,10 @@
   [
    "Doom",
    "厄运"
+  ],
+  [
+   "DOOM CRITICAL DAMAGE",
+   "厄运暴击伤害"
   ],
   [
    "Doppline Prime Chest Plate",
@@ -4418,8 +5694,28 @@
    "怒斩 鞭绳"
   ],
   [
+   "Double Affinity",
+   "双倍经验"
+  ],
+  [
    "Double Affinity Weekend Pack",
    "双倍经验周组合包"
+  ],
+  [
+   "Double Credits",
+   "双倍现金"
+  ],
+  [
+   "Double Drop Amount",
+   "双倍掉落数量"
+  ],
+  [
+   "Double Drop Rate",
+   "双倍掉落几率"
+  ],
+  [
+   "Double Resource Amount",
+   "双倍资源数量"
   ],
   [
    "Double Tap",
@@ -4462,6 +5758,10 @@
    "龙百合粉"
   ],
   [
+   "Drain Increase / Second",
+   "消耗增加 / 秒"
+  ],
+  [
    "Draining Bite",
    "吸血噬咬"
   ],
@@ -4498,6 +5798,10 @@
    "恐怖杀戮"
   ],
   [
+   "Dreadful Reach",
+   "恐怖之域"
+  ],
+  [
    "Dreamer's Bond",
    "梦者羁绊"
   ],
@@ -4516,6 +5820,14 @@
   [
    "Drifting Contact",
    "漂移接触"
+  ],
+  [
+   "Drifting Grace",
+   "漂移优雅"
+  ],
+  [
+   "Drop Chance Booster",
+   "道具掉落几率加成"
   ],
   [
    "Druk Instruments",
@@ -4602,6 +5914,10 @@
    "锋月双斧"
   ],
   [
+   "Dual Raza Prime",
+   "锋月双斧 Prime"
+  ],
+  [
    "Dual Rounds",
    "双重弹头"
   ],
@@ -4686,6 +6002,10 @@
    "佐伦双斧 Prime 握柄"
   ],
   [
+   "Dual-Mode Chamber",
+   "双型膛室"
+  ],
+  [
    "Duality",
    "二元性状"
   ],
@@ -4696,6 +6016,30 @@
   [
    "Duplex Bond",
    "双影连结"
+  ],
+  [
+   "Duration / Finisher Kill",
+   "持续时间 / 处决击杀"
+  ],
+  [
+   "Duration Bonus",
+   "持续时间加成"
+  ],
+  [
+   "Duration Increase / Judgment",
+   "持续时间延长 / 审判"
+  ],
+  [
+   "Dusklight Sarracenia Extract",
+   "尘光瓶子草萃取物"
+  ],
+  [
+   "Dust",
+   "尘埃"
+  ],
+  [
+   "Dynar",
+   "戴拿"
   ],
   [
    "Eagle Eye",
@@ -4710,16 +6054,40 @@
    "地球棕"
   ],
   [
+   "Eas",
+   "复活节"
+  ],
+  [
+   "East to West",
+   "东升西落"
+  ],
+  [
    "Easter",
    "复活节"
+  ],
+  [
+   "Echoes of Rage",
+   "怒火回响"
+  ],
+  [
+   "Echoes of Umbra",
+   "Umbra 的回音"
   ],
   [
    "Echoes Syandana Pack",
    "回音披饰包"
   ],
   [
+   "Echoing Hands",
+   "行云流水"
+  ],
+  [
    "Eclipse",
    "黯然失色"
+  ],
+  [
+   "Edge of Justice",
+   "正义之刃"
   ],
   [
    "Edo Armor Bundle",
@@ -4802,6 +6170,10 @@
    "夜灵幻纹"
   ],
   [
+   "Eidolon Lens",
+   "夜灵晶体"
+  ],
+  [
    "Eidolon Madurai Lens",
    "夜灵 Madurai 晶体"
   ],
@@ -4830,12 +6202,20 @@
    "弹匣置换"
   ],
   [
+   "Electric Quill",
+   "电刺"
+  ],
+  [
    "Electric Shield",
    "电力屏障"
   ],
   [
    "Electrical FX on Bullet Jump",
    "旋身飞跃时产生电击特效"
+  ],
+  [
+   "Electrical Resistance",
+   "电击抗性"
   ],
   [
    "Electrified Barrel",
@@ -4848,6 +6228,22 @@
   [
    "Electromagnetic Shielding",
    "电磁屏障"
+  ],
+  [
+   "Elemental Balance",
+   "元素平衡"
+  ],
+  [
+   "Elemental Dominance",
+   "元素主宰"
+  ],
+  [
+   "Elemental Excess",
+   "元素超量"
+  ],
+  [
+   "Elemental Focus",
+   "元素专精"
   ],
   [
    "Elemental Sandstorm",
@@ -4982,6 +6378,10 @@
    "安柏勒斯组合包"
   ],
   [
+   "Embrace",
+   "幽影之拥"
+  ],
+  [
    "Emergent Aftermath",
    "紧急后果"
   ],
@@ -5004,6 +6404,18 @@
   [
    "Empowered Quiver",
    "强化箭袋"
+  ],
+  [
+   "Empowered Range Multiplier",
+   "强化范围倍率"
+  ],
+  [
+   "Encore",
+   "安可曲"
+  ],
+  [
+   "Encumbered Arrow",
+   "阻碍之箭"
   ],
   [
    "Endless Lullaby",
@@ -5034,6 +6446,10 @@
    "不朽打击"
   ],
   [
+   "Enemy Detonation",
+   "敌人引爆"
+  ],
+  [
    "Enemy Radar",
    "侦敌雷达"
   ],
@@ -5042,12 +6458,24 @@
    "敌人感应"
   ],
   [
+   "Enemy Slow or Speed",
+   "敌人减速或加速"
+  ],
+  [
    "Energized Munitions",
    "充沛军需"
   ],
   [
    "Energizing Shot",
    "充沛射击"
+  ],
+  [
+   "Energy / Kill",
+   "能量/击杀"
+  ],
+  [
+   "Energy / Weak Point",
+   "能量 / 弱点"
   ],
   [
    "Energy Amplifier",
@@ -5074,8 +6502,28 @@
    "能量转化"
   ],
   [
+   "Energy Refund / Enemy",
+   "能量返还 / 敌人"
+  ],
+  [
+   "Energy Regeneration Aura Mod",
+   "能量恢复型光环 Mod"
+  ],
+  [
+   "Energy Restore",
+   "能量恢复"
+  ],
+  [
    "Energy Shell",
    "能量护罩"
+  ],
+  [
+   "Energy Shield",
+   "能量护盾"
+  ],
+  [
+   "Energy Sigil",
+   "能量纹章"
   ],
   [
    "Energy Siphon",
@@ -5114,12 +6562,24 @@
    "绘墨枪托"
   ],
   [
+   "Enlightened",
+   "启迪"
+  ],
+  [
+   "Enough for Everyone",
+   "人人有份"
+  ],
+  [
    "Enraged",
    "狂化震怒"
   ],
   [
    "Ensnare",
    "束缚陷阱"
+  ],
+  [
+   "Entangle",
+   "纠缠"
   ],
   [
    "Entheor Prime Syandana",
@@ -5254,8 +6714,8 @@
    "Equinox 至点头盔"
   ],
   [
-   "Eris Black",
-   "阋神星黑"
+   "Eris Mortem Black",
+   "死之阋神星黑"
   ],
   [
    "Erlang Prime Oculus",
@@ -5268,6 +6728,18 @@
   [
    "Escape Velocity",
    "脱离速度"
+  ],
+  [
+   "Esprit Helmet Conversion",
+   "机敏 头盔转换"
+  ],
+  [
+   "Essence Helmet Conversion",
+   "本质 头盔转换"
+  ],
+  [
+   "Essence Siphon",
+   "精华虹吸"
   ],
   [
    "Eternal Stasis Cache",
@@ -5298,12 +6770,28 @@
    "闪避"
   ],
   [
+   "Evasive Recovery",
+   "回避恢复"
+  ],
+  [
    "Event Horizon",
    "事件视界"
   ],
   [
    "Everlasting Ward",
    "永恒之护"
+  ],
+  [
+   "Evolved Ascension",
+   "进化跃升"
+  ],
+  [
+   "Evolved Autoloader",
+   "进化自填器"
+  ],
+  [
+   "Exact Penance",
+   "精确忏悔"
   ],
   [
    "Exalted Blade",
@@ -5458,6 +6946,10 @@
    "Excalibur Prime 头盔"
   ],
   [
+   "Excalibur Prime Immortal Skin",
+   "Excalibur Prime 不朽外观"
+  ],
+  [
    "Excalibur Prime Skin",
    "Excalibur Prime 外观"
   ],
@@ -5586,8 +7078,20 @@
    "行刑者 Zura 的浮印"
   ],
   [
+   "Executioner's Dawn",
+   "行刑者黎明"
+  ],
+  [
+   "Executioner's Fortune",
+   "行刑者财富"
+  ],
+  [
    "Executioners Glyph Pack",
    "行刑者浮印包"
+  ],
+  [
+   "Executor Tuvul",
+   "执行者涂沃"
   ],
   [
    "Exergis",
@@ -5638,8 +7142,24 @@
    "驱逐低语者"
   ],
   [
+   "Exploitation",
+   "乘虚而入"
+  ],
+  [
+   "Explosion Falloff",
+   "爆炸衰减"
+  ],
+  [
+   "Explosive Barrel",
+   "炸药桶"
+  ],
+  [
    "Explosive Demise",
    "爆散消亡"
+  ],
+  [
+   "Explosive Growth",
+   "爆裂进化"
   ],
   [
    "Explosive Legerdemain",
@@ -5654,8 +7174,20 @@
    "延展"
   ],
   [
+   "Extended Volley",
+   "扩充齐发"
+  ],
+  [
    "Extinguished Dragon Key",
    "熄灭龙钥"
+  ],
+  [
+   "Extra Loot Drops for 60 seconds",
+   "在 60 秒内，获得额外的战利品掉落"
+  ],
+  [
+   "Extra Pickup Chance",
+   "额外拾取物的几率"
   ],
   [
    "Eye-Guard",
@@ -5694,6 +7226,10 @@
    "猎鹰轮"
   ],
   [
+   "Falloff per Bounce",
+   "每次弹跳衰减"
+  ],
+  [
    "False Profit Accessories",
    "变造利益行动配件"
   ],
@@ -5722,6 +7258,10 @@
    "亚克什之牙"
   ],
   [
+   "Fanning Sting",
+   "极风蜇"
+  ],
+  [
    "Fass Canticle",
    "Fass 颂歌"
   ],
@@ -5736,6 +7276,10 @@
   [
    "Fatal Acceleration",
    "致死加速"
+  ],
+  [
+   "Fatal Affliction",
+   "致命苦痛"
   ],
   [
    "Fatal Attraction",
@@ -5754,8 +7298,16 @@
    "大快朵颐"
   ],
   [
+   "Feather of Justice",
+   "正义之羽"
+  ],
+  [
    "Feathered Arrows",
    "轻羽箭"
+  ],
+  [
+   "Feigned Retreat",
+   "假意撤退"
   ],
   [
    "Felarx",
@@ -5798,6 +7350,10 @@
    "热病打击"
   ],
   [
+   "Fevered Frenzy",
+   "狂热乱暴"
+  ],
+  [
    "Fieldron",
    "电磁力场装置"
   ],
@@ -5814,12 +7370,24 @@
    "精工掐丝 Prime 装饰"
   ],
   [
+   "Fin Sword",
+   "鱼鳍剑"
+  ],
+  [
    "Final Act",
    "搏命反扑"
   ],
   [
+   "Final Fusillade",
+   "终结齐发"
+  ],
+  [
    "Final Harbinger",
    "最终先驱"
+  ],
+  [
+   "Final Mercy",
+   "最终怜悯"
   ],
   [
    "Final Stand",
@@ -5828,6 +7396,14 @@
   [
    "Final Verse",
    "最终诗篇"
+  ],
+  [
+   "Final Word",
+   "最后遗言"
+  ],
+  [
+   "Finisher Bonus",
+   "处决加成"
   ],
   [
    "Finishing Touch",
@@ -5846,6 +7422,14 @@
    "旋身飞跃时产生火焰特效"
   ],
   [
+   "Fire Quill",
+   "火刺"
+  ],
+  [
+   "Fire Sigil",
+   "火焰纹章"
+  ],
+  [
    "Fire Walker",
    "风火飞轮"
   ],
@@ -5862,6 +7446,10 @@
    "过热射击"
   ],
   [
+   "Firequake",
+   "烈焰爆震"
+  ],
+  [
    "Firestorm",
    "烈焰风暴"
   ],
@@ -5872,6 +7460,14 @@
   [
    "Firewall",
    "防火墙"
+  ],
+  [
+   "Firing Arc",
+   "发射弧迹"
+  ],
+  [
+   "First Punch",
+   "第一拳"
   ],
   [
    "Fists",
@@ -5902,12 +7498,32 @@
    "Flareeyes 浮印"
   ],
   [
+   "Flash Accelerant",
+   "闪耀助燃"
+  ],
+  [
+   "Flashing Bleed",
+   "顷刻淋血"
+  ],
+  [
+   "Flaying Home",
+   "掠夺空击"
+  ],
+  [
    "Flechette",
    "箭型弹头"
   ],
   [
+   "Fleeting Closure",
+   "瞬间终结"
+  ],
+  [
    "Fleeting Expertise",
    "弹指瞬技"
+  ],
+  [
+   "Flensing Spikes",
+   "剥肤利钉"
   ],
   [
    "Flow",
@@ -5920,6 +7536,10 @@
   [
    "Fluctus Rahk Skin",
    "巨浪 拉克外观"
+  ],
+  [
+   "Flux Helmet Conversion",
+   "通量 头盔转换"
   ],
   [
    "Flux Overdrive",
@@ -5936,6 +7556,14 @@
   [
    "Focus Energy",
    "聚焦能量"
+  ],
+  [
+   "Focus Fire",
+   "集中火力"
+  ],
+  [
+   "Focused Assault",
+   "集中突击"
   ],
   [
    "Focused Defense",
@@ -5982,6 +7610,10 @@
    "强制透视"
   ],
   [
+   "Forceful Finality",
+   "强制终结"
+  ],
+  [
    "Forest Grey",
    "森林灰"
   ],
@@ -5998,8 +7630,28 @@
    "Forma 组合包"
   ],
   [
+   "Forte",
+   "强音奏鸣曲"
+  ],
+  [
+   "Forte Progress",
+   "强音奏鸣曲进度"
+  ],
+  [
+   "Fortifying Bloodshed",
+   "固盾血光"
+  ],
+  [
+   "Fortifying Freeze",
+   "强固寒霜"
+  ],
+  [
    "Fortitude",
    "不屈不挠"
+  ],
+  [
+   "Fortress Salvo",
+   "要塞齐射"
   ],
   [
    "Four Riders",
@@ -6026,6 +7678,14 @@
    "破碎之风"
   ],
   [
+   "Fragment Seek Angle",
+   "碎片锁定角度"
+  ],
+  [
+   "Fragment Seek Distance",
+   "碎片锁定范围"
+  ],
+  [
    "Fragor",
    "重击巨锤"
   ],
@@ -6046,12 +7706,28 @@
    "冻结"
   ],
   [
+   "Freeze Duration",
+   "冻结持续时间"
+  ],
+  [
    "Freeze Force",
    "寒冰之力"
   ],
   [
    "Freezing Step Ephemera",
    "急冻步伐幻纹"
+  ],
+  [
+   "Frenzy",
+   "疯狂"
+  ],
+  [
+   "Fresh Havoc",
+   "新生浩劫"
+  ],
+  [
+   "Frictionless Flight",
+   "顺滑飞行"
   ],
   [
    "Frigid Blast",
@@ -6076,6 +7752,10 @@
   [
    "Frost Aurora Helmet",
    "Frost 极光头盔"
+  ],
+  [
+   "Frost Ballistic Enhancer",
+   "冰冻射弹强化器"
   ],
   [
    "Frost Blade",
@@ -6122,6 +7802,10 @@
    "Frost 战斗姿态浮印"
   ],
   [
+   "Frost Insulation",
+   "冰冻抗性"
+  ],
+  [
    "Frost Jaw",
    "冰冻双颚"
   ],
@@ -6150,6 +7834,10 @@
    "Frost Prime 头盔"
   ],
   [
+   "Frost Prime Immortal Skin",
+   "Frost Prime 不朽外观"
+  ],
+  [
    "Frost Squall Glyph - Bright",
    "Frost 飑风浮印 - 明亮"
   ],
@@ -6170,6 +7858,14 @@
    "结霜侵蚀"
   ],
   [
+   "Frostleaf Extract",
+   "霜叶萃取物"
+  ],
+  [
+   "Frozen Trail Duration",
+   "冰痕持续时间"
+  ],
+  [
    "Frugal Credit Bundle",
    "节约套组"
   ],
@@ -6180,6 +7876,14 @@
   [
    "Full Contact",
    "全面接触"
+  ],
+  [
+   "Full Moon",
+   "满月"
+  ],
+  [
+   "Fully Charged",
+   "完全蓄能"
   ],
   [
    "Fulmin",
@@ -6238,8 +7942,16 @@
    "盗贼灵化之源"
   ],
   [
+   "Furis Variant",
+   "盗贼 变体"
+  ],
+  [
    "Furor",
    "狂怒"
+  ],
+  [
+   "Fury",
+   "盛怒"
   ],
   [
    "Fury",
@@ -6254,8 +7966,16 @@
    "融合储能池"
   ],
   [
+   "Fuser Rifle",
+   "热凝步枪"
+  ],
+  [
    "Fusilai",
    "齐射玻刃"
+  ],
+  [
+   "Fusion Core",
+   "融合核心"
   ],
   [
    "Fusion Strike",
@@ -6264,6 +7984,14 @@
   [
    "Gaia's Tragedy",
    "母神悲歌"
+  ],
+  [
+   "Gain |val|% Ammo Efficiency while Aim Gliding and Sliding",
+   "飞身瞄准和滑行时获得 |val|% 弹药效率"
+  ],
+  [
+   "Gaining Humility",
+   "先礼后兵"
   ],
   [
    "Galariak Prime",
@@ -6306,6 +8034,10 @@
    "迦伦提恩 提奇鲁外观"
   ],
   [
+   "Gale Force",
+   "狂风之力"
+  ],
+  [
    "Gale Kick",
    "狂风猛踢"
   ],
@@ -6328,6 +8060,10 @@
   [
    "Galvacord",
    "电流刺索"
+  ],
+  [
+   "Galvanic Reload",
+   "电流重载"
   ],
   [
    "Galvanized Acceleration",
@@ -6376,6 +8112,10 @@
   [
    "Galvanized Steel",
    "镀层 斩铁"
+  ],
+  [
+   "Gambit Helmet Conversion",
+   "策略 头盔转换"
   ],
   [
    "Gamma Beacon",
@@ -6478,8 +8218,16 @@
    "Garuda 之爪"
   ],
   [
+   "Gaseous Quake",
+   "气体地震"
+  ],
+  [
    "Gastro",
    "剧毒饱嗝"
+  ],
+  [
+   "Gastroparesis",
+   "胃无力"
   ],
   [
    "Gate Crash Emblem",
@@ -6490,8 +8238,16 @@
    "摧毁传送门 Mod 包"
   ],
   [
+   "Gathering Momentum",
+   "积聚动量"
+  ],
+  [
    "Gauss Agile Animation Set",
    "Gauss 迅捷站姿"
+  ],
+  [
+   "Gauss Airfoil",
+   "Gauss 翼剖面"
   ],
   [
    "Gauss Helmet",
@@ -6546,12 +8302,20 @@
    "加扎勒反曲刀"
   ],
   [
+   "Gaze",
+   "凝视"
+  ],
+  [
    "Gemini Cross",
    "纵横双子"
   ],
   [
    "Genetic Code Template",
    "基因密码模板"
+  ],
+  [
+   "Geoluminesence",
+   "晶石荧光"
   ],
   [
    "Ghost",
@@ -6564,6 +8328,10 @@
   [
    "Ghost Leader Emblem",
    "魂之领导者徽章"
+  ],
+  [
+   "Ghoul Rush",
+   "尸鬼急突"
   ],
   [
    "Ghoulsaw",
@@ -6622,6 +8390,10 @@
    "角斗士 猛突"
   ],
   [
+   "Gladiator Set Bonus",
+   "角斗士 Mod 组合加成"
+  ],
+  [
    "Gladiator Vice",
    "角斗士 钳制"
   ],
@@ -6640,6 +8412,10 @@
   [
    "Glaive Prime",
    "战刃 Prime"
+  ],
+  [
+   "Glaive Variant",
+   "战刃 变体"
   ],
   [
    "Glaives",
@@ -6692,6 +8468,10 @@
   [
    "Glory on High",
    "至高荣耀"
+  ],
+  [
+   "Glutton",
+   "吞天食地"
   ],
   [
    "Glyph Pack 1",
@@ -6750,6 +8530,10 @@
    "蛇发女妖·亡魂"
   ],
   [
+   "Gorvakk",
+   "傲魂"
+  ],
+  [
    "Gotva Prime",
    "骨葬 Prime"
   ],
@@ -6798,6 +8582,10 @@
    "大宗师徽章"
   ],
   [
+   "Grand Master Sigil",
+   "大宗师纹章"
+  ],
+  [
    "Grasp of Lohk",
    "虚空之握"
   ],
@@ -6826,6 +8614,10 @@
    "高级 Naramon 晶体"
   ],
   [
+   "Greater Relic Pack",
+   "优异遗物包"
+  ],
+  [
    "Greater Unairu Lens",
    "高级 Unairu 晶体"
   ],
@@ -6850,8 +8642,16 @@
    "双子小精灵 沙漠迷彩外观"
   ],
   [
+   "Grenade Builder",
+   "手榴弹生成器"
+  ],
+  [
    "Grenade Fan",
    "手雷散射"
+  ],
+  [
+   "Grenades have |STAT1|% chance to stick to surfaces.",
+   "榴弹有 |STAT1|% 的几率粘在物体表面。"
   ],
   [
    "Grendel Agile Animation Set",
@@ -6868,6 +8668,10 @@
   [
    "Grendel Neuroptics Locator",
    "Grendel 头部神经光元定位装置"
+  ],
+  [
+   "Grendel Nian Helmet",
+   "Grendel 年兽头盔"
   ],
   [
    "Grendel Noble Animation Set",
@@ -6918,12 +8722,20 @@
    "Grineer 弩炮浮印"
   ],
   [
+   "Grineer Biocatalyst",
+   "Grineer 生物催化剂"
+  ],
+  [
    "Grineer Desert Tactics Pack",
    "Grineer 沙漠战术包"
   ],
   [
    "Grineer Glyph Pack",
    "Grineer 浮印包"
+  ],
+  [
+   "Grineer Informer",
+   "Grineer 通报者"
   ],
   [
    "Grineer Lancer Glyph",
@@ -6934,8 +8746,16 @@
    "Grineer 女皇浮印"
   ],
   [
+   "Grineer Rifle Mod",
+   "Grineer 步枪模组"
+  ],
+  [
    "Grineer Roller Glyph",
    "Grineer 滚子浮印"
+  ],
+  [
+   "Grineer Toxin",
+   "Grineer 毒素"
   ],
   [
    "Grinlok",
@@ -6998,6 +8818,14 @@
    "奚落守护"
   ],
   [
+   "Guardian's Might",
+   "守护者之力"
+  ],
+  [
+   "Guardian's Promise",
+   "守护者的诺言"
+  ],
+  [
    "Guided Effigy",
    "导路龙骸"
   ],
@@ -7006,12 +8834,24 @@
    "制导弹药"
   ],
   [
+   "Guiding Plank",
+   "点路明灯"
+  ],
+  [
+   "Gun and Blade",
+   "枪与刃"
+  ],
+  [
    "Gun Glide",
    "恒稳枪杆"
   ],
   [
    "Gunblade",
    "枪刃"
+  ],
+  [
+   "Gunhead",
+   "枪首"
   ],
   [
    "Gunsen",
@@ -7036,6 +8876,10 @@
   [
    "Gunslinger Bundle",
    "神枪手组合包"
+  ],
+  [
+   "Gunsmoke Pick Up",
+   "硝烟拾起"
   ],
   [
    "Gyre Automaton Helmet",
@@ -7254,6 +9098,14 @@
    "胆寒尖刺"
   ],
   [
+   "Haste Mote",
+   "急速尘埃"
+  ],
+  [
+   "Haste Reservoir",
+   "急速储能池"
+  ],
+  [
    "Hastened Deflection",
    "急速偏斜"
   ],
@@ -7282,12 +9134,44 @@
    "和平之地"
   ],
   [
+   "Haven Foray",
+   "安逸冒险"
+  ],
+  [
    "Hawk Eye",
    "隼目"
   ],
   [
    "Hawk Mod Pack",
    "苍鹰 Mod 包"
+  ],
+  [
+   "Hawk Momentum",
+   "猎鹰动能"
+  ],
+  [
+   "Headcracker",
+   "碎颅破脑"
+  ],
+  [
+   "Headshot Damage",
+   "爆头伤害"
+  ],
+  [
+   "Heal",
+   "治疗"
+  ],
+  [
+   "Heal Increase / Second",
+   "治愈增量/秒"
+  ],
+  [
+   "Heal Multiplier",
+   "治疗倍率"
+  ],
+  [
+   "Healing Bonus",
+   "治疗加成"
   ],
   [
    "Healing Flame",
@@ -7298,8 +9182,16 @@
    "治愈归复"
   ],
   [
+   "Health / Pickup",
+   "生命 / 拾取"
+  ],
+  [
    "Health Conversion",
    "生命转换"
+  ],
+  [
+   "Health Per Enemy",
+   "生命值 / 敌人"
   ],
   [
    "Health Restore (Large)",
@@ -7330,6 +9222,18 @@
    "烈焰匕首 翡翠外观"
   ],
   [
+   "Heat Damage",
+   "火焰伤害"
+  ],
+  [
+   "Heat Damage Cap",
+   "火焰伤害上限"
+  ],
+  [
+   "Heat Resistance",
+   "火焰抗性"
+  ],
+  [
    "Heat Sword",
    "烈焰长剑"
   ],
@@ -7346,6 +9250,10 @@
    "火焰装填"
   ],
   [
+   "Heavenly Cloak",
+   "天界披风"
+  ],
+  [
    "Heavy Blade",
    "巨刃"
   ],
@@ -7354,8 +9262,20 @@
    "重口径"
   ],
   [
+   "Heavy Clip",
+   "大型弹匣"
+  ],
+  [
    "Heavy Impact",
    "震地冲击"
+  ],
+  [
+   "Heavy Scythe",
+   "重型镰刀"
+  ],
+  [
+   "Heavy Shot",
+   "猛烈射击"
   ],
   [
    "Heavy Trauma",
@@ -7422,12 +9342,20 @@
    "地狱弹膛"
   ],
   [
+   "Hell's Wave",
+   "地狱波动"
+  ],
+  [
    "Hellfire",
    "地狱火"
   ],
   [
    "Helmet Or Syandana",
    "头盔或披饰"
+  ],
+  [
+   "Helminth",
+   "Helminth 疾冲者"
   ],
   [
    "Helminth Charger",
@@ -7442,8 +9370,16 @@
    "血肢"
   ],
   [
+   "Hemlock Helmet Conversion",
+   "铁杉 头盔转换"
+  ],
+  [
    "Hemorrhage",
    "失血"
+  ],
+  [
+   "Henru Syandana",
+   "Henru 披饰"
   ],
   [
    "Hespar",
@@ -7460,6 +9396,10 @@
   [
    "Hexis Black",
    "均衡黑"
+  ],
+  [
+   "Hidden",
+   "隐藏"
   ],
   [
    "Hidden Factory",
@@ -7490,6 +9430,10 @@
    "晴日伞 枪托"
   ],
   [
+   "High Ground",
+   "高地优势"
+  ],
+  [
    "High Noon",
    "正午"
   ],
@@ -7508,6 +9452,10 @@
   [
    "Hikou Prime",
    "飞扬 Prime"
+  ],
+  [
+   "Hikou Variant",
+   "飞扬 变体"
   ],
   [
    "Hildryn Helmet",
@@ -7542,6 +9490,10 @@
    "雌鹿"
   ],
   [
+   "Hindsight",
+   "机械瞄具"
+  ],
+  [
    "Hirudo",
    "蚂蟥"
   ],
@@ -7550,8 +9502,24 @@
    "脚底抹油"
   ],
   [
+   "Hitman's Hoard",
+   "杀意贮藏"
+  ],
+  [
+   "Hitman's Opportunity",
+   "杀意乘势"
+  ],
+  [
+   "Hoard",
+   "贮藏"
+  ],
+  [
    "Hobbled Dragon Key",
    "蹒跚龙钥"
+  ],
+  [
+   "Hold to reject Omikuji : |TIME|",
+   "长按以放弃此御神签：|TIME|"
   ],
   [
    "Hollow Point",
@@ -7568,6 +9536,18 @@
   [
    "Homing Fang",
    "连牙追袭"
+  ],
+  [
+   "Hoplite",
+   "重装步兵"
+  ],
+  [
+   "Hoplite Virtue",
+   "重兵圣德"
+  ],
+  [
+   "Horizontal Spread",
+   "水平扩散"
   ],
   [
    "Hornet Strike",
@@ -7642,6 +9622,14 @@
    "巡猎者徽章"
   ],
   [
+   "Hunter's Mantra",
+   "猎者密咒"
+  ],
+  [
+   "Hunter's Rearmament",
+   "猎人重装"
+  ],
+  [
    "Huntress Bundle",
    "女猎手组合包"
   ],
@@ -7656,6 +9644,10 @@
   [
    "Hushed Invisibility",
    "静谧无踪"
+  ],
+  [
+   "Hwn",
+   "万圣节"
   ],
   [
    "Hyacinth Blue",
@@ -7787,11 +9779,19 @@
   ],
   [
    "Ice",
+   "寒冰"
+  ],
+  [
+   "Ice",
    "寒冰色"
   ],
   [
    "Ice FX on Bullet Jump",
    "旋身飞跃时产生冰冻特效"
+  ],
+  [
+   "Ice Quill",
+   "冰刺"
   ],
   [
    "Ice Spring",
@@ -7898,12 +9898,32 @@
    "浴火献祭"
   ],
   [
+   "Immolation Meter",
+   "浴火献祭计量表"
+  ],
+  [
+   "Immolation Meter On Cast",
+   "浴火献祭施放计量表"
+  ],
+  [
    "Immortal Skin Bundle",
    "不朽外观组合包"
   ],
   [
+   "Immortality Cooldown",
+   "免死效果冷却时间"
+  ],
+  [
+   "Immortality Duration",
+   "免死效果持续时间"
+  ],
+  [
    "Impaler Munitions",
    "穿刺弹药"
+  ],
+  [
+   "Impaler's Ferocity",
+   "穿刺者的凶猛"
   ],
   [
    "Impenetrable Offense",
@@ -7940,6 +9960,18 @@
   [
    "Impetus Prime Syandana",
    "动力 Prime 披饰"
+  ],
+  [
+   "Implosion Damage",
+   "内爆伤害"
+  ],
+  [
+   "Implosion Range",
+   "内爆范围"
+  ],
+  [
+   "Imprint of |NAME|",
+   "|NAME| 的印记"
   ],
   [
    "Imugi Prime Chest Plate",
@@ -8006,16 +10038,76 @@
    "Inaros Prime 系统"
   ],
   [
+   "Incarnon Catalyst",
+   "灵化触媒"
+  ],
+  [
+   "Incarnon Efficiency",
+   "灵化效率"
+  ],
+  [
    "Incarnon Form",
    "灵化形态"
+  ],
+  [
+   "Incarnon Imago",
+   "灵化意象"
+  ],
+  [
+   "Incarnon Resilience",
+   "灵化韧性"
+  ],
+  [
+   "Incendiary Ballistic Enhancer",
+   "燃烧射弹强化器"
+  ],
+  [
+   "Incendiary Builder",
+   "燃烧生成器"
   ],
   [
    "Incendiary Coat",
    "燃烧外壳"
   ],
   [
+   "Inciting Incident",
+   "导火索"
+  ],
+  [
+   "Increase the range of your Avalanche.",
+   "增加雪崩的范围。"
+  ],
+  [
+   "Increased Headshot Damage after consecutive Headshots",
+   "连续爆头后，增加爆头伤害"
+  ],
+  [
+   "Increased Health and Healing",
+   "提升生命值与治愈效果"
+  ],
+  [
+   "Increased Melee Combo Count Chance after Finisher",
+   "终结攻击后，增加近战连击数几率"
+  ],
+  [
+   "Increased Movement Speed",
+   "提升移动速度"
+  ],
+  [
+   "Increased Power and Regeneration",
+   "提升能量上限与能量恢复效果"
+  ],
+  [
+   "Increased Shields and Recharge",
+   "提升护盾值与护盾恢复效果"
+  ],
+  [
    "Incubator Power Core",
    "孵化器能量核心"
+  ],
+  [
+   "Infected",
+   "受感染"
   ],
   [
    "Infected Clip",
@@ -8035,7 +10127,15 @@
   ],
   [
    "Inferno",
+   "地狱"
+  ],
+  [
+   "Inferno",
    "地狱烈焰"
+  ],
+  [
+   "Infernum",
+   "炼狱"
   ],
   [
    "Infested Black",
@@ -8062,12 +10162,40 @@
    "渗透"
   ],
   [
+   "Infused Shots",
+   "注能射击"
+  ],
+  [
+   "Inkblot Duration",
+   "墨蚀持续时间"
+  ],
+  [
    "Innodem",
    "清刚"
   ],
   [
    "Insatiable",
    "不竭贪婪"
+  ],
+  [
+   "Insect",
+   "昆虫"
+  ],
+  [
+   "Inspiration",
+   "鼓舞"
+  ],
+  [
+   "Inspiring Execution",
+   "鼓舞处决"
+  ],
+  [
+   "Instinctive Posture",
+   "本能姿势"
+  ],
+  [
+   "Insufficient Judgments",
+   "审判不足"
   ],
   [
    "Insulation",
@@ -8090,6 +10218,10 @@
    "内部出血"
   ],
   [
+   "Internal Cooldown",
+   "内部冷却时间"
+  ],
+  [
    "Intrepid Stand",
    "无畏之战"
   ],
@@ -8102,16 +10234,48 @@
    "侦察"
   ],
   [
+   "Invigorated",
+   "活跃"
+  ],
+  [
    "Invisibility",
    "隐形"
+  ],
+  [
+   "Invisibility for 30 seconds",
+   "隐身 30 秒"
+  ],
+  [
+   "Invulnerability Bonus",
+   "无敌加成"
+  ],
+  [
+   "Invulnerability Duration Boost",
+   "无敌持续时间加成"
+  ],
+  [
+   "Invulnerability Duration Cap",
+   "无敌持续时间上限"
+  ],
+  [
+   "Invulnerable for 30 seconds",
+   "无敌 30 秒"
   ],
   [
    "Ion Infusion",
    "离子注入"
   ],
   [
+   "Iron Jab",
+   "神针突刺"
+  ],
+  [
    "Iron Phoenix",
    "钢铁凤凰"
+  ],
+  [
+   "Iron Renewal",
+   "钢铁再生"
   ],
   [
    "Iron Shrapnel",
@@ -8346,12 +10510,24 @@
    "裁定点数"
   ],
   [
+   "Judgment",
+   "审判"
+  ],
+  [
+   "Judgment Chance",
+   "审判几率"
+  ],
+  [
    "Jugulus Barbs",
    "喉骨刃者 倒刺"
   ],
   [
    "Jugulus Carapace",
    "喉骨刃者 壳甲"
+  ],
+  [
+   "Jugulus Set Bonus",
+   "喉骨刃者 Mod 组合加成"
   ],
   [
    "Jugulus Spines",
@@ -8418,6 +10594,10 @@
    "喀婆萨 Prime 毛皮花纹"
   ],
   [
+   "Kavasa Prime Gene-Masking Kit",
+   "喀婆萨 Prime 基因伪装包"
+  ],
+  [
    "Kavasa Prime Kubrow Armor",
    "喀婆萨 Prime 库狛护甲"
   ],
@@ -8436,6 +10616,10 @@
   [
    "Kavat Gene-Masking Kit",
    "库娃基因伪装包"
+  ],
+  [
+   "Kavat Gene-Matter",
+   "库娃基因物质"
   ],
   [
    "Kavat Genetic Code",
@@ -8586,12 +10770,36 @@
    "Ki'Teer 披饰"
   ],
   [
+   "Kill Joy",
+   "杀戮快意"
+  ],
+  [
    "Kill Switch",
    "屠戮换弹"
   ],
   [
+   "Killer Generator",
+   "杀手生成器"
+  ],
+  [
    "Killing Blow",
    "一击必杀"
+  ],
+  [
+   "Kinbound Gunslinger",
+   "胞绊 神枪"
+  ],
+  [
+   "Kinbound Hornet Strike",
+   "胞绊 黄蜂螫刺"
+  ],
+  [
+   "Kinetic Baffle",
+   "动能隔档"
+  ],
+  [
+   "Kinetic Battle",
+   "动能战斗"
   ],
   [
    "Kinetic Collision",
@@ -8600,6 +10808,14 @@
   [
    "Kinetic Diversion",
    "动力转移"
+  ],
+  [
+   "Kinetic Harmony",
+   "动能协调"
+  ],
+  [
+   "Kinetic Killer",
+   "动能杀手"
   ],
   [
    "Kinetic Plating",
@@ -8612,6 +10828,18 @@
   [
    "Kinetic Siphon Trap",
    "动能吸收陷阱"
+  ],
+  [
+   "King's Gambit",
+   "帝王棋局"
+  ],
+  [
+   "Kit",
+   "寒冰"
+  ],
+  [
+   "Kitgun",
+   "组合枪"
   ],
   [
    "Knell",
@@ -8690,6 +10918,10 @@
    "珂普拉绑腿"
   ],
   [
+   "Koppra Operator Suit Bundle",
+   "珂普拉指挥官套装组合包"
+  ],
+  [
    "Koppra Sleeves",
    "珂普拉袖件"
   ],
@@ -8708,6 +10940,18 @@
   [
    "Korumm",
    "雷霆暴君"
+  ],
+  [
+   "Kotinos Prime Chest Armor",
+   "橄榄枝 Prime 胸甲"
+  ],
+  [
+   "Kotinos Prime Leg Armor",
+   "橄榄枝 Prime 腿甲"
+  ],
+  [
+   "Kotinos Prime Pauldron",
+   "橄榄枝 Prime 护肩"
   ],
   [
    "Koumei Chassis",
@@ -8786,6 +11030,10 @@
    "皇家拐刃 Prime 握柄"
   ],
   [
+   "Kubrow",
+   "库狛"
+  ],
+  [
    "Kubrow Egg",
    "库狛蛋"
   ],
@@ -8816,6 +11064,38 @@
   [
    "Kullervo Helmet",
    "Kullervo 头盔"
+  ],
+  [
+   "Kullervo Prime Armor",
+   "Kullervo Prime 护甲"
+  ],
+  [
+   "Kullervo Prime Baneful Blades",
+   "Kullervo Prime 灾刃"
+  ],
+  [
+   "Kullervo Prime Chassis",
+   "Kullervo Prime 机体"
+  ],
+  [
+   "Kullervo Prime Combined Armor",
+   "Kullervo Prime 联合护甲"
+  ],
+  [
+   "Kullervo Prime Helmet",
+   "Kullervo Prime 头盔"
+  ],
+  [
+   "Kullervo Prime Neuroptics",
+   "Kullervo Prime 头部神经光元"
+  ],
+  [
+   "Kullervo Prime Skin",
+   "Kullervo Prime 外观"
+  ],
+  [
+   "Kullervo Prime Systems",
+   "Kullervo Prime 系统"
   ],
   [
    "Kullervo Skin",
@@ -8978,8 +11258,16 @@
    "悲痛之刃 轻蔑外观"
   ],
   [
+   "Laenta Prime Syandana",
+   "罪偿 Prime 披饰"
+  ],
+  [
    "Laetum",
    "奏凯"
+  ],
+  [
+   "Landing Dragon",
+   "天降飞龙"
   ],
   [
    "Landslide",
@@ -9014,6 +11302,10 @@
    "天青石解毒剂"
   ],
   [
+   "Lapis Antitoxin Formula",
+   "天青石解毒剂配方"
+  ],
+  [
    "Larkspur",
    "翠雀"
   ],
@@ -9042,6 +11334,10 @@
    "幼体爆发"
   ],
   [
+   "Laser Deflection",
+   "激光折射"
+  ],
+  [
    "Laser Rifle",
    "激光步枪"
   ],
@@ -9054,6 +11350,10 @@
    "盘旋鞭笞"
   ],
   [
+   "Lashing Forward",
+   "连环抽击"
+  ],
+  [
    "Last Herald",
    "终末使者"
   ],
@@ -9064,6 +11364,10 @@
   [
    "Lasting Sting",
    "未完之刺"
+  ],
+  [
+   "Latch Duration",
+   "攀附持续时间"
   ],
   [
    "Lato",
@@ -9094,8 +11398,16 @@
    "拉托·破坏者"
   ],
   [
+   "Lato Vandal Conclave Skin",
+   "拉托 破坏者 武形秘仪外观"
+  ],
+  [
    "Lato Vandal Day of the Dead Skin",
    "拉托·破坏者 亡灵节外观"
+  ],
+  [
+   "Lato Variant",
+   "拉托 变体"
   ],
   [
    "Latron",
@@ -9116,6 +11428,14 @@
   [
    "Latron Wraith",
    "拉特昂·亡魂"
+  ],
+  [
+   "Launch Pad",
+   "发射台"
+  ],
+  [
+   "Launching Spring",
+   "升龙拳"
   ],
   [
    "Lavos Chassis",
@@ -9166,8 +11486,20 @@
    "Lavos 系统"
   ],
   [
+   "Layer limit reached.",
+   "已达到图层上限"
+  ],
+  [
+   "LAYERS",
+   "图层"
+  ],
+  [
    "Leaded Gas",
    "毒气铅弹"
+  ],
+  [
+   "Leaping Slash",
+   "跃动切割"
   ],
   [
    "Lecta",
@@ -9202,8 +11534,16 @@
    "棱晶 江户左肩甲"
   ],
   [
+   "Legendary Core",
+   "传说核心"
+  ],
+  [
    "Lenz",
    "楞次弓"
+  ],
+  [
+   "Lephantis Nav Coordinate",
+   "雷凡魔像导航坐标"
   ],
   [
    "Lepus Headgear",
@@ -9214,6 +11554,14 @@
    "病变"
   ],
   [
+   "Lethal Impetus",
+   "致命动力"
+  ],
+  [
+   "Lethal Lance",
+   "致命穿刺"
+  ],
+  [
    "Lethal Momentum",
    "致命动量"
   ],
@@ -9222,8 +11570,16 @@
    "致命后裔"
   ],
   [
+   "Lethal Rearmament",
+   "致命重装"
+  ],
+  [
    "Lethal Torrent",
    "致命洪流"
+  ],
+  [
+   "Leviathan",
+   "祸元巨兽"
   ],
   [
    "Lex",
@@ -9242,6 +11598,14 @@
    "雷克斯 Prime"
   ],
   [
+   "Lex Talionis",
+   "以牙还牙"
+  ],
+  [
+   "Lex Variant",
+   "雷克斯 变体"
+  ],
+  [
    "Lich Token",
    "玄骸印记"
   ],
@@ -9250,8 +11614,24 @@
    "埋伏射击"
   ],
   [
+   "Life Eater",
+   "噬魂七星阵"
+  ],
+  [
    "Life Strike",
    "生命打击"
+  ],
+  [
+   "Life Support Capsule",
+   "维生装置"
+  ],
+  [
+   "Lifegiver",
+   "赋生者"
+  ],
+  [
+   "Light Clip",
+   "轻型弹匣"
   ],
   [
    "Light Verse",
@@ -9280,6 +11660,10 @@
   [
    "Lightning Rod",
    "避雷针"
+  ],
+  [
+   "Lightweight",
+   "轻量级"
   ],
   [
    "Limbo Agile Animation Set",
@@ -9358,6 +11742,10 @@
    "Limbo 定理"
   ],
   [
+   "Lingering Judgment",
+   "恒久审判"
+  ],
+  [
    "Lingering Torment",
    "恒久折磨"
   ],
@@ -9383,7 +11771,7 @@
   ],
   [
    "Liset Day of the Dead Skin",
-   "Liset亡灵节外观"
+   "Liset 亡灵节外观"
   ],
   [
    "Liset Hellkite Skin",
@@ -9434,12 +11822,20 @@
    "Liset 羽冠外观"
   ],
   [
+   "Lith Relic",
+   "古纪遗物"
+  ],
+  [
    "Little Helper Hat",
    "小精灵帽"
   ],
   [
    "Live Wire",
    "火线电击"
+  ],
+  [
+   "Lizzie",
+   "丽兹"
   ],
   [
    "Loaded Capacity",
@@ -9454,8 +11850,16 @@
    "填弹上膛"
   ],
   [
+   "Locust Helmet Conversion",
+   "蝗虫 头盔转换"
+  ],
+  [
    "Lohk Canticle",
    "Lohk 颂歌"
+  ],
+  [
+   "Lohk Surge",
+   "虚空泉脉"
   ],
   [
    "Loka Brown",
@@ -9582,6 +11986,18 @@
    "Loki 诈欺头盔"
   ],
   [
+   "Lone Blade",
+   "孤刃"
+  ],
+  [
+   "Lone Enforcer",
+   "孤胆执法者"
+  ],
+  [
+   "Lone Gun",
+   "孤枪"
+  ],
+  [
    "Loose Chamber",
    "松弛枪膛"
   ],
@@ -9600,6 +12016,14 @@
   [
    "Looter",
    "搜刮者"
+  ],
+  [
+   "Lorak",
+   "落书"
+  ],
+  [
+   "Lost Spirit",
+   "迷失的灵魂"
   ],
   [
    "Lotus Balance Glyph",
@@ -9642,6 +12066,10 @@
    "Lotus 白"
   ],
   [
+   "Loyal Blades",
+   "忠诚之刃"
+  ],
+  [
    "Loyal Companion",
    "忠实搭档"
   ],
@@ -9658,8 +12086,16 @@
    "镇静"
   ],
   [
+   "Lunar Pitcher Extract",
+   "月之猪笼草萃取物"
+  ],
+  [
    "Lunskee Glyph",
    "Lunskee 浮印"
+  ],
+  [
+   "Lycath",
+   "莱卡斯"
   ],
   [
    "Lycath's Hunt",
@@ -9692,6 +12128,10 @@
   [
    "Macro Thymoid",
    "巨匣 抑脓"
+  ],
+  [
+   "Madurai Focus",
+   "Madurai 专精"
   ],
   [
    "Madurai Lens",
@@ -9740,6 +12180,10 @@
   [
    "Mag Gauss Helmet",
    "Mag 高斯头盔"
+  ],
+  [
+   "Mag Gauss Helmet Conversion",
+   "Mag 高斯头盔转换"
   ],
   [
    "Mag Glyph",
@@ -9818,6 +12262,10 @@
    "Mag Prime 头盔"
   ],
   [
+   "Mag Skin Upgrade",
+   "Mag 外观升级"
+  ],
+  [
    "Mag Toroidal Helmet",
    "Mag 环状头盔"
   ],
@@ -9848,6 +12296,10 @@
   [
    "Magma Chamber",
    "熔岩弹膛"
+  ],
+  [
+   "Magnetic Wave",
+   "磁力音浪"
   ],
   [
    "Magnetic Welt",
@@ -9990,8 +12442,16 @@
    "Lotus 的斗篷"
   ],
   [
+   "Many Tears",
+   "大卸八块"
+  ],
+  [
    "Mara Detron",
    "苦痛·德特昂"
+  ],
+  [
+   "Marathon",
+   "马拉松"
   ],
   [
    "Marelok",
@@ -10010,6 +12470,10 @@
    "兽之印记"
   ],
   [
+   "Marked",
+   "标记"
+  ],
+  [
    "Marked for Death",
    "死亡标记"
   ],
@@ -10018,16 +12482,48 @@
    "标记目标"
   ],
   [
+   "Marksman's Focus",
+   "善射之焦"
+  ],
+  [
+   "Marksman's Gain",
+   "善射之获"
+  ],
+  [
+   "Marksman's Hand",
+   "善射之手"
+  ],
+  [
    "Mars Red",
    "火星红"
+  ],
+  [
+   "Martial Defense",
+   "防卫武术"
   ],
   [
    "Martial Fury",
    "狂暴尚武"
   ],
   [
+   "Martial Hornet Strike",
+   "战略 黄蜂螫刺"
+  ],
+  [
+   "Martial Point Blank",
+   "战略 抵近射击"
+  ],
+  [
+   "Martial Serration",
+   "战略 膛线"
+  ],
+  [
    "Masem Earpieces",
    "Masem 耳饰"
+  ],
+  [
+   "Mass Resist",
+   "多重抗性"
   ],
   [
    "Mass Vitrify",
@@ -10070,16 +12566,76 @@
    "大师徽章"
   ],
   [
+   "Master's Flourish",
+   "大师之花"
+  ],
+  [
+   "Master's Shatter",
+   "大师之碎"
+  ],
+  [
    "Master's Summons",
    "主人的召唤"
+  ],
+  [
+   "Mastery Sigil",
+   "精通段位纹章"
   ],
   [
    "Maul",
    "捶击"
   ],
   [
+   "Mauler's Magazine",
+   "击手的弹匣"
+  ],
+  [
    "Mausolon",
    "惩戒者"
+  ],
+  [
+   "Max Antennas",
+   "最大天线数"
+  ],
+  [
+   "Max Bounces",
+   "最大反弹次数"
+  ],
+  [
+   "Max Health Damage",
+   "最大生命值伤害"
+  ],
+  [
+   "Max Jade Lights",
+   "翠玉之光上限"
+  ],
+  [
+   "Max Light's Judgment",
+   "最多圣光审判"
+  ],
+  [
+   "Max Packs",
+   "最大弹药包数"
+  ],
+  [
+   "Max Projectiles",
+   "投射物上限"
+  ],
+  [
+   "Max Scuttlers",
+   "急行蛛上限"
+  ],
+  [
+   "Max Threads",
+   "最大丝线数"
+  ],
+  [
+   "Max Weapon Damage Buff",
+   "最大武器伤害增益"
+  ],
+  [
+   "Max Webs",
+   "最大蛛网数"
   ],
   [
    "Maximum Capacity",
@@ -10126,8 +12682,24 @@
    "近战"
   ],
   [
+   "Melee Arcane",
+   "近战赋能"
+  ],
+  [
    "MELEE ARCANE ADAPTER",
    "近战武器赋能槽连接器"
+  ],
+  [
+   "Melee Attack Speed",
+   "近战攻击速度"
+  ],
+  [
+   "Melee Counter lasts |DURATION|% longer.",
+   "近战连击判定时间延长 |DURATION|%。"
+  ],
+  [
+   "Melee Critical Damage",
+   "近战暴击伤害"
   ],
   [
    "Melee Guidance",
@@ -10138,8 +12710,16 @@
    "非凡技巧"
   ],
   [
+   "Melee Shadow's Trinity",
+   "近战武器影子三重奏"
+  ],
+  [
    "Melia Sugatra",
    "栋之坠饰"
+  ],
+  [
+   "Memory Crypto Fragment",
+   "记忆加密碎片"
   ],
   [
    "Mend & Maim",
@@ -10154,8 +12734,16 @@
    "治愈玻片"
   ],
   [
+   "Menticide Helmet Conversion",
+   "灭神 头盔转换"
+  ],
+  [
    "Mentor's Legacy",
    "师传秘技"
+  ],
+  [
+   "Mercenary Chamber",
+   "佣兵枪膛"
   ],
   [
    "Merciless Gunfight",
@@ -10168,6 +12756,10 @@
   [
    "Mercy's Kiss",
    "仁慈之吻"
+  ],
+  [
+   "Meridian Helmet Conversion",
+   "经络 头盔转换"
   ],
   [
    "Merle Fur Pattern",
@@ -10286,6 +12878,10 @@
    "催眠外表"
   ],
   [
+   "Meso Relic",
+   "前纪遗物"
+  ],
+  [
    "Metal Auger",
    "合金钻头"
   ],
@@ -10318,6 +12914,10 @@
    "谐韵节拍"
   ],
   [
+   "Metronome Audio",
+   "谐韵节拍音效"
+  ],
+  [
    "Miasma",
    "瘴气"
   ],
@@ -10328,6 +12928,10 @@
   [
    "Mind Freak",
    "精神狂怒"
+  ],
+  [
+   "Mind Haze",
+   "精神迷雾"
   ],
   [
    "Minelayer",
@@ -10410,6 +13014,18 @@
    "米尔"
   ],
   [
+   "Mirror horizontally",
+   "水平镜像"
+  ],
+  [
+   "Mirror vertically",
+   "垂直镜像"
+  ],
+  [
+   "Mirrored Spike",
+   "虚象贯刺"
+  ],
+  [
    "Misa Prime Syandana",
    "弥撒 Prime 披饰"
   ],
@@ -10418,12 +13034,28 @@
    "顽皮"
   ],
   [
+   "Missile Gain Multiplier",
+   "导弹增加间隔"
+  ],
+  [
    "Miter",
    "米特尔"
   ],
   [
    "Miter Incarnon Genesis",
    "米特尔灵化之源"
+  ],
+  [
+   "Mitosid Carapace",
+   "分裂体 壳甲"
+  ],
+  [
+   "Mitosid Claws",
+   "分裂体 利爪"
+  ],
+  [
+   "Mitosid Viscera",
+   "分裂体 脏器"
   ],
   [
    "Mittahk Prime Chest Plate",
@@ -10446,6 +13078,14 @@
    "MK1-布莱顿"
   ],
   [
+   "MK1-Fang",
+   "MK1-狼牙"
+  ],
+  [
+   "MK1-Fragor",
+   "MK1-重击巨锤"
+  ],
+  [
    "MK1-Furax",
    "MK1-弗拉克斯"
   ],
@@ -10458,8 +13098,20 @@
    "MK1-苦无"
   ],
   [
+   "MK1-Latron",
+   "MK1-拉特昂"
+  ],
+  [
+   "MK1-Lex",
+   "MK1-雷克斯"
+  ],
+  [
    "MK1-Paris",
    "MK1-帕里斯"
+  ],
+  [
+   "MK1-Skana",
+   "MK1-空刃"
   ],
   [
    "MK1-Strun",
@@ -10480,6 +13132,10 @@
   [
    "Mod Drop Chance Booster",
    "Mod 掉落几率加成"
+  ],
+  [
+   "MOD Found:",
+   "发现模组:"
   ],
   [
    "Mod Fuser",
@@ -10522,6 +13178,10 @@
    "重大连结"
   ],
   [
+   "Monkey Luck",
+   "吉猴之运"
+  ],
+  [
    "Moon and Sun Glyph",
    "月与日浮印"
   ],
@@ -10532,6 +13192,22 @@
   [
    "Moon Leader Emblem",
    "月之领导者徽章"
+  ],
+  [
+   "Moonlight Dragonlily Extract",
+   "月光龙百合萃取物"
+  ],
+  [
+   "Moonlight Jadeleaf Extract",
+   "月光玉叶萃取物"
+  ],
+  [
+   "Moonlight Threshcone Extract",
+   "月光去壳毬果萃取物"
+  ],
+  [
+   "Moonrise Velocity",
+   "皎月速升"
   ],
   [
    "Morgha",
@@ -10550,8 +13226,16 @@
    "垂死挣扎"
   ],
   [
+   "Mortar Status Chance",
+   "迫击炮触发几率"
+  ],
+  [
    "Mortos Binds",
    "死亡枷锁"
+  ],
+  [
+   "Mortos Prime Binds",
+   "死亡枷锁 Prime"
   ],
   [
    "Moth Syandana Pack",
@@ -10578,8 +13262,32 @@
    "山之领导者徽章"
   ],
   [
+   "Mountain's Chisel",
+   "泰山錾"
+  ],
+  [
    "Mountain's Edge",
    "山之锋芒"
+  ],
+  [
+   "Mounting Avalanche",
+   "递增式雪崩"
+  ],
+  [
+   "Mounting Momentum",
+   "装载动能"
+  ],
+  [
+   "Move Speed Aura Mod",
+   "移动速度型光环 Mod"
+  ],
+  [
+   "Munitions Grit",
+   "实弹胆魄"
+  ],
+  [
+   "Muscle",
+   "膂力"
   ],
   [
    "Mutagen Mass",
@@ -10591,11 +13299,11 @@
   ],
   [
    "Mutalist Alad V Assassinate",
-   "异融 Alad V 刺杀"
+   "异融阿拉德 V 刺杀"
   ],
   [
    "Mutalist Alad V Nav Coordinate",
-   "异融 Alad V 导航坐标"
+   "异融阿拉德 V 导航坐标"
   ],
   [
    "Mutalist Cernos",
@@ -10614,12 +13322,24 @@
    "异融量子枪"
   ],
   [
+   "Mutation",
+   "突变适性"
+  ],
+  [
+   "Mutation Stack Chance",
+   "突变适性几率"
+  ],
+  [
    "Muzzle Flash",
    "枪口闪焰"
   ],
   [
    "Mystic Bond",
    "神秘连结"
+  ],
+  [
+   "Mystic Core",
+   "神秘核心"
   ],
   [
    "Mythic Balance Glyph",
@@ -10688,6 +13408,10 @@
   [
    "Napalm Grenades",
    "凝固汽油榴弹"
+  ],
+  [
+   "Naramon Focus",
+   "Naramon 专精"
   ],
   [
    "Naramon Lens",
@@ -10826,8 +13550,16 @@
    "殁世 Prime 复生头罩"
   ],
   [
+   "Necramech Slot",
+   "殁世机甲槽位"
+  ],
+  [
    "Necrophagic Vigor",
    "噬尸活力"
+  ],
+  [
+   "Need Constellation Star",
+   "需要众星"
   ],
   [
    "Nef Anyo Glyph",
@@ -10926,8 +13658,16 @@
    "莲花披饰"
   ],
   [
+   "Nemesis",
+   "克星"
+  ],
+  [
    "Nemesis Complete Bundle",
    "复仇者完全组合包"
+  ],
+  [
+   "Neo Relic",
+   "中纪遗物"
   ],
   [
    "Nepheri",
@@ -10954,6 +13694,10 @@
    "神经元"
   ],
   [
+   "Neurotoxin",
+   "神经毒素"
+  ],
+  [
    "Neurovyre Prime Syandana",
    "灵噬 Prime 披饰"
   ],
@@ -10976,6 +13720,10 @@
   [
    "New Loka Glyph",
    "新世间浮印"
+  ],
+  [
+   "Next Ability Bonus at |RANK|",
+   "下一个技能加成在 |RANK|"
   ],
   [
    "Nexus Fur Pattern",
@@ -11036,6 +13784,10 @@
   [
    "Nezha Prime Systems",
    "Nezha Prime 系统"
+  ],
+  [
+   "Nidri",
+   "义决"
   ],
   [
    "Nidus Agile Animation Set",
@@ -11170,6 +13922,10 @@
    "侍刃「龙」外观"
   ],
   [
+   "Nikana Variant",
+   "侍刃 变体"
+  ],
+  [
    "Nikanas",
    "侍刃"
   ],
@@ -11186,6 +13942,10 @@
    "尼曼迪 Prime 肩甲"
   ],
   [
+   "Nimble Scythe",
+   "敏捷镰刀"
+  ],
+  [
    "Ninkondi",
    "降灵追猎者"
   ],
@@ -11200,6 +13960,10 @@
   [
    "Ninkondi Prime Handle",
    "降灵追猎者 Prime 握柄"
+  ],
+  [
+   "Nira Set Bonus",
+   "混沌蛇主 Mod 组合加成"
   ],
   [
    "Nira's Anguish",
@@ -11234,6 +13998,10 @@
    "有去无回"
   ],
   [
+   "No Stance Mod Installed",
+   "未安装近战架式 Mod"
+  ],
+  [
    "Noble Cadence",
    "高贵踏频"
   ],
@@ -11244,6 +14012,18 @@
   [
    "Noctua Swarm",
    "夜枭群袭"
+  ],
+  [
+   "Nocturne",
+   "夜曲"
+  ],
+  [
+   "Nocturne Progress",
+   "夜曲进度"
+  ],
+  [
+   "Noise Arrow",
+   "喧扰之箭"
   ],
   [
    "Nokko Chassis",
@@ -11280,6 +14060,18 @@
   [
    "Nourish",
    "消化滋养"
+  ],
+  [
+   "Nourished Armor",
+   "滋养护甲"
+  ],
+  [
+   "Nourished Energy",
+   "滋养能量"
+  ],
+  [
+   "Nourished Strike",
+   "滋养打击"
   ],
   [
    "Nova Agile Animation Set",
@@ -11420,6 +14212,30 @@
   [
    "Null Star",
    "湮灭流星群"
+  ],
+  [
+   "Null-Shield Arrow",
+   "虚盾之箭"
+  ],
+  [
+   "Number of Charms",
+   "护符数量"
+  ],
+  [
+   "Number of Daggers",
+   "匕首数量"
+  ],
+  [
+   "Number of Fragments",
+   "碎片数量"
+  ],
+  [
+   "Number of Projectiles",
+   "投射物数量"
+  ],
+  [
+   "Number of Ricochets",
+   "弹射次数"
   ],
   [
    "Nunchaku",
@@ -11674,6 +14490,10 @@
    "气息疗愈"
   ],
   [
+   "Odonata",
+   "陨蜓"
+  ],
+  [
    "Odonata Obsidian Skin",
    "陨蜓黑曜石外观"
   ],
@@ -11742,6 +14562,10 @@
    "御神签"
   ],
   [
+   "Omikuji rejected",
+   "御神签已放弃"
+  ],
+  [
    "Omikuji's Fortune",
    "御神签运势"
   ],
@@ -11758,12 +14582,40 @@
    "全能 Forma 组合包"
   ],
   [
+   "On Headshot: |val|% Ammo Efficiency for 0.5s",
+   "爆头时，增加|val|%弹药效率持续0.5秒"
+  ],
+  [
+   "On Hit: increases Damage by |val|% for 0.3s",
+   "命中目标时可提升 |val|% 伤害，持续 0.3 秒。"
+  ],
+  [
+   "On Kill, |val| Health Regeneration for 5s",
+   "击杀时，5秒内获得 |val| 生命值再生。"
+  ],
+  [
+   "on Weak Point hits",
+   "命中弱点时"
+  ],
+  [
+   "One Point",
+   "破"
+  ],
+  [
    "Oni Prime Ephemera",
    "囫囵怪 Prime 幻纹"
   ],
   [
    "Onos",
    "赘骨"
+  ],
+  [
+   "Opera",
+   "歌剧戏曲"
+  ],
+  [
+   "Opera Progress",
+   "歌剧戏曲进度"
   ],
   [
    "Operator Suit Collection",
@@ -11810,6 +14662,10 @@
    "阴极轨道浮印"
   ],
   [
+   "Orbs 4x more effective for 60 seconds",
+   "在 60 秒内，补给球的效果提升为原来的 4 倍"
+  ],
+  [
    "Orcus Prime Mask",
    "亡神 Prime 面具"
   ],
@@ -11854,6 +14710,10 @@
    "镀金外观组合包"
   ],
   [
+   "Oro",
+   "奥罗金"
+  ],
+  [
    "Orokin",
    "奥罗金"
   ],
@@ -11882,6 +14742,30 @@
    "奥罗金遗迹 刺杀"
   ],
   [
+   "Orokin Derelict Capture",
+   "奥罗金遗迹 捕获"
+  ],
+  [
+   "Orokin Derelict Defense",
+   "奥罗金遗迹 防御"
+  ],
+  [
+   "Orokin Derelict Exterminate",
+   "奥罗金遗迹 歼灭"
+  ],
+  [
+   "Orokin Derelict Mobile Defense",
+   "奥罗金遗迹 移动防御"
+  ],
+  [
+   "Orokin Derelict Sabotage",
+   "奥罗金遗迹 破坏"
+  ],
+  [
+   "Orokin Derelict Survival",
+   "奥罗金遗迹 生存"
+  ],
+  [
    "Orokin Ducats",
    "奥罗金杜卡德金币"
   ],
@@ -11894,12 +14778,24 @@
    "奥罗金金"
   ],
   [
+   "Orokin Reach",
+   "奥罗金致远"
+  ],
+  [
    "Orokin Reactor",
    "奥罗金反应堆"
   ],
   [
    "Orokin Reactor & Acolyte Emblem",
    "奥罗金反应堆  &  追随者徽章"
+  ],
+  [
+   "Orokin Receptor",
+   "奥罗金接收器"
+  ],
+  [
+   "Orokin Upgrade Pack",
+   "奥罗金升级包"
   ],
   [
    "Orokin Void Key",
@@ -11950,6 +14846,14 @@
    "视野之外"
   ],
   [
+   "Over-Charge",
+   "超载充能"
+  ],
+  [
+   "Overcharge Blast",
+   "过载爆炸"
+  ],
+  [
    "Overcharge Detectors",
    "溢能感应"
   ],
@@ -11959,11 +14863,43 @@
   ],
   [
    "Overdrive",
+   "超载状态"
+  ],
+  [
+   "Overdrive",
    "超负荷"
+  ],
+  [
+   "Overdrive Bonus",
+   "超负荷加成"
+  ],
+  [
+   "Overdriver",
+   "超载激发"
   ],
   [
    "Overextended",
    "过度延展"
+  ],
+  [
+   "Overguard / Kill",
+   "超宏防护 / 击杀"
+  ],
+  [
+   "Overguard / Second",
+   "超宏防护 / 秒"
+  ],
+  [
+   "Overguard Steal",
+   "超宏防护窃取"
+  ],
+  [
+   "Overhand",
+   "过肩"
+  ],
+  [
+   "Overkill",
+   "致死剂量"
   ],
   [
    "Overpressured Rounds",
@@ -11978,8 +14914,16 @@
    "纵观全局"
   ],
   [
+   "Overwhelming Attrition",
+   "强袭损耗"
+  ],
+  [
    "Oxium",
    "奥席金属"
+  ],
+  [
+   "Oxylus Prime Skin",
+   "奥克绪罗斯 Prime 外观"
   ],
   [
    "Oxylus Skin",
@@ -11996,6 +14940,14 @@
   [
    "Pack Leader",
    "领袖"
+  ],
+  [
+   "Pack Tactics",
+   "狼群战术"
+  ],
+  [
+   "Pageflight",
+   "书页飞羽"
   ],
   [
    "Pain Points",
@@ -12030,8 +14982,20 @@
    "圣骑士组合包"
   ],
   [
+   "Paladin Virtue",
+   "骑士圣德"
+  ],
+  [
    "Palatine Pack",
    "伯爵包"
+  ],
+  [
+   "Palatine Rhino Pack",
+   "Rhino 华丽伯爵包"
+  ],
+  [
+   "Palatine Sigil",
+   "伯爵纹章"
   ],
   [
    "Palatine Syandana",
@@ -12122,6 +15086,14 @@
    "附肢寄生者 斑纹外观"
   ],
   [
+   "Paragon Essence",
+   "英豪本源"
+  ],
+  [
+   "Paragrimms",
+   "幽幽鹰"
+  ],
+  [
    "Parallax Scope",
    "视差瞄具"
   ],
@@ -12140,6 +15112,10 @@
   [
    "Parasitic Vitality",
    "寄生 生命力"
+  ],
+  [
+   "Parazon",
+   "灭骸之刃"
   ],
   [
    "Paris",
@@ -12170,12 +15146,20 @@
    "招架"
   ],
   [
+   "Parting Edge",
+   "分裂边缘"
+  ],
+  [
    "Partitioned Mallet",
    "分裂槌音"
   ],
   [
    "Paskan Crimson",
    "帕斯坎深红"
+  ],
+  [
+   "Pass Key",
+   "磁卡"
   ],
   [
    "Passionate Void Offering",
@@ -12246,6 +15230,10 @@
    "苦行加护"
   ],
   [
+   "Pendragon Helmet Conversion",
+   "潘德拉冈 头盔转换"
+  ],
+  [
    "Pennant",
    "尖幡"
   ],
@@ -12294,8 +15282,16 @@
    "月面狂风 枪托"
   ],
   [
+   "Permanent Perforation",
+   "永久穿刺"
+  ],
+  [
    "Perpetual Agony",
    "永恒苦痛"
+  ],
+  [
+   "Perpetual Vortex",
+   "永动旋涡"
   ],
   [
    "Perrin Blue",
@@ -12308,6 +15304,10 @@
   [
    "Perspicacity",
    "洞察力"
+  ],
+  [
+   "Petrified Bulwark",
+   "石化壁垒"
   ],
   [
    "Petrify",
@@ -12350,6 +15350,10 @@
    "魅影相位军团"
   ],
   [
+   "Phased",
+   "定相"
+  ],
+  [
    "Phenmor",
    "凤殁"
   ],
@@ -12360,6 +15364,10 @@
   [
    "Phobos Brown",
    "Phobos 棕"
+  ],
+  [
+   "Phoenix Helmet Conversion",
+   "凤凰 头盔转换"
   ],
   [
    "Phoenix Mod Pack",
@@ -12390,6 +15398,58 @@
    "体魄"
   ],
   [
+   "Pick up Auto Pistol",
+   "拾取自动手枪"
+  ],
+  [
+   "Pick up Bow",
+   "拾起弓"
+  ],
+  [
+   "Pick up Burst Pistol",
+   "拾取点射手枪"
+  ],
+  [
+   "Pick up Crossbow",
+   "拾起十字弓"
+  ],
+  [
+   "Pick up Full-Auto Shotgun",
+   "拾取全自动霰弹枪"
+  ],
+  [
+   "Pick up Pistol",
+   "拾取手枪"
+  ],
+  [
+   "Pick up Rifle",
+   "拾取步枪"
+  ],
+  [
+   "Pick up Semi-Auto Rifle",
+   "拾取半自动步枪"
+  ],
+  [
+   "Pick up Shotgun",
+   "拾取霰弹枪"
+  ],
+  [
+   "Pick up Sniper Rifle",
+   "拾起狙击步枪"
+  ],
+  [
+   "Pick up Thrown Weapon",
+   "捡起被扔出去的武器"
+  ],
+  [
+   "Pick up |ITEM_NAME|",
+   "拾取 |ITEM_NAME|"
+  ],
+  [
+   "Picked Up Antiserum Charge",
+   "拾起抗血清药剂"
+  ],
+  [
    "Piercing Caliber",
    "穿甲口径"
   ],
@@ -12410,6 +15470,10 @@
    "刺骨战吼"
   ],
   [
+   "Piercing Stature",
+   "穿刺之姿"
+  ],
+  [
    "Piercing Step",
    "穿刺步伐"
   ],
@@ -12424,6 +15488,18 @@
   [
    "Pillage",
    "掠夺"
+  ],
+  [
+   "Pirouette",
+   "玄星"
+  ],
+  [
+   "Pistol",
+   "手枪"
+  ],
+  [
+   "Pistol (No Aoe)",
+   "手枪（无范围效果）"
   ],
   [
    "Pistol Acuity",
@@ -12462,8 +15538,24 @@
    "应急备案"
   ],
   [
+   "Planting Widow",
+   "厄运祸根"
+  ],
+  [
+   "Plasma",
+   "等离子"
+  ],
+  [
+   "Plasma Ammo",
+   "等离子弹药"
+  ],
+  [
    "Plasma Grenade",
    "等离子手雷"
+  ],
+  [
+   "Plasma Grenade Builder",
+   "等离子手雷制造器"
   ],
   [
    "Plasma Sword",
@@ -12478,6 +15570,10 @@
    "户外写生"
   ],
   [
+   "Plentiful Mayhem",
+   "丰饶混乱"
+  ],
+  [
    "Plinx",
    "漫射者"
   ],
@@ -12490,6 +15586,10 @@
    "劫掠"
   ],
   [
+   "Point Attraction",
+   "弱点吸引"
+  ],
+  [
    "Point Blank",
    "抵近射击"
   ],
@@ -12500,6 +15600,18 @@
   [
    "Pointed Wind",
    "尖锐之风"
+  ],
+  [
+   "Poise",
+   "沉着"
+  ],
+  [
+   "Poison Parasite",
+   "毒性寄生虫"
+  ],
+  [
+   "Poison Quill",
+   "毒刺"
   ],
   [
    "Poisonous Attitude Pack",
@@ -12520,6 +15632,10 @@
   [
    "Polearms",
    "长柄武器"
+  ],
+  [
+   "Polluted Outpost",
+   "被污染的前哨站"
   ],
   [
    "Polymer Bundle",
@@ -12546,12 +15662,32 @@
    "传送门肩甲"
   ],
   [
+   "Possess",
+   "支配"
+  ],
+  [
+   "POSTURE",
+   "姿态"
+  ],
+  [
+   "Posture Locked",
+   "形态未解锁"
+  ],
+  [
+   "Posture Mod can only be placed in Posture slot.",
+   "姿势 MOD 只能被放在姿势槽位。"
+  ],
+  [
    "Potent Pherliac Pods",
    "强效费洛髂荚囊"
   ],
   [
    "Pounce",
    "猛扑"
+  ],
+  [
+   "Power Cell",
+   "能量电池"
   ],
   [
    "Power Donation",
@@ -12566,6 +15702,10 @@
    "力量窜升"
   ],
   [
+   "Power of The Seven",
+   "七人众之力"
+  ],
+  [
    "Power of Three",
    "三幂之力"
   ],
@@ -12574,20 +15714,52 @@
    "奋力一掷"
   ],
   [
+   "Powercell",
+   "能量电池"
+  ],
+  [
    "Pox",
    "脓痘"
+  ],
+  [
+   "Practiced Aim",
+   "精湛瞄术"
+  ],
+  [
+   "Practiced Grip",
+   "熟练之握"
   ],
   [
    "Praedos",
    "双雄"
   ],
   [
+   "PRE",
+   "预览"
+  ],
+  [
    "Precision Intensify",
    "集中 聚精会神"
   ],
   [
+   "Precision Reload",
+   "精确装填"
+  ],
+  [
    "Precision Strike",
    "精准打击"
+  ],
+  [
+   "Precision's Payoff",
+   "精准回报"
+  ],
+  [
+   "Predator's Lurk",
+   "捕食者的潜伏"
+  ],
+  [
+   "Prelude of Might",
+   "力量前奏"
   ],
   [
    "Preparation",
@@ -12596,6 +15768,34 @@
   [
    "Preserving Shell",
    "封存护壳"
+  ],
+  [
+   "Press <ACTIVATE_ABILITY_0> to switch arrows",
+   "轻按 <ACTIVATE_ABILITY_0> 切换箭矢类型"
+  ],
+  [
+   "Press <ACTIVATE_ABILITY_0> to switch wisps",
+   "按下 <ACTIVATE_ABILITY_0> 来切换虚灵"
+  ],
+  [
+   "Press <ACTIVATE_ABILITY_1> to switch buffs",
+   "按下 <ACTIVATE_ABILITY_1> 来切换增益"
+  ],
+  [
+   "Press <ACTIVATE_ABILITY_1> to switch postures",
+   "按下<ACTIVATE_ABILITY_1>进行形态切换"
+  ],
+  [
+   "Press <ACTIVATE_ABILITY_1> to switch traps",
+   "按 <ACTIVATE_ABILITY_1> 来切换陷阱"
+  ],
+  [
+   "Press <ACTIVATE_ABILITY_2>",
+   "按下 <ACTIVATE_ABILITY_2>"
+  ],
+  [
+   "Press |CALLOUT| to cycle Final Verses.",
+   "按下 |CALLOUT| 以切换最终诗篇。"
   ],
   [
    "Pressure Point",
@@ -12634,6 +15834,10 @@
    "骄傲 握柄"
   ],
   [
+   "Primal Forces",
+   "原始之力"
+  ],
+  [
    "Primal Fury",
    "原始狂怒"
   ],
@@ -12654,6 +15858,14 @@
    "主要武器赋能槽连接器"
   ],
   [
+   "Primary Shadow's Trinity",
+   "主要武器影子三重奏"
+  ],
+  [
+   "Prime Glyph Pack",
+   "Prime 浮印包"
+  ],
+  [
    "Prime Gold",
    "Prime 金"
   ],
@@ -12672,6 +15884,10 @@
   [
    "Primed Animal Instinct",
    "动物本能 Prime"
+  ],
+  [
+   "Primed Automatic Trigger",
+   "自动扳机 Prime"
   ],
   [
    "Primed Bane of Corpus",
@@ -12760,6 +15976,10 @@
   [
    "Primed Electrified Barrel",
    "带电枪管 Prime"
+  ],
+  [
+   "Primed Energy Inversion",
+   "能量转化 Prime"
   ],
   [
    "Primed Expel Corpus",
@@ -13022,6 +16242,10 @@
    "棱晶·欧玛"
   ],
   [
+   "Prisma Orthos",
+   "棱晶·欧特鲁斯"
+  ],
+  [
    "Prisma Shade",
    "棱晶 阴影"
   ],
@@ -13050,6 +16274,10 @@
    "棱彩宝石"
   ],
   [
+   "Prismatic Gem Prime Decoration",
+   "棱彩宝石 Prime 装饰"
+  ],
+  [
    "Prize Kill",
    "杀戮奖励"
   ],
@@ -13064,6 +16292,38 @@
   [
    "Prodigal Credit Bundle",
    "挥霍套组"
+  ],
+  [
+   "Profit: <CREDITS>15,000",
+   "利润：<CREDITS>15,000"
+  ],
+  [
+   "Profit: <CREDITS>35,000",
+   "利润：<CREDITS>35,000"
+  ],
+  [
+   "Profit: <CREDITS>4,000",
+   "利润：<CREDITS>4,000"
+  ],
+  [
+   "Profit: <CREDITS>60,000",
+   "利润：<CREDITS>60,000"
+  ],
+  [
+   "Profit: <CREDITS>8,000",
+   "利润：<CREDITS>8,000"
+  ],
+  [
+   "Profit: <CREDITS>85,000",
+   "利润：<CREDITS>85,000"
+  ],
+  [
+   "Projectile Multiplier",
+   "投射物倍率"
+  ],
+  [
+   "Prolific Perforation",
+   "连环贯穿"
   ],
   [
    "Prolonged Paralysis",
@@ -13106,6 +16366,22 @@
    "保护"
   ],
   [
+   "Protect",
+   "护卫"
+  ],
+  [
+   "Protective",
+   "防卫"
+  ],
+  [
+   "Protector Blueprint",
+   "捍卫者蓝图"
+  ],
+  [
+   "Proton Defenses",
+   "质子 防御"
+  ],
+  [
    "Proton Jet",
    "质子 喷射"
   ],
@@ -13120,6 +16396,10 @@
   [
    "Prototype Shock Coils",
    "原型电击线圈"
+  ],
+  [
+   "Protracted Execution",
+   "持久处决"
   ],
   [
    "Prova",
@@ -13158,6 +16438,22 @@
    "脉动节瘤"
   ],
   [
+   "Pulse Damage",
+   "脉冲伤害"
+  ],
+  [
+   "Pulse Helmet Conversion",
+   "脉冲 头盔转换"
+  ],
+  [
+   "Pulse Rate",
+   "脉冲频率"
+  ],
+  [
+   "Pulverator",
+   "齑身粉骨"
+  ],
+  [
    "Pulverize",
    "肉弹碾压"
   ],
@@ -13166,8 +16462,16 @@
    "强力猛击"
   ],
   [
+   "Punishment",
+   "惩罚"
+  ],
+  [
    "Pupacyst",
    "毒囊骨茧"
+  ],
+  [
+   "Purchase Platinum",
+   "购买白金"
   ],
   [
    "Purgator 1",
@@ -13194,8 +16498,16 @@
    "净化烈焰"
   ],
   [
+   "Push",
+   "推"
+  ],
+  [
    "Push & Pull",
    "探推－挽拉"
+  ],
+  [
+   "Push Force",
+   "推力"
   ],
   [
    "Pyra Prime Syandana",
@@ -13234,6 +16546,10 @@
    "烟火"
   ],
   [
+   "Pyrotechnics Bonus",
+   "烟火加成"
+  ],
+  [
    "Qorvex Helmet",
    "Qorvex 头盔"
   ],
@@ -13248,6 +16564,10 @@
   [
    "Quaking Hand",
    "震动之拳"
+  ],
+  [
+   "Quaking Touch",
+   "颤栗震荡"
   ],
   [
    "Quanta",
@@ -13318,6 +16638,10 @@
    "快速装填"
   ],
   [
+   "Quick Rest",
+   "快速回复"
+  ],
+  [
    "Quick Return",
    "快速收回"
   ],
@@ -13342,6 +16666,10 @@
    "战术箭袋"
   ],
   [
+   "Racking Wrath",
+   "毁灭之怒"
+  ],
+  [
    "Radial Blast",
    "冲击波"
   ],
@@ -13352,6 +16680,10 @@
   [
    "Radial Disarm",
    "解除武装"
+  ],
+  [
+   "Radial Heal",
+   "治疗"
   ],
   [
    "Radial Howl",
@@ -13366,16 +16698,56 @@
    "终结闪光"
   ],
   [
+   "Radius Increase / Second",
+   "范围增加/秒"
+  ],
+  [
    "Rage",
    "狂暴化"
+  ],
+  [
+   "Raging Drift",
+   "狂野漂移"
+  ],
+  [
+   "Rain & Shine",
+   "阴晴"
+  ],
+  [
+   "Rain & Shine Left Gauntlet",
+   "阴晴 左拳套"
+  ],
+  [
+   "Rain & Shine Right Gauntlet",
+   "阴晴 右拳套"
+  ],
+  [
+   "Rain of Lead",
+   "铅雨纷飞"
+  ],
+  [
+   "Rakhali",
+   "拉卡里"
   ],
   [
    "Rakhali's Cavalry",
    "拉卡里的骑兵"
   ],
   [
+   "Rakhali's Charge",
+   "拉卡里的冲锋"
+  ],
+  [
+   "Raking Flesh",
+   "血雨扫掠"
+  ],
+  [
    "Raksa Kubrow",
    "防护型库狛"
+  ],
+  [
+   "Raksh",
+   "亚克什"
   ],
   [
    "Rakta Ballistica",
@@ -13418,12 +16790,36 @@
    "莲生 Prime 肩甲"
   ],
   [
+   "Rapid Conclusion",
+   "速战速决"
+  ],
+  [
+   "Rapid Consequence",
+   "连击效应"
+  ],
+  [
+   "Rapid Reinforcement",
+   "急速强化"
+  ],
+  [
    "Rapid Resilience",
    "极速复元"
   ],
   [
+   "Rapid Wrath",
+   "极速之怒"
+  ],
+  [
    "Rapiers",
    "细剑"
+  ],
+  [
+   "Raptor's Chase",
+   "猛禽追逐"
+  ],
+  [
+   "Rare Decree Chance",
+   "稀有王令几率"
   ],
   [
    "Rashasi Polearm Skin",
@@ -13450,6 +16846,22 @@
    "锐铁"
   ],
   [
+   "Rauta Prime",
+   "锐铁 Prime"
+  ],
+  [
+   "Rauta Prime Barrel",
+   "锐铁 Prime 枪管"
+  ],
+  [
+   "Rauta Prime Receiver",
+   "锐铁 Prime 枪机"
+  ],
+  [
+   "Rauta Prime Stock",
+   "锐铁 Prime 枪托"
+  ],
+  [
    "Ravage",
    "破灭"
   ],
@@ -13460,6 +16872,10 @@
   [
    "Ravenous",
    "贪婪"
+  ],
+  [
+   "Ravenous Wraith",
+   "贪婪怨灵"
   ],
   [
    "Razor Gunplay Bundle",
@@ -13498,8 +16914,20 @@
    "剑风"
   ],
   [
+   "Reaching Lunge",
+   "拓疆猛冲"
+  ],
+  [
    "Reactive Storm",
    "响应风暴"
+  ],
+  [
+   "Ready Retaliation",
+   "待命报复"
+  ],
+  [
+   "Reanimater of the North Star",
+   "北极星复活器"
   ],
   [
    "Reap",
@@ -13508,6 +16936,10 @@
   [
    "Reaper Prime",
    "收割者 Prime"
+  ],
+  [
+   "Reaper's Plenty",
+   "死神之裕"
   ],
   [
    "Reaping Chakram",
@@ -13522,6 +16954,10 @@
    "精华掠夺"
   ],
   [
+   "Reaver's Rapture",
+   "掠夺者的狂喜"
+  ],
+  [
    "Reawaken",
    "再启动"
   ],
@@ -13534,8 +16970,16 @@
    "重塑护盾"
   ],
   [
+   "Recast Count",
+   "重新施放次数"
+  ],
+  [
    "Recharge Barrier",
    "充能电幕"
+  ],
+  [
+   "Reciprocator",
+   "往复不止"
   ],
   [
    "Reckoning",
@@ -13552,6 +16996,10 @@
   [
    "Reckoning Oculus",
    "终结眼饰"
+  ],
+  [
+   "Reclaimation",
+   "复仇"
   ],
   [
    "Recompense",
@@ -13574,8 +17022,16 @@
    "侦察者 枪托"
   ],
   [
+   "Reconnaissance",
+   "空中侦察"
+  ],
+  [
    "Recover",
    "痊愈"
+  ],
+  [
+   "Recover |PERCENT|% faster from being knocked down.",
+   "倒地起身的速度提升 |PERCENT|%。"
   ],
   [
    "Recrystalize",
@@ -13584,6 +17040,14 @@
   [
    "Recuperate",
    "复元"
+  ],
+  [
+   "Red Right Hand",
+   "神圣复仇"
+  ],
+  [
+   "Red Soil",
+   "幻红焦土"
   ],
   [
    "Red Veil Glyph",
@@ -13622,6 +17086,14 @@
    "赤限"
   ],
   [
+   "Redline Barrage",
+   "赤限弹幕"
+  ],
+  [
+   "REDO",
+   "重做"
+  ],
+  [
    "Reflect",
    "反射"
   ],
@@ -13650,6 +17122,18 @@
    "重生"
   ],
   [
+   "Regen / Enemy",
+   "恢复 / 敌人"
+  ],
+  [
+   "Regenerating Vitality",
+   "再生生命力"
+  ],
+  [
+   "Regeneration Duration",
+   "恢复持续时间"
+  ],
+  [
    "Regenerative Molt",
    "蜕化再生"
   ],
@@ -13668,6 +17152,14 @@
   [
    "Regurgitate",
    "剧烈反刍"
+  ],
+  [
+   "Reified Bane",
+   "具象克星"
+  ],
+  [
+   "Reinforce",
+   "加固护甲"
   ],
   [
    "Reinforced Bond",
@@ -13690,8 +17182,16 @@
    "残酷组合"
   ],
   [
+   "Relentless Point",
+   "无情终结"
+  ],
+  [
    "Relic Pack",
    "遗物组合包"
+  ],
+  [
+   "Relocate Effigy",
+   "迁移画像"
   ],
   [
    "Remedium",
@@ -13722,6 +17222,14 @@
    "疗愈脉动"
   ],
   [
+   "Renewed Horror",
+   "再续恐惧"
+  ],
+  [
+   "Renown Booster",
+   "名声加成"
+  ],
+  [
    "Repair Dispensary",
    "修复支援"
   ],
@@ -13738,6 +17246,10 @@
    "脉冲震波"
   ],
   [
+   "Repel",
+   "击退"
+  ],
+  [
    "Reroot",
    "根系再生"
   ],
@@ -13750,6 +17262,14 @@
    "储能池"
   ],
   [
+   "RESET CANVAS",
+   "重置画布"
+  ],
+  [
+   "Reset scale",
+   "重置缩放比例"
+  ],
+  [
    "Resilient Focus",
    "弹性焦点"
   ],
@@ -13758,12 +17278,16 @@
    "坚决专注"
   ],
   [
+   "Resolute Force",
+   "坚决突进"
+  ],
+  [
    "Resonance",
    "残响共鸣"
   ],
   [
-   "Resonating Quake",
-   "震地共鸣"
+   "Resonant Restore",
+   "共鸣恢复"
   ],
   [
    "Resonator",
@@ -13790,12 +17314,28 @@
    "恢复连结"
   ],
   [
+   "Restraint",
+   "克制"
+  ],
+  [
    "Resupply",
    "补给"
   ],
   [
+   "Resurrect",
+   "复活"
+  ],
+  [
+   "Retarget",
+   "重定向"
+  ],
+  [
    "Retribution",
    "惩戒"
+  ],
+  [
+   "Retribution's Vessel",
+   "报应之舟"
   ],
   [
    "Retrieve",
@@ -13806,12 +17346,36 @@
    "返还：<CREDITS>105,000"
   ],
   [
+   "Return: <CREDITS>120,000",
+   "返还：<CREDITS>120,000"
+  ],
+  [
+   "Return: <CREDITS>140,000",
+   "返还：<CREDITS>140,000"
+  ],
+  [
+   "Return: <CREDITS>160,000",
+   "返还：<CREDITS>160,000"
+  ],
+  [
    "Return: <CREDITS>175,000",
    "返还： <CREDITS>175,000"
   ],
   [
+   "Return: <CREDITS>180,000",
+   "返还：<CREDITS>180,000"
+  ],
+  [
+   "Return: <CREDITS>200,000",
+   "返还：<CREDITS>200,000"
+  ],
+  [
    "Return: <CREDITS>250,000",
    "返还：<CREDITS>250,000"
+  ],
+  [
+   "Reunite",
+   "重聚"
   ],
   [
    "Revealing Spores",
@@ -13854,8 +17418,32 @@
    "复仇"
   ],
   [
+   "Reverb Helmet Conversion",
+   "返响 头盔转换"
+  ],
+  [
+   "Reverence Pack",
+   "尊崇包"
+  ],
+  [
    "Reverse Rotorswell",
    "反弹链波"
+  ],
+  [
+   "Revive",
+   "复活"
+  ],
+  [
+   "Revive Booster",
+   "复活加速器"
+  ],
+  [
+   "Revive Cooldown",
+   "复活冷却时间"
+  ],
+  [
+   "Revive Unit Refill",
+   "重填复活装置"
   ],
   [
    "Rhino Agile Animation Set",
@@ -13974,8 +17562,24 @@
    "律动护卫"
   ],
   [
+   "Ricochet Range",
+   "弹射范围"
+  ],
+  [
+   "Rictus' Wrath",
+   "裂嘴之怒"
+  ],
+  [
+   "Riddled Target",
+   "百孔千疮"
+  ],
+  [
    "Rifle",
    "步枪"
+  ],
+  [
+   "Rifle (No Aoe)",
+   "步枪（无范围效果）"
   ],
   [
    "Rifle Ammo Box",
@@ -14012,6 +17616,10 @@
   [
    "Rift Torrent",
    "裂隙洪流"
+  ],
+  [
+   "Rift Walk",
+   "裂隙漫游"
   ],
   [
    "Rift Walker Prime Sigil",
@@ -14074,6 +17682,10 @@
    "撕裂钩索"
   ],
   [
+   "Rip ‘n Ride",
+   "撕裂碾踏"
+  ],
+  [
    "Ripkas",
    "锐卡斯"
   ],
@@ -14086,12 +17698,24 @@
    "撕裂者之嚎"
   ],
   [
+   "Ripper's Wail Bonus",
+   "撕裂者之嚎加成"
+  ],
+  [
    "Riptide",
    "激流漩涌"
   ],
   [
    "Ris Invocation",
    "Ris 神祈"
+  ],
+  [
+   "Rise and Fall",
+   "起承转合"
+  ],
+  [
+   "Rising Falls",
+   "连消带打"
   ],
   [
    "Rising Skill",
@@ -14104,6 +17728,10 @@
   [
    "Rising Storm",
    "风起云涌"
+  ],
+  [
+   "Rising Wind",
+   "亢龙有悔"
   ],
   [
    "Riv Comp-Guard Arm",
@@ -14146,12 +17774,28 @@
    "Riv 基础防护护腿"
   ],
   [
+   "Riven Mod",
+   "裂罅 Mod"
+  ],
+  [
    "RixtyMOL Aklato",
    "RixtyMOL 拉托双枪"
   ],
   [
    "Roar",
+   "咆哮"
+  ],
+  [
+   "Roar",
    "战吼"
+  ],
+  [
+   "Roaring Drums",
+   "狂吼战拳"
+  ],
+  [
+   "Rogue Readiness",
+   "侠盗战备"
   ],
   [
    "Roller Specter",
@@ -14160,6 +17804,10 @@
   [
    "Rolling Guard",
    "翻滚防护"
+  ],
+  [
+   "Ronin's Rush",
+   "浪人突刺"
   ],
   [
    "Rostam Kubrow Armor",
@@ -14210,8 +17858,16 @@
    "绝路 Prime 枪托"
   ],
   [
+   "Ruin",
+   "败坏"
+  ],
+  [
    "Ruinous Extension",
    "毁灭扩展"
+  ],
+  [
+   "Ruk's Claw Extract",
+   "Ruk 之爪萃取物"
   ],
   [
    "Rumbled",
@@ -14220,6 +17876,10 @@
   [
    "Rumblejack",
    "电匕怪杰"
+  ],
+  [
+   "Rumbler",
+   "漫步石者"
   ],
   [
    "Rumblers",
@@ -14232,6 +17892,10 @@
   [
    "Rupture",
    "破裂"
+  ],
+  [
+   "Ruptured Plenitude",
+   "破裂满盈"
   ],
   [
    "Rush",
@@ -14248,6 +17912,10 @@
   [
    "Ruvox Glove",
    "古声 手套"
+  ],
+  [
+   "Rwb",
+   "红白蓝"
   ],
   [
    "Sabella Prime Fur Pattern",
@@ -14280,6 +17948,10 @@
   [
    "Safeguard Switch",
    "护卫传送"
+  ],
+  [
+   "Sage's Resolve",
+   "贤者的决心"
   ],
   [
    "Sagek Prime",
@@ -14324,6 +17996,10 @@
   [
    "Salvage",
    "回收金属"
+  ],
+  [
+   "Salvaged Kuva Ayanga",
+   "回收的赤毒·怒雷"
   ],
   [
    "Samia Syandana",
@@ -14534,12 +18210,20 @@
    "救星诱饵"
   ],
   [
+   "Sawblade Storm",
+   "锯刃风暴"
+  ],
+  [
    "Sawtooth Clip",
    "锯齿弹链"
   ],
   [
    "Saxum Carapace",
    "重岩者 壳甲"
+  ],
+  [
+   "Saxum Set Bonus",
+   "重岩者 Mod 组合加成"
   ],
   [
    "Saxum Spittle",
@@ -14554,8 +18238,16 @@
    "扫描水生生命体"
   ],
   [
+   "Scan Duration",
+   "扫描持续时间"
+  ],
+  [
    "Scan Matter",
    "扫描物质"
+  ],
+  [
+   "Scarab Armor",
+   "圣甲虫护甲"
   ],
   [
    "Scarab Shell",
@@ -14572,6 +18264,18 @@
   [
    "Scarlet Hurricane",
    "深红飓风"
+  ],
+  [
+   "Scatter",
+   "集束"
+  ],
+  [
+   "Scatter Grenade",
+   "集束手雷"
+  ],
+  [
+   "Scatter Shot",
+   "驱逐射击"
   ],
   [
    "Scattering Inferno",
@@ -14646,6 +18350,18 @@
    "灼痕焦点"
   ],
   [
+   "Scorn",
+   "蔑视"
+  ],
+  [
+   "Scorpion Fall",
+   "毒蝎降世"
+  ],
+  [
+   "Scorpion Helmet Conversion",
+   "毒蝎 头盔转换"
+  ],
+  [
    "Scorpion Specter",
    "毒蝎魅影"
   ],
@@ -14668,6 +18384,10 @@
   [
    "Scourge Prime Handle",
    "祸根 Prime 握柄"
+  ],
+  [
+   "Scuttlers Duration",
+   "急行蛛持续时间"
   ],
   [
    "Scyotid",
@@ -14702,8 +18422,20 @@
    "炽燃钢铁"
   ],
   [
+   "Second Punch",
+   "第二拳"
+  ],
+  [
+   "Second Wind",
+   "再起"
+  ],
+  [
    "SECONDARY ARCANE ADAPTER",
    "次要武器赋能槽连接器"
+  ],
+  [
+   "Secondary Shadow's Trinity",
+   "次要武器影子三重奏"
   ],
   [
    "Secondary Wind",
@@ -14738,8 +18470,16 @@
    "种生步伐幻纹"
   ],
   [
+   "Seeing Red",
+   "怒火中烧"
+  ],
+  [
    "Seek",
    "侦察"
+  ],
+  [
+   "Seeker",
+   "追猎者"
   ],
   [
    "Seeker",
@@ -14778,8 +18518,16 @@
    "震撼冲拳"
   ],
   [
+   "Seismic Slam",
+   "震撼抨击"
+  ],
+  [
    "Seismic Wave",
    "震波"
+  ],
+  [
+   "Select a layer.",
+   "请选择一个图层。"
   ],
   [
    "Self Destruct",
@@ -14806,8 +18554,16 @@
    "Sentient 涌现"
   ],
   [
+   "Sentient Training",
+   "Sentient 训练"
+  ],
+  [
    "Sentient Wrath",
    "Sentient 之怒"
+  ],
+  [
+   "Sentinel",
+   "守护"
   ],
   [
    "Sentinel Accessory Pack",
@@ -14836,6 +18592,10 @@
   [
    "Sequence Blue",
    "序列蓝"
+  ],
+  [
+   "Sequential Skullbuster",
+   "连续爆颅"
   ],
   [
    "Serene Storm",
@@ -14910,6 +18670,10 @@
    "Sevagoth Prime 系统"
   ],
   [
+   "Sevagoth Prime's Shadow",
+   "Sevagoth Prime 的幽影"
+  ],
+  [
    "Sevagoth Prime's Shadow Helmet",
    "Sevagoth Prime 幽影头盔"
   ],
@@ -14924,6 +18688,10 @@
   [
    "Sevagoth Systems",
    "Sevagoth 系统"
+  ],
+  [
+   "Sevagoth's Shadow",
+   "Sevagoth 的幽影"
   ],
   [
    "Sevagoth's Shadow Ezriel Helmet",
@@ -14970,6 +18738,10 @@
    "阴影 Prime 头部"
   ],
   [
+   "Shade Prime Skin",
+   "阴影 Prime 外观"
+  ],
+  [
    "Shade Prime Systems",
    "阴影 Prime 系统"
   ],
@@ -15014,8 +18786,28 @@
    "影之领导者徽章"
   ],
   [
+   "Shadow Stride",
+   "暗影疾行"
+  ],
+  [
+   "Shadow Wing",
+   "暗影之翼"
+  ],
+  [
    "Shadowgraph",
    "绘影图"
+  ],
+  [
+   "Shadowgraph has been modified. Save changes before exiting?",
+   "绘影图已被修改。退出前先保存更改内容？"
+  ],
+  [
+   "Shadowgraphs",
+   "绘影图"
+  ],
+  [
+   "Shadows Limit",
+   "幽影上限"
   ],
   [
    "Shadows of the Dead",
@@ -15028,6 +18820,10 @@
   [
    "Shamrock",
    "幸运草"
+  ],
+  [
+   "Shared Affinity",
+   "分享的经验"
   ],
   [
    "Sharpened Blade",
@@ -15060,6 +18856,10 @@
   [
    "Shattered Storm",
    "琉璃风暴"
+  ],
+  [
+   "Shatterfall",
+   "落叶"
   ],
   [
    "Shattering Impact",
@@ -15122,6 +18922,10 @@
    "护盾瓦解"
   ],
   [
+   "Shield Flux",
+   "护盾通量"
+  ],
+  [
    "Shield of Shadows",
    "幽影之护"
   ],
@@ -15134,8 +18938,20 @@
    "护盾过载"
   ],
   [
+   "Shield Regen Range",
+   "护盾恢复范围"
+  ],
+  [
    "Shield Restore (Small)",
    "护盾补给（小型）"
+  ],
+  [
+   "Shield Wall",
+   "盾墙"
+  ],
+  [
+   "Shieldmaiden's Rush",
+   "盾女奇袭"
   ],
   [
    "Shimmering Blight",
@@ -15154,8 +18970,20 @@
    "减震器"
   ],
   [
+   "Shock Ballistic Enhancer",
+   "电击射弹强化器"
+  ],
+  [
    "Shock Collar",
    "电击项圈"
+  ],
+  [
+   "Shock Mote",
+   "震荡尘埃"
+  ],
+  [
+   "Shock Reservoir",
+   "震荡储能池"
   ],
   [
    "Shock Trooper",
@@ -15180,6 +19008,14 @@
   [
    "Shockwave Actuators",
    "震波驱动器"
+  ],
+  [
+   "Shockwave Synergy",
+   "协同震波"
+  ],
+  [
+   "Shoot The Canister",
+   "射击罐子"
   ],
   [
    "Shooting Gallery",
@@ -15262,6 +19098,10 @@
    "暗杀者 Prime"
   ],
   [
+   "Sicarus Variant",
+   "暗杀者 变体"
+  ],
+  [
    "Sickening Pulse",
    "恶疾脉冲"
   ],
@@ -15282,6 +19122,18 @@
    "寂静炮组"
   ],
   [
+   "Silent Move",
+   "潜行"
+  ],
+  [
+   "Silent Running",
+   "静步无声"
+  ],
+  [
+   "Silken Thread",
+   "蛛丝游走"
+  ],
+  [
    "Silva & Aegis",
    "席瓦 & 神盾"
   ],
@@ -15296,6 +19148,10 @@
   [
    "Silver Fusion Pack",
    "白银融合核心包"
+  ],
+  [
+   "Silver Reach",
+   "利刃之吻"
   ],
   [
    "Silver Skull Emblem",
@@ -15390,12 +19246,44 @@
    "头颅射击"
   ],
   [
+   "Sky Doom",
+   "判决之日"
+  ],
+  [
+   "Sky Scan",
+   "高空扫视"
+  ],
+  [
+   "Skyborne Hunter",
+   "天行猎人"
+  ],
+  [
+   "Skyward Limb",
+   "肢体四散"
+  ],
+  [
+   "Slam Capacitor",
+   "震波电容"
+  ],
+  [
+   "Slam Range",
+   "震地攻击范围"
+  ],
+  [
    "Slash Dash",
    "突斩"
   ],
   [
+   "Slayer's Nerve",
+   "杀手的胆识"
+  ],
+  [
    "Slaytra",
    "屠煞"
+  ],
+  [
+   "Sleep Arrow",
+   "沉睡之箭"
   ],
   [
    "Sleight of Hand",
@@ -15406,12 +19294,32 @@
    "割裂羽翼"
   ],
   [
+   "Slide faster and go farther.",
+   "滑行速度加快，距离更远。"
+  ],
+  [
    "Sling Stone Emblem",
    "机弦徽章"
   ],
   [
    "Slip Magazine",
    "串联弹匣"
+  ],
+  [
+   "SLOW DURATION",
+   "缓速时间"
+  ],
+  [
+   "Slug",
+   "子弹"
+  ],
+  [
+   "Slug Shot",
+   "弹头射击"
+  ],
+  [
+   "Sly Alchemy",
+   "狡诈淬炼"
   ],
   [
    "Smeeta Kavat",
@@ -15478,6 +19386,10 @@
    "狙击枪弹药转换"
   ],
   [
+   "Sniper Extra Damage",
+   "狙击步枪额外伤害"
+  ],
+  [
    "Sniper Scavenger",
    "狙击枪弹药搜集者"
   ],
@@ -15538,6 +19450,18 @@
    "烈阳之焰储藏箱"
   ],
   [
+   "Solar Rail - Tower Class",
+   "星际航道 - 航道名称"
+  ],
+  [
+   "Solstice Scythe",
+   "冬至镰刀"
+  ],
+  [
+   "Solstice Spheres",
+   "冬至球"
+  ],
+  [
    "Solunar Glyph",
    "日月相映浮印"
   ],
@@ -15578,8 +19502,8 @@
    "音爆"
   ],
   [
-   "Sonic Fracture",
-   "破碎声波"
+   "Sonic Siphon",
+   "音波虹吸"
   ],
   [
    "Sonicor",
@@ -15606,6 +19530,10 @@
    "幸存生灵"
   ],
   [
+   "Soul Swarm",
+   "魂群"
+  ],
+  [
    "Sound Quake",
    "音波冲击"
   ],
@@ -15620,6 +19548,10 @@
   [
    "Spare Parts",
    "残余"
+  ],
+  [
+   "Spark Sigil",
+   "花火纹章"
   ],
   [
    "Sparring",
@@ -15702,12 +19634,44 @@
    "灵敏扳机"
   ],
   [
+   "Speeding Bullet",
+   "超速子弹"
+  ],
+  [
    "Spellbind",
    "迷尘"
   ],
   [
    "Spellbound Harvest",
    "迷尘丰益"
+  ],
+  [
+   "Sphatika Prime Syandana",
+   "颇黎 Prime 披饰"
+  ],
+  [
+   "Spider Audio",
+   "蜘蛛音效"
+  ],
+  [
+   "SPIN DAMAGE",
+   "旋转伤害"
+  ],
+  [
+   "Spine Splitter",
+   "脊柱分切"
+  ],
+  [
+   "Spinele Prime Earpiece",
+   "尖晶刺 Prime 耳饰"
+  ],
+  [
+   "Spinele Prime Facial Accessory",
+   "尖晶刺 Prime 脸部装饰"
+  ],
+  [
+   "Spinele Prime Oculus",
+   "尖晶刺 Prime 眼饰"
   ],
   [
    "Spinnerex Blade",
@@ -15734,6 +19698,22 @@
    "旋刃飞刀 Prime"
   ],
   [
+   "Spiral Cut",
+   "螺旋斩"
+  ],
+  [
+   "Spirit of Resilience",
+   "坚韧之灵"
+  ],
+  [
+   "Spiteful Defilement",
+   "怨之亵渎"
+  ],
+  [
+   "Splash Radius",
+   "飞溅半径"
+  ],
+  [
    "Splinter Storm",
    "玻片风暴"
   ],
@@ -15744,6 +19724,10 @@
   [
    "Split Flights",
    "分裂飞行"
+  ],
+  [
+   "Splitting Brush",
+   "分裂掠动"
   ],
   [
    "Spoiled Strike",
@@ -15826,6 +19810,10 @@
    "迅敏视觉"
   ],
   [
+   "Squad Ammo Pack (Large)",
+   "团队弹药补给包（大型）"
+  ],
+  [
    "Squad Ammo Restore (Large)",
    "团队弹药补给（大型）"
   ],
@@ -15836,6 +19824,10 @@
   [
    "Squad Ammo Restore (Small)",
    "团队弹药补给（小型）"
+  ],
+  [
+   "Squad Energy Pack (Large)",
+   "团队能量补给包（大型）"
   ],
   [
    "Squad Energy Restore (Large)",
@@ -15850,6 +19842,10 @@
    "团队能量补给（小型）"
   ],
   [
+   "Squad Heal Pack (Large)",
+   "团队生命补给包"
+  ],
+  [
    "Squad Health Restore (Large)",
    "团队生命补给（大型）"
   ],
@@ -15862,6 +19858,10 @@
    "团队生命补给（小型）"
   ],
   [
+   "Squad Shield Pack (Large)",
+   "团队护盾补给包（大型）"
+  ],
+  [
    "Squad Shield Restore (Large)",
    "团队护盾补给（大型）"
   ],
@@ -15872,6 +19872,14 @@
   [
    "Squad Shield Restore (Small)",
    "团队护盾补给（小型）"
+  ],
+  [
+   "Squall Helmet Conversion",
+   "飑风 头盔转换"
+  ],
+  [
+   "Srk",
+   "幸运草"
   ],
   [
    "Stabilizer",
@@ -15910,8 +19918,32 @@
    "追猎者信标"
   ],
   [
+   "Stalker's Legacy",
+   "追猎者传承"
+  ],
+  [
+   "Stalker's Resentment",
+   "追猎者怨恨"
+  ],
+  [
+   "Stalker's Vendetta",
+   "追猎者仇杀"
+  ],
+  [
    "Stalking Fan",
    "缠旋风切"
+  ],
+  [
+   "Stalwart Oak",
+   "坚毅之橡"
+  ],
+  [
+   "Stance",
+   "架式"
+  ],
+  [
+   "Stance Mod Pack",
+   "架式 Mod 包"
   ],
   [
    "Stand Ground",
@@ -15920,6 +19952,10 @@
   [
    "Stand United",
    "团结一致"
+  ],
+  [
+   "Standoff",
+   "僵持"
   ],
   [
    "Star Divide",
@@ -15938,6 +19974,10 @@
    "停滞"
   ],
   [
+   "Stasis Bomb",
+   "冻结弹"
+  ],
+  [
    "Stasis Field",
    "静态力场"
   ],
@@ -15954,6 +19994,38 @@
    "静电能量导引枪"
   ],
   [
+   "Status / Enemy",
+   "异常状态 / 敌人"
+  ],
+  [
+   "Status Chance",
+   "触发几率"
+  ],
+  [
+   "Status Damage Increase",
+   "异常状态伤害提升"
+  ],
+  [
+   "Status Effect / Second",
+   "异常状态 / 秒"
+  ],
+  [
+   "Status Effects",
+   "异常状态"
+  ],
+  [
+   "STATUS PROTECTION COST",
+   "异常状态保护消耗"
+  ],
+  [
+   "Status Reflected",
+   "反射异常状态"
+  ],
+  [
+   "Status Vulnerability",
+   "异常状态易伤"
+  ],
+  [
    "Staves",
    "长棍"
   ],
@@ -15964,6 +20036,10 @@
   [
    "Stay Frosty Pack",
    "停滞冷冻包"
+  ],
+  [
+   "Steadfast Grit",
+   "坚定不移"
   ],
   [
    "Steady Hands",
@@ -15982,6 +20058,10 @@
    "钢铁充能"
   ],
   [
+   "Steel Eclipse",
+   "钢铁之蚀"
+  ],
+  [
    "Steel Fiber",
    "钢铁纤维"
   ],
@@ -15994,8 +20074,28 @@
    "石晶之花"
   ],
   [
+   "Steflos Prime",
+   "石晶之花 Prime"
+  ],
+  [
+   "Steflos Prime Barrel",
+   "石晶之花 Prime 枪管"
+  ],
+  [
+   "Steflos Prime Receiver",
+   "石晶之花 Prime 枪机"
+  ],
+  [
+   "Steflos Prime Stock",
+   "石晶之花 Prime 枪托"
+  ],
+  [
    "Stinger",
    "毒刺"
+  ],
+  [
+   "Stinger Prime",
+   "毒刺 Prime"
   ],
   [
    "Stinging Thorn",
@@ -16006,8 +20106,16 @@
    "臭脑菇"
   ],
   [
+   "Stm",
+   "暴雨"
+  ],
+  [
    "Storm",
    "暴雨"
+  ],
+  [
+   "Storm Helmet Conversion",
+   "风暴 头盔转换"
   ],
   [
    "Storm Leader Emblem",
@@ -16020,6 +20128,10 @@
   [
    "Stormbringer",
    "暴风使者"
+  ],
+  [
+   "Stormburst",
+   "风雷骤起"
   ],
   [
    "Stradavar",
@@ -16066,8 +20178,20 @@
    "绞杀穹顶"
   ],
   [
+   "Strategic Pursuit",
+   "战略追踪"
+  ],
+  [
    "Stratos Emblem",
    "战术警报徽章"
+  ],
+  [
+   "Stream Damage",
+   "能量流伤害"
+  ],
+  [
+   "Stream Status Chance",
+   "能量流触发几率"
   ],
   [
    "Streamline",
@@ -16080,6 +20204,22 @@
   [
    "Stretch",
    "延伸"
+  ],
+  [
+   "Striker",
+   "前锋"
+  ],
+  [
+   "Striking Gale",
+   "触目烈风"
+  ],
+  [
+   "Striking Succession",
+   "连续猛攻"
+  ],
+  [
+   "Striking Swiftness",
+   "动目敏捷"
   ],
   [
    "Striped Fur Pattern",
@@ -16154,6 +20294,14 @@
    "史特克灵化之源"
   ],
   [
+   "Stun",
+   "击晕"
+  ],
+  [
+   "Stunning Brutality",
+   "震悚残暴"
+  ],
+  [
    "Stunning Speed",
    "慑人神速"
   ],
@@ -16214,6 +20362,14 @@
    "Styanax 系统"
   ],
   [
+   "Subtle Force",
+   "微妙之力"
+  ],
+  [
+   "Suda Specter",
+   "苏达魅影"
+  ],
+  [
    "Sudden Impact",
    "瞬间冲击"
   ],
@@ -16264,6 +20420,18 @@
   [
    "Sunika Kubrow",
    "猎杀型库狛"
+  ],
+  [
+   "Sunlight Dragonlily Extract",
+   "日光龙百合萃取物"
+  ],
+  [
+   "Sunlight Jadeleaf Extract",
+   "日光玉叶萃取物"
+  ],
+  [
+   "Sunlight Threshcone Extract",
+   "日光去壳毬果萃取物"
   ],
   [
    "Sunrise Apothic",
@@ -16338,6 +20506,18 @@
    "生存包"
   ],
   [
+   "Survivor's Edge",
+   "生还占优"
+  ],
+  [
+   "Sustenance",
+   "摄食"
+  ],
+  [
+   "Swap Shadowgraphs",
+   "切换绘影图"
+  ],
+  [
    "Swarm Mutalist Moa Emblem",
    "异融胞群恐鸟徽章"
   ],
@@ -16362,12 +20542,48 @@
    "迅猛之咬"
   ],
   [
+   "Swift Break",
+   "迅疾突围"
+  ],
+  [
+   "Swift Conclusion",
+   "迅速结果"
+  ],
+  [
+   "Swift Deliverance",
+   "迅速判决"
+  ],
+  [
+   "Swift Deth",
+   "瞬杀"
+  ],
+  [
+   "Swift Finesse",
+   "迅捷巧略"
+  ],
+  [
    "Swift Mercy",
    "迅捷怜悯"
   ],
   [
    "Swift Momentum",
    "迅敏动量"
+  ],
+  [
+   "Swift Punishment",
+   "迅捷惩罚"
+  ],
+  [
+   "Swift Sawblades",
+   "迅捷锯片"
+  ],
+  [
+   "Swift Transmute",
+   "迅速转换"
+  ],
+  [
+   "Swindle Helmet Conversion",
+   "诈欺 头盔转换"
   ],
   [
    "Swing Line",
@@ -16390,6 +20606,10 @@
    "猎鹰俯击"
   ],
   [
+   "Swooping Lunge",
+   "俯冲扑杀"
+  ],
+  [
    "Sword Alone",
    "一剑在手"
   ],
@@ -16404,6 +20624,14 @@
   [
    "Swords",
    "剑"
+  ],
+  [
+   "Swordsman's Celerity",
+   "剑士疾行"
+  ],
+  [
+   "Swordsman's Flourish",
+   "剑士翩跹"
   ],
   [
    "Syam",
@@ -16450,6 +20678,10 @@
    "集团浮印包"
   ],
   [
+   "Synergist Surety",
+   "协同保障"
+  ],
+  [
    "Synoid Gammacor",
    "枢议·咖玛腕甲枪"
   ],
@@ -16482,6 +20714,10 @@
    "合成 反射"
   ],
   [
+   "Synth Set Bonus",
+   "合成 Mod 组合加成"
+  ],
+  [
    "Synthesis Scanner",
    "结合扫描器"
   ],
@@ -16492,6 +20728,10 @@
   [
    "System Reroute",
    "系统重划"
+  ],
+  [
+   "Tactical Espionage",
+   "战术特工"
   ],
   [
    "Tactical Pump",
@@ -16550,6 +20790,10 @@
    "塔克 & 卢格 握柄"
   ],
   [
+   "Take Avex",
+   "拿起致瞋"
+  ],
+  [
    "Talons",
    "鹰爪"
   ],
@@ -16578,6 +20822,10 @@
    "锁定目标"
   ],
   [
+   "Target Analysis",
+   "目标解析"
+  ],
+  [
    "Target Cracker",
    "弱点专精"
   ],
@@ -16586,12 +20834,20 @@
    "目标入定"
   ],
   [
+   "Targeted",
+   "定向"
+  ],
+  [
    "Targeting Receptor",
    "目标感应"
   ],
   [
    "Targeting Subsystem",
    "定位辅助"
+  ],
+  [
+   "Targis Prime Armor Set",
+   "超瓷材 Prime 护甲套装"
   ],
   [
    "Targis Prime Cuirass",
@@ -16642,8 +20898,24 @@
    "塔克桑"
   ],
   [
+   "Taxon Prime Skin",
+   "塔克桑 Prime 外观"
+  ],
+  [
    "Taxon Skin",
    "塔克桑 外观"
+  ],
+  [
+   "Team Armory",
+   "团队军火库"
+  ],
+  [
+   "Team Moon Pennant",
+   "月亮队三角旗"
+  ],
+  [
+   "Team Sun Pennant",
+   "太阳队三角旗"
   ],
   [
    "Tear Gas",
@@ -16758,6 +21030,10 @@
    "圣殿骑士 Prime 套服"
   ],
   [
+   "Templar's Wrath",
+   "圣殿骑士之怒"
+  ],
+  [
    "Temple Helmet",
    "Temple 头盔"
   ],
@@ -16870,6 +21146,10 @@
    "Tenno 折射浮印"
   ],
   [
+   "Tenno Targeting",
+   "Tenno 之瞄"
+  ],
+  [
    "Tenno Translator Emblem",
    "Tenno 翻译者徽章"
   ],
@@ -16922,6 +21202,10 @@
    "极限速度"
   ],
   [
+   "Ternary Vault",
+   "三段弹跳"
+  ],
+  [
    "Terrify",
    "惊骇"
   ],
@@ -16934,6 +21218,10 @@
    "Teshin 浮印"
   ],
   [
+   "Teshin's Prime Writ: Frost",
+   "Teshin 的 Prime 令状：Frost"
+  ],
+  [
    "Tesla Bank",
    "特斯拉电容"
   ],
@@ -16942,8 +21230,32 @@
    "特斯拉电激"
   ],
   [
+   "Test Solar Rail",
+   "测试星际航道"
+  ],
+  [
+   "Tether Coil",
+   "桎梏线圈"
+  ],
+  [
    "Tether Grenades",
    "系绳榴弹"
+  ],
+  [
+   "Tether Mine",
+   "绊绳地雷"
+  ],
+  [
+   "Tether-Flechette Orb",
+   "桎梏飞掷丸"
+  ],
+  [
+   "Tethra Cipher",
+   "泰斯拉破解器"
+  ],
+  [
+   "Tethra Cipher Blueprint",
+   "泰斯拉破解器蓝图"
   ],
   [
    "Tethra Data Fragments",
@@ -16978,12 +21290,28 @@
    "大力士"
   ],
   [
+   "Thane's Wrath",
+   "领主之怒"
+  ],
+  [
+   "Thara",
+   "狂勇"
+  ],
+  [
+   "Tharros",
+   "豪勇"
+  ],
+  [
    "Tharros Lethality",
    "致命豪勇"
   ],
   [
    "Tharros Strike",
    "豪勇之击"
+  ],
+  [
+   "The Anointed",
+   "圣职者"
   ],
   [
    "The Baron",
@@ -17018,6 +21346,10 @@
    "失落之技"
   ],
   [
+   "The Lost: Gaze",
+   "失落之技：凝视"
+  ],
+  [
    "The Lotus Glyph",
    "Lotus 浮印"
   ],
@@ -17028,6 +21360,10 @@
   [
    "The Master",
    "大师胡"
+  ],
+  [
+   "The Philanthropist",
+   "慈善家"
   ],
   [
    "The Relentless Lost",
@@ -17044,6 +21380,10 @@
   [
    "The Stalker Glyph",
    "追猎者浮印"
+  ],
+  [
+   "THE STOLEN SARX",
+   "被盗的血肉"
   ],
   [
    "The Tekelu Collection",
@@ -17086,16 +21426,56 @@
    "盗贼天赋"
   ],
   [
+   "Third Punch",
+   "第三拳"
+  ],
+  [
+   "This slot is reserved for Posture Mods.",
+   "此槽位保留给姿势 MOD。"
+  ],
+  [
+   "This will delete all layers. Are you sure?",
+   "这将删除所有图层。你确定吗？"
+  ],
+  [
    "Thorax Sentinel Tail",
    "胸廓守护尾部"
+  ],
+  [
+   "Thorns",
+   "荆棘"
+  ],
+  [
+   "Thrak Helmet Conversion",
+   "震击 头盔转换"
   ],
   [
    "Thrall Pact",
    "奴仆契约"
   ],
   [
+   "Thread Length",
+   "丝线长度"
+  ],
+  [
    "Threshcone Varna Glyph",
    "去壳毬果着色浮印"
+  ],
+  [
+   "Thrive in Chaos",
+   "混乱生机"
+  ],
+  [
+   "Through Strike",
+   "穿龙破"
+  ],
+  [
+   "Throw",
+   "投掷"
+  ],
+  [
+   "THROW DAMAGE",
+   "投掷伤害"
   ],
   [
    "Thrown",
@@ -17226,6 +21606,10 @@
    "泰坦采集机 Prime"
   ],
   [
+   "Titan Extractor Prime Blueprint",
+   "泰坦采集机 Prime 蓝图"
+  ],
+  [
    "Titania Agile Animation Set",
    "Titania 迅捷站姿"
   ],
@@ -17310,8 +21694,16 @@
    "征服榴炮 武形秘仪外观"
   ],
   [
+   "Too Much Restraint",
+   "克制力过高"
+  ],
+  [
    "Topaz Antitoxin",
    "黄玉解毒剂"
+  ],
+  [
+   "Topaz Antitoxin Formula",
+   "黄玉解毒剂配方"
   ],
   [
    "Torid",
@@ -17346,6 +21738,10 @@
    "一号塔移动防御"
   ],
   [
+   "Tower I Raid",
+   "一号塔突袭"
+  ],
+  [
    "Tower I Sabotage",
    "一号塔破坏"
   ],
@@ -17368,6 +21764,10 @@
   [
    "Tower II Mobile Defense",
    "一号塔移动防御"
+  ],
+  [
+   "Tower II Raid",
+   "二号塔突袭"
   ],
   [
    "Tower II Sabotage",
@@ -17438,6 +21838,10 @@
    "剧毒飞腾"
   ],
   [
+   "Toxic Injection",
+   "毒液注射"
+  ],
+  [
    "Toxic Lash",
    "剧毒鞭笞"
   ],
@@ -17458,6 +21862,14 @@
    "牵引光束"
   ],
   [
+   "Tragedy",
+   "悲剧"
+  ],
+  [
+   "Trailing Doom",
+   "末日追迹"
+  ],
+  [
    "Trample",
    "践踏"
   ],
@@ -17466,8 +21878,16 @@
    "秋风落叶"
   ],
   [
+   "Transference Static",
+   "传识干扰"
+  ],
+  [
    "Transfigure Glyph",
    "变脸浮印"
+  ],
+  [
+   "Transfigured Momentum",
+   "转化动量"
   ],
   [
    "Transfusion",
@@ -17498,6 +21918,10 @@
    "转换核心包"
   ],
   [
+   "Traumatic Peculiar",
+   "创伤怪奇"
+  ],
+  [
    "Tribunal",
    "责难裁决"
   ],
@@ -17508,6 +21932,10 @@
   [
    "Trick Mag",
    "戏法增幅"
+  ],
+  [
+   "Trimming Flowers",
+   "风去樱落"
   ],
   [
    "Trinity Agile Animation Set",
@@ -17610,8 +22038,16 @@
    "三重 Prime 披饰"
   ],
   [
+   "Triple Elemental Damage for 60 seconds",
+   "在 60 秒内，元素伤害提升为原来的 3 倍"
+  ],
+  [
    "Triple Tap",
    "三重连击"
+  ],
+  [
+   "Triumph",
+   "胜利"
   ],
   [
    "True Punishment",
@@ -17654,8 +22090,16 @@
    "灭杀者 枪托"
   ],
   [
+   "Trusty Sidearm",
+   "可信赖的副武"
+  ],
+  [
    "Tubemen Of Regor Emblem",
    "雷工的克隆人徽章"
+  ],
+  [
+   "Tunneling Spike",
+   "狼牙掘"
   ],
   [
    "Turbulence",
@@ -17722,12 +22166,24 @@
    "回转尖峰"
   ],
   [
+   "Twisting Flurry",
+   "飞燕乱舞"
+  ],
+  [
    "Twitch",
    "迅速抽换"
   ],
   [
+   "Two Tone Sigil",
+   "双采纹章"
+  ],
+  [
    "Two-Handed Nikana",
    "双手侍刃"
+  ],
+  [
+   "Twt",
+   "暮光"
   ],
   [
    "Tysis",
@@ -17744,6 +22200,10 @@
   [
    "Udyat Syandana",
    "乌加特披饰"
+  ],
+  [
+   "Ulfrun",
+   "乌尔佛伦"
   ],
   [
    "Ulfrun's Descent",
@@ -17774,8 +22234,16 @@
    "暗影 生命力"
   ],
   [
+   "Unairu Focus",
+   "Unairu 专精"
+  ],
+  [
    "Unairu Lens",
    "Unairu 晶体"
+  ],
+  [
+   "Unarmed",
+   "空手"
   ],
   [
    "Unda Prime Sentinel Mask",
@@ -17794,6 +22262,18 @@
    "水漩涡"
   ],
   [
+   "UNDO",
+   "撤销"
+  ],
+  [
+   "Undying",
+   "不死"
+  ],
+  [
+   "Undying Rampage",
+   "不朽狂暴"
+  ],
+  [
    "Undying Will",
    "不朽意志"
   ],
@@ -17804,6 +22284,14 @@
   [
    "Unique",
    "独特"
+  ],
+  [
+   "Universal Ammo",
+   "通用弹药"
+  ],
+  [
+   "Universal Readiness",
+   "寰宇备战"
   ],
   [
    "Unleashed",
@@ -17834,6 +22322,10 @@
    "更新 13 超级组合包"
   ],
   [
+   "Upsurge",
+   "升流"
+  ],
+  [
    "Uriel Asmodion Helmet",
    "Uriel 堕欲头盔"
   ],
@@ -17844,6 +22336,10 @@
   [
    "Uriel Skin",
    "Uriel 外观"
+  ],
+  [
+   "Uriel's Demons",
+   "Uriel 的恶魔"
   ],
   [
    "Uru Prime Syandana",
@@ -17860,6 +22356,10 @@
   [
    "Uru Templar Bundle",
    "乌鲁圣堂武士组合包"
+  ],
+  [
+   "Used Antiserum",
+   "使用抗血清药剂"
   ],
   [
    "Vaaditum Prime Ephemera",
@@ -17886,8 +22386,16 @@
    "瓦德雅 Prime 枪托"
   ],
   [
+   "Val",
+   "情人节色彩"
+  ],
+  [
    "Vala Prime Sugatra",
    "薇菈 Prime 坠饰"
+  ],
+  [
+   "Valence Block",
+   "效价阻拦"
   ],
   [
    "Valence Formation",
@@ -17896,6 +22404,10 @@
   [
    "Valentine",
    "情人节色彩"
+  ],
+  [
+   "Valeria's Cry",
+   "挚爱之泪"
   ],
   [
    "Valinn Jade Kubrow Armor",
@@ -18030,6 +22542,10 @@
    "破坏者蓝"
   ],
   [
+   "Vanguard Helmet Conversion",
+   "先锋 头盔转换"
+  ],
+  [
    "Vanquished Banner",
    "战败旗帜"
   ],
@@ -18062,6 +22578,10 @@
    "瓦里达绑腿"
   ],
   [
+   "Varida Operator Suit Bundle",
+   "瓦里达指挥官套装组合包"
+  ],
+  [
    "Varida Sleeves",
    "瓦里达袖件"
   ],
@@ -18072,6 +22592,22 @@
   [
    "Vastilok",
    "瓦斯提枪刃"
+  ],
+  [
+   "Vastilok Barrel",
+   "瓦斯提枪刃 枪管"
+  ],
+  [
+   "Vastilok Blade",
+   "瓦斯提枪刃 刀刃"
+  ],
+  [
+   "Vastilok Receiver",
+   "瓦斯提枪刃 枪机"
+  ],
+  [
+   "Vastilok Stock",
+   "瓦斯提枪刃 枪托"
   ],
   [
    "Vasto",
@@ -18202,6 +22738,10 @@
    "宝库强袭者包"
   ],
   [
+   "Vaulting Leap",
+   "穹空飞跃"
+  ],
+  [
    "Vay Hek Frequency Triangulator",
    "韦·海克坐标频率三角仪"
   ],
@@ -18242,6 +22782,10 @@
    "勇气之白"
   ],
   [
+   "Vazarin Focus",
+   "Vazarin 专精"
+  ],
+  [
    "Vazarin Lens",
    "Vazarin 晶体"
   ],
@@ -18276,6 +22820,10 @@
   [
    "Vectis Tekelu Skin",
    "守望者 提奇鲁外观"
+  ],
+  [
+   "Vector-Overdrive Pad",
+   "矢量超载垫"
   ],
   [
    "Vector-Thread Widget",
@@ -18322,8 +22870,16 @@
    "薇娜丽"
   ],
   [
+   "Venari Attack",
+   "薇娜丽攻击"
+  ],
+  [
    "Venari Bodyguard",
    "薇娜丽的护卫"
+  ],
+  [
+   "Venari Heal",
+   "薇娜丽治疗"
   ],
   [
    "Venari Prime",
@@ -18332,6 +22888,10 @@
   [
    "Venari Prime Skin",
    "薇娜丽 Prime 外观"
+  ],
+  [
+   "Venari Protect",
+   "薇娜丽护卫"
   ],
   [
    "Venato",
@@ -18446,12 +23006,32 @@
    "辰砂解毒剂"
   ],
   [
+   "Vermillion Antitoxin Formula",
+   "辰砂解毒剂配方"
+  ],
+  [
    "Vermillion Storm",
    "朱红暴风"
   ],
   [
    "Vermisplicer",
    "虫置"
+  ],
+  [
+   "Versatile Creed",
+   "多用途信条"
+  ],
+  [
+   "Verses Incomplete",
+   "未完诗篇"
+  ],
+  [
+   "Vertical Spread",
+   "垂直扩散"
+  ],
+  [
+   "Vespa Helmet Conversion",
+   "黄蜂 头盔转换"
   ],
   [
    "Vesper 77",
@@ -18468,6 +23048,10 @@
   [
    "Vesper 77 Receiver",
    "夜语者 77 枪机"
+  ],
+  [
+   "Vestan Moss Extract",
+   "灶神藓萃取物"
   ],
   [
    "Vetala Prime Chest Plate",
@@ -18490,6 +23074,10 @@
    "怨怒报复"
   ],
   [
+   "Vexoric",
+   "断命"
+  ],
+  [
    "Vial Rush",
    "药瓶冲撞"
   ],
@@ -18504,6 +23092,10 @@
   [
    "Vicious Frost",
    "蚀骨寒霜"
+  ],
+  [
+   "Vicious Promise",
+   "恶毒之诺"
   ],
   [
    "Vicious Spread",
@@ -18610,6 +23202,14 @@
    "病毒风暴"
   ],
   [
+   "Viral Wave",
+   "病毒音浪"
+  ],
+  [
+   "Virtuose",
+   "大师"
+  ],
+  [
    "Virulence",
    "致病力"
   ],
@@ -18620,6 +23220,10 @@
   [
    "Vistapa Prime Syandana",
    "极乐 Prime 披饰"
+  ],
+  [
+   "Vital Decay",
+   "生命衰减"
   ],
   [
    "Vital Sense",
@@ -18634,12 +23238,32 @@
    "生命力"
   ],
   [
+   "Vitality Mote",
+   "活力尘埃"
+  ],
+  [
+   "Vitality Reservoir",
+   "活力储能池"
+  ],
+  [
    "Vitam Prime Syandana",
    "命脉 Prime 披饰"
   ],
   [
    "Vitrica",
    "金璃剑"
+  ],
+  [
+   "Vitrica Prime",
+   "金璃剑 Prime"
+  ],
+  [
+   "Vitrica Prime Blade",
+   "金璃剑 Prime 刀刃"
+  ],
+  [
+   "Vitrica Prime Handle",
+   "金璃剑 Prime 握柄"
   ],
   [
    "Vitus Emblem",
@@ -18650,8 +23274,24 @@
    "生息精华"
   ],
   [
+   "Vivace",
+   "轻挑快板"
+  ],
+  [
+   "Vivace",
+   "快板"
+  ],
+  [
+   "Vivace Progress",
+   "轻挑快板进度"
+  ],
+  [
    "Void Black",
    "虚空黑"
+  ],
+  [
+   "Void Carry",
+   "虚空通道"
   ],
   [
    "Void Gate Cache",
@@ -18662,8 +23302,28 @@
    "虚空钥匙包"
   ],
   [
+   "Void Lure",
+   "虚空诱惑"
+  ],
+  [
+   "Void Relic",
+   "虚空遗物"
+  ],
+  [
+   "Void Splinters",
+   "虚空碎片"
+  ],
+  [
+   "Void Trace Relic Pack",
+   "虚空光体遗物包"
+  ],
+  [
    "Void Traces",
    "虚空光体"
+  ],
+  [
+   "Void's Guidance",
+   "虚空指引"
   ],
   [
    "Volatile Quick Return",
@@ -18684,6 +23344,10 @@
   [
    "Volcanic Edge",
    "爆裂刀刃"
+  ],
+  [
+   "Volley Duration",
+   "齐射持续时间"
   ],
   [
    "Volnus",
@@ -18822,6 +23486,22 @@
    "Vome 神祈"
   ],
   [
+   "Vondar",
+   "万噩"
+  ],
+  [
+   "Vondar Barrel",
+   "万噩 枪管"
+  ],
+  [
+   "Vondar Receiver",
+   "万噩 枪机"
+  ],
+  [
+   "Vondar Stock",
+   "万噩 枪托"
+  ],
+  [
    "Vor Varna Glyph",
    "沃尔着色浮印"
   ],
@@ -18850,6 +23530,10 @@
    "Voruna 头盔"
   ],
   [
+   "Voruna Leg Armor",
+   "Voruna 腿甲"
+  ],
+  [
    "Voruna Neuroptics",
    "Voruna 头部神经光元"
   ],
@@ -18864,6 +23548,10 @@
   [
    "Voruna Prime Helmet",
    "Voruna Prime 头盔"
+  ],
+  [
+   "Voruna Prime Leg Armor",
+   "Voruna Prime 腿甲"
   ],
   [
    "Voruna Prime Neuroptics",
@@ -18884,6 +23572,10 @@
   [
    "Voruna Systems",
    "Voruna 系统"
+  ],
+  [
+   "Vosfor",
+   "荧尘"
   ],
   [
    "Votive Onslaught",
@@ -18914,12 +23606,28 @@
    "金工火枪"
   ],
   [
+   "Vulklok Prime",
+   "金工火枪 Prime"
+  ],
+  [
+   "Vulnerability Duration",
+   "弱点持续时间"
+  ],
+  [
+   "Vulnerability Serum",
+   "易伤血清"
+  ],
+  [
    "Vulpine Mask",
    "狡狐诈面"
   ],
   [
    "VVhite Angel Glyph",
    "VVhite Angel 浮印"
+  ],
+  [
+   "Wall Latch Extra Damage",
+   "壁面攀附额外伤害"
   ],
   [
    "War",
@@ -18950,6 +23658,18 @@
    "庇护焚炉"
   ],
   [
+   "Warfans",
+   "武扇"
+  ],
+  [
+   "Warframe",
+   "战甲"
+  ],
+  [
+   "Warframe Starter Pack",
+   "Warframe 入门组合包"
+  ],
+  [
    "Warhead",
    "毁灭弹头"
   ],
@@ -18958,12 +23678,44 @@
    "保温服"
   ],
   [
+   "Warmth",
+   "温热"
+  ],
+  [
+   "Warrior",
+   "战士"
+  ],
+  [
+   "Warrior's Grip",
+   "武士之握"
+  ],
+  [
    "Warrior's Rest",
    "战士休憩"
   ],
   [
+   "Wartime Nerve",
+   "战斗神经"
+  ],
+  [
    "Watchful Swarm",
    "警惕机群"
+  ],
+  [
+   "Waterproof",
+   "防水"
+  ],
+  [
+   "Wave Status Bonus",
+   "波浪状态加成"
+  ],
+  [
+   "Weak Point",
+   "弱点"
+  ],
+  [
+   "Weak Point Multiplier",
+   "弱点倍率"
   ],
   [
    "Weapon noises are hushed so that enemies cannot hear them.",
@@ -18982,12 +23734,36 @@
    "创口溃烂"
   ],
   [
+   "Weighted Impetus",
+   "加权动量"
+  ],
+  [
+   "Weightless Steel",
+   "身轻如燕"
+  ],
+  [
    "Well of Life",
    "生命之井"
   ],
   [
+   "Well Rehearsed",
+   "久经锤炼"
+  ],
+  [
+   "Wgrates Glyph",
+   "Wgrates 浮印"
+  ],
+  [
    "What Stalker?",
    "追猎者是什么？"
+  ],
+  [
+   "When Health drops below 50, |val|% Ability Efficiency",
+   "生命值低于 50 时，增加 |val|% 技能效率"
+  ],
+  [
+   "When Health drops below 50, |val|% Mobility for 4s",
+   "生命值低于 50 时，|val|% 机动性 4 秒"
   ],
   [
    "Whipclaw",
@@ -19006,8 +23782,28 @@
    "鞭"
   ],
   [
+   "Whirling Flurry",
+   "旋风乱舞"
+  ],
+  [
    "Whirlwind",
    "旋风"
+  ],
+  [
+   "Whirlwind Cooldown",
+   "旋风冷却时间"
+  ],
+  [
+   "Whirlwind Duration",
+   "旋风持续时间"
+  ],
+  [
+   "Whole",
+   "完整"
+  ],
+  [
+   "Wide Dispatch",
+   "一扫而空"
   ],
   [
    "Widow's Brood",
@@ -19022,8 +23818,16 @@
    "猛烈发狂"
   ],
   [
+   "Wild Shot",
+   "狂暴射击"
+  ],
+  [
    "Wildfire",
    "野火"
+  ],
+  [
+   "Winding Claws",
+   "盘曲魔爪"
   ],
   [
    "Wings sprout for an additional jump and bullet jump.",
@@ -19038,8 +23842,16 @@
    "冬幕组合包"
   ],
   [
+   "Winter Sigil",
+   "冬幕纹章"
+  ],
+  [
    "Wise Razor",
    "慧黠斩剃"
+  ],
+  [
+   "Wiseman's Regard",
+   "智者慧眼"
   ],
   [
    "Wisp Helmet",
@@ -19078,6 +23890,10 @@
    "Wisp Prime 系统"
   ],
   [
+   "With Melee equipped, |val|% Mobility",
+   "装备近战武器时，提供额外的 |val|% 移动力"
+  ],
+  [
    "Wolf Cred",
    "狼币"
   ],
@@ -19100,6 +23916,10 @@
   [
    "Wolf Sledge Motor",
    "恶狼战锤马达"
+  ],
+  [
+   "Wordwarden",
+   "守词者"
   ],
   [
    "World On Fire",
@@ -19290,6 +24110,10 @@
    "Xiphos 棱晶外观"
   ],
   [
+   "Xms",
+   "卓越者"
+  ],
+  [
    "Xoris",
    "驱魔之刃"
   ],
@@ -19442,6 +24266,10 @@
    "天穹之顶"
   ],
   [
+   "Zenurik Focus",
+   "Zenurik 专精"
+  ],
+  [
    "Zenurik Lens",
    "Zenurik 晶体"
   ],
@@ -19522,6 +24350,14 @@
    "Zephyr 天狗头盔"
   ],
   [
+   "Zero Friction",
+   "零阻力"
+  ],
+  [
+   "Zeroed In",
+   "归零"
+  ],
+  [
    "Zhuge",
    "诸葛连弩"
   ],
@@ -19582,12 +24418,136 @@
    "邪莫斯 枪机"
   ],
   [
+   "|AMOUNT| MINUTES |TYPE|",
+   "|AMOUNT| 分钟 |TYPE|"
+  ],
+  [
+   "|AMOUNT| USES |TYPE|",
+   "|AMOUNT| 使用次数 |TYPE|"
+  ],
+  [
+   "|COLOUR_NAME| PIGMENT",
+   "|COLOUR_NAME| 颜料"
+  ],
+  [
+   "|COUNT| Blueprints owned",
+   "已拥有 |COUNT| 张蓝图"
+  ],
+  [
+   "|COUNT| CRAFTED",
+   "|COUNT| 已制造"
+  ],
+  [
+   "|HEADSHOT_CHANCE| on Weak Points",
+   "攻击弱点时|HEADSHOT_CHANCE|"
+  ],
+  [
+   "|IMMORTAL_NAME| Defiled",
+   "|IMMORTAL_NAME| 污损"
+  ],
+  [
    "|ITEM| Blueprint",
    "|ITEM| 蓝图"
   ],
   [
+   "|ITEM| RESEARCH",
+   "研究 |ITEM|"
+  ],
+  [
+   "|ITEM| x |NUM| Blueprint",
+   "|ITEM| x |NUM| 蓝图"
+  ],
+  [
+   "|ITEM| x |NUM| RESEARCH",
+   "|ITEM| 研究 x |NUM|"
+  ],
+  [
+   "|KEY| to Throw |ITEM|",
+   "|KEY| 来投掷 |ITEM|"
+  ],
+  [
+   "|METERS| DAMAGE ABSORBED",
+   "|METERS| 伤害吸收"
+  ],
+  [
+   "|METERS| METERS TRAVELED",
+   "移动了 |METERS| 米"
+  ],
+  [
+   "|MOD_NAME| Corrupted",
+   "|MOD_NAME|已损坏"
+  ],
+  [
+   "|MOD_NAME| Depleted",
+   "|MOD_NAME|已耗尽"
+  ],
+  [
+   "|VALUE| Healed",
+   "已恢复 |VALUE| 生命值"
+  ],
+  [
+   "|val| Energy used per Enemy Hit",
+   "每击中一名敌人消耗|val|能量"
+  ],
+  [
+   "|val|% <DT_EXPLOSION_COLOR>Explosion Resistence",
+   "|val|% <DT_EXPLOSION_COLOR>抗性"
+  ],
+  [
+   "|val|% Ability Accuracy",
+   "|val|% 技能精准度"
+  ],
+  [
+   "|val|% Accuracy when Aiming",
+   "瞄准时增加 |val|% 精准度"
+  ],
+  [
    "|val|% Ammo Efficiency",
    "|val|% 弹药效率"
+  ],
+  [
+   "|val|% chance charged Projectiles explode",
+   "|val|% 几率使蓄满力的子弹爆炸，"
+  ],
+  [
+   "|val|% Damage Block",
+   "|val|% 伤害格挡"
+  ],
+  [
+   "|val|% Damage Resistance during Bullet Jump",
+   "旋身飞跃中|val|%伤害减免"
+  ],
+  [
+   "|val|% Damage Resistance while Dodging",
+   "闪躲中|val|% 伤害减免"
+  ],
+  [
+   "|val|% Fire Rate when Airborne",
+   "空中状态时，|val|% 射速"
+  ],
+  [
+   "|val|% Mobility",
+   "|val|% 移动力加成"
+  ],
+  [
+   "|val|% Reload Speed",
+   "|val|% 装填速度"
+  ],
+  [
+   "|val|% Reticle Sway",
+   "下蹲时 |val|%「准星摇晃」"
+  ],
+  [
+   "|val|% Secondary Weapon Fire Rate",
+   "|val|% 次要武器射速"
+  ],
+  [
+   "|val|% Slide Boost when Airborne",
+   "在空中时提升|val|% 滑行速度，"
+  ],
+  [
+   "|val|% to Parkour Velocity",
+   "|val|% 跑酷速度"
   ]
  ]
 }

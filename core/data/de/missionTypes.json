@@ -82,5 +82,14 @@
   },
   "MT_ENDLESS_CAPTURE": {
     "value": "Legacyte Harvest"
+  },
+  "MT_RACKET": {
+    "value": "Racket"
+  },
+  "MT_CONVOY_DEFENSE": {
+    "value": "Convoy"
+  },
+  "MT_MAYHEM": {
+    "value": "Mayhem"
   }
 }

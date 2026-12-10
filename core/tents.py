@@ -198,3 +198,625 @@ def seed_of(syndicates) -> Optional[int]:
                 except ValueError:
                     continue
     return None
+
+
+# ---------------------------------------------------------------------------
+# 熔城（TauFornaxSyndicate）三据点 12 档赏金确定性推算（Update 45.0.1）
+#
+# 数据来源：DE 45.0.1 客户端 /Lotus/Types/TauFornax/Jobs/
+#   Tau{Docks,Junkyard,Casino}JobManifest（三个据点各自以 TauFornaxSyndicate.Seed
+#   独立运行 GenerateChallengeMissions：SeededShuffleTable 洗牌 4 个节点，
+#   按 4 个难度档抽取挑战并跳过同族已出现挑战）。
+# 验证：Seed=90304 与 2026-12-10 实测轮次三据点 12/12 逐格一致。
+# ---------------------------------------------------------------------------
+
+_TAU_CHALLENGE_PREFIX = "/Lotus/Types/Challenges/Tau/"
+_FORNAX_LEVEL_RANGES: tuple[tuple[int, int], ...] = (
+    (70, 75),
+    (80, 85),
+    (90, 95),
+    (100, 105),
+)
+
+FORNAX_HUB_META: dict[str, tuple[str, str, str]] = {
+    "docks": ("/Lotus/Language/TauMafia/HubDocksName", "万生巢 90-BF", "Manifold 90-BF"),
+    "junkyard": ("/Lotus/Language/TauMafia/HubJunkyardName", "长者锈园", "Elder Rustgarden"),
+    "casino": ("/Lotus/Language/TauMafia/HubCasinoName", "终绽休息室", "Lastbloom Lounge"),
+}
+
+_FORNAX_HUBS: tuple[tuple[str, str, tuple[str, ...], tuple], ...] = (
+    (
+        "docks",
+        "万生巢",
+        ("TauNode113", "TauNode122", "TauNode125", "TauNode120"),
+        (
+            (
+                (
+                    "",
+                    (
+                        "TauKillWithSlotMachineWeaponEasyChallenge",
+                        "TauCasinoUseSlotMachineEasyChallenge",
+                        "TauKillBlackRainEnemiesEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode113",
+                    (
+                        "TauMayhemHighValueDestructiblesEasyChallenge",
+                        "TauFastCompleteEasyChallenge",
+                        "TauKillEximusEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode122",
+                    (
+                        "TauSpyAvoidHackingWrongVaultChallenge",
+                        "TauFastCompleteEasyChallenge",
+                        "TauDestroyDecorationEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode125",
+                    (
+                        "TauSurvivalAboveHalfEasyChallenge",
+                        "TauKillEximusEasyChallenge",
+                        "TauDestroyDecorationEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode120",
+                    (
+                        "TauRacketKillThievesEasyChallenge",
+                        "TauRacketLoseChipsOnDamageChallenge",
+                        "TauFastCompleteEasyChallenge",
+                        "TauKillEximusEasyChallenge",
+                        "TauDestroyDecorationEasyChallenge",
+                    ),
+                ),
+            ),
+            (
+                (
+                    "",
+                    (
+                        "TauKillWithSlotMachineWeaponChallenge",
+                        "TauCasinoUseSlotMachineChallenge",
+                        "TauKillBlackRainEnemiesChallenge",
+                    ),
+                ),
+                (
+                    "TauNode113",
+                    (
+                        "TauMayhemHighValueDestructiblesChallenge",
+                        "TauFastCompleteChallenge",
+                        "TauKillEximusChallenge",
+                    ),
+                ),
+                (
+                    "TauNode122",
+                    (
+                        "TauSpyAvoidHackingWrongVaultChallenge",
+                        "TauFastCompleteChallenge",
+                        "TauDestroyDecorationChallenge",
+                    ),
+                ),
+                (
+                    "TauNode125",
+                    (
+                        "TauSurvivalAboveHalfChallenge",
+                        "TauKillEximusChallenge",
+                        "TauDestroyDecorationChallenge",
+                    ),
+                ),
+                (
+                    "TauNode120",
+                    (
+                        "TauRacketKillThievesChallenge",
+                        "TauRacketLoseChipsOnDamageChallenge",
+                        "TauFastCompleteChallenge",
+                        "TauKillEximusChallenge",
+                        "TauDestroyDecorationChallenge",
+                    ),
+                ),
+            ),
+            (
+                (
+                    "",
+                    (
+                        "TauKillWithSlotMachineWeaponHardChallenge",
+                        "TauCasinoUseSlotMachineHardChallenge",
+                        "TauKillBlackRainEnemiesHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode113",
+                    (
+                        "TauMayhemHighValueDestructiblesHardChallenge",
+                        "TauFastCompleteHardChallenge",
+                        "TauKillEximusHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode122",
+                    (
+                        "TauSpyAvoidHackingWrongVaultChallenge",
+                        "TauFastCompleteHardChallenge",
+                        "TauDestroyDecorationHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode125",
+                    (
+                        "TauSurvivalAboveHalfHardChallenge",
+                        "TauKillEximusHardChallenge",
+                        "TauDestroyDecorationHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode120",
+                    (
+                        "TauRacketKillThievesHardChallenge",
+                        "TauRacketLoseChipsOnDamageChallenge",
+                        "TauFastCompleteHardChallenge",
+                        "TauKillEximusHardChallenge",
+                        "TauDestroyDecorationHardChallenge",
+                    ),
+                ),
+            ),
+            (
+                (
+                    "",
+                    (
+                        "TauKillWithSlotMachineWeaponVeryHardChallenge",
+                        "TauCasinoUseSlotMachineVeryHardChallenge",
+                        "TauKillBlackRainEnemiesVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode113",
+                    (
+                        "TauMayhemHighValueDestructiblesVeryHardChallenge",
+                        "TauFastCompleteVeryHardChallenge",
+                        "TauKillEximusVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode122",
+                    (
+                        "TauSpyAvoidHackingWrongVaultChallenge",
+                        "TauFastCompleteVeryHardChallenge",
+                        "TauDestroyDecorationVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode125",
+                    (
+                        "TauSurvivalAboveHalfVeryHardChallenge",
+                        "TauKillEximusVeryHardChallenge",
+                        "TauDestroyDecorationVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode120",
+                    (
+                        "TauRacketKillThievesVeryHardChallenge",
+                        "TauRacketLoseChipsOnDamageChallenge",
+                        "TauFastCompleteVeryHardChallenge",
+                        "TauKillEximusVeryHardChallenge",
+                        "TauDestroyDecorationVeryHardChallenge",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    (
+        "junkyard",
+        "长者锈园",
+        ("TauNode121", "TauNode123", "TauNode103", "TauNode105"),
+        (
+            (
+                ("", ("TauKillBlackRainEnemiesEasyChallenge",)),
+                (
+                    "TauNode121",
+                    (
+                        "TauRacketLoseChipsOnDamageChallenge",
+                        "TauRacketKillThievesEasyChallenge",
+                        "TauFastCompleteEasyChallenge",
+                        "TauKillWithSlotMachineWeaponEasyChallenge",
+                        "TauCasinoUseSlotMachineEasyChallenge",
+                        "TauKillEximusEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode123",
+                    (
+                        "TauSpyAvoidHackingWrongVaultChallenge",
+                        "TauFastCompleteEasyChallenge",
+                        "TauKillWithSlotMachineWeaponEasyChallenge",
+                        "TauCasinoUseSlotMachineEasyChallenge",
+                    ),
+                ),
+                ("TauNode103", ("TauAssassinationFastCompleteEasyChallenge",)),
+                (
+                    "TauNode105",
+                    (
+                        "TauCascadeBelowHalfEasyChallenge",
+                        "TauCascadeProtectPillarsEasyChallenge",
+                        "TauKillWithSlotMachineWeaponEasyChallenge",
+                        "TauCasinoUseSlotMachineEasyChallenge",
+                        "TauKillEximusEasyChallenge",
+                    ),
+                ),
+            ),
+            (
+                ("", ("TauKillBlackRainEnemiesChallenge",)),
+                (
+                    "TauNode121",
+                    (
+                        "TauRacketLoseChipsOnDamageChallenge",
+                        "TauRacketKillThievesChallenge",
+                        "TauFastCompleteChallenge",
+                        "TauKillWithSlotMachineWeaponChallenge",
+                        "TauCasinoUseSlotMachineChallenge",
+                        "TauKillEximusChallenge",
+                    ),
+                ),
+                (
+                    "TauNode123",
+                    (
+                        "TauSpyAvoidHackingWrongVaultChallenge",
+                        "TauFastCompleteChallenge",
+                        "TauKillWithSlotMachineWeaponChallenge",
+                        "TauCasinoUseSlotMachineChallenge",
+                    ),
+                ),
+                ("TauNode103", ("TauAssassinationFastCompleteChallenge",)),
+                (
+                    "TauNode105",
+                    (
+                        "TauCascadeBelowHalfChallenge",
+                        "TauCascadeProtectPillarsChallenge",
+                        "TauKillWithSlotMachineWeaponChallenge",
+                        "TauCasinoUseSlotMachineChallenge",
+                        "TauKillEximusChallenge",
+                    ),
+                ),
+            ),
+            (
+                ("", ("TauKillBlackRainEnemiesHardChallenge",)),
+                (
+                    "TauNode121",
+                    (
+                        "TauRacketLoseChipsOnDamageChallenge",
+                        "TauRacketKillThievesHardChallenge",
+                        "TauFastCompleteHardChallenge",
+                        "TauKillWithSlotMachineWeaponHardChallenge",
+                        "TauCasinoUseSlotMachineHardChallenge",
+                        "TauKillEximusHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode123",
+                    (
+                        "TauSpyAvoidHackingWrongVaultChallenge",
+                        "TauFastCompleteHardChallenge",
+                        "TauKillWithSlotMachineWeaponHardChallenge",
+                        "TauCasinoUseSlotMachineHardChallenge",
+                    ),
+                ),
+                ("TauNode103", ("TauAssassinationFastCompleteHardChallenge",)),
+                (
+                    "TauNode105",
+                    (
+                        "TauCascadeBelowHalfHardChallenge",
+                        "TauCascadeProtectPillarsHardChallenge",
+                        "TauKillWithSlotMachineWeaponHardChallenge",
+                        "TauCasinoUseSlotMachineHardChallenge",
+                        "TauKillEximusHardChallenge",
+                    ),
+                ),
+            ),
+            (
+                ("", ("TauKillBlackRainEnemiesVeryHardChallenge",)),
+                (
+                    "TauNode121",
+                    (
+                        "TauRacketLoseChipsOnDamageChallenge",
+                        "TauRacketKillThievesVeryHardChallenge",
+                        "TauFastCompleteVeryHardChallenge",
+                        "TauKillWithSlotMachineWeaponVeryHardChallenge",
+                        "TauCasinoUseSlotMachineVeryHardChallenge",
+                        "TauKillEximusVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode123",
+                    (
+                        "TauSpyAvoidHackingWrongVaultChallenge",
+                        "TauFastCompleteVeryHardChallenge",
+                        "TauKillWithSlotMachineWeaponVeryHardChallenge",
+                        "TauCasinoUseSlotMachineVeryHardChallenge",
+                    ),
+                ),
+                ("TauNode103", ("TauAssassinationFastCompleteVeryHardChallenge",)),
+                (
+                    "TauNode105",
+                    (
+                        "TauCascadeBelowHalfVeryHardChallenge",
+                        "TauCascadeProtectPillarsVeryHardChallenge",
+                        "TauKillWithSlotMachineWeaponVeryHardChallenge",
+                        "TauCasinoUseSlotMachineVeryHardChallenge",
+                        "TauKillEximusVeryHardChallenge",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    (
+        "casino",
+        "终绽休息室",
+        ("TauNode102", "TauNode104", "TauNode112", "TauNode124"),
+        (
+            (
+                (
+                    "",
+                    (
+                        "TauKillWithSlotMachineWeaponEasyChallenge",
+                        "TauCasinoUseSlotMachineEasyChallenge",
+                        "TauKillBlackRainEnemiesEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode102",
+                    (
+                        "TauAssassinationFastCompleteEasyChallenge",
+                        "TauDestroyDecorationEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode104",
+                    (
+                        "TauCascadeBelowHalfEasyChallenge",
+                        "TauCascadeProtectPillarsEasyChallenge",
+                        "TauCascadeCompleteWavesEasyChallenge",
+                        "TauKillWithSlotMachineWeaponEasyChallenge",
+                        "TauCasinoUseSlotMachineEasyChallenge",
+                        "TauKillEximusEasyChallenge",
+                        "TauDestroyDecorationEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode112",
+                    (
+                        "TauMayhemHighValueDestructiblesEasyChallenge",
+                        "TauFastCompleteChallenge",
+                        "TauKillWithSlotMachineWeaponEasyChallenge",
+                        "TauCasinoUseSlotMachineEasyChallenge",
+                        "TauKillEximusEasyChallenge",
+                    ),
+                ),
+                (
+                    "TauNode124",
+                    (
+                        "TauSurvivalAboveHalfEasyChallenge",
+                        "TauKillWithSlotMachineWeaponEasyChallenge",
+                        "TauCasinoUseSlotMachineEasyChallenge",
+                        "TauKillEximusEasyChallenge",
+                        "TauDestroyDecorationEasyChallenge",
+                    ),
+                ),
+            ),
+            (
+                (
+                    "",
+                    (
+                        "TauKillWithSlotMachineWeaponChallenge",
+                        "TauCasinoUseSlotMachineChallenge",
+                        "TauKillBlackRainEnemiesChallenge",
+                    ),
+                ),
+                (
+                    "TauNode102",
+                    (
+                        "TauAssassinationFastCompleteChallenge",
+                        "TauDestroyDecorationChallenge",
+                    ),
+                ),
+                (
+                    "TauNode104",
+                    (
+                        "TauCascadeBelowHalfChallenge",
+                        "TauCascadeProtectPillarsChallenge",
+                        "TauKillWithSlotMachineWeaponChallenge",
+                        "TauCasinoUseSlotMachineChallenge",
+                        "TauKillEximusChallenge",
+                        "TauDestroyDecorationChallenge",
+                    ),
+                ),
+                (
+                    "TauNode112",
+                    (
+                        "TauMayhemHighValueDestructiblesChallenge",
+                        "TauFastCompleteChallenge",
+                        "TauKillWithSlotMachineWeaponChallenge",
+                        "TauCasinoUseSlotMachineChallenge",
+                        "TauKillEximusChallenge",
+                    ),
+                ),
+                (
+                    "TauNode124",
+                    (
+                        "TauSurvivalAboveHalfChallenge",
+                        "TauKillWithSlotMachineWeaponChallenge",
+                        "TauCasinoUseSlotMachineChallenge",
+                        "TauKillEximusChallenge",
+                        "TauDestroyDecorationChallenge",
+                    ),
+                ),
+            ),
+            (
+                (
+                    "",
+                    (
+                        "TauKillWithSlotMachineWeaponHardChallenge",
+                        "TauCasinoUseSlotMachineHardChallenge",
+                        "TauKillBlackRainEnemiesHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode102",
+                    (
+                        "TauAssassinationFastCompleteHardChallenge",
+                        "TauDestroyDecorationHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode104",
+                    (
+                        "TauCascadeBelowHalfHardChallenge",
+                        "TauCascadeProtectPillarsHardChallenge",
+                        "TauKillWithSlotMachineWeaponHardChallenge",
+                        "TauCasinoUseSlotMachineHardChallenge",
+                        "TauKillEximusHardChallenge",
+                        "TauDestroyDecorationHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode112",
+                    (
+                        "TauMayhemHighValueDestructiblesHardChallenge",
+                        "TauFastCompleteHardChallenge",
+                        "TauKillWithSlotMachineWeaponHardChallenge",
+                        "TauCasinoUseSlotMachineHardChallenge",
+                        "TauKillEximusHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode124",
+                    (
+                        "TauSurvivalAboveHalfHardChallenge",
+                        "TauKillWithSlotMachineWeaponHardChallenge",
+                        "TauCasinoUseSlotMachineHardChallenge",
+                        "TauKillEximusHardChallenge",
+                        "TauDestroyDecorationHardChallenge",
+                    ),
+                ),
+            ),
+            (
+                (
+                    "",
+                    (
+                        "TauKillWithSlotMachineWeaponVeryHardChallenge",
+                        "TauCasinoUseSlotMachineVeryHardChallenge",
+                        "TauKillBlackRainEnemiesVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode102",
+                    (
+                        "TauAssassinationFastCompleteVeryHardChallenge",
+                        "TauDestroyDecorationVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode104",
+                    (
+                        "TauCascadeBelowHalfVeryHardChallenge",
+                        "TauCascadeProtectPillarsVeryHardChallenge",
+                        "TauKillWithSlotMachineWeaponVeryHardChallenge",
+                        "TauCasinoUseSlotMachineVeryHardChallenge",
+                        "TauKillEximusVeryHardChallenge",
+                        "TauDestroyDecorationVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode112",
+                    (
+                        "TauMayhemHighValueDestructiblesVeryHardChallenge",
+                        "TauFastCompleteVeryHardChallenge",
+                        "TauKillWithSlotMachineWeaponVeryHardChallenge",
+                        "TauCasinoUseSlotMachineVeryHardChallenge",
+                        "TauKillEximusVeryHardChallenge",
+                    ),
+                ),
+                (
+                    "TauNode124",
+                    (
+                        "TauSurvivalAboveHalfVeryHardChallenge",
+                        "TauKillWithSlotMachineWeaponVeryHardChallenge",
+                        "TauCasinoUseSlotMachineVeryHardChallenge",
+                        "TauKillEximusVeryHardChallenge",
+                        "TauDestroyDecorationVeryHardChallenge",
+                    ),
+                ),
+            ),
+        ),
+    ),
+)
+
+
+def _norm_challenge(name: str) -> str:
+    tail = name.rsplit("/", 1)[-1]
+    for marker in ("Easy", "VeryHard", "Hard", "Challenge"):
+        pos = tail.find(marker)
+        if pos != -1:
+            return tail[:pos]
+    return tail
+
+
+def fornax_seed_of(syndicates) -> tuple[Optional[int], str]:
+    """提取 TauFornaxSyndicate 的整数种子与到期时间（ISO）。"""
+    for s in syndicates or []:
+        if isinstance(s, dict) and s.get("syndicateKey") == "TauFornaxSyndicate":
+            seed = s.get("seed")
+            expiry = s.get("expiry") or ""
+            if type(seed) is int:
+                return seed, expiry
+            if isinstance(seed, str):
+                try:
+                    return int(seed), expiry
+                except ValueError:
+                    continue
+    return None, ""
+
+
+def fornax_bounties(seed: int) -> list[dict]:
+    """按世界种子确定性推算熔城三据点 × 4 档（共 12 条）当前赏金。"""
+    try:
+        base_seed = int(seed)
+    except (TypeError, ValueError):
+        return []
+    out: list[dict] = []
+    for hub_id, pool_prefix, raw_nodes, tiers in _FORNAX_HUBS:
+        s, nodes = _shuffle(base_seed, list(raw_nodes))
+        seen: set[str] = set()
+        for tier_idx, entries in enumerate(tiers):
+            if tier_idx < len(nodes):
+                node = nodes[tier_idx]
+            else:
+                s, pick_idx = _sri(s, 1, len(nodes))
+                node = nodes[pick_idx - 1]
+            interesting: list[str] = []
+            uninteresting: list[str] = []
+            for entry_node, chals in entries:
+                if entry_node in ("", node):
+                    for ch in chals:
+                        norm = _norm_challenge(ch)
+                        (uninteresting if norm in seen else interesting).append(ch)
+            pool = interesting or uninteresting
+            if not pool:
+                continue
+            s, pick_idx = _sri(s, 1, len(pool))
+            chosen = pool[pick_idx - 1]
+            seen.add(_norm_challenge(chosen))
+            lo, hi = _FORNAX_LEVEL_RANGES[tier_idx]
+            out.append(
+                {
+                    "node": node,
+                    "challenge": _TAU_CHALLENGE_PREFIX + chosen,
+                    "hub": hub_id,
+                    "tier": tier_idx,
+                    "pool_tier": f"{pool_prefix} {lo}-{hi}",
+                    "source": "de",
+                }
+            )
+    return out

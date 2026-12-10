@@ -161,6 +161,7 @@ _REGION_ORDER = [
     "羽化之穹（扎里曼）",
     "解剖圣所（实验室）",
     "霍瓦尼亚（1999）",
+    "熔城（熔城联盟）",
 ]
 _banner = [ln for ln in lines if ln.startswith("◆ ")]
 for _region in _REGION_ORDER:
@@ -173,7 +174,7 @@ check(
 # 剧情顺序常量与卡面一致（formatters 的单一来源）
 check(
     "_BOUNTY_REGION_ORDER 与卡面一致",
-    len(fmt._BOUNTY_REGION_ORDER) == 6,
+    len(fmt._BOUNTY_REGION_ORDER) == 7,
     str(fmt._BOUNTY_REGION_ORDER),
 )
 
@@ -1264,6 +1265,147 @@ def s2_shared_oracle_bounty():
 
 
 s2_shared_oracle_bounty()
+
+
+def u45_tau_fornax_bounties():
+    from core import push as _push, tents as _tents, webpanel as _webpanel
+    from core.parser import parse
+
+    # 1. Seed=90304 黄金样本 12/12 对拍（三据点 × 4 档，2026-12-10 实测窗口）
+    rows = _tents.fornax_bounties(90304)
+    check("熔城种子 90304 推算 12 档赏金", len(rows) == 12, str(len(rows)))
+    got_pairs = [(r["hub"], r["node"], r["challenge"].rsplit("/", 1)[-1]) for r in rows]
+    expected_pairs = [
+        ("docks", "TauNode120", "TauFastCompleteEasyChallenge"),
+        ("docks", "TauNode113", "TauKillBlackRainEnemiesChallenge"),
+        ("docks", "TauNode125", "TauCasinoUseSlotMachineHardChallenge"),
+        ("docks", "TauNode122", "TauSpyAvoidHackingWrongVaultChallenge"),
+        ("junkyard", "TauNode105", "TauCascadeBelowHalfEasyChallenge"),
+        ("junkyard", "TauNode121", "TauRacketLoseChipsOnDamageChallenge"),
+        ("junkyard", "TauNode103", "TauAssassinationFastCompleteHardChallenge"),
+        ("junkyard", "TauNode123", "TauKillWithSlotMachineWeaponVeryHardChallenge"),
+        ("casino", "TauNode124", "TauCasinoUseSlotMachineEasyChallenge"),
+        ("casino", "TauNode102", "TauKillWithSlotMachineWeaponChallenge"),
+        ("casino", "TauNode112", "TauKillEximusHardChallenge"),
+        ("casino", "TauNode104", "TauKillBlackRainEnemiesVeryHardChallenge"),
+    ]
+    check("熔城 90304 三据点 12/12 与官方种子推算一致", got_pairs == expected_pairs, str(got_pairs))
+
+    # 2. 熔城 / 熔城联盟 / 繁中 / 英文提示词解析
+    for cmd_text in (
+        "熔城",
+        "熔城赏金",
+        "熔城声望",
+        "熔城联盟",
+        "熔城联盟赏金",
+        "熔城联盟声望",
+        "焚市",
+        "焚市賞金",
+        "焚市聯盟",
+        "焚市聯盟賞金",
+    ):
+        parsed = parse(cmd_text)
+        check(
+            f"熔城提示词「{cmd_text}」路由到 TauFornax",
+            parsed.command == "bounty" and parsed.preset_id == "TauFornax",
+            repr(parsed),
+        )
+    for kw in ("熔城", "熔城联盟", "fornax", "fornax alliance", "tau", "焚市", "焚市聯盟"):
+        parsed = parse(f"bounty {kw}")
+        check(f"bounty {kw} 解析为主指令 bounty", parsed.command == "bounty", repr(parsed))
+
+    # 3. 赏金卡样式（简中 + 英文）：三据点分组、官方译名、完整奖励、保持原样式
+    synds = [
+        {
+            "syndicateKey": "TauFornaxSyndicate",
+            "syndicate": "TauFornax",
+            "seed": 90304,
+            "expiry": "2099-12-10T10:03:41Z",
+            "jobs": [],
+        }
+    ]
+    _t, _zh_lines = fmt.fmt_bounties(synds, "熔城联盟", {})
+    _zh_body = "\n".join(_zh_lines)
+    check(
+        "熔城详情卡含三据点横幅与全部 12 档",
+        "◆ 熔城（熔城联盟） · 万生巢 90-BF" in _zh_body
+        and "◆ 长者锈园" in _zh_body
+        and "◆ 终绽休息室" in _zh_body
+        and sum(1 for ln in _zh_lines if ln.startswith(fmt._BOUNTY_HEAD_PREFIX)) == 12,
+        _zh_body[:400],
+    )
+    check(
+        "熔城详情卡 45.0.1 官方挑战名与奖励准确",
+        all(
+            tok in _zh_body
+            for tok in (
+                "黑产",
+                "加急订单",
+                "在 7.5 分钟内完成任务",
+                "呼叫清洁工",
+                "净化 2 个威胁等级低于严重级别的无垢装置",
+                "滑滑的筹码",
+                "Brysko系统蓝图",
+                "Brysko机体蓝图",
+                "Brysko头部神经光元蓝图",
+                "熔城联盟 A 牌",
+            )
+        ),
+        _zh_body[:600],
+    )
+    with _i18n.use_lang("en"):
+        _te, _en_lines = fmt.fmt_bounties(synds, "fornax", {})
+        _en_body = "\n".join(_en_lines)
+        check(
+            "熔城详情卡英文模式完整本地化且无中文残留",
+            "Fornax (Fornax Alliance) · Manifold 90-BF" in _en_body
+            and "Elder Rustgarden" in _en_body
+            and "Lastbloom Lounge" in _en_body
+            and "Brysko Systems Blueprint" in _en_body
+            and "Universal Amniotika" in _en_body
+            and not any("\u4e00" <= ch <= "\u9fff" for ch in _en_body),
+            _en_body[:400],
+        )
+
+    # 4. 蹲 赏金 熔城 / 熔城联盟 规则解析与匹配（支持通用挑战按节点模式匹配）
+    r_zh = _push.parse_bounty_rule("熔城联盟 黑产")
+    r_en = _push.parse_bounty_rule("fornax racket")
+    check(
+        "蹲 赏金 熔城联盟 黑产 解析正确",
+        r_zh["tags"] == ["TauFornaxSyndicate"] and r_zh["tasks"] == ["Racket"] and r_en == r_zh,
+        f"zh={r_zh} en={r_en}",
+    )
+    check(
+        "蹲 赏金 熔城 黑产 命中黑产节点上的通用挑战",
+        _push.bounty_rule_hit(
+            "熔城 黑产",
+            "TauFornaxSyndicate",
+            "加急订单",
+            "/Lotus/Types/Challenges/Tau/TauFastCompleteEasyChallenge",
+            mission_key="MT_RACKET",
+        )
+        and not _push.bounty_rule_hit(
+            "熔城 黑产",
+            "TauFornaxSyndicate",
+            "加急订单",
+            "/Lotus/Types/Challenges/Tau/TauFastCompleteEasyChallenge",
+            mission_key="MT_MAYHEM",
+        ),
+    )
+
+    # 5. 后台控制台同步检查（命令描述 + views/pages HTML 逐字节一致）
+    bounty_cmd = _webpanel.COMMAND_CATALOG["bounty"]
+    check(
+        "后台控制台 bounty 描述同步含熔城 / Fornax",
+        "熔城" in bounty_cmd.description and "Fornax" in bounty_cmd.description_en,
+        repr(bounty_cmd),
+    )
+    views_html = (ROOT / "views" / "00-sdjk" / "index.html").read_bytes()
+    pages_html = (ROOT / "pages" / "sdjk" / "index.html").read_bytes()
+    check("后台控制台 views 与 pages HTML 逐字节一致", views_html == pages_html)
+
+
+u45_tau_fornax_bounties()
 
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")

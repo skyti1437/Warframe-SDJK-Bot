@@ -62,7 +62,9 @@ def _namespace(entity_id: str) -> tuple[str, str]:
             prefix = "language"
         elif value.startswith("MT_"):
             prefix = "mission"
-        elif value.startswith(("SolNode", "EventNode", "ClanNode", "SettlementNode", "HubNode")):
+        elif value.startswith(
+            ("SolNode", "EventNode", "ClanNode", "SettlementNode", "HubNode", "TauNode")
+        ):
             prefix = "node"
         elif low.startswith("/lotus/types/challenges/"):
             prefix = "challenge"

@@ -389,6 +389,9 @@ _FAST_MISSIONS = (
     "救援",
     "移动防御",
     "破坏（航道星舰）",
+    "护送车队",
+    "黑产",
+    "作乱",
     "Convoy",
     "Racket",
     "Mayhem",
@@ -584,6 +587,8 @@ _PLACE_PLANET_EN = {
     "双衍王境": "Duviri",
     "霍瓦尼亚": "Höllvania",
     "佩里塔": "Perita",
+    "熔城": "Fornax",
+    "死之阋神星": "Eris Mortem",
     "圣殿": "Sanctuary",
     "深溯池，火卫二": "Dark Refractory, Deimos",
 }

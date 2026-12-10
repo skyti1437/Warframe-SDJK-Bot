@@ -197,6 +197,7 @@ BOUNTY_PRESET_IDS = {
     "扎里曼": "Holdfasts",
     "圣所": "EntratiLab",
     "1999": "HexCity",
+    "熔城": "TauFornax",
 }
 _PRESET_IDS = {
     "fissures": FISSURE_PRESET_IDS,
@@ -249,12 +250,20 @@ _BOUNTY_REGIONS: dict[str, str] = {
     "1999": "1999",
     "六人组": "1999",
     "霍瓦尼亚": "1999",
+    "熔城": "熔城",
+    "熔城联盟": "熔城",
+    "焚市": "熔城",
+    "焚市聯盟": "熔城",
+    "焚市联盟": "熔城",
 }
 for _w, _region in _BOUNTY_REGIONS.items():
     if _w not in ALIAS_TO_COMMAND:  # 「夜灵」已归周期指令 → 只保留连写形式
         _PRESET_COMMANDS[_w] = ("bounty", _region)
     _PRESET_COMMANDS[_w + "赏金"] = ("bounty", _region)
     _PRESET_COMMANDS[_w + "声望"] = ("bounty", _region)
+for _w in ("焚市", "焚市聯盟"):
+    _PRESET_COMMANDS[_w + "賞金"] = ("bounty", "熔城")
+    _PRESET_COMMANDS[_w + "聲望"] = ("bounty", "熔城")
 
 for _alias, (_cmd, _preset) in _PRESET_COMMANDS.items():
     ALIAS_TO_COMMAND[_alias.lower()] = _cmd
@@ -660,6 +669,7 @@ def _command_filter_ids(route, kind):
             "Holdfasts",
             "EntratiLab",
             "HexCity",
+            "TauFornax",
             "deep_mines",
             "heist",
         }
@@ -2418,6 +2428,11 @@ MISSION_CN: dict[str, str] = {
     "pvpve": "对战",
     "tau war": "佩里塔叛乱",
     "paint flood": "Follie 的狩猎",
+    "racket": "黑产",
+    "mayhem": "作乱",
+    "convoy": "护送车队",
+    "convoy defense": "护送车队",
+    "convoy_defense": "护送车队",
     "unknown": "未知",
 }
 _CN_TO_MISSION: dict[str, str] = {}
@@ -2439,6 +2454,11 @@ _CN_TO_MISSION.update(
         "前哨战": "skirmish",
         "爆发": "volatile",
         "奥影母艇": "orphix",
+        "车队": "convoy",
+        "护送": "convoy",
+        "追討": "racket",
+        "搗毀": "mayhem",
+        "車隊護送": "convoy",
     }
 )
 

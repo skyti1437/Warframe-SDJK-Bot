@@ -276,10 +276,10 @@ REGISTRY: dict[str, dict] = {
     "bounty_pools.json": _e(
         "drops_relics",
         "manual",
-        "DE ExportRewards（钢铁补池，只覆盖子池）",
+        "DE ExportRewards（钢铁补池）+ DE 45.0.1 官方掉落表 tauRewards（熔城三据点 12 档）",
         readers=["core/formatters.py", "core/de_worldstate.py"],
         risk="high",
-        note="补池生成器为私有 skill 脚本（.zcode/…/build_nokko_sp_pool.py），只覆盖子池。",
+        note="补池生成器为私有 skill 脚本（.zcode/…/build_nokko_sp_pool.py），熔城三据点 12 档取自 DE 45.0.1 tauRewards。",
     ),
     "de/sortie_rewards.json": _e(
         "drops_relics",

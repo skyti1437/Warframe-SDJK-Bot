@@ -862,7 +862,7 @@ _conflicts = [
     (k, v, _by_en[k.strip().lower()]) for k, v in _matched.items() if v != _by_en[k.strip().lower()]
 ]
 assert not _conflicts, f"MISSION_CN 与官方表仍有冲突：{_conflicts}"
-assert len(_matched) == 25, f"能与官方表对上的应有 25 条，实得 {len(_matched)}"
+assert len(_matched) == 28, f"能与官方表对上的应有 28 条，实得 {len(_matched)}"
 assert _MCN["infested salvage"] == "INFESTED 资源回收"
 # 反查：旧叫法仍可筛（`FissureFilter` 用 _CN_TO_MISSION）
 from core.parser import _CN_TO_MISSION  # noqa: E402

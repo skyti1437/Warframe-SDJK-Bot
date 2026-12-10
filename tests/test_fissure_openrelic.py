@@ -509,15 +509,31 @@ def s1_isolation_vault_sources():
 def s1_u45_tau_fissures():
     from core import api_client, de_worldstate, i18n
 
-    check("TauNode156 简中不泄露原始键", de_worldstate._node_name("TauNode156") == "节点名称暂缺")
+    # 45.0.1 官方节点与任务类型已入库
+    check(
+        "TauNode156 简中显示官方译名", de_worldstate._node_name("TauNode156") == "玄武岩（佩里塔）"
+    )
+    check("TauNode120 简中显示官方译名", de_worldstate._node_name("TauNode120") == "黑产（熔城）")
+    check("TauNode112 简中显示官方译名", de_worldstate._node_name("TauNode112") == "作乱（熔城）")
     with i18n.use_lang("en"):
         check(
-            "TauNode156 英文不泄露原始键",
-            de_worldstate._node_name("TauNode156") == "Node name unavailable",
+            "TauNode156 英文显示官方译名",
+            de_worldstate._node_name("TauNode156") == "Basalt (Perita)",
         )
+        check(
+            "未知 TauNode999 英文不泄露原始键",
+            de_worldstate._node_name("TauNode999") == "Node name unavailable",
+        )
+    check(
+        "未知 TauNode999 简中不泄露原始键", de_worldstate._node_name("TauNode999") == "节点名称暂缺"
+    )
     check(
         "TauNode156 派系泄露已屏蔽",
         fmt._fissure_faction({"enemy": "TauNode156"}) == "",
+    )
+    check(
+        "熔城溺亡党派系译名正确",
+        fmt._fissure_faction({"enemy": "Fornax Drowners"}) == "熔城溺亡党",
     )
     check(
         "Convoy_defense 规整为可读模式名",
@@ -525,9 +541,16 @@ def s1_u45_tau_fissures():
         == ("Convoy Defense", "Convoy Defense"),
     )
     check(
-        "MT_CONVOY_DEFENSE 规整为可读模式名",
-        de_worldstate.fissure_mission("TauNode156", "MT_CONVOY_DEFENSE")
-        == ("Convoy Defense", "Convoy Defense"),
+        "MT_CONVOY_DEFENSE 命中官方简中护送车队",
+        de_worldstate.fissure_mission("TauNode156", "MT_CONVOY_DEFENSE") == ("护送车队", "Convoy"),
+    )
+    check(
+        "MT_RACKET 命中官方简中黑产",
+        de_worldstate.fissure_mission("TauNode120", "MT_RACKET") == ("黑产", "Racket"),
+    )
+    check(
+        "MT_MAYHEM 命中官方简中作乱",
+        de_worldstate.fissure_mission("TauNode112", "MT_MAYHEM") == ("作乱", "Mayhem"),
     )
     check(
         "社区源 TauNode 键交由 _node_name 兜底",

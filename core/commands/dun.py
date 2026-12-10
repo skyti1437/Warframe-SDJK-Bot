@@ -106,7 +106,7 @@ _EV_EN: dict[str, tuple[str, str, str]] = {
     "赏金": (
         "bounties",
         "Bounties",
-        "Bounty rotation (Zariman / Laboratories / 1999; filter by region + task, e.g. zariman efficient exterminate)",
+        "Bounty rotation (Zariman / Laboratories / 1999 / Fornax; filter by region + task, e.g. fornax racket)",
     ),
     "阿耶兑换": ("varzia", "Prime Resurgence", "Prime Resurgence rotation (Regal Aya offers)"),
     "电波": ("nightwave", "Nightwave", "Nightwave daily / weekly challenges refresh"),
@@ -178,6 +178,11 @@ _RULE_ZH_EN = {
     "扎里曼": "Zariman",
     "实验室": "Laboratories",
     "圣所": "Sanctum",
+    "熔城": "Fornax",
+    "熔城联盟": "Fornax Alliance",
+    "黑产": "Racket",
+    "作乱": "Mayhem",
+    "护送车队": "Convoy",
     "高效": "Efficient",
     "传奇": "Legendary",
 }

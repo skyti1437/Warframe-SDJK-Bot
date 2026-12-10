@@ -1193,10 +1193,13 @@ MISSION_TYPE_WORDS: tuple[str, ...] = (
     "祈运坛防御",
     "Follie 的狩猎",
     "佩里塔叛乱",
+    "护送车队",
     "前哨战 + 刺杀",
     "武形秘仪",
     "对战",
     "前哨战",
+    "黑产",
+    "作乱",
     "歼灭",
     "刺杀",
     "捕获",
@@ -1251,6 +1254,8 @@ FACTION_WORDS: tuple[str, ...] = (
     "合一众",
     "炽蛇军",
     "科腐者",
+    "熔城溺亡党",
+    "污沼派达扎纳",
 )
 _MISSION_TYPE_WORDS_TC = (
     "INFESTED 資源回收",
@@ -1277,6 +1282,7 @@ _MISSION_TYPE_WORDS_TC = (
     "墮落淵獄",
     "祭壇防禦",
     "佩麗塔叛亂",
+    "車隊護送",
     "武形秘儀",
     "奧影母艇",
     "競技場",
@@ -1309,6 +1315,8 @@ _MISSION_TYPE_WORDS_TC = (
     "對峙",
     "追擊",
     "突襲",
+    "追討",
+    "搗毀",
     "奧影",
 )
 _ELEMENT_WORDS_TC = (
@@ -1612,6 +1620,9 @@ MISSION_TYPE_WORDS_EN: tuple[str, ...] = (
     "Pursuit",
     "Rathuum",
     "Volatile",
+    "Convoy",
+    "Racket",
+    "Mayhem",
     "Spy",
     "Hive",
     "Arena",
@@ -1642,6 +1653,8 @@ FACTION_WORDS_EN: tuple[str, ...] = (
     "Narmer",
     "Scaldra",
     "Technocyte",
+    "Fornax Drowners",
+    "Sump Dazannah",
 )
 _MISSION_TYPE_SET_EN = frozenset(MISSION_TYPE_WORDS_EN)
 _ELEMENT_SET_EN = frozenset(ELEMENT_WORDS_EN)

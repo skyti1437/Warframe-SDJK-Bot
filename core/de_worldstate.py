@@ -942,6 +942,10 @@ PLANET_CN = {
     "Kuva Fortress": "赤毒要塞",
     "Zariman": "扎里曼",
     "Duviri": "双衍王境",
+    "Fornax": "熔城",
+    "FORNAX": "熔城",
+    "Perita": "佩里塔",
+    "Eris Mortem": "死之阋神星",
     "Ambulas": "安布拉斯",
 }
 
@@ -972,6 +976,9 @@ _REGION_LANGUAGE_KEYS = {
     "Höllvania": "1999/1999MapName",
     "Sanctum Anatomica": "Entrati/SolarMapEntratiLabsShortcut",
     "Dark Refractory, Deimos": "TauPrequel/TauPrequelFinal/TauRegion",
+    "Fornax": "TauMafia/FornaxTitle",
+    "Perita": "TauHighMoon/TauHighMoonName",
+    "Eris Mortem": "Locations/Eris",
     "Earth Proxima": "Locations/Earth_SPACE",
     "Venus Proxima": "Locations/Venus_SPACE",
     "Ceres Proxima": None,
@@ -986,12 +993,15 @@ _REGION_LANGUAGE_KEYS = {
     "Dojo": "Locations/Dojo",
     "Sanctuary": "Locations/RelayStationSanctuary",
 }
-_REGION_ALIASES = {"Veil": "Veil Proxima", "Sanctum": "Sanctum Anatomica"}
+_REGION_ALIASES = {"Veil": "Veil Proxima", "Sanctum": "Sanctum Anatomica", "FORNAX": "Fornax"}
 _REGION_DISPLAY_ZH = {
     "Höllvania": "霍瓦尼亚",
     "Sanctum": "解剖圣所",
     "Sanctum Anatomica": "解剖圣所",
     "Dark Refractory, Deimos": "深溯池，火卫二",
+    "Fornax": "熔城",
+    "Perita": "佩里塔",
+    "Eris Mortem": "死之阋神星",
     "Derelict": "遗迹船",
     "Conclave": "武形秘仪",
     "Dojo": "道场",
@@ -2759,6 +2769,7 @@ def _syndicate_display(tag: str) -> str:
         "EntratiLabSyndicate": "EntratiLab",
         "HexSyndicate": "HexCity",
         "HoldfastSyndicate": "Holdfasts",
+        "TauFornaxSyndicate": "TauFornax",
     }
     return table.get(tag, "")
 
@@ -2888,6 +2899,7 @@ def adapt_community_syndicate_missions(rows: list[dict]) -> list[dict]:
         "The Holdfasts": "ZarimanSyndicate",
         "Cavia": "EntratiLabSyndicate",
         "The Hex": "HexSyndicate",
+        "Fornax Alliance": "TauFornaxSyndicate",
     }
     result = deepcopy(rows)
     for syndicate in result:

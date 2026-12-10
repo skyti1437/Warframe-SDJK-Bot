@@ -972,17 +972,17 @@ _MESSAGES = {
     "bounty.heist_section": ("◆ {v1} · 抢劫", "◆ {v1} · Heists"),
     "bounty.heist_unavailable": ("　　暂无抢劫奖励池数据", "　　No heist reward pool data"),
     "bounty.unknown_region": (
-        "未识别地区「{v1}」。可用关键词：地球 / 金星 / 火卫二（隔离库）/ 扎里曼 / 圣所（实验室）/ 1999",
-        'Unrecognized region "{v1}". Available keywords: earth / venus / deimos (vault) / zariman / sanctum (lab) / 1999',
+        "未识别地区「{v1}」。可用关键词：地球 / 金星 / 火卫二（隔离库）/ 扎里曼 / 圣所（实验室）/ 1999 / 熔城（熔城联盟）",
+        'Unrecognized region "{v1}". Available keywords: earth / venus / deimos (vault) / zariman / sanctum (lab) / 1999 / fornax',
     ),
     "bounty.region_examples": (
-        "例：赏金 地球｜赏金 隔离库｜赏金 扎里曼｜赏金 圣所｜赏金 1999",
-        "e.g. bounty earth | bounty vault | bounty zariman | bounty sanctum | bounty 1999",
+        "例：赏金 地球｜赏金 隔离库｜赏金 扎里曼｜赏金 圣所｜赏金 1999｜赏金 熔城",
+        "e.g. bounty earth | bounty vault | bounty zariman | bounty sanctum | bounty 1999 | bounty fornax",
     ),
     "bounty.no_deep_mines": ("◆ {v1}　当前没有深矿档", "◆ {v1}　No Deep Mines tier right now"),
     "bounty.unreported_rotation": (
-        "（扎里曼 / 实验室 / 1999 赏金为轮换开放，DE 不实时下发）",
-        "(Zariman / Lab / 1999 bounties open on rotation; DE does not push them live)",
+        "（扎里曼 / 实验室 / 1999 / 熔城赏金为轮换开放，DE 不实时下发）",
+        "(Zariman / Lab / 1999 / Fornax bounties open on rotation; DE does not push them live)",
     ),
     "bounty.reward_note": (
         "※ ▣ 部件/蓝图　★ MOD　列每档全部奖励；轮次随刷新而变",
@@ -1863,8 +1863,8 @@ _MESSAGES = {
         "· Tier\u3000T1-T6 = Lith/Meso/Neo/Axi/Requiem/Omnia (a tier word subscribes to fissures automatically), e.g. subscribe steel t5 exterminate",
     ),
     "subscription.help_bounty": (
-        "· 赏金\u3000可筛 地区+任务（如 蹲 赏金 扎里曼 高效歼灭）；覆盖 扎里曼/实验室/1999",
-        "· Bounties\u3000filter by region + task (e.g. subscribe bounties zariman efficient exterminate); covers zariman/laboratories/1999",
+        "· 赏金\u3000可筛 地区+任务（如 蹲 赏金 扎里曼 高效歼灭 / 蹲 赏金 熔城 黑产）；覆盖 扎里曼/实验室/1999/熔城",
+        "· Bounties\u3000filter by region + task (e.g. subscribe bounties zariman efficient exterminate / fornax racket); covers zariman/laboratories/1999/fornax",
     ),
     "subscription.help_cancel": (
         "· 取消\u3000蹲 取消（自己发起的全部；群管理员可删全群）/ 蹲 取消 裂隙 捕获（只删匹配项）",
@@ -1975,8 +1975,8 @@ _MESSAGES = {
         "※ ⚠ Fissure tiers only support T1-T6 (T1=Lith, T2=Meso, T3=Neo, T4=Axi, T5=Requiem, T6=Omnia)",
     ),
     "subscription.bounty_region_tip": (
-        "※ 提示：赏金筛选建议带地区（扎里曼/实验室/圣所/1999），否则各地区命中都会推；例：蹲 赏金 扎里曼 高效歼灭",
-        "※ Tip: add a region to bounty filters (zariman / laboratories / sanctum / 1999), otherwise hits in every region are pushed; e.g. subscribe bounties zariman efficient exterminate",
+        "※ 提示：赏金筛选建议带地区（扎里曼/实验室/圣所/1999/熔城），否则各地区命中都会推；例：蹲 赏金 熔城 黑产",
+        "※ Tip: add a region to bounty filters (zariman / laboratories / sanctum / 1999 / fornax), otherwise hits in every region are pushed; e.g. subscribe bounties fornax racket",
     ),
     "subscription.event_desc.fissures": (
         "新虚空裂隙出现（支持 普通捕获,钢铁虚空生存 等筛选）",
@@ -2043,8 +2043,8 @@ _MESSAGES = {
         "Palladino's Riven Sliver shop weekly purchase limits reset (Monday 00:00 UTC)",
     ),
     "subscription.event_desc.bounties": (
-        "赏金轮换（扎里曼/实验室/1999；可筛 地区+任务，如 扎里曼 高效歼灭）",
-        "Bounty rotation (Zariman / Laboratories / 1999; filter by region + task, e.g. zariman efficient exterminate)",
+        "赏金轮换（扎里曼/实验室/1999/熔城；可筛 地区+任务，如 熔城 黑产）",
+        "Bounty rotation (Zariman / Laboratories / 1999 / Fornax; filter by region + task, e.g. fornax racket)",
     ),
     "subscription.event_desc.vault": (
         "Prime 宝库轮换（Regal Aya 兑换包）",
@@ -2749,8 +2749,8 @@ _MESSAGES = {
         "※ ▣ Parts/Blueprints\u3000★ Mods\u3000the rotation line lists high-value rewards only",
     ),
     "bounty.overview_detail_tip": (
-        "※ 发「赏金 地球」「赏金 扎里曼」等看该地区各档完整奖励",
-        '※ Send "bounty earth", "bounty zariman" etc. for the full rewards of each tier',
+        "※ 发「赏金 地球」「赏金 扎里曼」「赏金 熔城」等看该地区各档完整奖励",
+        '※ Send "bounty earth", "bounty zariman", "bounty fornax" etc. for the full rewards of each tier',
     ),
     "acrichis.when_parens": ("（{when}）", " ({when})"),
     "acrichis.pending_suffix": ("（货单待获取）", " (Inventory Pending)"),

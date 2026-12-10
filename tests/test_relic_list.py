@@ -1550,11 +1550,11 @@ _wyrm_plan = _rc._farm_plan(
     set(),
 )
 check(
-    "U45 整只成品守护：刷蛟龙 Prime 收敛到 前纪 V19 且佩里塔 Convoy 给出常规刷取点",
+    "U45 整只成品守护：刷蛟龙 Prime 收敛到 前纪 V19 且佩里塔护送车队给出常规刷取点",
     len(_wyrm_plan["parts"]) == 1
     and _wyrm_plan["parts"][0]["relic"] == "前纪 V19"
     and bool(_wyrm_plan["picks"][0]["places"])
-    and "佩里塔 · Basalt · Convoy" == _wyrm_plan["picks"][0]["places"][0][0],
+    and "佩里塔 · Basalt · 护送车队" == _wyrm_plan["picks"][0]["places"][0][0],
     repr(_wyrm_plan),
 )
 check(

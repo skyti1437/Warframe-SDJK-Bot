@@ -69,6 +69,8 @@ PLANET_ZH = {
     "Sanctuary": "圣殿",
     "Dark Refractory, Deimos": "深溯池，火卫二",
     "Perita": "佩里塔",
+    "Fornax": "熔城",
+    "Eris Mortem": "死之阋神星",
     "Earth Proxima": "地球比邻星域",
     "Venus Proxima": "金星比邻星域",
     "Saturn Proxima": "土星比邻星域",
@@ -92,6 +94,9 @@ MODE_ZH.update(
         "The Circuit": "无尽回廊",
         "The Perita Rebellion": "佩里塔叛乱",
         "Follie's Hunt": "Follie 的狩猎",
+        "Convoy": "护送车队",
+        "Racket": "黑产",
+        "Mayhem": "作乱",
     }
 )
 # 「Level a - b X」形态的模式：保留等级前缀 + 译尾（与旧数据既有标签同风格，
