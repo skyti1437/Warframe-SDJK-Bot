@@ -23,7 +23,8 @@
    "rarity_official": 439,
    "unparsed_lines": 387,
    "zh_retained": 439
-  }
+  },
+  "u45_sync": "DE ExportUpgrades 45.0.2 (37fbdd50): 40 physical mod updates + 23 U45 weapon mods"
  },
  "mods": {
   "accelerated blast": {
@@ -39,7 +40,7 @@
    "effects": {
     "fire_rate": 60.0,
     "physical": {
-     "puncture": 60.0
+     "puncture": 90.0
     },
     "elements": {}
    },
@@ -47,28 +48,28 @@
     {
      "fire_rate": 15.0,
      "physical": {
-      "puncture": 15.0
+      "puncture": 22.5
      },
      "elements": {}
     },
     {
      "fire_rate": 30.0,
      "physical": {
-      "puncture": 30.0
+      "puncture": 45.0
      },
      "elements": {}
     },
     {
      "fire_rate": 45.0,
      "physical": {
-      "puncture": 45.0
+      "puncture": 67.5
      },
      "elements": {}
     },
     {
      "fire_rate": 60.0,
      "physical": {
-      "puncture": 60.0
+      "puncture": 90.0
      },
      "elements": {}
     }
@@ -97,7 +98,8 @@
     "levels[3].fire_rate": "ExportUpgrades_en.json ExportUpgrades[234] (/Lotus/Upgrades/Mods/Shotgun/DualStat/AcceleratedBlastMod).levelStats[3].stats[0]",
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[234] (/Lotus/Upgrades/Mods/Shotgun/DualStat/AcceleratedBlastMod).levelStats[3].stats[1]",
     "effects.fire_rate": "ExportUpgrades_en.json ExportUpgrades[234] (/Lotus/Upgrades/Mods/Shotgun/DualStat/AcceleratedBlastMod).levelStats[3].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[234] (/Lotus/Upgrades/Mods/Shotgun/DualStat/AcceleratedBlastMod).levelStats[3].stats[1]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[234] (/Lotus/Upgrades/Mods/Shotgun/DualStat/AcceleratedBlastMod).levelStats[3].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/DualStat/AcceleratedBlastMod"
    }
   },
   "accelerated isotope": {
@@ -1307,45 +1309,52 @@
    "effects": {
     "base_dmg": 90.0,
     "physical": {
-     "slash": 30.0
-    }
+     "slash": 60.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "base_dmg": 15.0,
      "physical": {
-      "slash": 5.0
-     }
+      "slash": 10.0
+     },
+     "elements": {}
     },
     {
      "base_dmg": 30.0,
      "physical": {
-      "slash": 10.0
-     }
+      "slash": 20.0
+     },
+     "elements": {}
     },
     {
      "base_dmg": 45.0,
      "physical": {
-      "slash": 15.0
-     }
+      "slash": 30.0
+     },
+     "elements": {}
     },
     {
      "base_dmg": 60.0,
      "physical": {
-      "slash": 20.0
-     }
+      "slash": 40.0
+     },
+     "elements": {}
     },
     {
      "base_dmg": 75.0,
      "physical": {
-      "slash": 25.0
-     }
+      "slash": 50.0
+     },
+     "elements": {}
     },
     {
      "base_dmg": 90.0,
      "physical": {
-      "slash": 30.0
-     }
+      "slash": 60.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -1376,7 +1385,8 @@
     "levels[5].base_dmg": "ExportUpgrades_en.json ExportUpgrades[305] (/Lotus/Upgrades/Mods/Sets/Amar/AmarMeleeMod).levelStats[5].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[305] (/Lotus/Upgrades/Mods/Sets/Amar/AmarMeleeMod).levelStats[5].stats[1]",
     "effects.base_dmg": "ExportUpgrades_en.json ExportUpgrades[305] (/Lotus/Upgrades/Mods/Sets/Amar/AmarMeleeMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[305] (/Lotus/Upgrades/Mods/Sets/Amar/AmarMeleeMod).levelStats[5].stats[1]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[305] (/Lotus/Upgrades/Mods/Sets/Amar/AmarMeleeMod).levelStats[5].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Amar/AmarMeleeMod"
    }
   },
   "ambush": {
@@ -1720,39 +1730,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "slash": 90.0
-    }
+     "slash": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "slash": 15.0
-     }
+      "slash": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 30.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 45.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 60.0
-     }
+      "slash": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "slash": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 90.0
-     }
+      "slash": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -1776,7 +1793,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[975] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatSlashStatusMeleeMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[975] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatSlashStatusMeleeMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[975] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatSlashStatusMeleeMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[975] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatSlashStatusMeleeMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[975] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatSlashStatusMeleeMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatSlashStatusMeleeMod"
    }
   },
   "atomic fallout": {
@@ -1860,39 +1878,67 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 120.0
-    }
+     "puncture": 180.0
+    },
+    "elements": {},
+    "conditional": [
+     "Increase max stacks of Puncture Status by +1"
+    ]
    },
    "levels": [
     {
      "physical": {
-      "puncture": 20.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 40.0
-     }
+      "puncture": 30.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
       "puncture": 60.0
-     }
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
-      "puncture": 80.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 100.0
-     }
+      "puncture": 90.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
       "puncture": 120.0
-     }
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
+    },
+    {
+     "physical": {
+      "puncture": 150.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
+    },
+    {
+     "physical": {
+      "puncture": 180.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     }
    ],
    "_variant": 0,
@@ -1916,7 +1962,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[756] (/Lotus/Upgrades/Mods/Melee/WeaponEventPunctureDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[756] (/Lotus/Upgrades/Mods/Melee/WeaponEventPunctureDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[756] (/Lotus/Upgrades/Mods/Melee/WeaponEventPunctureDamageMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[756] (/Lotus/Upgrades/Mods/Melee/WeaponEventPunctureDamageMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[756] (/Lotus/Upgrades/Mods/Melee/WeaponEventPunctureDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponEventPunctureDamageMod"
    }
   },
   "augur pact": {
@@ -3404,39 +3451,67 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 120.0
-    }
+     "puncture": 180.0
+    },
+    "elements": {},
+    "conditional": [
+     "Increase max stacks of Puncture Status by +1"
+    ]
    },
    "levels": [
     {
      "physical": {
-      "puncture": 20.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 40.0
-     }
+      "puncture": 30.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
       "puncture": 60.0
-     }
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
-      "puncture": 80.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 100.0
-     }
+      "puncture": 90.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
       "puncture": 120.0
-     }
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
+    },
+    {
+     "physical": {
+      "puncture": 150.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
+    },
+    {
+     "physical": {
+      "puncture": 180.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     }
    ],
    "_variant": 0,
@@ -3460,7 +3535,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[623] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPunctureDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[623] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPunctureDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[623] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPunctureDamageMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[623] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPunctureDamageMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[623] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPunctureDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponEventPunctureDamageMod"
    }
   },
   "boreal's contempt": {
@@ -3605,46 +3681,67 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 120.0
+     "puncture": 180.0
     },
-    "elements": {}
+    "elements": {},
+    "conditional": [
+     "Increase max stacks of Puncture Status by +1"
+    ]
    },
    "levels": [
     {
      "physical": {
-      "puncture": 20.0
+      "puncture": 30.0
      },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "puncture": 40.0
-     },
-     "elements": {}
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
       "puncture": 60.0
      },
-     "elements": {}
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
-      "puncture": 80.0
+      "puncture": 90.0
      },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "puncture": 100.0
-     },
-     "elements": {}
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
       "puncture": 120.0
      },
-     "elements": {}
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
+    },
+    {
+     "physical": {
+      "puncture": 150.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
+    },
+    {
+     "physical": {
+      "puncture": 180.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     }
    ],
    "_variant": 0,
@@ -3668,7 +3765,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[188] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventPunctureDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[188] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventPunctureDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[188] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventPunctureDamageMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[188] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventPunctureDamageMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[188] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventPunctureDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponEventPunctureDamageMod"
    }
   },
   "bright purity": {
@@ -4208,40 +4306,54 @@
    "drain_at_max": 11,
    "max_rank": 5,
    "effects": {
+    "status_duration": 45.0,
     "physical": {
-     "slash": 120.0
-    }
+     "slash": 180.0
+    },
+    "elements": {}
    },
    "levels": [
     {
+     "status_duration": 7.5,
      "physical": {
-      "slash": 20.0
-     }
+      "slash": 30.0
+     },
+     "elements": {}
     },
     {
-     "physical": {
-      "slash": 40.0
-     }
-    },
-    {
+     "status_duration": 15.0,
      "physical": {
       "slash": 60.0
-     }
+     },
+     "elements": {}
     },
     {
+     "status_duration": 22.5,
      "physical": {
-      "slash": 80.0
-     }
+      "slash": 90.0
+     },
+     "elements": {}
     },
     {
-     "physical": {
-      "slash": 100.0
-     }
-    },
-    {
+     "status_duration": 30.0,
      "physical": {
       "slash": 120.0
-     }
+     },
+     "elements": {}
+    },
+    {
+     "status_duration": 37.5,
+     "physical": {
+      "slash": 150.0
+     },
+     "elements": {}
+    },
+    {
+     "status_duration": 45.0,
+     "physical": {
+      "slash": 180.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -4265,7 +4377,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[755] (/Lotus/Upgrades/Mods/Melee/WeaponEventSlashDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[755] (/Lotus/Upgrades/Mods/Melee/WeaponEventSlashDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[755] (/Lotus/Upgrades/Mods/Melee/WeaponEventSlashDamageMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[755] (/Lotus/Upgrades/Mods/Melee/WeaponEventSlashDamageMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[755] (/Lotus/Upgrades/Mods/Melee/WeaponEventSlashDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponEventSlashDamageMod"
    }
   },
   "calculated victory": {
@@ -4359,47 +4472,54 @@
    "drain_at_max": 9,
    "max_rank": 5,
    "effects": {
+    "status_chance": 60.0,
     "physical": {
-     "slash": 90.0
+     "slash": 120.0
     },
-    "status_chance": 60.0
+    "elements": {}
    },
    "levels": [
     {
+     "status_chance": 10.0,
      "physical": {
-      "slash": 15.0
+      "slash": 20.0
      },
-     "status_chance": 10.0
+     "elements": {}
     },
     {
+     "status_chance": 20.0,
      "physical": {
-      "slash": 30.0
+      "slash": 40.0
      },
-     "status_chance": 20.0
+     "elements": {}
     },
     {
-     "physical": {
-      "slash": 45.0
-     },
-     "status_chance": 30.0
-    },
-    {
+     "status_chance": 30.0,
      "physical": {
       "slash": 60.0
      },
-     "status_chance": 40.0
+     "elements": {}
     },
     {
+     "status_chance": 40.0,
      "physical": {
-      "slash": 75.0
+      "slash": 80.0
      },
-     "status_chance": 50.0
+     "elements": {}
     },
     {
+     "status_chance": 50.0,
      "physical": {
-      "slash": 90.0
+      "slash": 100.0
      },
-     "status_chance": 60.0
+     "elements": {}
+    },
+    {
+     "status_chance": 60.0,
+     "physical": {
+      "slash": 120.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -4430,7 +4550,8 @@
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[302] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenMandibleMod).levelStats[5].stats[0]",
     "levels[5].status_chance": "ExportUpgrades_en.json ExportUpgrades[302] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenMandibleMod).levelStats[5].stats[1]",
     "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[302] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenMandibleMod).levelStats[5].stats[0]",
-    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[302] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenMandibleMod).levelStats[5].stats[1]"
+    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[302] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenMandibleMod).levelStats[5].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Ashen/AshenMandibleMod"
    }
   },
   "carnis stinger": {
@@ -4444,47 +4565,54 @@
    "drain_at_max": 9,
    "max_rank": 5,
    "effects": {
+    "status_chance": 60.0,
     "physical": {
-     "slash": 90.0
+     "slash": 120.0
     },
-    "status_chance": 60.0
+    "elements": {}
    },
    "levels": [
     {
+     "status_chance": 10.0,
      "physical": {
-      "slash": 15.0
+      "slash": 20.0
      },
-     "status_chance": 10.0
+     "elements": {}
     },
     {
+     "status_chance": 20.0,
      "physical": {
-      "slash": 30.0
+      "slash": 40.0
      },
-     "status_chance": 20.0
+     "elements": {}
     },
     {
-     "physical": {
-      "slash": 45.0
-     },
-     "status_chance": 30.0
-    },
-    {
+     "status_chance": 30.0,
      "physical": {
       "slash": 60.0
      },
-     "status_chance": 40.0
+     "elements": {}
     },
     {
+     "status_chance": 40.0,
      "physical": {
-      "slash": 75.0
+      "slash": 80.0
      },
-     "status_chance": 50.0
+     "elements": {}
     },
     {
+     "status_chance": 50.0,
      "physical": {
-      "slash": 90.0
+      "slash": 100.0
      },
-     "status_chance": 60.0
+     "elements": {}
+    },
+    {
+     "status_chance": 60.0,
+     "physical": {
+      "slash": 120.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -4515,7 +4643,8 @@
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[301] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenStingerMod).levelStats[5].stats[0]",
     "levels[5].status_chance": "ExportUpgrades_en.json ExportUpgrades[301] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenStingerMod).levelStats[5].stats[1]",
     "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[301] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenStingerMod).levelStats[5].stats[0]",
-    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[301] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenStingerMod).levelStats[5].stats[1]"
+    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[301] (/Lotus/Upgrades/Mods/Sets/Ashen/AshenStingerMod).levelStats[5].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Ashen/AshenStingerMod"
    }
   },
   "catalyzer link": {
@@ -4587,6 +4716,390 @@
     "levels[4].conditional": "ExportUpgrades_en.json ExportUpgrades[413] (/Lotus/Upgrades/Mods/Rifle/Event/StatusProcWhileAimingRifleMod).levelStats[4].stats[0]",
     "levels[5].conditional": "ExportUpgrades_en.json ExportUpgrades[413] (/Lotus/Upgrades/Mods/Rifle/Event/StatusProcWhileAimingRifleMod).levelStats[5].stats[0]",
     "effects.conditional": "ExportUpgrades_en.json ExportUpgrades[413] (/Lotus/Upgrades/Mods/Rifle/Event/StatusProcWhileAimingRifleMod).levelStats[5].stats[0]"
+   }
+  },
+  "caustic barillet": {
+   "name": "Caustic Barillet",
+   "zh": "腐蚀弹链",
+   "compat": "Archgun",
+   "polarity": "madurai",
+   "rarity": "Rare",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 7,
+   "max_rank": 3,
+   "effects": {
+    "elements": {
+     "corrosive": 60.0
+    },
+    "conditional": [
+     "+40% Ammo Maximum"
+    ]
+   },
+   "levels": [
+    {
+     "elements": {
+      "corrosive": 15.0
+     },
+     "conditional": [
+      "+10% Ammo Maximum"
+     ]
+    },
+    {
+     "elements": {
+      "corrosive": 30.0
+     },
+     "conditional": [
+      "+20% Ammo Maximum"
+     ]
+    },
+    {
+     "elements": {
+      "corrosive": 45.0
+     },
+     "conditional": [
+      "+30% Ammo Maximum"
+     ]
+    },
+    {
+     "elements": {
+      "corrosive": 60.0
+     },
+     "conditional": [
+      "+40% Ammo Maximum"
+     ]
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingEventCorrosiveAmmoMaxRifleMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingEventCorrosiveAmmoMaxRifleMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingEventCorrosiveAmmoMaxRifleMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingEventCorrosiveAmmoMaxRifleMod"
+   }
+  },
+  "caustic bloodlust": {
+   "name": "Caustic Bloodlust",
+   "zh": "腐蚀狂怒",
+   "compat": "Claws",
+   "polarity": "madurai",
+   "rarity": "Rare",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 7,
+   "max_rank": 3,
+   "effects": {
+    "fire_rate": 10.0,
+    "elements": {
+     "corrosive": 60.0
+    }
+   },
+   "levels": [
+    {
+     "fire_rate": 2.5,
+     "elements": {
+      "corrosive": 15.0
+     }
+    },
+    {
+     "fire_rate": 5.0,
+     "elements": {
+      "corrosive": 30.0
+     }
+    },
+    {
+     "fire_rate": 7.5,
+     "elements": {
+      "corrosive": 45.0
+     }
+    },
+    {
+     "fire_rate": 10.0,
+     "elements": {
+      "corrosive": 60.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Sentinel/Kubrow/DualStat/KubrowCorrosiveEventMeleeMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sentinel/Kubrow/DualStat/KubrowCorrosiveEventMeleeMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sentinel/Kubrow/DualStat/KubrowCorrosiveEventMeleeMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sentinel/Kubrow/DualStat/KubrowCorrosiveEventMeleeMod"
+   }
+  },
+  "caustic fortuity": {
+   "name": "Caustic Fortuity",
+   "zh": "腐蚀瞄具",
+   "compat": "Pistol",
+   "polarity": "madurai",
+   "rarity": "Rare",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 7,
+   "max_rank": 3,
+   "effects": {
+    "crit_chance": 40.0,
+    "elements": {
+     "corrosive": 60.0
+    }
+   },
+   "levels": [
+    {
+     "crit_chance": 10.0,
+     "elements": {
+      "corrosive": 15.0
+     }
+    },
+    {
+     "crit_chance": 20.0,
+     "elements": {
+      "corrosive": 30.0
+     }
+    },
+    {
+     "crit_chance": 30.0,
+     "elements": {
+      "corrosive": 45.0
+     }
+    },
+    {
+     "crit_chance": 40.0,
+     "elements": {
+      "corrosive": 60.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Pistol/DualStat/CorrosiveCritChancePistolMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/DualStat/CorrosiveCritChancePistolMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/DualStat/CorrosiveCritChancePistolMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/DualStat/CorrosiveCritChancePistolMod"
+   }
+  },
+  "caustic induction": {
+   "name": "Caustic Induction",
+   "zh": "腐蚀扳机",
+   "compat": "Rifle",
+   "polarity": "madurai",
+   "rarity": "Rare",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 7,
+   "max_rank": 3,
+   "effects": {
+    "fire_rate": 40.0,
+    "elements": {
+     "corrosive": 60.0
+    }
+   },
+   "levels": [
+    {
+     "fire_rate": 10.0,
+     "elements": {
+      "corrosive": 15.0
+     }
+    },
+    {
+     "fire_rate": 20.0,
+     "elements": {
+      "corrosive": 30.0
+     }
+    },
+    {
+     "fire_rate": 30.0,
+     "elements": {
+      "corrosive": 45.0
+     }
+    },
+    {
+     "fire_rate": 40.0,
+     "elements": {
+      "corrosive": 60.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Rifle/DualStat/CorrosiveFireRateRifleMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/DualStat/CorrosiveFireRateRifleMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/DualStat/CorrosiveFireRateRifleMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/DualStat/CorrosiveFireRateRifleMod"
+   }
+  },
+  "caustic ruinate": {
+   "name": "Caustic Ruinate",
+   "zh": "腐蚀破灭",
+   "compat": "Shotgun",
+   "polarity": "madurai",
+   "rarity": "Rare",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 7,
+   "max_rank": 3,
+   "effects": {
+    "crit_dmg": 40.0,
+    "elements": {
+     "corrosive": 60.0
+    }
+   },
+   "levels": [
+    {
+     "crit_dmg": 10.0,
+     "elements": {
+      "corrosive": 15.0
+     }
+    },
+    {
+     "crit_dmg": 20.0,
+     "elements": {
+      "corrosive": 30.0
+     }
+    },
+    {
+     "crit_dmg": 30.0,
+     "elements": {
+      "corrosive": 45.0
+     }
+    },
+    {
+     "crit_dmg": 40.0,
+     "elements": {
+      "corrosive": 60.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Shotgun/DualStat/CorrosiveCritDamageShotgunMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/DualStat/CorrosiveCritDamageShotgunMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/DualStat/CorrosiveCritDamageShotgunMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/DualStat/CorrosiveCritDamageShotgunMod"
+   }
+  },
+  "caustic severity": {
+   "name": "Caustic Severity",
+   "zh": "腐蚀刃缘",
+   "compat": "Archmelee",
+   "polarity": "madurai",
+   "rarity": "Rare",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 7,
+   "max_rank": 3,
+   "effects": {
+    "base_dmg": 40.0,
+    "elements": {
+     "corrosive": 60.0
+    }
+   },
+   "levels": [
+    {
+     "base_dmg": 10.0,
+     "elements": {
+      "corrosive": 15.0
+     }
+    },
+    {
+     "base_dmg": 20.0,
+     "elements": {
+      "corrosive": 30.0
+     }
+    },
+    {
+     "base_dmg": 30.0,
+     "elements": {
+      "corrosive": 45.0
+     }
+    },
+    {
+     "base_dmg": 40.0,
+     "elements": {
+      "corrosive": 60.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingEventCorrosiveMeleeDamageMeleeMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingEventCorrosiveMeleeDamageMeleeMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingEventCorrosiveMeleeDamageMeleeMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingEventCorrosiveMeleeDamageMeleeMod"
+   }
+  },
+  "caustic span": {
+   "name": "Caustic Span",
+   "zh": "腐蚀剑风",
+   "compat": "Melee",
+   "polarity": "madurai",
+   "rarity": "Rare",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 7,
+   "max_rank": 3,
+   "effects": {
+    "elements": {
+     "corrosive": 60.0
+    },
+    "conditional": [
+     "+1 Range"
+    ]
+   },
+   "levels": [
+    {
+     "elements": {
+      "corrosive": 15.0
+     },
+     "conditional": [
+      "+0.25 Range"
+     ]
+    },
+    {
+     "elements": {
+      "corrosive": 30.0
+     },
+     "conditional": [
+      "+0.5 Range"
+     ]
+    },
+    {
+     "elements": {
+      "corrosive": 45.0
+     },
+     "conditional": [
+      "+0.75 Range"
+     ]
+    },
+    {
+     "elements": {
+      "corrosive": 60.0
+     },
+     "conditional": [
+      "+1 Range"
+     ]
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Melee/DualStat/CorrosiveRangeMeleeMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/DualStat/CorrosiveRangeMeleeMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/DualStat/CorrosiveRangeMeleeMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/DualStat/CorrosiveRangeMeleeMod"
    }
   },
   "charged bullets": {
@@ -5557,40 +6070,54 @@
    "drain_at_max": 11,
    "max_rank": 5,
    "effects": {
+    "base_dmg": 60.0,
     "physical": {
-     "impact": 120.0
-    }
+     "impact": 180.0
+    },
+    "elements": {}
    },
    "levels": [
     {
+     "base_dmg": 10.0,
      "physical": {
-      "impact": 20.0
-     }
+      "impact": 30.0
+     },
+     "elements": {}
     },
     {
-     "physical": {
-      "impact": 40.0
-     }
-    },
-    {
+     "base_dmg": 20.0,
      "physical": {
       "impact": 60.0
-     }
+     },
+     "elements": {}
     },
     {
+     "base_dmg": 30.0,
      "physical": {
-      "impact": 80.0
-     }
+      "impact": 90.0
+     },
+     "elements": {}
     },
     {
-     "physical": {
-      "impact": 100.0
-     }
-    },
-    {
+     "base_dmg": 40.0,
      "physical": {
       "impact": 120.0
-     }
+     },
+     "elements": {}
+    },
+    {
+     "base_dmg": 50.0,
+     "physical": {
+      "impact": 150.0
+     },
+     "elements": {}
+    },
+    {
+     "base_dmg": 60.0,
+     "physical": {
+      "impact": 180.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -5614,7 +6141,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[757] (/Lotus/Upgrades/Mods/Melee/WeaponEventMeleeImpactDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[757] (/Lotus/Upgrades/Mods/Melee/WeaponEventMeleeImpactDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[757] (/Lotus/Upgrades/Mods/Melee/WeaponEventMeleeImpactDamageMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[757] (/Lotus/Upgrades/Mods/Melee/WeaponEventMeleeImpactDamageMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[757] (/Lotus/Upgrades/Mods/Melee/WeaponEventMeleeImpactDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponEventMeleeImpactDamageMod"
    }
   },
   "combat reload": {
@@ -5927,39 +6455,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "impact": 90.0
-    }
+     "impact": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "impact": 15.0
-     }
+      "impact": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 30.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 45.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 60.0
-     }
+      "impact": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "impact": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 90.0
-     }
+      "impact": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -5983,7 +6518,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[953] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatImpactStatusMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[953] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatImpactStatusMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[953] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatImpactStatusMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[953] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatImpactStatusMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[953] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatImpactStatusMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatImpactStatusMod"
    }
   },
   "comet rounds": {
@@ -6057,39 +6593,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "impact": 90.0
-    }
+     "impact": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "impact": 15.0
-     }
+      "impact": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 30.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 45.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 60.0
-     }
+      "impact": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "impact": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 90.0
-     }
+      "impact": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -6113,7 +6656,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[616] (/Lotus/Upgrades/Mods/Pistol/WeaponImpactDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[616] (/Lotus/Upgrades/Mods/Pistol/WeaponImpactDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[616] (/Lotus/Upgrades/Mods/Pistol/WeaponImpactDamageMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[616] (/Lotus/Upgrades/Mods/Pistol/WeaponImpactDamageMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[616] (/Lotus/Upgrades/Mods/Pistol/WeaponImpactDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponImpactDamageMod"
    }
   },
   "condition overload": {
@@ -6832,6 +7376,70 @@
     "effects.initial_combo": "ExportUpgrades_en.json ExportUpgrades[727] (/Lotus/Upgrades/Mods/Melee/WeaponMeleeStealthLethalMod).levelStats[3].stats[0]"
    }
   },
+  "crack shot": {
+   "name": "Crack Shot",
+   "zh": "精准射手",
+   "compat": "Pistol",
+   "polarity": "naramon",
+   "rarity": "Rare",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 11,
+   "max_rank": 5,
+   "effects": {
+    "headshot_bonus": 180.0,
+    "elements": {
+     "cold": 60.0
+    }
+   },
+   "levels": [
+    {
+     "headshot_bonus": 30.0,
+     "elements": {
+      "cold": 10.0
+     }
+    },
+    {
+     "headshot_bonus": 60.0,
+     "elements": {
+      "cold": 20.0
+     }
+    },
+    {
+     "headshot_bonus": 90.0,
+     "elements": {
+      "cold": 30.0
+     }
+    },
+    {
+     "headshot_bonus": 120.0,
+     "elements": {
+      "cold": 40.0
+     }
+    },
+    {
+     "headshot_bonus": 150.0,
+     "elements": {
+      "cold": 50.0
+     }
+    },
+    {
+     "headshot_bonus": 180.0,
+     "elements": {
+      "cold": 60.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Pistol/WeaponPistolWeakpointDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponPistolWeakpointDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponPistolWeakpointDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponPistolWeakpointDamageMod"
+   }
+  },
   "crash course": {
    "name": "Crash Course",
    "zh": "连续冲击",
@@ -6843,45 +7451,52 @@
    "drain_at_max": 11,
    "max_rank": 5,
    "effects": {
+    "base_dmg": 60.0,
     "physical": {
-     "impact": 120.0
+     "impact": 180.0
     },
     "elements": {}
    },
    "levels": [
     {
+     "base_dmg": 10.0,
      "physical": {
-      "impact": 20.0
+      "impact": 30.0
      },
      "elements": {}
     },
     {
-     "physical": {
-      "impact": 40.0
-     },
-     "elements": {}
-    },
-    {
+     "base_dmg": 20.0,
      "physical": {
       "impact": 60.0
      },
      "elements": {}
     },
     {
+     "base_dmg": 30.0,
      "physical": {
-      "impact": 80.0
+      "impact": 90.0
      },
      "elements": {}
     },
     {
-     "physical": {
-      "impact": 100.0
-     },
-     "elements": {}
-    },
-    {
+     "base_dmg": 40.0,
      "physical": {
       "impact": 120.0
+     },
+     "elements": {}
+    },
+    {
+     "base_dmg": 50.0,
+     "physical": {
+      "impact": 150.0
+     },
+     "elements": {}
+    },
+    {
+     "base_dmg": 60.0,
+     "physical": {
+      "impact": 180.0
      },
      "elements": {}
     }
@@ -6907,7 +7522,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[378] (/Lotus/Upgrades/Mods/Rifle/WeaponEventRifleImpactDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[378] (/Lotus/Upgrades/Mods/Rifle/WeaponEventRifleImpactDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[378] (/Lotus/Upgrades/Mods/Rifle/WeaponEventRifleImpactDamageMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[378] (/Lotus/Upgrades/Mods/Rifle/WeaponEventRifleImpactDamageMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[378] (/Lotus/Upgrades/Mods/Rifle/WeaponEventRifleImpactDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponEventRifleImpactDamageMod"
    }
   },
   "crash shot": {
@@ -7827,6 +8443,53 @@
     "effects.crit_chance": "ExportUpgrades_en.json ExportUpgrades[155] (/Lotus/Upgrades/Mods/Syndicate/GrinlokMod).levelStats[3].stats[0]"
    }
   },
+  "death sender": {
+   "name": "Death Sender",
+   "zh": "死亡使者",
+   "compat": "Shotgun",
+   "polarity": "naramon",
+   "rarity": "Rare",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 9,
+   "max_rank": 3,
+   "effects": {
+    "conditional": [
+     "+300% Weakpoint Damage to enemies open to Mercy Kills"
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "+150% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+200% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+250% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+300% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Shotgun/WeaponWeakpointMercyKillShotgunMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponWeakpointMercyKillShotgunMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponWeakpointMercyKillShotgunMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponWeakpointMercyKillShotgunMod"
+   }
+  },
   "deep freeze": {
    "name": "Deep Freeze",
    "zh": "深层冷冻",
@@ -8244,32 +8907,20 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "impact": 90.0
+     "impact": 150.0
     },
     "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "impact": 15.0
+      "impact": 25.0
      },
      "elements": {}
     },
     {
      "physical": {
-      "impact": 30.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "impact": 45.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "impact": 60.0
+      "impact": 50.0
      },
      "elements": {}
     },
@@ -8281,7 +8932,19 @@
     },
     {
      "physical": {
-      "impact": 90.0
+      "impact": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 150.0
      },
      "elements": {}
     }
@@ -8307,7 +8970,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[180] (/Lotus/Upgrades/Mods/Shotgun/WeaponImpactDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[180] (/Lotus/Upgrades/Mods/Shotgun/WeaponImpactDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[180] (/Lotus/Upgrades/Mods/Shotgun/WeaponImpactDamageMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[180] (/Lotus/Upgrades/Mods/Shotgun/WeaponImpactDamageMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[180] (/Lotus/Upgrades/Mods/Shotgun/WeaponImpactDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponImpactDamageMod"
    }
   },
   "dizzying rounds": {
@@ -9475,6 +10139,53 @@
     "effects.faction_dmg": "ExportUpgrades_en.json ExportUpgrades[609] (/Lotus/Upgrades/Mods/Pistol/WeaponPistolFactionDamageMurmurs).levelStats[5].stats[0]"
    }
   },
+  "exploitation": {
+   "name": "Exploitation",
+   "zh": "乘虚而入",
+   "compat": "Rifle",
+   "polarity": "naramon",
+   "rarity": "Rare",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 9,
+   "max_rank": 3,
+   "effects": {
+    "conditional": [
+     "+300% Weakpoint Damage to enemies open to Mercy Kills"
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "+150% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+200% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+250% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+300% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Rifle/WeaponWeakpointMercyKillRifleMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponWeakpointMercyKillRifleMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponWeakpointMercyKillRifleMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponWeakpointMercyKillRifleMod"
+   }
+  },
   "fanged fusillade": {
    "name": "Fanged Fusillade",
    "zh": "尖牙连射",
@@ -9486,45 +10197,52 @@
    "drain_at_max": 11,
    "max_rank": 5,
    "effects": {
+    "status_duration": 45.0,
     "physical": {
-     "slash": 120.0
+     "slash": 180.0
     },
     "elements": {}
    },
    "levels": [
     {
+     "status_duration": 7.5,
      "physical": {
-      "slash": 20.0
+      "slash": 30.0
      },
      "elements": {}
     },
     {
-     "physical": {
-      "slash": 40.0
-     },
-     "elements": {}
-    },
-    {
+     "status_duration": 15.0,
      "physical": {
       "slash": 60.0
      },
      "elements": {}
     },
     {
+     "status_duration": 22.5,
      "physical": {
-      "slash": 80.0
+      "slash": 90.0
      },
      "elements": {}
     },
     {
-     "physical": {
-      "slash": 100.0
-     },
-     "elements": {}
-    },
-    {
+     "status_duration": 30.0,
      "physical": {
       "slash": 120.0
+     },
+     "elements": {}
+    },
+    {
+     "status_duration": 37.5,
+     "physical": {
+      "slash": 150.0
+     },
+     "elements": {}
+    },
+    {
+     "status_duration": 45.0,
+     "physical": {
+      "slash": 180.0
      },
      "elements": {}
     }
@@ -9550,7 +10268,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[377] (/Lotus/Upgrades/Mods/Rifle/WeaponEventSlashDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[377] (/Lotus/Upgrades/Mods/Rifle/WeaponEventSlashDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[377] (/Lotus/Upgrades/Mods/Rifle/WeaponEventSlashDamageMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[377] (/Lotus/Upgrades/Mods/Rifle/WeaponEventSlashDamageMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[377] (/Lotus/Upgrades/Mods/Rifle/WeaponEventSlashDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponEventSlashDamageMod"
    }
   },
   "fast hands": {
@@ -9808,6 +10527,53 @@
     "levels[2].conditional": "ExportUpgrades_en.json ExportUpgrades[480] (/Lotus/Upgrades/Mods/PvPMods/Warframe/IncreasedEfficiencyOnLowHealth).levelStats[2].stats[0]",
     "levels[3].conditional": "ExportUpgrades_en.json ExportUpgrades[480] (/Lotus/Upgrades/Mods/PvPMods/Warframe/IncreasedEfficiencyOnLowHealth).levelStats[3].stats[0]",
     "effects.conditional": "ExportUpgrades_en.json ExportUpgrades[480] (/Lotus/Upgrades/Mods/PvPMods/Warframe/IncreasedEfficiencyOnLowHealth).levelStats[3].stats[0]"
+   }
+  },
+  "final mercy": {
+   "name": "Final Mercy",
+   "zh": "最终怜悯",
+   "compat": "Pistol",
+   "polarity": "naramon",
+   "rarity": "Rare",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 9,
+   "max_rank": 3,
+   "effects": {
+    "conditional": [
+     "+300% Weakpoint Damage to enemies open to Mercy Kills"
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "+150% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+200% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+250% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    },
+    {
+     "conditional": [
+      "+300% Weakpoint Damage to enemies open to Mercy Kills"
+     ]
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Pistol/WeaponWeakpointMercyKillPistolMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponWeakpointMercyKillPistolMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponWeakpointMercyKillPistolMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponWeakpointMercyKillPistolMod"
    }
   },
   "final tap": {
@@ -10080,32 +10846,20 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 90.0
+     "puncture": 150.0
     },
     "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "puncture": 15.0
+      "puncture": 25.0
      },
      "elements": {}
     },
     {
      "physical": {
-      "puncture": 30.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "puncture": 45.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "puncture": 60.0
+      "puncture": 50.0
      },
      "elements": {}
     },
@@ -10117,7 +10871,19 @@
     },
     {
      "physical": {
-      "puncture": 90.0
+      "puncture": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 150.0
      },
      "elements": {}
     }
@@ -10143,7 +10909,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[194] (/Lotus/Upgrades/Mods/Shotgun/WeaponArmorPiercingDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[194] (/Lotus/Upgrades/Mods/Shotgun/WeaponArmorPiercingDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[194] (/Lotus/Upgrades/Mods/Shotgun/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[194] (/Lotus/Upgrades/Mods/Shotgun/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[194] (/Lotus/Upgrades/Mods/Shotgun/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponArmorPiercingDamageMod"
    }
   },
   "focus energy": {
@@ -10224,6 +10991,70 @@
     "levels[2].elements.electricity": "ExportUpgrades_en.json ExportUpgrades[796] (/Lotus/Upgrades/Mods/Melee/DualStat/FocusEnergyMod).levelStats[2].stats[1]",
     "levels[3].elements.electricity": "ExportUpgrades_en.json ExportUpgrades[796] (/Lotus/Upgrades/Mods/Melee/DualStat/FocusEnergyMod).levelStats[3].stats[1]",
     "effects.elements.electricity": "ExportUpgrades_en.json ExportUpgrades[796] (/Lotus/Upgrades/Mods/Melee/DualStat/FocusEnergyMod).levelStats[3].stats[1]"
+   }
+  },
+  "focus fire": {
+   "name": "Focus Fire",
+   "zh": "集中火力",
+   "compat": "Rifle",
+   "polarity": "naramon",
+   "rarity": "Rare",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 11,
+   "max_rank": 5,
+   "effects": {
+    "headshot_bonus": 180.0,
+    "elements": {
+     "electricity": 60.0
+    }
+   },
+   "levels": [
+    {
+     "headshot_bonus": 30.0,
+     "elements": {
+      "electricity": 10.0
+     }
+    },
+    {
+     "headshot_bonus": 60.0,
+     "elements": {
+      "electricity": 20.0
+     }
+    },
+    {
+     "headshot_bonus": 90.0,
+     "elements": {
+      "electricity": 30.0
+     }
+    },
+    {
+     "headshot_bonus": 120.0,
+     "elements": {
+      "electricity": 40.0
+     }
+    },
+    {
+     "headshot_bonus": 150.0,
+     "elements": {
+      "electricity": 50.0
+     }
+    },
+    {
+     "headshot_bonus": 180.0,
+     "elements": {
+      "electricity": 60.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Rifle/WeaponRifleWeakpointDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponRifleWeakpointDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponRifleWeakpointDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponRifleWeakpointDamageMod"
    }
   },
   "focus radon": {
@@ -10842,45 +11673,52 @@
    "drain_at_max": 11,
    "max_rank": 5,
    "effects": {
+    "base_dmg": 60.0,
     "physical": {
-     "impact": 120.0
+     "impact": 180.0
     },
     "elements": {}
    },
    "levels": [
     {
+     "base_dmg": 10.0,
      "physical": {
-      "impact": 20.0
+      "impact": 30.0
      },
      "elements": {}
     },
     {
-     "physical": {
-      "impact": 40.0
-     },
-     "elements": {}
-    },
-    {
+     "base_dmg": 20.0,
      "physical": {
       "impact": 60.0
      },
      "elements": {}
     },
     {
+     "base_dmg": 30.0,
      "physical": {
-      "impact": 80.0
+      "impact": 90.0
      },
      "elements": {}
     },
     {
-     "physical": {
-      "impact": 100.0
-     },
-     "elements": {}
-    },
-    {
+     "base_dmg": 40.0,
      "physical": {
       "impact": 120.0
+     },
+     "elements": {}
+    },
+    {
+     "base_dmg": 50.0,
+     "physical": {
+      "impact": 150.0
+     },
+     "elements": {}
+    },
+    {
+     "base_dmg": 60.0,
+     "physical": {
+      "impact": 180.0
      },
      "elements": {}
     }
@@ -10906,7 +11744,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[187] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventShotgunImpactDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[187] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventShotgunImpactDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[187] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventShotgunImpactDamageMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[187] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventShotgunImpactDamageMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[187] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventShotgunImpactDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponEventShotgunImpactDamageMod"
    }
   },
   "furor": {
@@ -13413,39 +14252,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "impact": 90.0
-    }
+     "impact": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "impact": 15.0
-     }
+      "impact": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 30.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 45.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 60.0
-     }
+      "impact": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "impact": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 90.0
-     }
+      "impact": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -13469,7 +14315,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[741] (/Lotus/Upgrades/Mods/Melee/WeaponImpactDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[741] (/Lotus/Upgrades/Mods/Melee/WeaponImpactDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[741] (/Lotus/Upgrades/Mods/Melee/WeaponImpactDamageMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[741] (/Lotus/Upgrades/Mods/Melee/WeaponImpactDamageMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[741] (/Lotus/Upgrades/Mods/Melee/WeaponImpactDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponImpactDamageMod"
    }
   },
   "hell's chamber": {
@@ -14940,39 +15787,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "slash": 90.0
-    }
+     "slash": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "slash": 15.0
-     }
+      "slash": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 30.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 45.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 60.0
-     }
+      "slash": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "slash": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 90.0
-     }
+      "slash": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -14996,7 +15850,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[724] (/Lotus/Upgrades/Mods/Melee/WeaponSlashDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[724] (/Lotus/Upgrades/Mods/Melee/WeaponSlashDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[724] (/Lotus/Upgrades/Mods/Melee/WeaponSlashDamageMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[724] (/Lotus/Upgrades/Mods/Melee/WeaponSlashDamageMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[724] (/Lotus/Upgrades/Mods/Melee/WeaponSlashDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponSlashDamageMod"
    }
   },
   "jolt": {
@@ -15079,47 +15934,54 @@
    "drain_at_max": 9,
    "max_rank": 5,
    "effects": {
+    "status_chance": 60.0,
     "physical": {
-     "puncture": 90.0
+     "puncture": 120.0
     },
-    "status_chance": 60.0
+    "elements": {}
    },
    "levels": [
     {
+     "status_chance": 10.0,
      "physical": {
-      "puncture": 15.0
+      "puncture": 20.0
      },
-     "status_chance": 10.0
+     "elements": {}
     },
     {
+     "status_chance": 20.0,
      "physical": {
-      "puncture": 30.0
+      "puncture": 40.0
      },
-     "status_chance": 20.0
+     "elements": {}
     },
     {
-     "physical": {
-      "puncture": 45.0
-     },
-     "status_chance": 30.0
-    },
-    {
+     "status_chance": 30.0,
      "physical": {
       "puncture": 60.0
      },
-     "status_chance": 40.0
+     "elements": {}
     },
     {
+     "status_chance": 40.0,
      "physical": {
-      "puncture": 75.0
+      "puncture": 80.0
      },
-     "status_chance": 50.0
+     "elements": {}
     },
     {
+     "status_chance": 50.0,
      "physical": {
-      "puncture": 90.0
+      "puncture": 100.0
      },
-     "status_chance": 60.0
+     "elements": {}
+    },
+    {
+     "status_chance": 60.0,
+     "physical": {
+      "puncture": 120.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -15150,7 +16012,8 @@
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[294] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeBarbsMod).levelStats[5].stats[0]",
     "levels[5].status_chance": "ExportUpgrades_en.json ExportUpgrades[294] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeBarbsMod).levelStats[5].stats[1]",
     "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[294] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeBarbsMod).levelStats[5].stats[0]",
-    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[294] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeBarbsMod).levelStats[5].stats[1]"
+    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[294] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeBarbsMod).levelStats[5].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeBarbsMod"
    }
   },
   "jugulus spines": {
@@ -15164,47 +16027,54 @@
    "drain_at_max": 9,
    "max_rank": 5,
    "effects": {
+    "status_chance": 60.0,
     "physical": {
-     "puncture": 90.0
+     "puncture": 120.0
     },
-    "status_chance": 60.0
+    "elements": {}
    },
    "levels": [
     {
+     "status_chance": 10.0,
      "physical": {
-      "puncture": 15.0
+      "puncture": 20.0
      },
-     "status_chance": 10.0
+     "elements": {}
     },
     {
+     "status_chance": 20.0,
      "physical": {
-      "puncture": 30.0
+      "puncture": 40.0
      },
-     "status_chance": 20.0
+     "elements": {}
     },
     {
-     "physical": {
-      "puncture": 45.0
-     },
-     "status_chance": 30.0
-    },
-    {
+     "status_chance": 30.0,
      "physical": {
       "puncture": 60.0
      },
-     "status_chance": 40.0
+     "elements": {}
     },
     {
+     "status_chance": 40.0,
      "physical": {
-      "puncture": 75.0
+      "puncture": 80.0
      },
-     "status_chance": 50.0
+     "elements": {}
     },
     {
+     "status_chance": 50.0,
      "physical": {
-      "puncture": 90.0
+      "puncture": 100.0
      },
-     "status_chance": 60.0
+     "elements": {}
+    },
+    {
+     "status_chance": 60.0,
+     "physical": {
+      "puncture": 120.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -15235,7 +16105,8 @@
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[292] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeSpinesMod).levelStats[5].stats[0]",
     "levels[5].status_chance": "ExportUpgrades_en.json ExportUpgrades[292] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeSpinesMod).levelStats[5].stats[1]",
     "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[292] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeSpinesMod).levelStats[5].stats[0]",
-    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[292] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeSpinesMod).levelStats[5].stats[1]"
+    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[292] (/Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeSpinesMod).levelStats[5].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Boneblade/BonebladeSpinesMod"
    }
   },
   "justice blades": {
@@ -15436,6 +16307,170 @@
     "levels[5].heavy_windup": "ExportUpgrades_en.json ExportUpgrades[730] (/Lotus/Upgrades/Mods/Melee/WeaponMeleeHeavyDamageMod).levelStats[5].stats[1]",
     "effects.heavy_dmg": "ExportUpgrades_en.json ExportUpgrades[730] (/Lotus/Upgrades/Mods/Melee/WeaponMeleeHeavyDamageMod).levelStats[5].stats[0]",
     "effects.heavy_windup": "ExportUpgrades_en.json ExportUpgrades[730] (/Lotus/Upgrades/Mods/Melee/WeaponMeleeHeavyDamageMod).levelStats[5].stats[1]"
+   }
+  },
+  "kinbound gunslinger": {
+   "name": "Kinbound Gunslinger",
+   "zh": "胞绊 神枪手",
+   "compat": "Pistol",
+   "polarity": "umbra",
+   "rarity": "Legendary",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 16,
+   "max_rank": 10,
+   "effects": {
+    "fire_rate": 132.0,
+    "faction_dmg": 33.0,
+    "faction_of": "Sentient"
+   },
+   "levels": [
+    {
+     "fire_rate": 12.0,
+     "faction_dmg": 3.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 24.0,
+     "faction_dmg": 6.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 36.0,
+     "faction_dmg": 9.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 48.0,
+     "faction_dmg": 12.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 60.0,
+     "faction_dmg": 15.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 72.0,
+     "faction_dmg": 18.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 84.0,
+     "faction_dmg": 21.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 96.0,
+     "faction_dmg": 24.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 108.0,
+     "faction_dmg": 27.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 120.0,
+     "faction_dmg": 30.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "fire_rate": 132.0,
+     "faction_dmg": 33.0,
+     "faction_of": "Sentient"
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Sets/Alliance/PistolAllianceModB",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Alliance/PistolAllianceModB",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Alliance/PistolAllianceModB",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Alliance/PistolAllianceModB"
+   }
+  },
+  "kinbound hornet strike": {
+   "name": "Kinbound Hornet Strike",
+   "zh": "胞绊 黄蜂螫刺",
+   "compat": "Pistol",
+   "polarity": "umbra",
+   "rarity": "Legendary",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 16,
+   "max_rank": 10,
+   "effects": {
+    "base_dmg": 220.0,
+    "faction_dmg": 33.0,
+    "faction_of": "Sentient"
+   },
+   "levels": [
+    {
+     "base_dmg": 20.0,
+     "faction_dmg": 3.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 40.0,
+     "faction_dmg": 6.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 60.0,
+     "faction_dmg": 9.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 80.0,
+     "faction_dmg": 12.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 100.0,
+     "faction_dmg": 15.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 120.0,
+     "faction_dmg": 18.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 140.0,
+     "faction_dmg": 21.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 160.0,
+     "faction_dmg": 24.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 180.0,
+     "faction_dmg": 27.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 200.0,
+     "faction_dmg": 30.0,
+     "faction_of": "Sentient"
+    },
+    {
+     "base_dmg": 220.0,
+     "faction_dmg": 33.0,
+     "faction_of": "Sentient"
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Sets/Alliance/PistolAllianceModA",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Alliance/PistolAllianceModA",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Alliance/PistolAllianceModA",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Alliance/PistolAllianceModA"
    }
   },
   "laser sight": {
@@ -17038,40 +18073,54 @@
    "drain_at_max": 11,
    "max_rank": 5,
    "effects": {
+    "status_duration": 45.0,
     "physical": {
-     "slash": 120.0
-    }
+     "slash": 180.0
+    },
+    "elements": {}
    },
    "levels": [
     {
+     "status_duration": 7.5,
      "physical": {
-      "slash": 20.0
-     }
+      "slash": 30.0
+     },
+     "elements": {}
     },
     {
-     "physical": {
-      "slash": 40.0
-     }
-    },
-    {
+     "status_duration": 15.0,
      "physical": {
       "slash": 60.0
-     }
+     },
+     "elements": {}
     },
     {
+     "status_duration": 22.5,
      "physical": {
-      "slash": 80.0
-     }
+      "slash": 90.0
+     },
+     "elements": {}
     },
     {
-     "physical": {
-      "slash": 100.0
-     }
-    },
-    {
+     "status_duration": 30.0,
      "physical": {
       "slash": 120.0
-     }
+     },
+     "elements": {}
+    },
+    {
+     "status_duration": 37.5,
+     "physical": {
+      "slash": 150.0
+     },
+     "elements": {}
+    },
+    {
+     "status_duration": 45.0,
+     "physical": {
+      "slash": 180.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -17095,7 +18144,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[622] (/Lotus/Upgrades/Mods/Pistol/WeaponEventSlashDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[622] (/Lotus/Upgrades/Mods/Pistol/WeaponEventSlashDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[622] (/Lotus/Upgrades/Mods/Pistol/WeaponEventSlashDamageMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[622] (/Lotus/Upgrades/Mods/Pistol/WeaponEventSlashDamageMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[622] (/Lotus/Upgrades/Mods/Pistol/WeaponEventSlashDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponEventSlashDamageMod"
    }
   },
   "malignant force": {
@@ -17987,39 +19037,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "impact": 90.0
-    }
+     "impact": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "impact": 15.0
-     }
+      "impact": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 30.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 45.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 60.0
-     }
+      "impact": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "impact": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 90.0
-     }
+      "impact": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -18043,7 +19100,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[977] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatImpactStatusMeleeMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[977] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatImpactStatusMeleeMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[977] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatImpactStatusMeleeMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[977] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatImpactStatusMeleeMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[977] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatImpactStatusMeleeMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatImpactStatusMeleeMod"
    }
   },
   "meteor munitions": {
@@ -18467,39 +19525,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 90.0
-    }
+     "puncture": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "puncture": 15.0
-     }
+      "puncture": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "puncture": 30.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 45.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 60.0
-     }
+      "puncture": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "puncture": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "puncture": 90.0
-     }
+      "puncture": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -18523,7 +19588,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[976] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatPunctureStatusMeleeMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[976] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatPunctureStatusMeleeMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[976] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatPunctureStatusMeleeMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[976] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatPunctureStatusMeleeMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[976] (/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatPunctureStatusMeleeMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingDualStatPunctureStatusMeleeMod"
    }
   },
   "necramech pressure point": {
@@ -18725,39 +19791,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 90.0
-    }
+     "puncture": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "puncture": 15.0
-     }
+      "puncture": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "puncture": 30.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 45.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 60.0
-     }
+      "puncture": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "puncture": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "puncture": 90.0
-     }
+      "puncture": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -18781,7 +19854,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[632] (/Lotus/Upgrades/Mods/Pistol/WeaponArmorPiercingDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[632] (/Lotus/Upgrades/Mods/Pistol/WeaponArmorPiercingDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[632] (/Lotus/Upgrades/Mods/Pistol/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[632] (/Lotus/Upgrades/Mods/Pistol/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[632] (/Lotus/Upgrades/Mods/Pistol/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponArmorPiercingDamageMod"
    }
   },
   "north wind": {
@@ -18969,6 +20043,70 @@
     "levels[4].crit_dmg": "ExportUpgrades_en.json ExportUpgrades[761] (/Lotus/Upgrades/Mods/Melee/WeaponCritDamageMod).levelStats[4].stats[0]",
     "levels[5].crit_dmg": "ExportUpgrades_en.json ExportUpgrades[761] (/Lotus/Upgrades/Mods/Melee/WeaponCritDamageMod).levelStats[5].stats[0]",
     "effects.crit_dmg": "ExportUpgrades_en.json ExportUpgrades[761] (/Lotus/Upgrades/Mods/Melee/WeaponCritDamageMod).levelStats[5].stats[0]"
+   }
+  },
+  "overkill": {
+   "name": "Overkill",
+   "zh": "致死剂量",
+   "compat": "Shotgun",
+   "polarity": "naramon",
+   "rarity": "Rare",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 11,
+   "max_rank": 5,
+   "effects": {
+    "headshot_bonus": 180.0,
+    "elements": {
+     "toxin": 60.0
+    }
+   },
+   "levels": [
+    {
+     "headshot_bonus": 30.0,
+     "elements": {
+      "toxin": 10.0
+     }
+    },
+    {
+     "headshot_bonus": 60.0,
+     "elements": {
+      "toxin": 20.0
+     }
+    },
+    {
+     "headshot_bonus": 90.0,
+     "elements": {
+      "toxin": 30.0
+     }
+    },
+    {
+     "headshot_bonus": 120.0,
+     "elements": {
+      "toxin": 40.0
+     }
+    },
+    {
+     "headshot_bonus": 150.0,
+     "elements": {
+      "toxin": 50.0
+     }
+    },
+    {
+     "headshot_bonus": 180.0,
+     "elements": {
+      "toxin": 60.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Shotgun/WeaponShotgunWeakpointDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponShotgunWeakpointDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponShotgunWeakpointDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponShotgunWeakpointDamageMod"
    }
   },
   "parallax scope": {
@@ -19245,46 +20383,67 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 120.0
+     "puncture": 180.0
     },
-    "elements": {}
+    "elements": {},
+    "conditional": [
+     "Increase max stacks of Puncture Status by +1"
+    ]
    },
    "levels": [
     {
      "physical": {
-      "puncture": 20.0
+      "puncture": 30.0
      },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "puncture": 40.0
-     },
-     "elements": {}
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
       "puncture": 60.0
      },
-     "elements": {}
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
-      "puncture": 80.0
+      "puncture": 90.0
      },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "puncture": 100.0
-     },
-     "elements": {}
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     },
     {
      "physical": {
       "puncture": 120.0
      },
-     "elements": {}
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
+    },
+    {
+     "physical": {
+      "puncture": 150.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
+    },
+    {
+     "physical": {
+      "puncture": 180.0
+     },
+     "elements": {},
+     "conditional": [
+      "Increase max stacks of Puncture Status by +1"
+     ]
     }
    ],
    "_variant": 0,
@@ -19308,7 +20467,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[379] (/Lotus/Upgrades/Mods/Rifle/WeaponEventPunctureDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[379] (/Lotus/Upgrades/Mods/Rifle/WeaponEventPunctureDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[379] (/Lotus/Upgrades/Mods/Rifle/WeaponEventPunctureDamageMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[379] (/Lotus/Upgrades/Mods/Rifle/WeaponEventPunctureDamageMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[379] (/Lotus/Upgrades/Mods/Rifle/WeaponEventPunctureDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponEventPunctureDamageMod"
    }
   },
   "piercing hit": {
@@ -19323,32 +20483,20 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 90.0
+     "puncture": 150.0
     },
     "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "puncture": 15.0
+      "puncture": 25.0
      },
      "elements": {}
     },
     {
      "physical": {
-      "puncture": 30.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "puncture": 45.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "puncture": 60.0
+      "puncture": 50.0
      },
      "elements": {}
     },
@@ -19360,7 +20508,19 @@
     },
     {
      "physical": {
-      "puncture": 90.0
+      "puncture": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 150.0
      },
      "elements": {}
     }
@@ -19386,7 +20546,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[390] (/Lotus/Upgrades/Mods/Rifle/WeaponArmorPiercingDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[390] (/Lotus/Upgrades/Mods/Rifle/WeaponArmorPiercingDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[390] (/Lotus/Upgrades/Mods/Rifle/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[390] (/Lotus/Upgrades/Mods/Rifle/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[390] (/Lotus/Upgrades/Mods/Rifle/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponArmorPiercingDamageMod"
    }
   },
   "pistol elementalist": {
@@ -19643,6 +20804,53 @@
     "levels[2].conditional": "ExportUpgrades_en.json ExportUpgrades[557] (/Lotus/Upgrades/Mods/PvPMods/Rifle/FasterPistolRoFOnHitBowMod).levelStats[2].stats[0]",
     "levels[3].conditional": "ExportUpgrades_en.json ExportUpgrades[557] (/Lotus/Upgrades/Mods/PvPMods/Rifle/FasterPistolRoFOnHitBowMod).levelStats[3].stats[0]",
     "effects.conditional": "ExportUpgrades_en.json ExportUpgrades[557] (/Lotus/Upgrades/Mods/PvPMods/Rifle/FasterPistolRoFOnHitBowMod).levelStats[3].stats[0]"
+   }
+  },
+  "point attraction": {
+   "name": "Point Attraction",
+   "zh": "弱点吸引",
+   "compat": "Shotgun",
+   "polarity": "naramon",
+   "rarity": "Rare",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 9,
+   "max_rank": 3,
+   "effects": {
+    "conditional": [
+     "Weak Point hits apply Void Status effect with a duration of 2 sec."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "Weak Point hits apply Void Status effect with a duration of 0.5 sec."
+     ]
+    },
+    {
+     "conditional": [
+      "Weak Point hits apply Void Status effect with a duration of 1 sec."
+     ]
+    },
+    {
+     "conditional": [
+      "Weak Point hits apply Void Status effect with a duration of 1.5 sec."
+     ]
+    },
+    {
+     "conditional": [
+      "Weak Point hits apply Void Status effect with a duration of 2 sec."
+     ]
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Shotgun/WeaponWeakpointVoidStatusShotgunMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponWeakpointVoidStatusShotgunMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponWeakpointVoidStatusShotgunMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponWeakpointVoidStatusShotgunMod"
    }
   },
   "point blank": {
@@ -22851,64 +24059,76 @@
    "max_rank": 10,
    "effects": {
     "physical": {
-     "impact": 165.0
-    }
+     "impact": 275.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "impact": 15.0
-     }
+      "impact": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 30.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 45.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 60.0
-     }
+      "impact": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "impact": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 90.0
-     }
+      "impact": 100.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 105.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 120.0
-     }
-    },
-    {
-     "physical": {
-      "impact": 135.0
-     }
+      "impact": 125.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "impact": 150.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "impact": 165.0
-     }
+      "impact": 175.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 200.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 225.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 250.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 275.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 1,
@@ -22937,7 +24157,8 @@
     "levels[8].physical.impact": "ExportUpgrades_en.json ExportUpgrades[776] (/Lotus/Upgrades/Mods/Melee/Expert/WeaponImpactDamageModExpert).levelStats[8].stats[0]",
     "levels[9].physical.impact": "ExportUpgrades_en.json ExportUpgrades[776] (/Lotus/Upgrades/Mods/Melee/Expert/WeaponImpactDamageModExpert).levelStats[9].stats[0]",
     "levels[10].physical.impact": "ExportUpgrades_en.json ExportUpgrades[776] (/Lotus/Upgrades/Mods/Melee/Expert/WeaponImpactDamageModExpert).levelStats[10].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[776] (/Lotus/Upgrades/Mods/Melee/Expert/WeaponImpactDamageModExpert).levelStats[10].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[776] (/Lotus/Upgrades/Mods/Melee/Expert/WeaponImpactDamageModExpert).levelStats[10].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/Expert/WeaponImpactDamageModExpert"
    }
   },
   "primed magazine warp": {
@@ -24402,40 +25623,54 @@
    "drain_at_max": 11,
    "max_rank": 5,
    "effects": {
+    "base_dmg": 60.0,
     "physical": {
-     "impact": 120.0
-    }
+     "impact": 180.0
+    },
+    "elements": {}
    },
    "levels": [
     {
+     "base_dmg": 10.0,
      "physical": {
-      "impact": 20.0
-     }
+      "impact": 30.0
+     },
+     "elements": {}
     },
     {
-     "physical": {
-      "impact": 40.0
-     }
-    },
-    {
+     "base_dmg": 20.0,
      "physical": {
       "impact": 60.0
-     }
+     },
+     "elements": {}
     },
     {
+     "base_dmg": 30.0,
      "physical": {
-      "impact": 80.0
-     }
+      "impact": 90.0
+     },
+     "elements": {}
     },
     {
-     "physical": {
-      "impact": 100.0
-     }
-    },
-    {
+     "base_dmg": 40.0,
      "physical": {
       "impact": 120.0
-     }
+     },
+     "elements": {}
+    },
+    {
+     "base_dmg": 50.0,
+     "physical": {
+      "impact": 150.0
+     },
+     "elements": {}
+    },
+    {
+     "base_dmg": 60.0,
+     "physical": {
+      "impact": 180.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -24459,7 +25694,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[624] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPistolImpactDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[624] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPistolImpactDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[624] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPistolImpactDamageMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[624] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPistolImpactDamageMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[624] (/Lotus/Upgrades/Mods/Pistol/WeaponEventPistolImpactDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponEventPistolImpactDamageMod"
    }
   },
   "quasar drill": {
@@ -24474,39 +25710,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 90.0
-    }
+     "puncture": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "puncture": 15.0
-     }
+      "puncture": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "puncture": 30.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 45.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 60.0
-     }
+      "puncture": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "puncture": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "puncture": 90.0
-     }
+      "puncture": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -24530,7 +25773,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[952] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatPunctureStatusMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[952] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatPunctureStatusMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[952] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatPunctureStatusMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[952] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatPunctureStatusMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[952] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatPunctureStatusMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatPunctureStatusMod"
    }
   },
   "quick reload": {
@@ -24975,39 +26219,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "slash": 90.0
-    }
+     "slash": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "slash": 15.0
-     }
+      "slash": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 30.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 45.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 60.0
-     }
+      "slash": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "slash": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 90.0
-     }
+      "slash": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -25031,7 +26282,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[602] (/Lotus/Upgrades/Mods/Pistol/WeaponSlashDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[602] (/Lotus/Upgrades/Mods/Pistol/WeaponSlashDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[602] (/Lotus/Upgrades/Mods/Pistol/WeaponSlashDamageMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[602] (/Lotus/Upgrades/Mods/Pistol/WeaponSlashDamageMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[602] (/Lotus/Upgrades/Mods/Pistol/WeaponSlashDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponSlashDamageMod"
    }
   },
   "razorwing blitz": {
@@ -25454,34 +26706,39 @@
    "max_rank": 3,
    "effects": {
     "physical": {
-     "slash": 60.0,
-     "puncture": 80.0
-    }
+     "slash": 90.0,
+     "puncture": 110.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "slash": 15.0,
-      "puncture": 20.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 30.0,
-      "puncture": 40.0
-     }
+      "slash": 22.5,
+      "puncture": 27.5
+     },
+     "elements": {}
     },
     {
      "physical": {
       "slash": 45.0,
-      "puncture": 60.0
-     }
+      "puncture": 55.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 60.0,
-      "puncture": 80.0
-     }
+      "slash": 67.5,
+      "puncture": 82.5
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 90.0,
+      "puncture": 110.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -25508,7 +26765,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[791] (/Lotus/Upgrades/Mods/Melee/DualStat/RendingStrikeMod).levelStats[3].stats[0]",
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[791] (/Lotus/Upgrades/Mods/Melee/DualStat/RendingStrikeMod).levelStats[3].stats[1]",
     "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[791] (/Lotus/Upgrades/Mods/Melee/DualStat/RendingStrikeMod).levelStats[3].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[791] (/Lotus/Upgrades/Mods/Melee/DualStat/RendingStrikeMod).levelStats[3].stats[1]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[791] (/Lotus/Upgrades/Mods/Melee/DualStat/RendingStrikeMod).levelStats[3].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/DualStat/RendingStrikeMod"
    }
   },
   "repeater clip": {
@@ -26236,32 +27494,20 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "impact": 90.0
+     "impact": 150.0
     },
     "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "impact": 15.0
+      "impact": 25.0
      },
      "elements": {}
     },
     {
      "physical": {
-      "impact": 30.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "impact": 45.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "impact": 60.0
+      "impact": 50.0
      },
      "elements": {}
     },
@@ -26273,7 +27519,19 @@
     },
     {
      "physical": {
-      "impact": 90.0
+      "impact": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "impact": 150.0
      },
      "elements": {}
     }
@@ -26299,7 +27557,8 @@
     "levels[3].physical.impact": "ExportUpgrades_en.json ExportUpgrades[365] (/Lotus/Upgrades/Mods/Rifle/WeaponImpactDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.impact": "ExportUpgrades_en.json ExportUpgrades[365] (/Lotus/Upgrades/Mods/Rifle/WeaponImpactDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[365] (/Lotus/Upgrades/Mods/Rifle/WeaponImpactDamageMod).levelStats[5].stats[0]",
-    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[365] (/Lotus/Upgrades/Mods/Rifle/WeaponImpactDamageMod).levelStats[5].stats[0]"
+    "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[365] (/Lotus/Upgrades/Mods/Rifle/WeaponImpactDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponImpactDamageMod"
    }
   },
   "sabot rounds": {
@@ -26707,32 +27966,20 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "slash": 90.0
+     "slash": 150.0
     },
     "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "slash": 15.0
+      "slash": 25.0
      },
      "elements": {}
     },
     {
      "physical": {
-      "slash": 30.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "slash": 45.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "slash": 60.0
+      "slash": 50.0
      },
      "elements": {}
     },
@@ -26744,7 +27991,19 @@
     },
     {
      "physical": {
-      "slash": 90.0
+      "slash": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 150.0
      },
      "elements": {}
     }
@@ -26770,7 +28029,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[355] (/Lotus/Upgrades/Mods/Rifle/WeaponSlashDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[355] (/Lotus/Upgrades/Mods/Rifle/WeaponSlashDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[355] (/Lotus/Upgrades/Mods/Rifle/WeaponSlashDamageMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[355] (/Lotus/Upgrades/Mods/Rifle/WeaponSlashDamageMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[355] (/Lotus/Upgrades/Mods/Rifle/WeaponSlashDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponSlashDamageMod"
    }
   },
   "saxum spittle": {
@@ -26784,47 +28044,54 @@
    "drain_at_max": 9,
    "max_rank": 5,
    "effects": {
+    "status_chance": 60.0,
     "physical": {
-     "impact": 90.0
+     "impact": 120.0
     },
-    "status_chance": 60.0
+    "elements": {}
    },
    "levels": [
     {
+     "status_chance": 10.0,
      "physical": {
-      "impact": 15.0
+      "impact": 20.0
      },
-     "status_chance": 10.0
+     "elements": {}
     },
     {
+     "status_chance": 20.0,
      "physical": {
-      "impact": 30.0
+      "impact": 40.0
      },
-     "status_chance": 20.0
+     "elements": {}
     },
     {
-     "physical": {
-      "impact": 45.0
-     },
-     "status_chance": 30.0
-    },
-    {
+     "status_chance": 30.0,
      "physical": {
       "impact": 60.0
      },
-     "status_chance": 40.0
+     "elements": {}
     },
     {
+     "status_chance": 40.0,
      "physical": {
-      "impact": 75.0
+      "impact": 80.0
      },
-     "status_chance": 50.0
+     "elements": {}
     },
     {
+     "status_chance": 50.0,
      "physical": {
-      "impact": 90.0
+      "impact": 100.0
      },
-     "status_chance": 60.0
+     "elements": {}
+    },
+    {
+     "status_chance": 60.0,
+     "physical": {
+      "impact": 120.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -26855,7 +28122,8 @@
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[287] (/Lotus/Upgrades/Mods/Sets/Femur/FemurSpittleMod).levelStats[5].stats[0]",
     "levels[5].status_chance": "ExportUpgrades_en.json ExportUpgrades[287] (/Lotus/Upgrades/Mods/Sets/Femur/FemurSpittleMod).levelStats[5].stats[1]",
     "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[287] (/Lotus/Upgrades/Mods/Sets/Femur/FemurSpittleMod).levelStats[5].stats[0]",
-    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[287] (/Lotus/Upgrades/Mods/Sets/Femur/FemurSpittleMod).levelStats[5].stats[1]"
+    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[287] (/Lotus/Upgrades/Mods/Sets/Femur/FemurSpittleMod).levelStats[5].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Femur/FemurSpittleMod"
    }
   },
   "saxum thorax": {
@@ -26869,47 +28137,54 @@
    "drain_at_max": 9,
    "max_rank": 5,
    "effects": {
+    "status_chance": 60.0,
     "physical": {
-     "impact": 90.0
+     "impact": 120.0
     },
-    "status_chance": 60.0
+    "elements": {}
    },
    "levels": [
     {
+     "status_chance": 10.0,
      "physical": {
-      "impact": 15.0
+      "impact": 20.0
      },
-     "status_chance": 10.0
+     "elements": {}
     },
     {
+     "status_chance": 20.0,
      "physical": {
-      "impact": 30.0
+      "impact": 40.0
      },
-     "status_chance": 20.0
+     "elements": {}
     },
     {
-     "physical": {
-      "impact": 45.0
-     },
-     "status_chance": 30.0
-    },
-    {
+     "status_chance": 30.0,
      "physical": {
       "impact": 60.0
      },
-     "status_chance": 40.0
+     "elements": {}
     },
     {
+     "status_chance": 40.0,
      "physical": {
-      "impact": 75.0
+      "impact": 80.0
      },
-     "status_chance": 50.0
+     "elements": {}
     },
     {
+     "status_chance": 50.0,
      "physical": {
-      "impact": 90.0
+      "impact": 100.0
      },
-     "status_chance": 60.0
+     "elements": {}
+    },
+    {
+     "status_chance": 60.0,
+     "physical": {
+      "impact": 120.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -26940,7 +28215,8 @@
     "levels[5].physical.impact": "ExportUpgrades_en.json ExportUpgrades[286] (/Lotus/Upgrades/Mods/Sets/Femur/FemurThoraxMod).levelStats[5].stats[0]",
     "levels[5].status_chance": "ExportUpgrades_en.json ExportUpgrades[286] (/Lotus/Upgrades/Mods/Sets/Femur/FemurThoraxMod).levelStats[5].stats[1]",
     "effects.physical.impact": "ExportUpgrades_en.json ExportUpgrades[286] (/Lotus/Upgrades/Mods/Sets/Femur/FemurThoraxMod).levelStats[5].stats[0]",
-    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[286] (/Lotus/Upgrades/Mods/Sets/Femur/FemurThoraxMod).levelStats[5].stats[1]"
+    "effects.status_chance": "ExportUpgrades_en.json ExportUpgrades[286] (/Lotus/Upgrades/Mods/Sets/Femur/FemurThoraxMod).levelStats[5].stats[1]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sets/Femur/FemurThoraxMod"
    }
   },
   "scattered justice": {
@@ -27758,6 +29034,405 @@
     "effects.base_dmg": "ExportUpgrades_en.json ExportUpgrades[197] (/Lotus/Upgrades/Mods/Shotgun/ShotgunSemiAutoFantasyMod).levelStats[5].stats[0]",
     "effects.punch_through": "ExportUpgrades_en.json ExportUpgrades[197] (/Lotus/Upgrades/Mods/Shotgun/ShotgunSemiAutoFantasyMod).levelStats[5].stats[1]",
     "effects.note": "历史兼容值（本轮 DE 原文未能重建；未重新核验）"
+   }
+  },
+  "sensate barrel": {
+   "name": "Sensate Barrel",
+   "zh": "感知枪管",
+   "compat": "Archgun",
+   "polarity": "naramon",
+   "rarity": "Uncommon",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 9,
+   "max_rank": 5,
+   "effects": {
+    "elements": {
+     "tau": 120.0
+    }
+   },
+   "levels": [
+    {
+     "elements": {
+      "tau": 20.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 40.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 60.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 80.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 100.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 120.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingWeaponTauDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingWeaponTauDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingWeaponTauDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingWeaponTauDamageMod"
+   }
+  },
+  "sensate claws": {
+   "name": "Sensate Claws",
+   "zh": "感知之爪",
+   "compat": "Claws",
+   "polarity": "naramon",
+   "rarity": "Rare",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 9,
+   "max_rank": 5,
+   "effects": {
+    "elements": {
+     "tau": 90.0
+    }
+   },
+   "levels": [
+    {
+     "elements": {
+      "tau": 15.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 30.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 45.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 60.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 75.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 90.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Sentinel/Kubrow/KubrowTauMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sentinel/Kubrow/KubrowTauMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sentinel/Kubrow/KubrowTauMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Sentinel/Kubrow/KubrowTauMod"
+   }
+  },
+  "sensate edge": {
+   "name": "Sensate Edge",
+   "zh": "感知边缘",
+   "compat": "Archmelee",
+   "polarity": "naramon",
+   "rarity": "Uncommon",
+   "drain": 4,
+   "base_drain": 4,
+   "drain_at_max": 9,
+   "max_rank": 5,
+   "effects": {
+    "elements": {
+     "tau": 120.0
+    }
+   },
+   "levels": [
+    {
+     "elements": {
+      "tau": 20.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 40.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 60.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 80.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 100.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 120.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Archwing/Melee/ArchwingWeaponTauDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingWeaponTauDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingWeaponTauDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Melee/ArchwingWeaponTauDamageMod"
+   }
+  },
+  "sensate rounds": {
+   "name": "Sensate Rounds",
+   "zh": "感知弹壳",
+   "compat": "Rifle",
+   "polarity": "naramon",
+   "rarity": "Uncommon",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 11,
+   "max_rank": 5,
+   "effects": {
+    "elements": {
+     "tau": 90.0
+    }
+   },
+   "levels": [
+    {
+     "elements": {
+      "tau": 15.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 30.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 45.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 60.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 75.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 90.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Rifle/WeaponTauDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponTauDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponTauDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Rifle/WeaponTauDamageMod"
+   }
+  },
+  "sensate shell": {
+   "name": "Sensate Shell",
+   "zh": "感知弹头",
+   "compat": "Shotgun",
+   "polarity": "naramon",
+   "rarity": "Uncommon",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 11,
+   "max_rank": 5,
+   "effects": {
+    "elements": {
+     "tau": 90.0
+    }
+   },
+   "levels": [
+    {
+     "elements": {
+      "tau": 15.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 30.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 45.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 60.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 75.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 90.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Shotgun/WeaponTauDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponTauDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponTauDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponTauDamageMod"
+   }
+  },
+  "sensate shot": {
+   "name": "Sensate Shot",
+   "zh": "感知射击",
+   "compat": "Pistol",
+   "polarity": "naramon",
+   "rarity": "Uncommon",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 11,
+   "max_rank": 5,
+   "effects": {
+    "elements": {
+     "tau": 90.0
+    }
+   },
+   "levels": [
+    {
+     "elements": {
+      "tau": 15.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 30.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 45.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 60.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 75.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 90.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Pistol/WeaponTauDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponTauDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponTauDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Pistol/WeaponTauDamageMod"
+   }
+  },
+  "sensate strike": {
+   "name": "Sensate Strike",
+   "zh": "感知打击",
+   "compat": "Melee",
+   "polarity": "naramon",
+   "rarity": "Uncommon",
+   "drain": 6,
+   "base_drain": 6,
+   "drain_at_max": 11,
+   "max_rank": 5,
+   "effects": {
+    "elements": {
+     "tau": 90.0
+    }
+   },
+   "levels": [
+    {
+     "elements": {
+      "tau": 15.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 30.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 45.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 60.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 75.0
+     }
+    },
+    {
+     "elements": {
+      "tau": 90.0
+     }
+    }
+   ],
+   "_variant": 0,
+   "_unparsed_stats": [],
+   "_source_unique_name": "/Lotus/Upgrades/Mods/Melee/WeaponTauDamageMod",
+   "_legacy_fields": [],
+   "src": {
+    "name": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponTauDamageMod",
+    "zh": "DE ExportUpgrades_zh.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponTauDamageMod",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponTauDamageMod"
    }
   },
   "sepsis claws": {
@@ -29337,32 +31012,20 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "slash": 90.0
+     "slash": 150.0
     },
     "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "slash": 15.0
+      "slash": 25.0
      },
      "elements": {}
     },
     {
      "physical": {
-      "slash": 30.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "slash": 45.0
-     },
-     "elements": {}
-    },
-    {
-     "physical": {
-      "slash": 60.0
+      "slash": 50.0
      },
      "elements": {}
     },
@@ -29374,7 +31037,19 @@
     },
     {
      "physical": {
-      "slash": 90.0
+      "slash": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 150.0
      },
      "elements": {}
     }
@@ -29400,7 +31075,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[166] (/Lotus/Upgrades/Mods/Shotgun/WeaponSlashDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[166] (/Lotus/Upgrades/Mods/Shotgun/WeaponSlashDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[166] (/Lotus/Upgrades/Mods/Shotgun/WeaponSlashDamageMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[166] (/Lotus/Upgrades/Mods/Shotgun/WeaponSlashDamageMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[166] (/Lotus/Upgrades/Mods/Shotgun/WeaponSlashDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponSlashDamageMod"
    }
   },
   "skull shots": {
@@ -31118,39 +32794,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "puncture": 90.0
-    }
+     "puncture": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "puncture": 15.0
-     }
+      "puncture": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "puncture": 30.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 45.0
-     }
-    },
-    {
-     "physical": {
-      "puncture": 60.0
-     }
+      "puncture": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "puncture": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "puncture": 90.0
-     }
+      "puncture": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "puncture": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -31174,7 +32857,8 @@
     "levels[3].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[764] (/Lotus/Upgrades/Mods/Melee/WeaponArmorPiercingDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[764] (/Lotus/Upgrades/Mods/Melee/WeaponArmorPiercingDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.puncture": "ExportUpgrades_en.json ExportUpgrades[764] (/Lotus/Upgrades/Mods/Melee/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]",
-    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[764] (/Lotus/Upgrades/Mods/Melee/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]"
+    "effects.physical.puncture": "ExportUpgrades_en.json ExportUpgrades[764] (/Lotus/Upgrades/Mods/Melee/WeaponArmorPiercingDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Melee/WeaponArmorPiercingDamageMod"
    }
   },
   "sure shot": {
@@ -31304,45 +32988,52 @@
    "drain_at_max": 11,
    "max_rank": 5,
    "effects": {
+    "status_duration": 45.0,
     "physical": {
-     "slash": 120.0
+     "slash": 180.0
     },
     "elements": {}
    },
    "levels": [
     {
+     "status_duration": 7.5,
      "physical": {
-      "slash": 20.0
+      "slash": 30.0
      },
      "elements": {}
     },
     {
-     "physical": {
-      "slash": 40.0
-     },
-     "elements": {}
-    },
-    {
+     "status_duration": 15.0,
      "physical": {
       "slash": 60.0
      },
      "elements": {}
     },
     {
+     "status_duration": 22.5,
      "physical": {
-      "slash": 80.0
+      "slash": 90.0
      },
      "elements": {}
     },
     {
-     "physical": {
-      "slash": 100.0
-     },
-     "elements": {}
-    },
-    {
+     "status_duration": 30.0,
      "physical": {
       "slash": 120.0
+     },
+     "elements": {}
+    },
+    {
+     "status_duration": 37.5,
+     "physical": {
+      "slash": 150.0
+     },
+     "elements": {}
+    },
+    {
+     "status_duration": 45.0,
+     "physical": {
+      "slash": 180.0
      },
      "elements": {}
     }
@@ -31368,7 +33059,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[186] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventSlashDamageMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[186] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventSlashDamageMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[186] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventSlashDamageMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[186] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventSlashDamageMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[186] (/Lotus/Upgrades/Mods/Shotgun/WeaponEventSlashDamageMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Shotgun/WeaponEventSlashDamageMod"
    }
   },
   "synth reflex": {
@@ -34156,39 +35848,46 @@
    "max_rank": 5,
    "effects": {
     "physical": {
-     "slash": 90.0
-    }
+     "slash": 150.0
+    },
+    "elements": {}
    },
    "levels": [
     {
      "physical": {
-      "slash": 15.0
-     }
+      "slash": 25.0
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 30.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 45.0
-     }
-    },
-    {
-     "physical": {
-      "slash": 60.0
-     }
+      "slash": 50.0
+     },
+     "elements": {}
     },
     {
      "physical": {
       "slash": 75.0
-     }
+     },
+     "elements": {}
     },
     {
      "physical": {
-      "slash": 90.0
-     }
+      "slash": 100.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 125.0
+     },
+     "elements": {}
+    },
+    {
+     "physical": {
+      "slash": 150.0
+     },
+     "elements": {}
     }
    ],
    "_variant": 0,
@@ -34212,7 +35911,8 @@
     "levels[3].physical.slash": "ExportUpgrades_en.json ExportUpgrades[951] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatSlashStatusMod).levelStats[3].stats[0]",
     "levels[4].physical.slash": "ExportUpgrades_en.json ExportUpgrades[951] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatSlashStatusMod).levelStats[4].stats[0]",
     "levels[5].physical.slash": "ExportUpgrades_en.json ExportUpgrades[951] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatSlashStatusMod).levelStats[5].stats[0]",
-    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[951] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatSlashStatusMod).levelStats[5].stats[0]"
+    "effects.physical.slash": "ExportUpgrades_en.json ExportUpgrades[951] (/Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatSlashStatusMod).levelStats[5].stats[0]",
+    "effects": "DE ExportUpgrades_en.json 45.0.2 (37fbdd50) /Lotus/Upgrades/Mods/Archwing/Rifle/ArchwingDualStatSlashStatusMod"
    }
   }
  },

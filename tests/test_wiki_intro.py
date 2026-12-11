@@ -1558,8 +1558,8 @@ def _review_wiki_cards():
             if not any(line.startswith("◆ 效果") for line in WI._stats_card(row, "mod")[1])
         ]
         check(
-            "P1-4 436 条 MOD 数值记录均产生效果行",
-            len(effective) == 436 and not missing,
+            "P1-4 459 条 MOD 数值记录均产生效果行",
+            len(effective) == 459 and not missing,
             str((len(effective), len(missing), missing[:12])),
         )
         for name in exalted_weapons:

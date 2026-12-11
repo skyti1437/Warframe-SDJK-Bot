@@ -1494,13 +1494,15 @@ for raw, expected in (
     check(f"完整遗物代号跨语种归一 {raw}", drops_db.relic_lookup_key(raw) == expected)
 
 # Update 45: Tau 首波掉落与新遗物回归（Kullervo Prime / 锐铁 Prime / 金璃剑 Prime / Brysko）
+# Hotfix 45.0.2：现役 Meso V20 替换为 Meso V21（铜档换雷克斯 Prime 蓝图），但 Meso V20 保留供查库存
 for _relic_code, _slot, _part in (
     ("中纪 Neo A17", "常见", "Kullervo Prime 蓝图"),
     ("古纪 Lith A14", "罕见", "Kullervo Prime 机体蓝图"),
     ("前纪 Meso S16", "罕见", "Kullervo Prime 系统蓝图"),
     ("后纪 Axi K14", "稀有", "Kullervo Prime 头部神经光元蓝图"),
     ("古纪 Lith R6", "稀有", "锐铁 Prime 蓝图"),
-    ("前纪 Meso V20", "稀有", "金璃剑 Prime 握柄"),
+    ("前纪 Meso V21", "常见", "雷克斯 Prime 蓝图"),
+    ("前纪 Meso V21", "稀有", "金璃剑 Prime 握柄"),
 ):
     check(
         f"U45 新遗物 {_relic_code} 收录 {_part}",
@@ -1511,6 +1513,13 @@ for _relic_code, _slot, _part in (
         f"U45 新遗物 {_relic_code} 标为可掉落",
         fmt.relic_en_key(_relic_code) in _uv_keys,
     )
+check(
+    "U45.0.2 前纪 Meso V20 保留在遗物索引（玩家库存可查）且不再标为现役掉落",
+    "瓦德雅 Prime 蓝图" in IDX.get("前纪 Meso V20", {}).get("常见", [])
+    and "金璃剑 Prime 握柄" in IDX.get("前纪 Meso V20", {}).get("稀有", [])
+    and fmt.relic_en_key("前纪 Meso V20") not in _uv_keys,
+    repr(IDX.get("前纪 Meso V20")),
+)
 _raw_drops = drops_db.load()
 check(
     "U45 官方掉落日期已更新至 09 December, 2026",
@@ -1528,19 +1537,36 @@ for _brysko_part in (
         bool(_rows) and any("Tau Fornax" in _raw_drops["places"].get(str(r[0]), "") for r in _rows),
     )
 
-# U45 Prime Legends 整只成品守护（搬运者 Prime / 蛟龙 Prime）+ 佩里塔 Convoy 刷取点
+# U45.0.2 热修：Axi B13（搬运者 Prime）与 Meso V19（蛟龙 Prime）由成品改回蓝图，回归 4 部件刷法 + 佩里塔刷取点
+check(
+    "U45.0.2 后纪 Axi B13 收录 搬运者 Prime 蓝图（不再是成品）",
+    "搬运者 Prime 蓝图" in IDX.get("后纪 Axi B13", {}).get("常见", [])
+    and "搬运者 Prime" not in IDX.get("后纪 Axi B13", {}).get("常见", []),
+    repr(IDX.get("后纪 Axi B13")),
+)
+check(
+    "U45.0.2 前纪 Meso V19 收录 蛟龙 Prime 蓝图（不再是成品）",
+    "蛟龙 Prime 蓝图" in IDX.get("前纪 Meso V19", {}).get("常见", [])
+    and "蛟龙 Prime" not in IDX.get("前纪 Meso V19", {}).get("常见", []),
+    repr(IDX.get("前纪 Meso V19")),
+)
 _carrier_plan = _rc._farm_plan(
     sorted(_rc._farm_bases(_INV)[_rc.matching.normalize_name("搬运者 Prime")][1]),
     _INV,
     _uv_keys,
     set(),
 )
+_carrier_bp = next((p for p in _carrier_plan["parts"] if p["key"] == "搬运者 Prime 蓝图"), None)
+_carrier_b13_pick = next((pk for pk in _carrier_plan["picks"] if pk["relic"] == "后纪 B13"), None)
 check(
-    "U45 整只成品守护：刷搬运者 Prime 收敛到单把成品遗物 后纪 B13（不算 5 部件/不报蓝图入库）",
-    len(_carrier_plan["parts"]) == 1
-    and _carrier_plan["parts"][0]["key"] == "搬运者 Prime"
-    and _carrier_plan["parts"][0]["relic"] == "后纪 B13"
-    and _carrier_plan["parts"][0]["state"] == "drop",
+    "U45.0.2 刷搬运者 Prime 回归 4 部件，蓝图指向 后纪 B13（佩里塔 Coral 防御）",
+    len(_carrier_plan["parts"]) == 4
+    and _carrier_bp is not None
+    and _carrier_bp["relic"] == "后纪 B13"
+    and _carrier_bp["state"] == "drop"
+    and _carrier_b13_pick is not None
+    and bool(_carrier_b13_pick["places"])
+    and _carrier_b13_pick["places"][0][0] == "佩里塔 · Coral · 防御",
     repr(_carrier_plan),
 )
 _wyrm_plan = _rc._farm_plan(
@@ -1549,12 +1575,17 @@ _wyrm_plan = _rc._farm_plan(
     _uv_keys,
     set(),
 )
+_wyrm_bp = next((p for p in _wyrm_plan["parts"] if p["key"] == "蛟龙 Prime 蓝图"), None)
+_wyrm_v19_pick = next((pk for pk in _wyrm_plan["picks"] if pk["relic"] == "前纪 V19"), None)
 check(
-    "U45 整只成品守护：刷蛟龙 Prime 收敛到 前纪 V19 且佩里塔护送车队给出常规刷取点",
-    len(_wyrm_plan["parts"]) == 1
-    and _wyrm_plan["parts"][0]["relic"] == "前纪 V19"
-    and bool(_wyrm_plan["picks"][0]["places"])
-    and "佩里塔 · Basalt · 护送车队" == _wyrm_plan["picks"][0]["places"][0][0],
+    "U45.0.2 刷蛟龙 Prime 回归 4 部件，蓝图指向 前纪 V19（佩里塔 Basalt 护送车队）",
+    len(_wyrm_plan["parts"]) == 4
+    and _wyrm_bp is not None
+    and _wyrm_bp["relic"] == "前纪 V19"
+    and _wyrm_bp["state"] == "drop"
+    and _wyrm_v19_pick is not None
+    and bool(_wyrm_v19_pick["places"])
+    and _wyrm_v19_pick["places"][0][0] == "佩里塔 · Basalt · 护送车队",
     repr(_wyrm_plan),
 )
 check(
@@ -1562,17 +1593,27 @@ check(
     drops_db.place_en("佩里塔 · Basalt · Convoy") == "Perita · Basalt · Convoy",
     drops_db.place_en("佩里塔 · Basalt · Convoy"),
 )
-_carrier_vaulted = _rc._farm_plan(
-    sorted(_rc._farm_bases(_INV)[_rc.matching.normalize_name("搬运者 Prime")][1]),
-    _INV,
-    set(),
-    set(),
-)
+# 仍用合成样本守住「若未来出现成品遗物」时的自动收敛与入库退回逻辑
+_synth_inv = {
+    "测试守护 Prime": [{"relic": "后纪 Axi Z99", "rarity": "常见"}],
+    "测试守护 Prime 蓝图": [{"relic": "古纪 Lith Z1", "rarity": "常见"}],
+    "测试守护 Prime 外壳": [{"relic": "古纪 Lith Z2", "rarity": "常见"}],
+    "测试守护 Prime 头部": [{"relic": "古纪 Lith Z3", "rarity": "常见"}],
+    "测试守护 Prime 系统": [{"relic": "古纪 Lith Z4", "rarity": "常见"}],
+}
+_synth_parts = sorted(_rc._farm_bases(_synth_inv)[_rc.matching.normalize_name("测试守护 Prime")][1])
+_synth_whole = _rc._farm_plan(_synth_parts, _synth_inv, {"axi z99"}, set())
 check(
-    "U45 成品遗物入库时自动退回 4 个散件（不重复计数）",
-    len(_carrier_vaulted["parts"]) == 4
-    and all(p["key"] != "搬运者 Prime" for p in _carrier_vaulted["parts"]),
-    repr(_carrier_vaulted["parts"]),
+    "合成成品遗物可掉落时自动收敛为单件",
+    len(_synth_whole["parts"]) == 1 and _synth_whole["parts"][0]["key"] == "测试守护 Prime",
+    repr(_synth_whole),
+)
+_synth_vaulted = _rc._farm_plan(_synth_parts, _synth_inv, set(), set())
+check(
+    "合成成品遗物入库时自动退回 4 个散件（不重复计数）",
+    len(_synth_vaulted["parts"]) == 4
+    and all(p["key"] != "测试守护 Prime" for p in _synth_vaulted["parts"]),
+    repr(_synth_vaulted["parts"]),
 )
 _carrier_cerebrum = asyncio.run(
     _make_obj([])._h_farm(_parse_farm("刷 搬运者 Prime 头部"), None, "pc")
@@ -1610,7 +1651,7 @@ check(
     _kullervo_bp_reply.title,
 )
 _carrier_piece_reply = asyncio.run(
-    _make_obj([])._h_parts(_parse_command("部件 搬运者 Prime"), None, "pc")
+    _make_obj([])._h_parts(_parse_command("部件 搬运者 Prime 蓝图"), None, "pc")
 )
 _carrier_piece_txt = _txt(_carrier_piece_reply)
 check(
@@ -1620,7 +1661,7 @@ check(
 )
 with _i18n.use_lang("en"):
     _, _en_narrow_lines = fmt.fmt_relic_piece(
-        "Carrier Prime",
+        "Carrier Prime Blueprint",
         [{"relic": "后纪 Axi B13", "rarity": "常见", "state": "drop"}],
         farm_hints=drops_db.farm_hints(),
     )

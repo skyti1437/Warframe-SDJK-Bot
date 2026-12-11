@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -23,6 +24,312 @@ from core.commands.scan import ScanCommands  # noqa: E402
 from core.commands.vision import VisionCommands  # noqa: E402
 from core.commands.wiki_misc import WikiMiscCommands  # noqa: E402
 from core.parser import parse  # noqa: E402
+from core.webpanel import WebPanel  # noqa: E402
+
+
+_RUST_PLATFORM = "linux-x86_64"
+_RUST_DIGEST = "34b8c146dfb5a24e"
+
+
+def _rust_bundle(identity, *, exports, upstream_count, revision):
+    export = f"data/export/{identity.data_version}"
+    packed = {
+        pi.RUST_BINARY: b"standalone executable",
+        "LICENSE": b"license",
+        "THIRD_PARTY_NOTICES.md": b"notices",
+        f"{export}/incarnon_defaults.json": b"{}",
+    }
+    if exports:
+        packed.update(
+            {
+                "data/source-lock.json": json.dumps(
+                    {"activeBuild": identity.data_version}
+                ).encode(),
+                f"{export}/weapons.json": b"[]",
+                f"{export}/mods.json": b"[]",
+            }
+        )
+    external = {f"data/reference-{index}.json": b"{}" for index in range(upstream_count)}
+    manifest = {
+        "runtime": pi.RUST_RUNTIME,
+        "binary": pi.RUST_BINARY,
+        "platform": _RUST_PLATFORM,
+        "fingerprint": identity.fingerprint,
+        "runtimeDigest": _RUST_DIGEST,
+        "dataVersion": identity.data_version,
+        "upstreamFiles": list(external),
+        "files": {name: sha256(data).hexdigest() for name, data in (packed | external).items()},
+    }
+    if revision is not None:
+        manifest["upstream"] = revision
+    contents = BytesIO()
+    with ZipFile(contents, "w") as archive:
+        for name, data in packed.items():
+            archive.writestr(name, data)
+        archive.writestr("manifest.json", json.dumps(manifest))
+    return contents.getvalue(), packed, external
+
+
+def _rust_release_manifest(identity, bundle, revision):
+    fields = {
+        "runtime": pi.RUST_RUNTIME,
+        "binary": pi.RUST_BINARY,
+        "runtimeDigest": _RUST_DIGEST,
+        "dataVersion": identity.data_version,
+    }
+    if revision is not None:
+        fields["upstream"] = revision
+    return {
+        **fields,
+        "tag": f"portable-rust-{identity.fingerprint}",
+        "engineFingerprint": identity.fingerprint,
+        "assets": {
+            _RUST_PLATFORM: {
+                **fields,
+                "platform": _RUST_PLATFORM,
+                "name": f"portable-rust-{_RUST_PLATFORM}.zip",
+                "fingerprint": identity.fingerprint,
+                "sha256": sha256(bundle).hexdigest(),
+                "size": len(bundle),
+            }
+        },
+    }
+
+
+class RustBundleCompatibilityTests(unittest.IsolatedAsyncioTestCase):
+    def test_accepts_release_labels_and_packed_exports(self):
+        cases = (
+            ("2026.08.13.13.24", "a149e75d38f02bd6", False, 42, pi.UPSTREAM_REVISION),
+            ("45.0.2", "1fc35a4062b8de97", True, 28, "5a" * 20),
+            ("45.0.2", "d96c8403be72f51a", True, 0, None),
+            ("46.0.0", "72c8d5a9e1b64f30", True, 0, "3B" * 20),
+            ("46.1.0-rc_1", "b00f4362a9578cde", True, 0, None),
+        )
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(pi, "current_platform", return_value=_RUST_PLATFORM),
+        ):
+            root = Path(folder)
+            path = root / "bundle.zip"
+            for version, fingerprint, exports, count, revision in cases:
+                with self.subTest(version=version, fingerprint=fingerprint, external=count):
+                    identity = pi.EngineIdentity(fingerprint, version)
+                    bundle, packed, external = _rust_bundle(
+                        identity, exports=exports, upstream_count=count, revision=revision
+                    )
+                    data = _rust_release_manifest(identity, bundle, revision)
+                    release = pi.parse_rust_release(data, _RUST_PLATFORM)
+                    self.assertEqual(release.identity, identity)
+                    self.assertEqual(release.upstream, revision)
+                    path.write_bytes(bundle)
+                    dest = root / fingerprint
+                    inputs, _ = pi.unpack(
+                        path,
+                        dest,
+                        release.sha256,
+                        fingerprint,
+                        version,
+                        upstream_revision=revision if count else pi.UPSTREAM_REVISION,
+                        runtime_digest=release.digest,
+                        require_rust=True,
+                    )
+                    self.assertEqual(
+                        inputs, {n: sha256(b).hexdigest() for n, b in external.items()}
+                    )
+                    self.assertTrue(
+                        all((dest / name).read_bytes() == b for name, b in packed.items())
+                    )
+                    self.assertTrue(all(not (dest / name).exists() for name in external))
+
+    def test_unsafe_versions_are_rejected_by_release_and_unpack(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bundle.zip"
+            dest = path.with_name("unpacked")
+            for version in ("45..2", "45/0.2", r"46\0.0", ".46.0.0", "a" * 81):
+                with self.subTest(version=version):
+                    identity = pi.EngineIdentity("1fc35a4062b8de97", version)
+                    bundle, _, _ = _rust_bundle(
+                        identity, exports=True, upstream_count=0, revision=None
+                    )
+                    data = _rust_release_manifest(identity, bundle, None)
+                    with self.assertRaises(pi.InstallIssue) as release_error:
+                        pi.parse_rust_release(data, _RUST_PLATFORM)
+                    self.assertEqual(
+                        release_error.exception.detail_code, "release_manifest_invalid"
+                    )
+                    path.write_bytes(bundle)
+                    with self.assertRaises(pi.InstallIssue) as bundle_error:
+                        pi.unpack(
+                            path, dest, sha256(bundle).hexdigest(), identity.fingerprint, version
+                        )
+                    self.assertEqual(bundle_error.exception.detail_code, "manifest_invalid")
+                    self.assertFalse(dest.exists())
+
+    def test_external_downloads_require_matching_revision(self):
+        identity = pi.EngineIdentity("1fc35a4062b8de97", "45.0.2")
+        cases = (
+            (0, "main", "manifest_invalid"),
+            (28, None, "upstream_list_mismatch"),
+            (28, "a" * 40, "upstream_list_mismatch"),
+        )
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(pi, "current_platform", return_value=_RUST_PLATFORM),
+        ):
+            path = Path(folder) / "bundle.zip"
+            dest = path.with_name("unpacked")
+            for count, revision, code in cases:
+                with self.subTest(upstream_count=count, revision=revision):
+                    bundle, _, _ = _rust_bundle(
+                        identity, exports=True, upstream_count=count, revision=revision
+                    )
+                    path.write_bytes(bundle)
+                    with self.assertRaises(pi.InstallIssue) as issue:
+                        pi.unpack(
+                            path,
+                            dest,
+                            sha256(bundle).hexdigest(),
+                            identity.fingerprint,
+                            identity.data_version,
+                            upstream_revision=pi.UPSTREAM_REVISION,
+                        )
+                    self.assertEqual(issue.exception.detail_code, code)
+                    self.assertFalse(dest.exists())
+
+    async def test_panel_discovers_upgrades_imports_and_reloads_dynamic_identity(self):
+        first = pi.EngineIdentity("1fc35a4062b8de97", "45.0.2")
+        newer = pi.EngineIdentity("72c8d5a9e1b64f30", "46.0.0")
+        imported = pi.EngineIdentity("d96c8403be72f51a", "46.0.0")
+        revision = "5a" * 20
+        requests = []
+        downloads = {}
+        http_client = httpx.AsyncClient
+
+        def serve(request):
+            url = str(request.url)
+            requests.append(url)
+            return httpx.Response(200, content=downloads[url])
+
+        def client(**kwargs):
+            return http_client(transport=httpx.MockTransport(serve), **kwargs)
+
+        def publish(identity, upstream_count, upstream_revision):
+            bundle, packed, external = _rust_bundle(
+                identity, exports=True, upstream_count=upstream_count, revision=upstream_revision
+            )
+            manifest = _rust_release_manifest(identity, bundle, upstream_revision)
+            release = pi.parse_rust_release(manifest, _RUST_PLATFORM)
+            downloads.clear()
+            downloads[pi.RELEASE_MANIFEST] = json.dumps(manifest).encode()
+            downloads[release.url] = bundle
+            for name, data in external.items():
+                downloads[f"{pi.UPSTREAM_REPO}/{upstream_revision}/{name}"] = data
+            return packed | external
+
+        def health(identity, schema=3):
+            return {"ok": True, "schemaVersion": schema, **identity.fields()}
+
+        async def probe(cwd, executable, option, **_kwargs):
+            self.assertEqual((executable, option), (str(cwd / pi.RUST_BINARY), "--probe"))
+            for name, data in expected_files.items():
+                self.assertEqual((cwd / name).read_bytes(), data)
+            return json.dumps(health(expected_identity, schema)).encode()
+
+        async def start(*_args, **_kwargs):
+            return SimpleNamespace(returncode=None)
+
+        async def action(name):
+            panel._body.return_value = {"action": name, "confirmed": True}
+            return await panel.damage_engine_action()
+
+        async def install():
+            self.assertTrue((await action("install"))["running"])
+            await service.task
+            return await panel.damage_engine_status()
+
+        async def assert_running(identity, status):
+            self.assertTrue(status["started"], status["install_error"])
+            self.assertIsNone(status["install_error"]["code"])
+            self.assertEqual(
+                (status["release"], status["build"]), (identity.fingerprint, identity.data_version)
+            )
+            receipt = await action("check")
+            self.assertEqual(
+                (receipt["version"], receipt["data_revision"]),
+                (identity.fingerprint, identity.data_version),
+            )
+            reopened = de.EngineService(Path(folder))
+            self.assertEqual(reopened.portable_release, service.portable_release)
+            self.assertEqual(reopened.portable_identity, identity)
+            self.assertTrue(reopened.portable_ready())
+            await reopened.close()
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(pi, "current_platform", return_value=_RUST_PLATFORM),
+            patch.object(de, "current_platform", return_value=_RUST_PLATFORM),
+            patch.object(de.httpx, "AsyncClient", side_effect=client),
+            patch.object(
+                de.asyncio, "open_connection", AsyncMock(side_effect=ConnectionRefusedError)
+            ),
+            patch.object(
+                de.asyncio, "create_subprocess_exec", AsyncMock(side_effect=start)
+            ) as spawn,
+            patch.object(de, "portable_request", AsyncMock()) as request,
+        ):
+            service = de.EngineService(Path(folder))
+            self.addAsyncCleanup(service.close)
+            service._run = probe
+            service._stop = AsyncMock()
+            cfg = {"damage_engine_portable_port": 8765}
+            panel = WebPanel(
+                SimpleNamespace(cfg=cfg, damage_engine=service), "astrbot_plugin_warframe_sdjkbot"
+            )
+            panel._body = AsyncMock()
+            schema = 3
+
+            for expected_identity, count, upstream in ((first, 28, revision), (newer, 0, None)):
+                expected_files = publish(expected_identity, count, upstream)
+                requests.clear()
+                available = await action("check_release")
+                self.assertEqual(
+                    available["available_release"], f"portable-rust-{expected_identity.fingerprint}"
+                )
+                self.assertEqual(available["upgrade_available"], expected_identity == newer)
+                request.return_value = health(expected_identity)
+                status = await install()
+                self.assertCountEqual(requests, list(downloads))
+                self.assertFalse(status["upgrade_available"])
+                await assert_running(expected_identity, status)
+
+            previous = service.portable_release
+            expected_identity = imported
+            bundle, expected_files, _ = _rust_bundle(
+                imported, exports=True, upstream_count=0, revision=None
+            )
+            (service.root / "portable-runtime.zip").write_bytes(bundle)
+            requests.clear()
+            for digest, schema, error in (
+                ("a" * 64, 3, "bundle_digest_mismatch"),
+                (sha256(bundle).hexdigest(), 3.0, "probe_version_mismatch"),
+            ):
+                cfg["damage_engine_portable_bundle_sha256"] = digest
+                failed = await install()
+                self.assertEqual(failed["install_error"]["detail_code"], error)
+                self.assertEqual(service.portable_release, previous)
+                self.assertEqual(service.portable_identity, newer)
+                self.assertTrue(failed["started"])
+
+            schema = 3
+            request.return_value = health(imported)
+            await assert_running(imported, await install())
+            self.assertEqual(requests, [])
+            self.assertEqual(spawn.await_count, 3)
+            self.assertEqual(
+                spawn.await_args.args,
+                (str(service.portable_release / pi.RUST_BINARY), "--port", "8765"),
+            )
+            self.assertEqual(spawn.await_args.kwargs["cwd"], service.portable_release)
 
 
 class StandaloneEngineTests(unittest.IsolatedAsyncioTestCase):

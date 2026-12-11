@@ -384,9 +384,17 @@ TYPE_ZH = {
     "viral": "病毒",
     "void": "虚空",
     "tau": "Tau",
+    "tau_impact": "束缚",
+    "tau_puncture": "穿骨",
+    "tau_slash": "撕裂",
     "true": "真实",
 }
 _SKIP_TYPES = {"cinematic", "shielddrain", "healthdrain", "energydrain"}
+_TAU_PHYSICAL_COMPOUND = {
+    "impact": "tau_impact",
+    "puncture": "tau_puncture",
+    "slash": "tau_slash",
+}
 
 ELEM_ALIASES = {
     "电": "electricity",
@@ -398,6 +406,10 @@ ELEM_ALIASES = {
     "毒": "toxin",
     "毒素": "toxin",
     **{key: key for key in ("electricity", "heat", "cold", "toxin")},
+}
+_RAW_ELEM_ALIASES = {
+    **ELEM_ALIASES,
+    "tau": "tau",
 }
 # 物理三系（长名在前，正则用它们做交替匹配）
 PHYS_ALIASES = {
@@ -1710,18 +1722,18 @@ def _parse_args(
             i += 1
         else:
             m_fac = re.fullmatch(r"对?([GgCcIi])系?" + _NUM + r"%?", t)
-            elem_m = re.fullmatch(r"(" + "|".join(ELEM_ALIASES) + r")" + _NUM + r"%?", low)
+            elem_m = re.fullmatch(r"(" + "|".join(_RAW_ELEM_ALIASES) + r")" + _NUM + r"%?", low)
             phys_m = re.fullmatch(r"(" + "|".join(PHYS_ALIASES) + r")" + _NUM + r"%?", low)
             if m_fac:  # 对G30 / C30 这类派系 MOD 加成
                 spec["faction_dmg"] = float(m_fac.group(2))
             elif elem_m:
-                el = ELEM_ALIASES[elem_m.group(1)]
+                el = _RAW_ELEM_ALIASES[elem_m.group(1)]
                 spec["singles"][el] = spec["singles"].get(el, 0.0) + float(elem_m.group(2))
             elif phys_m:
                 el = PHYS_ALIASES[phys_m.group(1)]
                 spec["physical"][el] = spec["physical"].get(el, 0.0) + float(phys_m.group(2))
-            elif low in ELEM_ALIASES and num_next:
-                el = ELEM_ALIASES[low]
+            elif low in _RAW_ELEM_ALIASES and num_next:
+                el = _RAW_ELEM_ALIASES[low]
                 spec["singles"][el] = spec["singles"].get(el, 0.0) + float(num_next.group(1))
                 i += 1
             elif low in PHYS_ALIASES and num_next:
@@ -1960,6 +1972,21 @@ def _hit_from_damage(
     base_total_after = float(total or sum(per_type.values())) * after_base
     for el, pct in compose_elements(spec["singles"]).items():
         per_type[el] = per_type.get(el, 0.0) + base_total_after * pct / 100.0
+
+    # Update 45: Tau-物理复合（束缚 Bind / 穿骨 Marrow / 撕裂 Rend）。
+    # 按 wfsim 29e9957b8 规则：武器带 Tau 时，按槽位顺序找第一张已装备且对应物理通道 > 0
+    # 的物理 MOD，将其物理伤害与全部 Tau 合并为对应复合类型；未装备对应物理 MOD 时保留纯 Tau。
+    if per_type.get("tau", 0.0) > 0:
+        for phys_el, phys_pct in spec["physical"].items():
+            if (
+                phys_pct > 0
+                and phys_el in _TAU_PHYSICAL_COMPOUND
+                and per_type.get(phys_el, 0.0) > 0
+            ):
+                comp = _TAU_PHYSICAL_COMPOUND[phys_el]
+                merged = per_type.pop(phys_el) + per_type.pop("tau")
+                per_type[comp] = per_type.get(comp, 0.0) + merged
+                break
 
     # 物理转换（彗星弹/锯齿弹/穿刺弹…）：把 X% 的**物理伤害**搬到目标类型，
     # 总量不变（wiki：only converts physical damage；且同时只能装一张）。
@@ -2966,6 +2993,9 @@ _TYPE_EN = {
     "viral": "Viral",
     "void": "Void",
     "tau": "Tau",
+    "tau_impact": "Bind",
+    "tau_puncture": "Marrow",
+    "tau_slash": "Rend",
     "true": "True",
 }
 

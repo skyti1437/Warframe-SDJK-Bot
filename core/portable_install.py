@@ -46,8 +46,8 @@ SUPPORTED_RUST_PLATFORMS = frozenset(
     ("darwin-arm64", "linux-x86_64", "linux-arm64", "windows-x86_64")
 )
 FINGERPRINT_FORMAT = re.compile(r"[a-f0-9]{16}")
-DATA_VERSION_FORMAT = re.compile(r"[0-9]{4}(?:\.[0-9]{2}){4}")
-UPSTREAM_FORMAT = re.compile(r"[a-f0-9]{40}")
+DATA_VERSION_FORMAT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+UPSTREAM_FORMAT = re.compile(r"[A-Fa-f0-9]{40}")
 UPSTREAM_REPO = "https://raw.githubusercontent.com/superexboom/warframe-weapon-loadout-build"
 MAX_RELEASE_MANIFEST_SIZE = 64 * 1024
 
@@ -65,7 +65,7 @@ class EngineIdentity:
 class RustRelease:
     tag: str
     identity: EngineIdentity
-    upstream: str
+    upstream: str | None
     digest: str
     name: str
     sha256: str
@@ -82,6 +82,7 @@ def engine_identity(fingerprint, data_version):
         and FINGERPRINT_FORMAT.fullmatch(fingerprint)
         and isinstance(data_version, str)
         and DATA_VERSION_FORMAT.fullmatch(data_version)
+        and ".." not in data_version
     ):
         raise ValueError("运行包指纹或数据标记无效")
     return EngineIdentity(fingerprint, data_version)
@@ -101,7 +102,7 @@ def parse_rust_release(data, platform):
     try:
         identity = engine_identity(data["engineFingerprint"], data["dataVersion"])
         tag = "portable-rust-" + identity.fingerprint
-        upstream = data["upstream"]
+        upstream = data.get("upstream")
         digest = data["runtimeDigest"]
         fields = {
             "runtime": RUST_RUNTIME,
@@ -113,9 +114,10 @@ def parse_rust_release(data, platform):
         if (
             data["tag"] != tag
             or data["binary"] != RUST_BINARY
-            or not UPSTREAM_FORMAT.fullmatch(upstream)
+            or upstream is not None
+            and not UPSTREAM_FORMAT.fullmatch(upstream)
             or not FINGERPRINT_FORMAT.fullmatch(digest)
-            or any(data[key] != value for key, value in fields.items())
+            or data["runtime"] != RUST_RUNTIME
             or not isinstance(assets, dict)
         ):
             raise ValueError
@@ -129,7 +131,7 @@ def parse_rust_release(data, platform):
                 or not SHA256.fullmatch(asset["sha256"])
                 or type(asset["size"]) is not int
                 or not 0 < asset["size"] <= MAX_BUNDLE_SIZE
-                or any(asset[field] != value for field, value in fields.items())
+                or any(asset.get(field) != value for field, value in fields.items())
             ):
                 raise ValueError
     except (KeyError, ValueError, TypeError):
@@ -304,14 +306,19 @@ def unpack(
             if require_rust and runtime != RUST_RUNTIME:
                 raise InstallIssue("rust_bundle_required", "请换用纯 Rust 运行包")
             if runtime == RUST_RUNTIME:
+                try:
+                    identity = engine_identity(
+                        manifest.get("fingerprint"), manifest.get("dataVersion")
+                    )
+                except ValueError as exc:
+                    raise InstallIssue("manifest_invalid", str(exc)) from None
                 host_platform = current_platform()
                 binary = rust_binary_for(host_platform)
                 if (
-                    manifest.get("fingerprint") != fingerprint
-                    or manifest.get("dataVersion") != data_version
+                    identity.fingerprint != fingerprint
+                    or identity.data_version != data_version
                     or manifest.get("platform") != host_platform
                     or manifest.get("binary") != binary
-                    or manifest.get("upstream") != upstream_revision
                     or runtime_digest is not None
                     and manifest.get("runtimeDigest") != runtime_digest
                 ):
@@ -350,8 +357,16 @@ def unpack(
             upstream = manifest.get("upstreamFiles", [])
             if not isinstance(upstream, list) or len(upstream) > 64:
                 raise InstallIssue("upstream_list_invalid", "上游数据清单无效")
+            revision = manifest.get("upstream")
+            if (
+                runtime == RUST_RUNTIME
+                and revision is not None
+                and (not isinstance(revision, str) or not UPSTREAM_FORMAT.fullmatch(revision))
+            ):
+                raise InstallIssue("manifest_invalid", "运行包的上游数据提交无效")
             if upstream and (
-                manifest.get("upstream") != upstream_revision
+                revision is None
+                or revision != upstream_revision
                 or any(
                     not isinstance(name, str) or not name.startswith("data/") for name in upstream
                 )
@@ -360,6 +375,7 @@ def unpack(
             ):
                 raise InstallIssue("upstream_list_mismatch", "上游数据清单不符")
             external = {name: files[name] for name in upstream}
+            # 新旧包都用文件清单声明随包数据，进化默认值始终随包提供。
             packed = files.keys() - external.keys()
             if names != (packed | {"manifest.json"}) or not required <= packed:
                 raise InstallIssue("manifest_incomplete", "独立引擎运行包清单不完整")

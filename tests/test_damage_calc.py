@@ -1288,20 +1288,23 @@ _w_boar, _ = dc.find_weapon("Boar Prime")
 _s_r0 = dc.parse_args(["绝路"])[0]
 _s_r1 = dc.parse_args(["绝路", "破裂"])[0]
 check("破裂：impact 不进元素通道（无双写）", "impact" not in _s_r1["singles"])
-check("破裂：physical.impact = +90", close(_s_r1["physical"].get("impact", 0.0), 90.0))
+check(
+    "破裂：physical.impact = +150（U45 物理卡改版）",
+    close(_s_r1["physical"].get("impact", 0.0), 150.0),
+)
 _rr0 = reference.calculate(_s_r0, _w_rub)
 _rr1 = reference.calculate(_s_r1, _w_rub)
-# 2026-10-10 加量化：比值 = 量化(149.6×1.9)/量化(149.6) = 49/26（双份则 ≈ 2.8）
+# 2026-10-10 加量化 + U45 物理卡改版 (+150% 冲击)：比值 = 量化(149.6×2.5)/量化(149.6) = 64/26
 _im = float(_w_rub["damage"]["impact"])
 _im_t = float(_w_rub["damage"]["total"])
 _r_im = (
-    dc.quantize_damage({"impact": _im * 1.9}, _im_t)["impact"]
+    dc.quantize_damage({"impact": _im * 2.5}, _im_t)["impact"]
     / dc.quantize_damage({"impact": _im}, _im_t)["impact"]
 )
 check(
-    "破裂：impact 对血值 ×1.9（无双份；量化后 = 49/26）",
+    "破裂：impact 对血值 ×2.5（无双份；量化后 = 64/26）",
     close(_rr1["per_type_health"]["impact"] / _rr0["per_type_health"]["impact"], _r_im)
-    and close(_r_im, 49 / 26),
+    and close(_r_im, 64 / 26),
     f"{_rr1['per_type_health']['impact'] / _rr0['per_type_health']['impact']} vs {_r_im}",
 )
 _s_ab = dc.parse_args(["绝路", "加速冲击"])[0]
@@ -2206,10 +2209,125 @@ def _named_cycle_mods():
         assert "爆发装填（未计入）" not in lines and "弹匣增幅（未计入）" not in lines
 
 
+def _u45_tau_and_data_updates():
+    from core import damage_engine as de_mod
+    from core import i18n as _i18n
+
+    # 1. 45.0.2 新武器可检索
+    for q, expect_en in (
+        ("锐铁 Prime", "Rauta Prime"),
+        ("金璃剑 Prime", "Vitrica Prime"),
+        ("万噩", "Vondar"),
+        ("达博姆", "Dabormu"),
+        ("阴晴", "Rain & Shine"),
+        ("破核", "Corecracker"),
+    ):
+        w, _ = dc.find_weapon(q)
+        check(
+            f"U45 新武器 {q} -> {expect_en}", w is not None and w.get("name") == expect_en, repr(w)
+        )
+
+    # 2. 45.0.2 物理 MOD 改版与新 MOD
+    pc = dc.resolve_mod("穿甲口径")
+    cc = dc.resolve_mod("连续冲击")
+    ff = dc.resolve_mod("尖牙连射")
+    sr = dc.resolve_mod("感知弹壳")
+    ci = dc.resolve_mod("腐蚀扳机")
+    check(
+        "U45 物理卡改版数值（穿甲口径 180%/+1层、连续冲击 180%+60%基伤、尖牙连射 180%+45%持续）",
+        pc["effects"]["physical"]["puncture"] == 180.0
+        and any("Puncture Status by +1" in c for c in pc["effects"].get("conditional") or ())
+        and cc["effects"]["physical"]["impact"] == 180.0
+        and cc["effects"]["base_dmg"] == 60.0
+        and ff["effects"]["physical"]["slash"] == 180.0
+        and ff["effects"]["status_duration"] == 45.0,
+    )
+    check(
+        "U45 新卡（感知弹壳 Tau 90%、腐蚀扳机 腐蚀 60% + 射速 40%）",
+        sr["effects"]["elements"]["tau"] == 90.0
+        and ci["effects"]["elements"]["corrosive"] == 60.0
+        and ci["effects"]["fire_rate"] == 40.0,
+    )
+
+    # 3. 45.0.2 新武器赋能
+    for arc_q in ("主要·影击", "霰弹枪逆转", "次要·英勇", "近战·灾祸"):
+        a = dc.find_arcane(arc_q)
+        check(f"U45 新赋能 {arc_q}", a is not None, repr(a))
+
+    # 4. Tau-物理复合规则（对齐 wfsim 29e9957b8）
+    base_ips = {"impact": 20.0, "puncture": 30.0, "slash": 50.0}
+    spec_pure_tau, _ = dc.parse_args(["Braton", "感知弹壳"])
+    pt_pure, _, _, _ = dc._hit_from_damage(
+        base_ips, 100.0, spec_pure_tau, {}, "Grineer", 0.0, 1.0, 1.0, quantize=False
+    )
+    check(
+        "U45 Tau 复合：只装感知弹壳无物理卡时保留纯 Tau",
+        "tau" in pt_pure and close(pt_pure["tau"], 90.0) and "tau_slash" not in pt_pure,
+        repr(pt_pure),
+    )
+
+    spec_rend, _ = dc.parse_args(["Braton", "感知弹壳", "尖牙连射"])
+    pt_rend, _, _, _ = dc._hit_from_damage(
+        base_ips, 100.0, spec_rend, {}, "Grineer", 0.0, 1.0, 1.0, quantize=False
+    )
+    check(
+        "U45 Tau 复合：感知弹壳 + 尖牙连射 -> 撕裂（tau_slash = 50*(1+1.8) + 90 = 230）",
+        "tau_slash" in pt_rend
+        and "tau" not in pt_rend
+        and "slash" not in pt_rend
+        and close(pt_rend["tau_slash"], 230.0),
+        repr(pt_rend),
+    )
+
+    spec_order, _ = dc.parse_args(["Braton", "连续冲击", "尖牙连射", "感知弹壳"])
+    pt_order, _, _, _ = dc._hit_from_damage(
+        base_ips, 100.0, spec_order, {}, "Grineer", 0.0, 1.0, 1.0, quantize=False
+    )
+    # 连续冲击自带 +60% 基伤 -> after_base = 1.6; impact = 20*1.6*2.8 = 89.6; tau = 100*1.6*0.9 = 144.0 -> tau_impact = 233.6
+    check(
+        "U45 Tau 复合：多张物理卡按槽位顺序取第一张（连续冲击先于尖牙连射 -> 束缚 + 纯切割）",
+        "tau_impact" in pt_order
+        and "slash" in pt_order
+        and "tau" not in pt_order
+        and close(pt_order["tau_impact"], 233.6),
+        repr(pt_order),
+    )
+
+    spec_no_phys, _ = dc.parse_args(["Ignis", "尖牙连射", "感知弹壳"])
+    pt_no_phys, _, _, _ = dc._hit_from_damage(
+        {"heat": 100.0}, 100.0, spec_no_phys, {}, "Grineer", 0.0, 1.0, 1.0, quantize=False
+    )
+    check(
+        "U45 Tau 复合：武器无对应基础物理时保留纯 Tau",
+        "tau" in pt_no_phys and "tau_slash" not in pt_no_phys and close(pt_no_phys["tau"], 90.0),
+        repr(pt_no_phys),
+    )
+
+    # 5. 引擎面板支持束缚 / 穿骨 / 撕裂多语言展示
+    zh_lines = de_mod._panel_damage_lines(
+        {"DT_TAU_IMPACT": 100.0, "DT_TAU_PUNCTURE": 200.0, "DT_TAU_SLASH": 300.0}, 600.0, 1.0
+    )
+    check(
+        "U45 引擎面板中文展示 束缚 / 穿骨 / 撕裂",
+        any("束缚" in ln and "穿骨" in ln and "撕裂" in ln for ln in zh_lines),
+        repr(zh_lines),
+    )
+    with _i18n.use_lang("en"):
+        en_lines = de_mod._panel_damage_lines(
+            {"DT_TAU_IMPACT": 100.0, "DT_TAU_PUNCTURE": 200.0, "DT_TAU_SLASH": 300.0}, 600.0, 1.0
+        )
+        check(
+            "U45 引擎面板英文展示 Bind / Marrow / Rend",
+            any("Bind" in ln and "Marrow" in ln and "Rend" in ln for ln in en_lines),
+            repr(en_lines),
+        )
+
+
 _shared_damage_tables()
 _card_readonly_results()
 _named_mod_validation()
 _named_cycle_mods()
+_u45_tau_and_data_updates()
 
 if FAILED:
     print(f"\n失败 {len(FAILED)} 项：{FAILED}")

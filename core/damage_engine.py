@@ -39,7 +39,6 @@ from .cache import TTLCache
 from .portable_install import (
     FINGERPRINT_FORMAT,
     SUPPORTED_RUST_PLATFORMS,
-    UPSTREAM_FORMAT,
     UPSTREAM_REVISION,
     EngineIdentity,
     fetch_rust_release,
@@ -1963,6 +1962,15 @@ _PANEL_TYPE_ALIASES = {
     "explosion": "blast",
     "radiant": "void",
     "sentient": "tau",
+    "sentient_impact": "tau_impact",
+    "sentient_puncture": "tau_puncture",
+    "sentient_slash": "tau_slash",
+    "tau_impact": "tau_impact",
+    "tau_puncture": "tau_puncture",
+    "tau_slash": "tau_slash",
+    "bind": "tau_impact",
+    "marrow": "tau_puncture",
+    "rend": "tau_slash",
 }
 _PANEL_PHYSICAL_TYPES = frozenset(dc.PHYS_ALIASES.values())
 _PANEL_ELEMENTAL_TYPES = frozenset((*dc.ELEM_ALIASES.values(), *dc.COMPOSITE.values()))
@@ -2622,7 +2630,7 @@ _INSTALL_PHASE_MESSAGES = {
 
 
 class EngineService:
-    """按需下载固定版服务，托管进程由插件生命周期管理。"""
+    """按需安装独立引擎，托管进程由插件生命周期管理。"""
 
     def __init__(self, data_dir: Path):
         self.root = data_dir.absolute() / "damage-engine"
@@ -2929,12 +2937,9 @@ class EngineService:
                             )
                             upstream = manifest.get("upstream")
                             runtime_digest = manifest.get("runtimeDigest")
-                            if (
-                                not isinstance(upstream, str)
-                                or not UPSTREAM_FORMAT.fullmatch(upstream)
-                                or not isinstance(runtime_digest, str)
-                                or not FINGERPRINT_FORMAT.fullmatch(runtime_digest)
-                            ):
+                            if not isinstance(
+                                runtime_digest, str
+                            ) or not FINGERPRINT_FORMAT.fullmatch(runtime_digest):
                                 raise InstallIssue("manifest_invalid", "独立引擎运行包清单无效")
                         else:
                             if self.portable_installed():

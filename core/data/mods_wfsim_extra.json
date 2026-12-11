@@ -23,8 +23,8 @@
    "PEP ExportWeapons.json": "a0fe031227c3cf903230b79672d75dc8873364353666e277d5894526118b6c63",
    "wiki Module:Mods/data": "85497c68f0b5abf70b1f5e17c41359f4d71c542044b1fce2ff821db4e5f88864"
   },
-  "family_direct_pairs": 116,
-  "conditional_scan_cards": 439,
+  "family_direct_pairs": 118,
+  "conditional_scan_cards": 462,
   "conditional_scan_scope_sha256": "0e5e4b6e0471a5c6c3909f390388344756ef77637a3f552369310881e16f9adf",
   "conditional_scan_audit": [
    {
@@ -6203,6 +6203,46 @@
   "src": {
    "family": "wiki Module:Mods/data oldid=2821029 Mods['Netra Invocation'].Incompatible => netra invocation / ris invocation; wiki Module:Mods/data oldid=2821029 Mods['Netra Invocation'].Incompatible => netra invocation / vome invocation; wiki Module:Mods/data oldid=2821029 Mods['Netra Invocation'].Incompatible => netra invocation / xata invocation; wiki Module:Mods/data oldid=2821029 Mods['Ris Invocation'].Incompatible => ris invocation / vome invocation; wiki Module:Mods/data oldid=2821029 Mods['Ris Invocation'].Incompatible => ris invocation / xata invocation; wiki Module:Mods/data oldid=2821029 Mods['Vome Invocation'].Incompatible => vome invocation / xata invocation",
    "incompatible_with": "wiki Module:Mods/data oldid=2821029 Mods['Netra Invocation'].Incompatible => netra invocation / ris invocation; wiki Module:Mods/data oldid=2821029 Mods['Netra Invocation'].Incompatible => netra invocation / vome invocation; wiki Module:Mods/data oldid=2821029 Mods['Netra Invocation'].Incompatible => netra invocation / xata invocation; wiki Module:Mods/data oldid=2821029 Mods['Ris Invocation'].Incompatible => ris invocation / vome invocation; wiki Module:Mods/data oldid=2821029 Mods['Ris Invocation'].Incompatible => ris invocation / xata invocation; wiki Module:Mods/data oldid=2821029 Mods['Vome Invocation'].Incompatible => vome invocation / xata invocation"
+  }
+ },
+ "hornet strike": {
+  "family": "hornet_strike",
+  "incompatible_with": [
+   "kinbound hornet strike"
+  ],
+  "src": {
+   "family": "wfsim e4aa1e976 / DE 45.0.2",
+   "incompatible_with": "wfsim e4aa1e976 / DE 45.0.2"
+  }
+ },
+ "kinbound hornet strike": {
+  "family": "hornet_strike",
+  "incompatible_with": [
+   "hornet strike"
+  ],
+  "src": {
+   "family": "wfsim e4aa1e976 / DE 45.0.2",
+   "incompatible_with": "wfsim e4aa1e976 / DE 45.0.2"
+  }
+ },
+ "gunslinger": {
+  "family": "gunslinger",
+  "incompatible_with": [
+   "kinbound gunslinger"
+  ],
+  "src": {
+   "family": "wfsim e4aa1e976 / DE 45.0.2",
+   "incompatible_with": "wfsim e4aa1e976 / DE 45.0.2"
+  }
+ },
+ "kinbound gunslinger": {
+  "family": "gunslinger",
+  "incompatible_with": [
+   "gunslinger"
+  ],
+  "src": {
+   "family": "wfsim e4aa1e976 / DE 45.0.2",
+   "incompatible_with": "wfsim e4aa1e976 / DE 45.0.2"
   }
  }
 }

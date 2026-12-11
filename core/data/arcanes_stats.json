@@ -2,7 +2,8 @@
  "_meta": {
   "source": "WFCD warframe-items Arcanes.json",
   "retrieved": "2026-09-16",
-  "note": "只收武器类；数值为满级值"
+  "note": "只收武器类；数值为满级值",
+  "u45_sync": "DE ExportRelicArcane 45.0.2 (37fbdd50): +13 weapon arcanes (incl. 4 U45 arcanes)"
  },
  "arcanes": {
   "akimbo slip shot": {
@@ -627,6 +628,96 @@
    ],
    "text": "On Melee Hit: Gain 7% Critical Chance on your next Heavy Attack, up to 70% On Melee Hit: Gain 14% Critical Chance on your next Heavy Attack, up to 140% On Melee Hit: Gain 21% Critical Chance on your next Heavy Attack, up to 210% On Melee Hit: Gain 28% Critical"
   },
+  "melee assimilation": {
+   "name": "Melee Assimilation",
+   "zh": "近战·同化",
+   "type": "Melee Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "On Shield Break:\n+150% Melee Damage on Heavy Attack and Heavy Attack kills restore +30% of max Shields for 20s."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "On Shield Break:\n+25% Melee Damage on Heavy Attack and Heavy Attack kills restore +5% of max Shields for 20s."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\n+50% Melee Damage on Heavy Attack and Heavy Attack kills restore +10% of max Shields for 20s."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\n+75% Melee Damage on Heavy Attack and Heavy Attack kills restore +15% of max Shields for 20s."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\n+100% Melee Damage on Heavy Attack and Heavy Attack kills restore +20% of max Shields for 20s."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\n+125% Melee Damage on Heavy Attack and Heavy Attack kills restore +25% of max Shields for 20s."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\n+150% Melee Damage on Heavy Attack and Heavy Attack kills restore +30% of max Shields for 20s."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/HeavyAttackDamageAndShieldOnShieldBreak"
+  },
+  "melee careen": {
+   "name": "Melee Careen",
+   "zh": "近战·疾驰",
+   "type": "Melee Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "x2.50 Melee Damage against Frozen enemies. On Roll: <DT_FREEZE_COLOR> Freeze enemies in a 5.5m radius with a 2s Cooldown."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "x1.25 Melee Damage against Frozen enemies. On Roll: <DT_FREEZE_COLOR> Freeze enemies in a 3m radius with a 2s Cooldown."
+     ]
+    },
+    {
+     "conditional": [
+      "x1.50 Melee Damage against Frozen enemies. On Roll: <DT_FREEZE_COLOR> Freeze enemies in a 3.5m radius with a 2s Cooldown."
+     ]
+    },
+    {
+     "conditional": [
+      "x1.75 Melee Damage against Frozen enemies. On Roll: <DT_FREEZE_COLOR> Freeze enemies in a 4m radius with a 2s Cooldown."
+     ]
+    },
+    {
+     "conditional": [
+      "x2.00 Melee Damage against Frozen enemies. On Roll: <DT_FREEZE_COLOR> Freeze enemies in a 4.5m radius with a 2s Cooldown."
+     ]
+    },
+    {
+     "conditional": [
+      "x2.25 Melee Damage against Frozen enemies. On Roll: <DT_FREEZE_COLOR> Freeze enemies in a 5m radius with a 2s Cooldown."
+     ]
+    },
+    {
+     "conditional": [
+      "x2.50 Melee Damage against Frozen enemies. On Roll: <DT_FREEZE_COLOR> Freeze enemies in a 5.5m radius with a 2s Cooldown."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Utility/FreezeEnemiesOnRoll"
+  },
   "melee crescendo": {
    "name": "Melee Crescendo",
    "zh": "近战·渐强",
@@ -886,6 +977,51 @@
    ],
    "text": "Gain 5% Melee Damage for every 200 current Shields, up to 420%. Bonus halved for Overshields. Gain 10% Melee Damage for every 200 current Shields, up to 420%. Bonus halved for Overshields. Gain 15% Melee Damage for every 200 current Shields, up to 420%. Bonus "
   },
+  "melee scourge": {
+   "name": "Melee Scourge",
+   "zh": "近战·灾祸",
+   "type": "Melee Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "On Melee Hit: 15% chance to apply 7 random Status Effects as long as Combo Count is less than 5x"
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "On Melee Hit: 15% chance to apply 2 random Status Effects as long as Combo Count is less than 5x"
+     ]
+    },
+    {
+     "conditional": [
+      "On Melee Hit: 15% chance to apply 3 random Status Effects as long as Combo Count is less than 5x"
+     ]
+    },
+    {
+     "conditional": [
+      "On Melee Hit: 15% chance to apply 4 random Status Effects as long as Combo Count is less than 5x"
+     ]
+    },
+    {
+     "conditional": [
+      "On Melee Hit: 15% chance to apply 5 random Status Effects as long as Combo Count is less than 5x"
+     ]
+    },
+    {
+     "conditional": [
+      "On Melee Hit: 15% chance to apply 6 random Status Effects as long as Combo Count is less than 5x"
+     ]
+    },
+    {
+     "conditional": [
+      "On Melee Hit: 15% chance to apply 7 random Status Effects as long as Combo Count is less than 5x"
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/RandomProcsOnCombo"
+  },
   "melee vortex": {
    "name": "Melee Vortex",
    "zh": "近战·漩涡",
@@ -1048,6 +1184,96 @@
    ],
    "text": "On <DT_POISON_COLOR>Toxin Status Effect: +0.6% Critical Damage and +0.3% Multishot for 12s. Stacks up to 40x. On <DT_POISON_COLOR>Toxin Status Effect: +1.2% Critical Damage and +0.6% Multishot for 12s. Stacks up to 40x. On <DT_POISON_COLOR>Toxin Status Effect:"
   },
+  "primary bulwark": {
+   "name": "Primary Bulwark",
+   "zh": "主要·堡垒",
+   "type": "Primary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "Gain +1% damage for each unit of armor past 1,000, up to a max of +500%."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "Gain +1% damage for each unit of armor past 1,000, up to a max of +250%."
+     ]
+    },
+    {
+     "conditional": [
+      "Gain +1% damage for each unit of armor past 1,000, up to a max of +300%."
+     ]
+    },
+    {
+     "conditional": [
+      "Gain +1% damage for each unit of armor past 1,000, up to a max of +350%."
+     ]
+    },
+    {
+     "conditional": [
+      "Gain +1% damage for each unit of armor past 1,000, up to a max of +400%."
+     ]
+    },
+    {
+     "conditional": [
+      "Gain +1% damage for each unit of armor past 1,000, up to a max of +450%."
+     ]
+    },
+    {
+     "conditional": [
+      "Gain +1% damage for each unit of armor past 1,000, up to a max of +500%."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/DamageForBonusArmour"
+  },
+  "primary compression": {
+   "name": "Primary Compression",
+   "zh": "主要·压缩",
+   "type": "Primary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "On aim: x0.2 explosion radius, +100% damage and +5.5% ammo efficiency for every 1m radius lost."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "On aim: x0.2 explosion radius, +50% damage and +3.0% ammo efficiency for every 1m radius lost."
+     ]
+    },
+    {
+     "conditional": [
+      "On aim: x0.2 explosion radius, +60% damage and +3.5% ammo efficiency for every 1m radius lost."
+     ]
+    },
+    {
+     "conditional": [
+      "On aim: x0.2 explosion radius, +70% damage and +4.0% ammo efficiency for every 1m radius lost."
+     ]
+    },
+    {
+     "conditional": [
+      "On aim: x0.2 explosion radius, +80% damage and +4.5% ammo efficiency for every 1m radius lost."
+     ]
+    },
+    {
+     "conditional": [
+      "On aim: x0.2 explosion radius, +90% damage and +5.0% ammo efficiency for every 1m radius lost."
+     ]
+    },
+    {
+     "conditional": [
+      "On aim: x0.2 explosion radius, +100% damage and +5.5% ammo efficiency for every 1m radius lost."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Utility/ConvergeRadialAttackOnAim"
+  },
   "primary crux": {
    "name": "Primary Crux",
    "zh": "主要·准星",
@@ -1092,6 +1318,51 @@
     }
    ],
    "text": "On Weak Point Hit: Gain +5% Status Chance and +1% Ammo Efficiency for 10s. Stacks up to 10x. On Weak Point Hit: Gain +10% Status Chance and +2% Ammo Efficiency for 10s. Stacks up to 10x. On Weak Point Hit: Gain +15% Status Chance and +3% Ammo Efficiency for 10"
+  },
+  "primary darkshot": {
+   "name": "Primary Darkshot",
+   "zh": "主要·影击",
+   "type": "Primary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "On Player Invisible upon damaging Overguard: +300% Critical Chance for 24 seconds."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "On Player Invisible upon damaging Overguard: +50% Critical Chance for 4 seconds."
+     ]
+    },
+    {
+     "conditional": [
+      "On Player Invisible upon damaging Overguard: +100% Critical Chance for 8 seconds."
+     ]
+    },
+    {
+     "conditional": [
+      "On Player Invisible upon damaging Overguard: +150% Critical Chance for 12 seconds."
+     ]
+    },
+    {
+     "conditional": [
+      "On Player Invisible upon damaging Overguard: +200% Critical Chance for 16 seconds."
+     ]
+    },
+    {
+     "conditional": [
+      "On Player Invisible upon damaging Overguard: +250% Critical Chance for 20 seconds."
+     ]
+    },
+    {
+     "conditional": [
+      "On Player Invisible upon damaging Overguard: +300% Critical Chance for 24 seconds."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/DamageOGWhileInvisIncreaseCrit"
   },
   "primary deadhead": {
    "name": "Primary Deadhead",
@@ -1139,6 +1410,51 @@
     }
    ],
    "text": "On Precision Headshot Kill: +20% Damage for 24s. Stacks up to 3x. On Precision Headshot Kill: +40% Damage for 24s. Stacks up to 3x. On Precision Headshot Kill: +60% Damage for 24s. Stacks up to 3x. On Precision Headshot Kill: +80% Damage for 24s. Stacks up to "
+  },
+  "primary debilitate": {
+   "name": "Primary Debilitate",
+   "zh": "主要·衰弱",
+   "type": "Primary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "If an enemy has 10 stacks of a combined Status Effect, inflicting the same Status Effect again has a 100% chance to inflict one of the base Status Effects it is composed of."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "If an enemy has 10 stacks of a combined Status Effect, inflicting the same Status Effect again has a 50% chance to inflict one of the base Status Effects it is composed of."
+     ]
+    },
+    {
+     "conditional": [
+      "If an enemy has 10 stacks of a combined Status Effect, inflicting the same Status Effect again has a 60% chance to inflict one of the base Status Effects it is composed of."
+     ]
+    },
+    {
+     "conditional": [
+      "If an enemy has 10 stacks of a combined Status Effect, inflicting the same Status Effect again has a 70% chance to inflict one of the base Status Effects it is composed of."
+     ]
+    },
+    {
+     "conditional": [
+      "If an enemy has 10 stacks of a combined Status Effect, inflicting the same Status Effect again has a 80% chance to inflict one of the base Status Effects it is composed of."
+     ]
+    },
+    {
+     "conditional": [
+      "If an enemy has 10 stacks of a combined Status Effect, inflicting the same Status Effect again has a 90% chance to inflict one of the base Status Effects it is composed of."
+     ]
+    },
+    {
+     "conditional": [
+      "If an enemy has 10 stacks of a combined Status Effect, inflicting the same Status Effect again has a 100% chance to inflict one of the base Status Effects it is composed of."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/SplitStatusProcsOnStackedStatusHit"
   },
   "primary dexterity": {
    "name": "Primary Dexterity",
@@ -1367,6 +1683,51 @@
    ],
    "text": "On Weapon <DT_MAGNETIC_COLOR>Magnetic Status Effect: Enemy weapons jam within 15m of target. Cooldown 60s. On Weapon <DT_MAGNETIC_COLOR>Magnetic Status Effect: Enemy weapons jam within 15m of target. Cooldown 50s. On Weapon <DT_MAGNETIC_COLOR>Magnetic Status E"
   },
+  "primary overcharge": {
+   "name": "Primary Overcharge",
+   "zh": "主要·过载",
+   "type": "Primary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "While at or above 90% Energy: Gain 35% of Max Energy as Multishot, capped at 350%."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "While at or above 90% Energy: Gain 35% of Max Energy as Multishot, capped at 100%."
+     ]
+    },
+    {
+     "conditional": [
+      "While at or above 90% Energy: Gain 35% of Max Energy as Multishot, capped at 150%."
+     ]
+    },
+    {
+     "conditional": [
+      "While at or above 90% Energy: Gain 35% of Max Energy as Multishot, capped at 200%."
+     ]
+    },
+    {
+     "conditional": [
+      "While at or above 90% Energy: Gain 35% of Max Energy as Multishot, capped at 250%."
+     ]
+    },
+    {
+     "conditional": [
+      "While at or above 90% Energy: Gain 35% of Max Energy as Multishot, capped at 300%."
+     ]
+    },
+    {
+     "conditional": [
+      "While at or above 90% Energy: Gain 35% of Max Energy as Multishot, capped at 350%."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/MultishotForMaxEnergy"
+  },
   "primary plated round": {
    "name": "Primary Plated Round",
    "zh": "主要·镀金弹头",
@@ -1551,6 +1912,96 @@
     }
    ],
    "text": "On Kitgun Kill: 20% chance to create pool of toxic blood for 3s, dealing 40 <DT_POISON_COLOR>Toxin Damage/s. Standing in the area applies the <DT_POISON_COLOR>Toxin Damage to Theorem Arcanes. On Kitgun Kill: 20% chance to create pool of toxic blood for 6s, dea"
+  },
+  "secondary cryogenic": {
+   "name": "Secondary Cryogenic",
+   "zh": "次要·低温",
+   "type": "Secondary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "On <DT_PUNCTURE_COLOR> Puncture: Apply 3 <DT_FREEZE_COLOR> Cold stacks on targets within 15m."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "On <DT_PUNCTURE_COLOR> Puncture: Apply 1 <DT_FREEZE_COLOR> Cold stacks on targets within 10m."
+     ]
+    },
+    {
+     "conditional": [
+      "On <DT_PUNCTURE_COLOR> Puncture: Apply 1 <DT_FREEZE_COLOR> Cold stacks on targets within 11m."
+     ]
+    },
+    {
+     "conditional": [
+      "On <DT_PUNCTURE_COLOR> Puncture: Apply 2 <DT_FREEZE_COLOR> Cold stacks on targets within 12m."
+     ]
+    },
+    {
+     "conditional": [
+      "On <DT_PUNCTURE_COLOR> Puncture: Apply 2 <DT_FREEZE_COLOR> Cold stacks on targets within 13m."
+     ]
+    },
+    {
+     "conditional": [
+      "On <DT_PUNCTURE_COLOR> Puncture: Apply 3 <DT_FREEZE_COLOR> Cold stacks on targets within 14m."
+     ]
+    },
+    {
+     "conditional": [
+      "On <DT_PUNCTURE_COLOR> Puncture: Apply 3 <DT_FREEZE_COLOR> Cold stacks on targets within 15m."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/SecondaryColdOnPuncture"
+  },
+  "secondary dauntless": {
+   "name": "Secondary Dauntless",
+   "zh": "次要·英勇",
+   "type": "Secondary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "Consume 18 Overguard per hit to increase weapon's base damage by 200% of consumed Overguard."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "Consume 3 Overguard per hit to increase weapon's base damage by 200% of consumed Overguard."
+     ]
+    },
+    {
+     "conditional": [
+      "Consume 6 Overguard per hit to increase weapon's base damage by 200% of consumed Overguard."
+     ]
+    },
+    {
+     "conditional": [
+      "Consume 9 Overguard per hit to increase weapon's base damage by 200% of consumed Overguard."
+     ]
+    },
+    {
+     "conditional": [
+      "Consume 12 Overguard per hit to increase weapon's base damage by 200% of consumed Overguard."
+     ]
+    },
+    {
+     "conditional": [
+      "Consume 15 Overguard per hit to increase weapon's base damage by 200% of consumed Overguard."
+     ]
+    },
+    {
+     "conditional": [
+      "Consume 18 Overguard per hit to increase weapon's base damage by 200% of consumed Overguard."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/ConsumeOGtoIncreaseDamage"
   },
   "secondary deadhead": {
    "name": "Secondary Deadhead",
@@ -1751,6 +2202,51 @@
    ],
    "text": "Gain 1 Overguard for every 100 Damage dealt to an enemy's Overguard. Deals x3 Extra Damage to Overguard. Deals x3 Extra Damage to Overguard. Gain 1 Overguard for every 100 Damage dealt to an enemy's Overguard. Deals x4 Extra Damage to Overguard. Deals x4 Extra"
   },
+  "secondary irradiate": {
+   "name": "Secondary Irradiate",
+   "zh": "次要·照射",
+   "type": "Secondary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 180% of the hit damage to enemies within 7m."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 80% of the hit damage to enemies within 4.5m."
+     ]
+    },
+    {
+     "conditional": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 100% of the hit damage to enemies within 5m."
+     ]
+    },
+    {
+     "conditional": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 120% of the hit damage to enemies within 5.5m."
+     ]
+    },
+    {
+     "conditional": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 140% of the hit damage to enemies within 6m."
+     ]
+    },
+    {
+     "conditional": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 160% of the hit damage to enemies within 6.5m."
+     ]
+    },
+    {
+     "conditional": [
+      "On hitting enemies afflicted by 10 stacks of <DT_RADIATION_COLOR>Radiation: Deal 180% of the hit damage to enemies within 7m."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/RadialDamageOnMaxRadiationStackHit"
+  },
   "secondary kinship": {
    "name": "Secondary Kinship",
    "zh": "次要·手足",
@@ -1949,6 +2445,103 @@
     }
    ],
    "text": "On Ability Cast: Next shot gains a Damage Multiplier for every 200 current Energy, up to x3. On Ability Cast: Next shot gains a Damage Multiplier for every 200 current Energy, up to x4. On Ability Cast: Next shot gains a Damage Multiplier for every 200 current"
+  },
+  "secondary targe": {
+   "name": "Secondary Targe",
+   "zh": "次要·圆盾",
+   "type": "Secondary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "On Shield Break:\nFor 3s, Weak Point kills restore +48% of max Shields."
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "On Shield Break:\nFor 3s, Weak Point kills restore +8% of max Shields."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\nFor 3s, Weak Point kills restore +16% of max Shields."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\nFor 3s, Weak Point kills restore +24% of max Shields."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\nFor 3s, Weak Point kills restore +32% of max Shields."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\nFor 3s, Weak Point kills restore +40% of max Shields."
+     ]
+    },
+    {
+     "conditional": [
+      "On Shield Break:\nFor 3s, Weak Point kills restore +48% of max Shields."
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Defensive/ShieldBreakWeakpointKills"
+  },
+  "shotgun chipflip": {
+   "name": "Shotgun Chipflip",
+   "zh": "霰弹枪逆转",
+   "type": "Primary Arcane",
+   "rarity": "Rare",
+   "max_rank": 5,
+   "effects": {
+    "conditional": [
+     "Weak Point hits with 3 pellets: +200% Non-Weak Point Status Chance for 4s.",
+     "Non-Weak Point hits with 3 pellets: +200% Weak Point Damage for 4s"
+    ]
+   },
+   "levels": [
+    {
+     "conditional": [
+      "Weak Point hits with 8 pellets: +200% Non-Weak Point Status Chance for 4s.",
+      "Non-Weak Point hits with 8 pellets: +200% Weak Point Damage for 4s"
+     ]
+    },
+    {
+     "conditional": [
+      "Weak Point hits with 7 pellets: +200% Non-Weak Point Status Chance for 4s.",
+      "Non-Weak Point hits with 7 pellets: +200% Weak Point Damage for 4s"
+     ]
+    },
+    {
+     "conditional": [
+      "Weak Point hits with 6 pellets: +200% Non-Weak Point Status Chance for 4s.",
+      "Non-Weak Point hits with 6 pellets: +200% Weak Point Damage for 4s"
+     ]
+    },
+    {
+     "conditional": [
+      "Weak Point hits with 5 pellets: +200% Non-Weak Point Status Chance for 4s.",
+      "Non-Weak Point hits with 5 pellets: +200% Weak Point Damage for 4s"
+     ]
+    },
+    {
+     "conditional": [
+      "Weak Point hits with 4 pellets: +200% Non-Weak Point Status Chance for 4s.",
+      "Non-Weak Point hits with 4 pellets: +200% Weak Point Damage for 4s"
+     ]
+    },
+    {
+     "conditional": [
+      "Weak Point hits with 3 pellets: +200% Non-Weak Point Status Chance for 4s.",
+      "Non-Weak Point hits with 3 pellets: +200% Weak Point Damage for 4s"
+     ]
+    }
+   ],
+   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/ShotgunCrossBuff"
   },
   "shotgun vendetta": {
    "name": "Shotgun Vendetta",

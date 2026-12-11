@@ -1530,11 +1530,12 @@ check(
     ),
 )
 check(
-    "MOD 计算表 442 → 439，识别名表仍 727", len(_p4b["mods"]) == 439 and len(_p4b["names"]) == 727
+    "MOD 计算表 439 → 462（含 U45 23 张新武器 MOD），识别名表仍 727",
+    len(_p4b["mods"]) == 462 and len(_p4b["names"]) == 727,
 )
 check(
-    "A 规则 199 → 204，直接互斥关系保持 116 对",
-    len(_p4a) - 1 == 204 and _p4a["_meta"]["family_direct_pairs"] == 116,
+    "A 规则 204 → 208（含 U45 胞绊 2 组互斥），直接互斥关系 116 → 118 对",
+    len(_p4a) - 1 == 208 and _p4a["_meta"]["family_direct_pairs"] == 118,
 )
 _p4conds = [c for k, v in _p4a.items() if k != "_meta" for c in v.get("conditionals", [])]
 check(
@@ -1806,7 +1807,7 @@ _opt_new = {
     "triple tap": ("base_dmg", 40, 0.2),
     "vigorous swap": ("base_dmg", 165, 3),
 }
-check("条件扫描范围来自439张计算卡", _p4a["_meta"]["conditional_scan_cards"] == len(_ms) == 439)
+check("条件扫描范围来自462张计算卡", _p4a["_meta"]["conditional_scan_cards"] == len(_ms) == 462)
 check(
     "新增6卡字段数值时长来自DE且保留条件原文",
     all(
