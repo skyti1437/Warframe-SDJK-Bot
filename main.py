@@ -661,7 +661,7 @@ HELP_NOTES_EN: dict[str, list[str]] = {
     "astrbot_plugin_warframe_sdjkbot",
     "skyti1437",
     f"{BRAND}：世界状态 / 市场查价 / 蹲点推送",
-    "1.4.5",
+    "1.4.6",
 )
 class WarframeSDJK(
     DailyCommands,

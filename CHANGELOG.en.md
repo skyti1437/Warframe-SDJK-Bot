@@ -6,6 +6,14 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.6
+
+**Update 45.0.2 Hotfix & Data Sync, Tau-Physical Coalescing, and Automatic Engine Upgrades**
+
+- **45.0.2 Relic Hotfix**: Reverted `Axi B13` (Carrier Prime) and `Meso V19` (Wyrm Prime) back to Blueprints with 4-part farming plans and Perita drop locations; added active `Meso V21` (`Lex Prime Blueprint` in common slot) while retaining `Meso V20` for existing inventory lookup.
+- **45.0.2 Weapons, Mods, Arcanes & Tau-Physical Coalescing**: Synced 14 newly added weapons (`Rauta Prime`, `Vitrica Prime`, `Vondar`, `Dabormu`, `Rain & Shine`, `Corecracker`, etc.), 40 reworked physical mods, 23 new weapon mods (`Sensate`, `Caustic`, `Focus Fire`/`Crack Shot`/`Overkill`, `Kinbound`, etc.), and 13 weapon arcanes (including `Primary Darkshot`, `Shotgun Chipflip`, `Secondary Dauntless`, `Melee Scourge`), with slot-order Tau-physical coalescing (`Bind` / `Marrow` / `Rend`) in both local calculator and engine display.
+- **Decoupled Standalone Damage Engine Upgrades**: Online install and manual import now support versioned snapshots (`45.0.2` and future game updates) via `releases/latest`, allowing seamless engine upgrades without plugin updates.
+
 ## v1.4.5
 
 **Update 45: Tau Fornax (Fornax Alliance) bounties and official 45.0.1 localization**
