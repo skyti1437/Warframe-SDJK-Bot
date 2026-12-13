@@ -783,3 +783,8 @@ def bilingual_lookup(query: str, limit: int = 5) -> dict:
             if len(cands) >= limit * 4:
                 break
     return {"direction": direction, "hits": [], "candidates": _dedupe_pairs(cands, limit)}
+
+
+def _release_cached_data():
+    global _RIVEN_SNAPSHOT, _BILINGUAL, _BILINGUAL_LOOSE
+    _RIVEN_SNAPSHOT = _BILINGUAL = _BILINGUAL_LOOSE = None

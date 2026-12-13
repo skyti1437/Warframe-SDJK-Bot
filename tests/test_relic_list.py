@@ -138,6 +138,13 @@ def check(name: str, cond: bool, detail: str = ""):
 
 
 IDX = json.loads((ROOT / "core" / "data" / "relic_index.json").read_text(encoding="utf-8"))
+check(
+    "历史及现役遗物均保留内容",
+    all(
+        IDX.get(k, {}).get("常见")
+        for k in ("前纪 Meso V20", "前纪 Meso V21", "前纪 Meso V19", "后纪 Axi B13")
+    ),
+)
 
 # ---------------------------------------------------------------- ① 中文名归一
 print("=== ① 遗物名统一成中文 ===")
@@ -1522,8 +1529,8 @@ check(
 )
 _raw_drops = drops_db.load()
 check(
-    "U45 官方掉落日期已更新至 09 December, 2026",
-    _raw_drops.get("updated") == "09 December, 2026",
+    "U45 官方掉落日期已更新至 10 December, 2026",
+    _raw_drops.get("updated") == "10 December, 2026",
     str(_raw_drops.get("updated")),
 )
 for _brysko_part in (

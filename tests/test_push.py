@@ -2418,6 +2418,64 @@ async def z_storm_and_misc_scenarios():
     await d.tick()
     check("P3-5e 护栏：推送已关闭的群不发到期提醒（订阅照清）", box == [] and st.all() == [])
 
+    from core import tents
+
+    d, st, cl, box, lg, _ = _zmk()
+    rows = tents.fornax_bounties(96706)[8:]
+    cl.data["bounty"] = {"expiry": "100", "bounties": {"TauFornaxSyndicate": rows}}
+    await st.add(_zsub("g1", "赏金", "熔城", once=False, created_by="A"))
+    await st.add(_zsub("g2", "赏金", "熔城 生存", once=False, created_by="B"))
+    await d.tick()
+    check("终绽首轮不推", not box)
+    cl.data["bounty"]["expiry"] = _zfut()
+    await d.tick()
+    await d.tick()
+    bodies = {group: body for group, body, *_ in box}
+    check(
+        "终绽依订阅去重并只消费一轮",
+        len(box) == 2
+        and bodies.get("g1", "").count("终绽休息室") == 7
+        and bodies.get("g2", "").count("终绽休息室") == 1
+        and "路线 1 / 2" in bodies["g2"]
+        and "路线 2（串图）" in bodies["g1"],
+        str(box),
+    )
+    d, st, cl, box, lg, _ = _zmk()
+    cl.data["bounty"] = {
+        "expiry": "100",
+        "bounties": {
+            "TauFornaxSyndicate": [
+                rows[0],
+                rows[4],
+                rows[3],
+                dict(rows[7], parameters={"COUNT": 77}),
+            ]
+        },
+    }
+    await st.add(_zsub("g1", "赏金", "熔城 刺杀", once=False, hits_left=2))
+    await st.add(_zsub("g2", "赏金", "熔城 生存", once=False))
+    await d.tick()
+    cl.data["bounty"]["expiry"] = _zfut()
+    await d.tick()
+    await d.tick()
+    bodies = {group: body for group, body, *_ in box}
+    check(
+        "仅第二路线命中且只消费一次",
+        len(box) == 2
+        and "路线 2" in bodies.get("g1", "")
+        and "路线 1" not in bodies["g1"]
+        and next(s for s in st.all() if s.umo == "g1").hits_left == 1,
+        str(box),
+    )
+    check("相同挑战参数不同保留两行", bodies.get("g2", "").count("终绽休息室") == 2, str(box))
+    d, st, cl, box, lg, _ = _zmk()
+    cl.data["fissures"] = [_zfis("f0")]
+    await st.add(_zsub("g1", "裂隙", "阋神星", once=False))
+    await d.tick()
+    cl.data["fissures"].append(_zfis("f1", node="Akkad (Eris Mortem)"))
+    await d.tick()
+    await d.tick()
+    check("旧订阅命中新英文星区且不重推", len(box) == 1, str(box))
     # —— P3-5b 赏金：换轮才产出、同会话合并、窗口外不补推 ——
     d, st, cl, box, lg, _ = _zmk()
     cl.data["bounty"] = {
@@ -4917,7 +4975,7 @@ async def s2_normalized_push_facts():
             cases = (
                 ("电波", (challenge["title"], challenge["desc"], "1000 Standing")),
                 ("活动", (activity["name"], activity["desc"], "50,000 Credits")),
-                ("警报", (alert["node"], alert["desc"], "50000 Credits")),
+                ("警报", (alert["node"], alert["desc"], "50K cr")),
                 ("入侵", ("Grineer", "Corpus", "50,000 Credits")),
                 ("赏金", (facts["node"], facts["mission"], facts["name"], facts["desc"])),
             )

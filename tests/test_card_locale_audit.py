@@ -74,7 +74,7 @@ NOW = datetime.fromtimestamp(STAMP, timezone.utc)
 EXPIRY = (NOW + timedelta(hours=6)).isoformat()
 FROZEN_PACK_SHA256 = {
     "fonts-sc-enhanced-1.0.0.zip": "92cd9c96358961ed87d0e0603dff3e67c7b212ea72f4845baa72236ba18561dd",
-    "wiki-intro-1.0.0.zip": "0d9ca987397f0e7c2850c6cfe43fc30a52978456e9fb6e872d8d498328edce1d",
+    "wiki-intro-1.0.1.zip": "0d9ca987397f0e7c2850c6cfe43fc30a52978456e9fb6e872d8d498328edce1d",
     "fonts-tc-1.0.0.zip": "bb7a7dec36d09c7d7877db6b976a8278fcb5378bebbd609dbe817860167f5bdb",
 }
 
@@ -254,9 +254,9 @@ BASELINE_EXPECTATIONS = {
     "steelpath": ("image", "霰弹枪裂罅 Mod（75 精华）", "Shotgun Riven Mod (75 Essence)"),
     "translate": ("text", "[膛线] => Serration", "[Serration] => 膛线"),
     "slivershop": ("image", "150,000 现金", "150,000 Credits"),
-    "arbitration": ("image", "Apollodorus（水星）　生存", "Apollodorus (Mercury)　Survival"),
+    "arbitration": ("image", "阿波罗多罗斯号（水星）　生存", "Apollodorus (Mercury)　Survival"),
     "arbtable": ("image", "A 733", "A 733"),
-    "alerts": ("image", "12000现金", "12000 Credits"),
+    "alerts": ("image", "1.2万现金", "12K cr"),
     "invasions": ("image", "44% vs 56%", "44% vs 56%"),
     "nightwave": ("image", "7000 声望", "7000 Standing"),
     "news": (
@@ -1356,7 +1356,10 @@ BASELINE_FIELDS = {
         r"Shotgun Riven Mod \((\d+) Essence\) Week (\d+)/(\d+) · limit (\d+) per week",
     ),
     "slivershop": (r"([\d,]+) 现金 (\d+) 碎块 (\d+)", r"([\d,]+) Credits (\d+) Slivers (\d+)"),
-    "alerts": (r"救援 (\d+)-(\d+)级 (\d+)现金", r"Rescue Lv (\d+)-(\d+) (\d+) Credits"),
+    "alerts": (
+        r"救援 (\d+)-(\d+)级 (\d+(?:\.\d)?)万现金",
+        r"Rescue Lv (\d+)-(\d+) (\d+(?:\.\d)?)K cr",
+    ),
     "invasions": r"(\d+)% vs (\d+)%",
     "nightwave": (r"(\d+) 声望(?= |$)", r"(\d+) Standing(?= |$)"),
     "news": r"(www\.warframe\.com/news/devstream-197-overview)(?= |$)",
@@ -1841,6 +1844,9 @@ def baseline_business(row):
         pattern = rule[lang == "en"] if isinstance(rule, tuple) else rule
         records = re.findall(pattern, drawn_text(body_calls(row["pages"][0])))
         assert records, ("missing-rendered-business-fact", route, lang, pattern)
+        if route == "alerts":
+            scale = 1000 if lang == "en" else 10000
+            return [(low, high, str(round(float(value) * scale))) for low, high, value in records]
         return records
     records = business_records(row)
     assert records, ("missing-baseline-business-rule-or-records", route, lang)
@@ -2705,9 +2711,9 @@ async def verify_asset_requests(asset_dir, root, output):
             jobs = [task for _, task in manager._jobs.values()]
             release.set()
             success = await asyncio.gather(*jobs)
-            assert len(success) == 2 and all(
-                row.get("active_version") == "1.0.0" for row in success
-            )
+            assert len(success) == 2 and {
+                row["pack_id"]: row["active_version"] for row in success
+            } == {"fonts-sc-enhanced": "1.0.0", wiki_intro.PACK_ID: "1.0.1"}
             await seed_render()
             renderer.assert_fonts(True)
             assert wiki_intro.load_view(manager) is not None
@@ -2732,7 +2738,7 @@ async def verify_asset_requests(asset_dir, root, output):
                 assert system_host.renderer.fonts.has_pair
                 assert system_host.renderer.font_kind() == "system"
                 jobs = list(system_host.asset_packs._jobs)
-                assert jobs == [(wiki_intro.PACK_ID, "1.0.0")]
+                assert jobs == [(wiki_intro.PACK_ID, "1.0.1")]
                 receipts["system"] = {
                     "eligible": [key[0] for key in jobs],
                     "slots": [

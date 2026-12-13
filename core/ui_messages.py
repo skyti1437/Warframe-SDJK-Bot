@@ -6255,6 +6255,18 @@ _MESSAGES = {
 }
 # 三语均有内置文案。旧版协议 2 语言包装载时仍校验其原有必填消息。
 _BUILTIN_MESSAGES = {
+    "bounty.fornax": ("熔城（熔城联盟）", "Fornax (Fornax Alliance)", "焚市（焚市聯盟）"),
+    "bounty.docks": ("万生巢 90-BF", "Manifold 90-BF", "生成場 90-BF"),
+    "bounty.junkyard": ("长者锈园", "Elder Rustgarden", "長老鏽苑"),
+    "bounty.casino": ("终绽休息室", "Lastbloom Lounge", "末花貴賓室"),
+    "bounty.direct": ("路线 1（直进）", "Route 1 (Direct)", "路線 1（直進）"),
+    "bounty.via": ("路线 2（串图）", "Route 2 (Via another hub)", "路線 2（串圖）"),
+    "bounty.both": ("路线 1 / 2", "Route 1 / 2", "路線 1 / 2"),
+    "bounty.route_note": (
+        "※ DE 当前存在串图现象，终绽赏金可能随进入路线变化。",
+        "※ Due to a known DE issue, Lastbloom bounties may vary by entry route.",
+        "※ DE 目前存在串圖現象，末花賞金可能隨進入路線變化。",
+    ),
     "api.source_community_ws": ("社区世界状态", "Community world state", "社群世界狀態"),
     "api.de_worldstate_denied": (
         "DE 数据源拒绝访问（HTTP 403）。",
@@ -6456,12 +6468,16 @@ _BUILTIN_MESSAGES = {
         "可在中繼站向 {vendor} 用 {currency} 兌換，無須聲望。",
     ),
     "currency.ducats_compact": ("{amount}杜", "{amount} Ducats", "{amount} 杜卡德"),
+    "currency.alert_k": ("{amount}千现金", "{amount}K cr", "{amount}千現金"),
+    "currency.alert_wan": ("{amount}万现金", "{amount}0K cr", "{amount}萬現金"),
     "currency.credits_k": ("{amount}千现金", "{amount}k Credits", "{amount} 千現金"),
     "currency.credits_wan_compact": (
         "{amount}万现金",
         "{amount}0k Credits",
         "{amount} 萬現金",
     ),
+    "currency.qty_wan": ("{amount}万", "{amount}0K", "{amount}萬"),
+    "currency.qty_k": ("{amount}千", "{amount}K", "{amount}千"),
     "baro.forecast_hint.tc_command": (
         "※ 下期预测：奸商 预测（Wiki 记录 {value_1} 次）",
         "※ Next visit: baro predict ({value_1} Wiki records)",

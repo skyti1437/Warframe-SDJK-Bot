@@ -32,7 +32,7 @@ from types import MappingProxyType
 from typing import Iterable, Optional
 
 from . import i18n
-from .de_worldstate import _load_file, fissure_mission, nodes_zh
+from .de_worldstate import _load_file, fissure_mission, nodes_zh, node_display_keys
 
 # ---------------------------------------------------------------------------
 # 平台
@@ -2589,11 +2589,15 @@ class FissureFilter:
             return False
         if substr := g.get("substr"):
             values = [f.get("node") or ""]
-            if key := f.get("nodeKey"):
+            shown = re.sub(r"\s*[(（]", " (", values[0].strip()).replace("）", ")")
+            if key := f.get("nodeKey") or node_display_keys().get(shown.casefold()):
                 for table in ("nodes_zh.json", "nodes_en.json"):
                     node = _load_file(table).get(key) or {}
                     values += [node.get("name") or "", node.get("system") or ""]
-            if not any(substr.casefold() in value.casefold() for value in values):
+            needle = substr.casefold()
+            if needle == "erismortem":
+                needle = "eris mortem"
+            if not any(needle in value.casefold() for value in values):
                 return False
         return True
 

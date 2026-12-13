@@ -237,6 +237,94 @@
           "sha256": "d96257f8a6c11c2dfc69df2865f799ca54003d3716e2d02b35e88f9900af2950"
         }
       ]
+    },
+    {
+      "pack_id": "wiki-intro",
+      "kind": "wiki",
+      "version": "1.0.1",
+      "schema": 1,
+      "min_plugin_version": "1.3.6",
+      "base_fingerprints": {
+        "de/languages_en.json": "75accd1b9f835217f2a52be6aad604e3e6d3ce0c4149b5594f40e4052d379e4e",
+        "de/languages_zh.json": "4f37e851e08bb27f7e65e7e3f14379d69b9e66c68dfce089a90bb7c039ee6154",
+        "de/name_en.json": "9f7727bff28dd79cc80978995499a44cd81852ad834067d72d446b0e3ae41972",
+        "de/name_zh.json": "2d7ae0f65e1db1a5405b7d04ec41354bf494973966da0f60784d18ca0372e1af",
+        "wiki_effect_zh.json": "5efbac685f962aca28164c74248619fd6446a076ebd28e9fff1f8c08ccf6367d"
+      },
+      "download_urls": [
+        "https://github.com/skyti1437/Warframe-SDJK-Assets/releases/download/assets-v1.2.1/wiki-intro-1.0.1.zip"
+      ],
+      "archive_sha256": "0d9ca987397f0e7c2850c6cfe43fc30a52978456e9fb6e872d8d498328edce1d",
+      "archive_max_bytes": 5575250,
+      "extracted_max_bytes": 5575010,
+      "files": [
+        {
+          "path": "wiki_intro.json",
+          "sha256": "2005a33b19890cc6baab4d6f2dfd366893d40fa3e6c10b828ab32695ec0b5a1a"
+        },
+        {
+          "path": "wiki_intro_en.json",
+          "sha256": "311b416e02c32abb116a7e1a4125fe98a6bd72a1b5456eb7c35bb338f187f81b"
+        }
+      ]
+    },
+    {
+      "pack_id": "locale-tc",
+      "kind": "locale",
+      "version": "1.1.1",
+      "schema": 1,
+      "min_plugin_version": "1.3.6",
+      "base_fingerprints": {
+        "de/languages_en.json": "75accd1b9f835217f2a52be6aad604e3e6d3ce0c4149b5594f40e4052d379e4e",
+        "de/name_en.json": "9f7727bff28dd79cc80978995499a44cd81852ad834067d72d446b0e3ae41972",
+        "legacy_term_ids.json": "6402d9b4f57381de411d48b8ce8400aed307c0ef06eb7b1eb3a5159180f5d766",
+        "portable_display_names.json": "40131e88124229ca602de587a7b2c929bad68ac40d551eac26bdafb8f58f7b54"
+      },
+      "download_urls": [
+        "https://github.com/skyti1437/Warframe-SDJK-Assets/releases/download/assets-v1.2.1/locale-tc-1.1.1.zip"
+      ],
+      "archive_sha256": "bd3e4add43306a40514d86520b83e000544d57e156a22949084db5a57b5eb0af",
+      "archive_max_bytes": 2355072,
+      "extracted_max_bytes": 13493179,
+      "files": [
+        {
+          "path": "commands.json",
+          "sha256": "a1a4eb9c46ae35217bd4116eea0a7274a2bc3e3263cf11e937073a0d65fbd24e"
+        },
+        {
+          "path": "locale.json",
+          "sha256": "54ef59e71e339770a0455f87cc7eab4f02cf2cfac96051ef1fcc9b82c113c5a6"
+        },
+        {
+          "path": "panel.json",
+          "sha256": "ab0b7571d81a81f73dfe627aa0336057c4a177f46efc36032e4a1ab6f8c92313"
+        },
+        {
+          "path": "terms.json",
+          "sha256": "5ff3e7c4712fe029a23693da8e13d3be785a3bf305f409362ebed01eb3e1cfb7"
+        },
+        {
+          "path": "ui.json",
+          "sha256": "05020ac28671bf6b93425c2a6b3ea845fb53610ea80928b472831bda8a4a65d4"
+        }
+      ],
+      "panel_locale": {
+        "id": "tc",
+        "config_value": "tc",
+        "html_lang": "zh-TW",
+        "native_name": "\u7e41\u9ad4\u4e2d\u6587",
+        "font_pack_id": "fonts-tc",
+        "download_hint": "\u9700\u4e0b\u8f09\u8a9e\u8a00\u5305 \u00b7 \u7d04 {size}",
+        "suffixes": [
+          "tc"
+        ],
+        "aliases": [
+          "zh-Hant",
+          "\u7e41\u4e2d",
+          "\u7e41\u9ad4\u4e2d\u6587"
+        ]
+      },
+      "locale_protocol": 3
     }
   ]
 }

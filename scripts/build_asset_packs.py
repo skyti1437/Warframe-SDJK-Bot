@@ -8,6 +8,7 @@ import io
 import json
 import sys
 import zipfile
+from difflib import unified_diff
 from pathlib import Path
 
 from build_font_subset import DATA, ROOT, open_sc_face
@@ -24,8 +25,10 @@ from core.render import _TCFonts, _tc_cmap  # noqa: E402
 VERSION = "1.0.0"
 INITIAL_RELEASE = "assets-v1.0.0"
 TC_RELEASE = "assets-v1.1.0"
-TC_LOCALE_VERSION = "1.1.0"
-TC_LOCALE_RELEASE = "assets-v1.2.0"
+WIKI_VERSION = "1.0.1"
+WIKI_RELEASE = "assets-v1.2.1"
+TC_LOCALE_VERSION = "1.1.1"
+TC_LOCALE_RELEASE = "assets-v1.2.1"
 WIKI_BASES = (
     "de/languages_en.json",
     "de/languages_zh.json",
@@ -187,14 +190,7 @@ def main() -> int:
         if not args.tc_source:
             parser.error("--tc-only 需要 --tc-source")
         pack = build_tc_locale(args.tc_source)
-        rows = json.loads((DATA / MANIFEST).read_bytes())["packs"]
-        index = next(
-            i
-            for i, row in enumerate(rows)
-            if (row["pack_id"], row["version"]) == ("locale-tc", TC_LOCALE_VERSION)
-        )
-        rows[index] = pack[2]
-        return write_packs(out, [pack], rows, args.check_manifest)
+        return write_packs(out, [pack], merge_rows([pack]), args.check_manifest)
     if not args.source or not args.font_dir:
         parser.error("完整构建需要 --source 和 --font-dir")
     packs = [
@@ -211,18 +207,11 @@ def main() -> int:
             "wiki",
             wiki_members(args.source),
             WIKI_BASES,
-            version=VERSION,
-            release_tag=INITIAL_RELEASE,
+            version=WIKI_VERSION,
+            release_tag=WIKI_RELEASE,
         ),
     ]
-    rows = [row for _, _, row in packs]
     if args.tc_source:
-        # 旧版本只沿用随包描述符，当前原料只对应当前版本 ZIP。
-        rows.extend(
-            row
-            for row in json.loads((DATA / MANIFEST).read_bytes())["packs"]
-            if row["pack_id"] == "locale-tc" and row["version"] != TC_LOCALE_VERSION
-        )
         tc_packs = (
             build_tc_locale(args.tc_source),
             build(
@@ -235,15 +224,51 @@ def main() -> int:
             ),
         )
         packs.extend(tc_packs)
-        rows.extend(row for _, _, row in tc_packs)
-    return write_packs(out, packs, rows, args.check_manifest)
+    return write_packs(out, packs, merge_rows(packs), args.check_manifest)
+
+
+def manifest_diff(frozen, rebuilt):
+    return "".join(
+        unified_diff(
+            frozen.decode("utf-8").splitlines(keepends=True),
+            rebuilt.decode("utf-8").splitlines(keepends=True),
+            fromfile="frozen",
+            tofile="rebuilt",
+        )
+    )
+
+
+def merge_rows(packs):
+    """保留全部历史描述符；已冻结版本的任何变化都必须使用新版本。"""
+    raw = (DATA / MANIFEST).read_bytes()
+    parse_manifest(raw)
+    rows = json.loads(raw)["packs"]
+    frozen = {(row["pack_id"], row["version"]): row for row in rows}
+    for _, _, row in packs:
+        key = row["pack_id"], row["version"]
+        previous = frozen.get(key)
+        if previous is not None:
+            if previous != row:
+                before, after = (
+                    (json.dumps(value, indent=2) + "\n").encode() for value in (previous, row)
+                )
+                raise SystemExit(
+                    f"冻结资产 {key[0]} {key[1]} 与构建结果不一致，必须使用新版本\n"
+                    + manifest_diff(before, after)
+                )
+        else:
+            rows.append(row)
+            frozen[key] = row
+    return rows
 
 
 def write_packs(out, packs, rows, check_manifest):
     manifest = (json.dumps({"schema": 1, "packs": rows}, indent=2) + "\n").encode()
     parse_manifest(manifest)
-    if check_manifest and check_manifest.read_bytes() != manifest:
-        raise SystemExit("冻结清单与构建结果不一致")
+    if check_manifest:
+        frozen = check_manifest.read_bytes()
+        if frozen != manifest:
+            raise SystemExit("冻结清单与构建结果不一致\n" + manifest_diff(frozen, manifest))
     out.mkdir(parents=True, exist_ok=True)
     for name, raw, row in packs:
         path = out / name

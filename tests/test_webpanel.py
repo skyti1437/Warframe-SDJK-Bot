@@ -11160,8 +11160,8 @@ async def _browser_tc_production(root, directory):
         initial_pref = await panel.panel_language()
         (locale_pack,) = initial_pref["installable_locales"]
         descriptor = manager._descriptor("locale-tc")
-        assert descriptor.version == "1.1.0"
-        assert descriptor.download_urls[0].endswith("/assets-v1.2.0/locale-tc-1.1.0.zip")
+        assert descriptor.version == "1.1.1"
+        assert descriptor.download_urls[0].endswith("/assets-v1.2.1/locale-tc-1.1.1.zip")
         assert locale_pack == {
             "id": "tc",
             "config_value": "tc",

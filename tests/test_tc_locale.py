@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from asset_pack_cases import DATA, import_pack, offline
+from asset_pack_cases import DATA, PRODUCTION_PACK_RELEASES, import_pack, offline
 from test_message_output import Event, Image, Plain, plugin
 
 from core import asset_packs, de_worldstate, i18n, render
@@ -41,6 +41,7 @@ from core.webpanel import WebPanel, _panel_sample, panel_catalog, subscriptions
 from scripts.build_tc_locale import validate_panel
 
 ASSETS = os.environ.get("SDJK_AUDIT_PACKS")
+TC_ARCHIVE = PRODUCTION_PACK_RELEASES["locale-tc"][1]
 PAGE = DATA.parents[1] / "pages/sdjk/index.html"
 
 PANEL_NODE = r"""
@@ -715,7 +716,7 @@ class LocaleBranchGuard(unittest.TestCase):
             "core/damage_engine.py": (9, "4240891aec5a5a4f"),
             "core/de_worldstate.py": (37, "853614854c872117"),
             "core/drops.py": (2, "0492fa300f4f4486"),
-            "core/formatters.py": (81, "fac2cc3f6600c05c"),
+            "core/formatters.py": (81, "b8792a6d6c3e684d"),
             "core/loadout_ocr.py": (20, "8e1e3aafa5cf6e30"),
             "core/messaging.py": (1, "0340de75289e5b34"),
             "core/parser.py": (1, "4cd767f9957e65fe"),
@@ -846,7 +847,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
     async def test_command_catalog_and_slot_boundaries(self):
         from zipfile import ZipFile
 
-        with ZipFile(Path(ASSETS) / "locale-tc-1.1.0.zip") as archive:
+        with ZipFile(Path(ASSETS) / TC_ARCHIVE) as archive:
             document = json.loads(archive.read("commands.json"))
         await self.put("locale-tc")
         registry = await self.locales.request()
@@ -1569,6 +1570,30 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 ended,
             ) in expectations.items():
                 with self.subTest(locale=locale), i18n.use_lang(locale):
+                    expected = {
+                        "zh": ["1万现金", "2.5万现金"],
+                        "tc": ["1萬現金", "2.5萬現金"],
+                        "en": ["10K cr", "25K cr"],
+                    }
+                    self.assertEqual(
+                        [fmt.alert_reward_labels({"credits": n})[0] for n in (10000, 25000)],
+                        expected[locale],
+                    )
+                    if locale == "tc":
+                        path = "/Lotus/StoreItems/Types/Recipes/WarframeRecipes/SentientBlueprint"
+                        self.assertEqual(
+                            de_worldstate.tc_alert_rewards({"items": [path]}), ["Caliban 藍圖"]
+                        )
+                    for key, labels in {
+                        "TauNode102": ("熔城溺亡党", "Fornax Drowners", "焚市沉溺幫"),
+                        "TauNode151": ("污沼派达扎纳", "Sump Dazannah", "合污流達贊納"),
+                        "SolNode851": ("炽蛇军", "Scaldra", "清剿隊"),
+                        "SolNode850": ("科腐者", "Techrot", "科腐者"),
+                    }.items():
+                        row = de_worldstate._parse_fissures({"ActiveMissions": [{"Node": key}]})[0]
+                        self.assertEqual(
+                            fmt._fissure_faction(row), labels[("zh", "en", "tc").index(locale)]
+                        )
                     self.assertEqual(fmt.format_currency("ducats", 300, "compact"), ducats)
                     self.assertEqual(fmt.format_currency("ducats", 300), full_ducats)
                     self.assertEqual(fmt.format_currency("credits", 120000, "compact"), credits)
@@ -1944,7 +1969,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 "新警報",
                 "新警报",
                 "New Alert",
-                ("救援", "等級 15–25", "赤毒 ×2", "12000 現金"),
+                ("救援", "等級 15–25", "赤毒 ×2", "1.2萬現金"),
             ),
             "入侵": ("新入侵", "新入侵", "New Invasion", (" 對 ",)),
             "奸商": ("已抵達", "奸商已抵达", "has arrived", ("已抵達", "30 分鐘", "後離開")),
@@ -2149,13 +2174,11 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((unknown.text, unknown.resolved_locale), ("", None))
             self.assertEqual(unknown.display(), "官方名稱暫缺")
             self.assertEqual(
-                term("/Lotus/Language/Titles/Frumentarius_MarketTitle", "text").source,
+                term("/Lotus/Language/Game/Faction_GrineerUC", "text").source,
                 "pep_only",
             )
             self.assertEqual(
-                term(
-                    "/Lotus/Language/Upgrades/OnPistolHeadshotKillCondition_Description", "text"
-                ).source,
+                term("/Lotus/Language/Game/Faction_CorpusUC", "text").source,
                 "pep_only",
             )
             self.assertEqual(
@@ -2386,7 +2409,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(formatters.relic_asset_name("Lith", "K5"), "古紀 K5 遺物")
             self.assertEqual(drops.relic_lookup_key("後紀 A12 遺物"), "axi a12")
             self.assertEqual(
-                formatters.relic_reward_name("Citrine Prime 蓝图"), "Citrine Prime Blueprint"
+                formatters.relic_reward_name("Citrine Prime 蓝图"), "Citrine Prime 藍圖"
             )
             self.assertIn("瘟疫之星", drops.place_tc("活动 · 瘟疫之星 · Hemocyte（活动开放时）"))
             self.assertIn(
@@ -2510,10 +2533,12 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 ("locale-tc", "1.0.0"),
                 ("locale-tc", "1.0.1"),
                 ("locale-tc", "1.1.0"),
+                ("locale-tc", "1.1.1"),
+                ("wiki-intro", "1.0.1"),
                 *((name, "1.0.0") for name in ("fonts-tc", "fonts-sc-enhanced", "wiki-intro")),
             },
         )
-        with ZipFile(Path(ASSETS) / "locale-tc-1.1.0.zip") as archive:
+        with ZipFile(Path(ASSETS) / TC_ARCHIVE) as archive:
             self.assertEqual(
                 set(archive.namelist()),
                 {
@@ -2540,12 +2565,51 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
 
     async def test_protocol3_coexistence_and_protocol2_rollback(self):
         from shutil import copyfile
-        from test_asset_packs import BASE, chunks, french_locale, sha
+        from test_asset_packs import BASE, chunks, french_locale, pack, sha
         from test_card_locale_audit import AuditHost, AuditRenderer, prepare_player_host
         from zipfile import ZipFile
 
         from core import baro
         from core.formatters import format_countdown, format_currency
+        from core.ui_messages import validate_messages
+
+        old_path = Path(ASSETS) / "locale-tc-1.0.0.zip"
+        old_archive = old_path.read_bytes()
+        descriptor = self.manager._descriptor("locale-tc", "1.0.0")
+        self.assertEqual(
+            sha(old_archive), "f58dc6edc71dece84d1816c8da23dbcaffb9cab244627dab1f792a81f4fc1b15"
+        )
+        self.assertEqual(descriptor.archive_sha256, sha(old_archive))
+        self.assertEqual(
+            self.manager._descriptor("locale-tc", "1.0.1").archive_sha256,
+            "b43857911192fe7fe3b7eb16eff851d4857e98409c07c5d9f20fb67987a57b3a",
+        )
+        with ZipFile(old_path) as archive:
+            members = {name: archive.read(name) for name in descriptor.files}
+        self.assertEqual(json.loads(members["locale.json"])["protocol"], 2)
+        commands = json.loads(members["commands.json"])
+        self.assertEqual(commands["routes"]["voidtrader"]["filters"], [])
+
+        # 保留旧版命令和词表，补齐协议 2 通用校验所需的 UI 后生成独立测试包。
+        with ZipFile(Path(ASSETS) / TC_ARCHIVE) as archive:
+            reviewed_messages = json.loads(archive.read("ui.json"))
+        messages = json.loads(members["ui.json"])
+        messages["coda.vendor_note"] = reviewed_messages["coda.vendor_note"]
+        _, missing = validate_messages(messages)
+        messages.update({key: reviewed_messages[key] for key in missing})
+        members["ui.json"] = json.dumps(messages, ensure_ascii=False).encode()
+        fixture_version = "0.0.0"
+        legacy_fixture, fixture_archive, _ = pack(
+            fixture_version,
+            members=members,
+            kind="locale",
+            pack_id="locale-tc",
+            locale_protocol=2,
+            download_urls=[f"{asset_packs.OFFICIAL_BASE}/test/locale-tc-{fixture_version}.zip"],
+            base_fingerprints={
+                name: sha((DATA / name).read_bytes()) for name in descriptor.base_fingerprints
+            },
+        )
 
         package = self.root / "data"
         package.mkdir()
@@ -2557,7 +2621,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         )
         for row in (french, conflict, admin_conflict):
             row["base_fingerprints"] = {BASE: sha((DATA / BASE).read_bytes())}
-        manifest["packs"].extend((french, conflict, admin_conflict))
+        manifest["packs"].extend((legacy_fixture, french, conflict, admin_conflict))
         for desc in manifest["packs"]:
             for name in desc["base_fingerprints"]:
                 path = package / name
@@ -2581,25 +2645,16 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             for offset in range(0, len(data), asset_packs.BLOCK):
                 yield data[offset : offset + asset_packs.BLOCK]
 
-        old_path = Path(ASSETS) / "locale-tc-1.0.0.zip"
-        old_archive = old_path.read_bytes()
-        descriptor = self.manager._descriptor("locale-tc", "1.0.0")
-        self.assertEqual(
-            sha(old_archive), "f58dc6edc71dece84d1816c8da23dbcaffb9cab244627dab1f792a81f4fc1b15"
-        )
-        self.assertEqual(descriptor.archive_sha256, sha(old_archive))
-        self.assertEqual(
-            self.manager._descriptor("locale-tc", "1.0.1").archive_sha256,
-            "b43857911192fe7fe3b7eb16eff851d4857e98409c07c5d9f20fb67987a57b3a",
-        )
-        with ZipFile(old_path) as archive:
-            self.assertEqual(json.loads(archive.read("locale.json"))["protocol"], 2)
-            commands = json.loads(archive.read("commands.json"))
-            self.assertEqual(commands["routes"]["voidtrader"]["filters"], [])
         with offline():
-            await self.manager.import_local_archive(
-                "locale-tc", archive_blocks(old_archive), version="1.0.0"
+            with self.assertRaisesRegex(asset_packs.AssetPackError, "^base_mismatch$"):
+                await self.manager.import_local_archive(
+                    "locale-tc", archive_blocks(old_archive), version="1.0.0"
+                )
+            self.assertFalse((self.root / "assets/locale-tc/1.0.0").exists())
+            installed = await self.manager.import_local_archive(
+                "locale-tc", archive_blocks(fixture_archive), version=fixture_version
             )
+        self.assertEqual(installed["active_version"], fixture_version)
         await self.manager.import_local_archive("locale-fr", chunks(raw))
         legacy = await self.locales.request()
         self.assertEqual(legacy.views["tc"].protocol, 2)
@@ -2611,7 +2666,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             with i18n.use_registry(legacy), i18n.use_lang("tc"):
                 ready.set()
                 await changed.wait()
-                self.assertEqual(i18n.locale_view().version, "1.0.0")
+                self.assertEqual(i18n.locale_view().version, fixture_version)
                 self.assertEqual(term("MT_SURVIVAL", "name").resolved_locale, "tc")
                 self.assertEqual(parse("aide -fra").lang, "fr")
 
@@ -2694,7 +2749,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         _ = await self.manager.rollback_pack("locale-tc")
         restored = await self.locales.request()
         self.assertEqual(restored.views["tc"].protocol, 2)
-        self.assertEqual(restored.views["tc"].version, "1.0.0")
+        self.assertEqual(restored.views["tc"].version, fixture_version)
         self.assertIs(restored.views["fr"], active.views["fr"])
         forecast = Event(platform="fixture", text="虛空商人 預測")
         forecast.unified_msg_origin = "fixture:GroupMessage:legacy-tc"
@@ -2784,7 +2839,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(locale_job["state"], "running")
             self.assertEqual(
                 (await wait_state("locale-tc", "installed", consumer="verified"))["active_version"],
-                "1.1.0",
+                "1.1.1",
             )
             first = await start("fonts-tc")
             await asyncio.wait_for(reached.wait(), timeout=5)
@@ -2846,7 +2901,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
     def panel_dictionary():
         from zipfile import ZipFile
 
-        with ZipFile(Path(ASSETS) / "locale-tc-1.1.0.zip") as archive:
+        with ZipFile(Path(ASSETS) / TC_ARCHIVE) as archive:
             return json.loads(archive.read("panel.json"), object_pairs_hook=i18n._unique_object)
 
     def run_panel_node(self, rows, scenario=None, fixture=None):
@@ -3250,6 +3305,33 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(
                 any("Tuvul Commons" in line or "Lv " in line for line in oracle_sum), oracle_sum
             )
+            from core import tents, portable_riven
+
+            rows = tents.fornax_bounties(96706)
+            for build in (formatters._oracle_region_block, formatters._oracle_summary):
+                body = "".join(
+                    build(
+                        "TauFornax", "TauFornaxSyndicate", formatters._synd_title("TauFornax"), rows
+                    )
+                )
+                for word in ("焚市", "長老鏽苑", "末花貴賓室", "路線 1（直進）", "路線 2（串圖）"):
+                    self.assertIn(word, body)
+            for token, expected in {
+                "通用羊水": "通用羊膜液",
+                "嵌合蒸馏液": "嵌合蒸餾物",
+                "液压流体": "液壓流體",
+                "终绽图章": "末花飾章",
+                "筹码": "籌碼幣",
+                **{f"熔城联盟 {rank} 牌": f"焚市聯盟 {rank} 牌" for rank in "JQKA"},
+                "Brysko系统蓝图": "Brysko 系統 藍圖",
+                "Brysko机体蓝图": "Brysko 機體 藍圖",
+                "Brysko头部神经光元蓝图": "Brysko 頭部神經光元 藍圖",
+            }.items():
+                self.assertEqual(formatters._pool_token_en(token), expected, token)
+            for kind, label in (("impact", "束縛"), ("puncture", "鑽鑿"), ("slash", "撕裂")):
+                self.assertEqual(portable_riven.damage_type_label("tau_" + kind), label)
+                value = term(f"/Lotus/Language/Game/DT_SENTIENT_{kind.upper()}_NoIcon", "text")
+                self.assertEqual((value.text, value.source), (label, "client_tc"))
             oracle_det = formatters._oracle_region_block(
                 "Holdfasts", "Zariman", "扎日曼", oracle_data
             )
@@ -3285,10 +3367,13 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any("官方名稱暫缺" in line for line in oracle_det), oracle_det)
             self.assertEqual(formatters._pool_token_en("15,000 现金匣"), "15,000 現金")
             self.assertEqual(formatters._pool_token_en("30,000 现金匣"), "30,000 現金")
+            self.assertEqual(formatters._pool_token_en("100000 × 筹码"), "10萬 × 籌碼幣")
+            self.assertEqual(formatters._pool_token_en("65000 × 筹码"), "6.5萬 × 籌碼幣")
+            self.assertEqual(formatters._pool_token_en("6000 × 赤毒"), "6000 × 赤毒")
             self.assertEqual(formatters._pool_token_en("▣Cyte-09机体蓝图"), "▣Cyte-09 機體 藍圖")
             self.assertEqual(formatters._pool_token_en("▣辐光弩炮蓝图"), "▣曼多重砲 藍圖")
             self.assertEqual(formatters._pool_token_en("加密的日记碎片"), "加密的日記碎片")
-            # 全表 1,118 条赏金池奖励 0 缺名 + 全部 27 种遭遇战类型 0 缺名
+            # 全表赏金池奖励与遭遇战类型均应有译名。
             for reg_tiers in formatters._BOUNTY_POOLS.values():
                 for rots in reg_tiers.values():
                     if not isinstance(rots, dict):

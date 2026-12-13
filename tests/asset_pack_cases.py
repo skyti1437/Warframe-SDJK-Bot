@@ -30,8 +30,8 @@ from core.parser import COMMAND_ALIASES  # noqa: E402
 PACKS = ("fonts-sc-enhanced", "wiki-intro")
 PRODUCTION_PACK_RELEASES = {
     "fonts-sc-enhanced": ("assets-v1.0.0", "fonts-sc-enhanced-1.0.0.zip"),
-    "wiki-intro": ("assets-v1.0.0", "wiki-intro-1.0.0.zip"),
-    "locale-tc": ("assets-v1.2.0", "locale-tc-1.1.0.zip"),
+    "wiki-intro": ("assets-v1.2.1", "wiki-intro-1.0.1.zip"),
+    "locale-tc": ("assets-v1.2.1", "locale-tc-1.1.1.zip"),
     "fonts-tc": ("assets-v1.1.0", "fonts-tc-1.0.0.zip"),
 }
 DATA = ROOT / "core/data"

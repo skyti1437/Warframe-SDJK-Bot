@@ -207,7 +207,7 @@ def seed_of(syndicates) -> Optional[int]:
 #   Tau{Docks,Junkyard,Casino}JobManifest（三个据点各自以 TauFornaxSyndicate.Seed
 #   独立运行 GenerateChallengeMissions：SeededShuffleTable 洗牌 4 个节点，
 #   按 4 个难度档抽取挑战并跳过同族已出现挑战）。
-# 验证：Seed=90304 与 2026-12-10 实测轮次三据点 12/12 逐格一致。
+# 关闭路线偏移时：Seed=90304 与 2026-12-10 实测轮次三据点 12/12 逐格一致。
 # ---------------------------------------------------------------------------
 
 _TAU_CHALLENGE_PREFIX = "/Lotus/Types/Challenges/Tau/"
@@ -779,44 +779,56 @@ def fornax_seed_of(syndicates) -> tuple[Optional[int], str]:
     return None, ""
 
 
+_FORNAX_ROUTE_OFFSETS = {"docks": (0,), "junkyard": (30,), "casino": (0, 15)}
+
+
+def _advance_lcg(seed: int, steps: int) -> int:
+    for _ in range(steps):
+        seed = (_MULT * seed + _INCR) & _MASK64
+    return seed
+
+
 def fornax_bounties(seed: int) -> list[dict]:
-    """按世界种子确定性推算熔城三据点 × 4 档（共 12 条）当前赏金。"""
+    """按世界种子确定性推算熔城三据点各路线（共用 12 档奖励池）当前赏金。"""
     try:
         base_seed = int(seed)
     except (TypeError, ValueError):
         return []
     out: list[dict] = []
     for hub_id, pool_prefix, raw_nodes, tiers in _FORNAX_HUBS:
-        s, nodes = _shuffle(base_seed, list(raw_nodes))
-        seen: set[str] = set()
-        for tier_idx, entries in enumerate(tiers):
-            if tier_idx < len(nodes):
-                node = nodes[tier_idx]
-            else:
-                s, pick_idx = _sri(s, 1, len(nodes))
-                node = nodes[pick_idx - 1]
-            interesting: list[str] = []
-            uninteresting: list[str] = []
-            for entry_node, chals in entries:
-                if entry_node in ("", node):
-                    for ch in chals:
-                        norm = _norm_challenge(ch)
-                        (uninteresting if norm in seen else interesting).append(ch)
-            pool = interesting or uninteresting
-            if not pool:
-                continue
-            s, pick_idx = _sri(s, 1, len(pool))
-            chosen = pool[pick_idx - 1]
-            seen.add(_norm_challenge(chosen))
-            lo, hi = _FORNAX_LEVEL_RANGES[tier_idx]
-            out.append(
-                {
-                    "node": node,
-                    "challenge": _TAU_CHALLENGE_PREFIX + chosen,
-                    "hub": hub_id,
-                    "tier": tier_idx,
-                    "pool_tier": f"{pool_prefix} {lo}-{hi}",
-                    "source": "de",
-                }
-            )
+        offsets = _FORNAX_ROUTE_OFFSETS.get(hub_id, (0,))
+        for route, steps in enumerate(offsets, 1):
+            s, nodes = _shuffle(_advance_lcg(base_seed, steps), list(raw_nodes))
+            seen: set[str] = set()
+            for tier_idx, entries in enumerate(tiers):
+                if tier_idx < len(nodes):
+                    node = nodes[tier_idx]
+                else:
+                    s, pick_idx = _sri(s, 1, len(nodes))
+                    node = nodes[pick_idx - 1]
+                interesting: list[str] = []
+                uninteresting: list[str] = []
+                for entry_node, chals in entries:
+                    if entry_node in ("", node):
+                        for ch in chals:
+                            norm = _norm_challenge(ch)
+                            (uninteresting if norm in seen else interesting).append(ch)
+                pool = interesting or uninteresting
+                if not pool:
+                    continue
+                s, pick_idx = _sri(s, 1, len(pool))
+                chosen = pool[pick_idx - 1]
+                seen.add(_norm_challenge(chosen))
+                lo, hi = _FORNAX_LEVEL_RANGES[tier_idx]
+                out.append(
+                    {
+                        "node": node,
+                        "challenge": _TAU_CHALLENGE_PREFIX + chosen,
+                        "hub": hub_id,
+                        **({"route": route} if len(offsets) > 1 else {}),
+                        "tier": tier_idx,
+                        "pool_tier": f"{pool_prefix} {lo}-{hi}",
+                        "source": "de",
+                    }
+                )
     return out

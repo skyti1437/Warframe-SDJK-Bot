@@ -12,6 +12,47 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core import de_worldstate as dw  # noqa: E402
 
 
+def _region_names():
+    zh, en = dw.nodes_zh(), dw._load("nodes_en.json")
+    assert len(zh) == 372 and zh.keys() == en.keys()
+    eris = {k for k, v in zh.items() if v["system"] == "死之阋神星"}
+    assert len(eris) == 14 and eris == {k for k, v in en.items() if v["system"] == "Eris Mortem"}
+    names = {
+        "SolNode94": "阿波罗多罗斯号",
+        "SolNode130": "神守号",
+        "SolNode119": "卡洛里盆地",
+        "SolNode12": "埃利翁基地",
+        "SolNode108": "托尔斯泰号",
+        "SolNode223": "波伊修斯陨石坑",
+        "SolNode224": "奥丁号",
+        "SolNode225": "水星号",
+        "SolNode226": "万神殿号",
+        "SolNode30": "奥林匹斯山",
+        "SolNode113": "战神区",
+        "SolNode46": "战矛基地",
+        "SolNode68": "红谷号",
+        "SolNode58": "赫拉斯撞击坑",
+        "SolNode106": "暗猎区",
+        "SolNode41": "祀谷区",
+        "SolNode14": "复仇者战场",
+        "SolNode16": "战皇区",
+        "SolNode45": "祭星区",
+        "SolNode36": "军管区",
+        "ClanNode8": "卡迪什圣地",
+        "SolNode99": "主战区",
+        "SolNode65": "荧惑号",
+        "ClanNode9": "红沙号",
+        "SolNode11": "萨西斯高原",
+        "SolNode904": "流沙号",
+    }
+    assert {k: zh[k]["name"] for k in names} == names
+    assert [sum(zh[k]["system"] == system for k in names) for system in ("水星", "火星")] == [9, 17]
+    assert dw.source_node_key("Akkad", "Eris") == dw.source_node_key("Akkad", "Eris Mortem") in eris
+
+
+_region_names()
+
+
 def _shared_language_keys():
     import os
     from tempfile import TemporaryDirectory
@@ -1320,7 +1361,7 @@ assert (
     and "Ganymede" in _l3[0]
     and "中断" in _l3[0]
     and "20-30级" in _l3[0]
-    and "10000现金" in _l3[0]
+    and "1万现金" in _l3[0]
 ), str(_l3)
 _l4 = fmt.fmt_alerts(
     [{**_al[0], "mission": {**_m, "reward": {**_m["reward"], "item_names": ["2021 年 QTCC 玩偶"]}}}]
@@ -1446,11 +1487,50 @@ async def _tau_probe(rows):
         await c.close()
 
 
+def _test_region_enemies_and_blueprints():
+    from collections import Counter
+
+    raw = dw._load_file("solNodes.json")
+    regions = {k: v["factionIndex"] for k, v in dw.nodes_zh().items() if "factionIndex" in v}
+    assert len(regions) == 281
+    assert all(dw._load_file("nodes_en.json")[k]["factionIndex"] == v for k, v in regions.items())
+    missing = [key for key in regions if not raw.get(key, {}).get("enemy")]
+    rows = dw._parse_fissures({"ActiveMissions": [{"Node": key} for key in missing]})
+    assert Counter(r["enemy"] for r in rows) == {
+        "Infested": 1,
+        "Orokin": 7,
+        "Scaldra": 6,
+        "Techrot": 3,
+        "Fornax Drowners": 6,
+        "Sump Dazannah": 6,
+    }
+    assert all(dw.sol_node(k)["enemy"] == v["enemy"] for k, v in raw.items() if v.get("enemy"))
+    root = "/lotus/types/recipes/warframerecipes/"
+    recipes = [
+        k.removesuffix("chassiscomponent") + "blueprint"
+        for k in dw._load_file("name_en.json")
+        if k.startswith(root) and k.endswith("chassiscomponent")
+    ]
+    assert len(recipes) >= 120
+    assert dw.item_name_opt(root + "AnimaBlueprint") == "Equinox 黑夜 蓝图"
+    assert dw.item_name_opt(root + "AnimusBlueprint") == "Equinox 白昼 蓝图"
+    for lang, suffix in (("zh", "蓝图"), ("en", "Blueprint")):
+        with dw.i18n.use_lang(lang):
+            assert all(dw.item_name_opt(p) for p in recipes)
+            for stem, name in (("Sentient", "Caliban"), ("Ash", "Ash"), ("Brysko", "Brysko")):
+                path = f"/Lotus/StoreItems/Types/Recipes/WarframeRecipes/{stem}Blueprint"
+                reward = {"items": [path]}
+                asyncio.run(_tau_probe([{"mission": {"reward": reward}}]))
+                assert reward["item"] == dw.item_name(path) == f"{name} {suffix}", reward
+            assert dw.item_name_opt(root + "unknownblueprint") is None
+
+
+_test_region_enemies_and_blueprints()
 _al_tau = asyncio.run(_tau_probe(_al_tau))
 _rw_tau = _al_tau[0]["mission"]["reward"]
 assert _rw_tau["item_names"] == ["月华脯 ×50"], _rw_tau
 _t_tau, _l_tau = fmt.fmt_alerts(_al_tau)
-assert any("月华脯 ×50" in ln and "17000现金" in ln for ln in _l_tau), _l_tau
+assert any("月华脯 ×50" in ln and "1.7万现金" in ln for ln in _l_tau), _l_tau
 assert not any("RoadToTauEventResource" in ln for ln in _l_tau), _l_tau
 with dw.i18n.use_lang("en"):
     _tau_en = asyncio.run(_tau_probe(dw._parse_alerts(_raw_tau)))

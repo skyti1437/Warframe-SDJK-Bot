@@ -1082,8 +1082,30 @@ with _i18n.use_lang("en"):
         _fallback_names,
     )
     check("未知奖励名原样保留", fmt._pool_name_en("未识别的奖励") == "未识别的奖励")
+    _chips_en = fmt._render_pool_rewards(["65000 × 筹码", "100000 × 筹码", "6000 × 赤毒"])
+    check(
+        "英文大额筹码走紧凑格式，小额保持原值",
+        _chips_en == "100K × Chips, 6000 × Kuva",
+        _chips_en,
+    )
+    check(
+        "英文 6.5 万筹码精确显示",
+        fmt._disp_items("65000 × 筹码") == "65K × Chips",
+        fmt._disp_items("65000 × 筹码"),
+    )
 with _i18n.use_lang("zh"):
     check("中文奖励展示不改写", fmt._disp_items("★角斗士圣盾") == "★角斗士圣盾")
+    _chips_zh = fmt._render_pool_rewards(["65000 × 筹码", "100000 × 筹码", "6000 × 赤毒"])
+    check(
+        "中文大额筹码合并取最大并走紧凑格式",
+        _chips_zh == "10万 × 筹码、6000 × 赤毒",
+        _chips_zh,
+    )
+    check(
+        "中文 6.5 万筹码保留一位小数",
+        fmt._disp_items("65000 × 筹码") == "6.5万 × 筹码",
+        fmt._disp_items("65000 × 筹码"),
+    )
 
 
 async def cold_english_bounties():
@@ -1272,7 +1294,11 @@ def u45_tau_fornax_bounties():
     from core.parser import parse
 
     # 1. Seed=90304 黄金样本 12/12 对拍（三据点 × 4 档，2026-12-10 实测窗口）
-    rows = _tents.fornax_bounties(90304)
+    from unittest.mock import patch
+
+    with patch.object(_tents, "_FORNAX_ROUTE_OFFSETS", {}):
+        rows = _tents.fornax_bounties(90304)
+        check("关闭偏移不带路线", all("route" not in row for row in rows))
     check("熔城种子 90304 推算 12 档赏金", len(rows) == 12, str(len(rows)))
     got_pairs = [(r["hub"], r["node"], r["challenge"].rsplit("/", 1)[-1]) for r in rows]
     expected_pairs = [
@@ -1324,14 +1350,26 @@ def u45_tau_fornax_bounties():
             "jobs": [],
         }
     ]
-    _t, _zh_lines = fmt.fmt_bounties(synds, "熔城联盟", {})
+    page = R.CardPage("bounty", "detail", "bounty")
+    _t, _zh_lines = fmt.fmt_bounties(synds, "熔城联盟", {}, semantic=page)
+    check(
+        "四组横幅只显示一次倒计时",
+        len(page.sections) == 4
+        and len(page.section_timers) == 1
+        and len(page.mission_prefixes) == 16,
+        repr(page.sections),
+    )
+    check("双路线奖励共用四档", _zh_lines[20:27:2] == _zh_lines[29:36:2])
     _zh_body = "\n".join(_zh_lines)
     check(
-        "熔城详情卡含三据点横幅与全部 12 档",
+        "熔城详情卡含四组横幅与全部 16 档",
         "◆ 熔城（熔城联盟） · 万生巢 90-BF" in _zh_body
         and "◆ 长者锈园" in _zh_body
         and "◆ 终绽休息室" in _zh_body
-        and sum(1 for ln in _zh_lines if ln.startswith(fmt._BOUNTY_HEAD_PREFIX)) == 12,
+        and sum(1 for ln in _zh_lines if ln.startswith(fmt._BOUNTY_HEAD_PREFIX)) == 16
+        and "路线 1（直进）" in _zh_body
+        and "路线 2（串图）" in _zh_body
+        and "DE 当前存在串图" in _zh_body,
         _zh_body[:400],
     )
     check(
@@ -1342,9 +1380,9 @@ def u45_tau_fornax_bounties():
                 "黑产",
                 "加急订单",
                 "在 7.5 分钟内完成任务",
-                "呼叫清洁工",
-                "净化 2 个威胁等级低于严重级别的无垢装置",
-                "滑滑的筹码",
+                "迅速消灭",
+                "在 5.5 分钟内击败双胞胎",
+                "保险噩梦",
                 "Brysko系统蓝图",
                 "Brysko机体蓝图",
                 "Brysko头部神经光元蓝图",
@@ -1360,13 +1398,29 @@ def u45_tau_fornax_bounties():
             "熔城详情卡英文模式完整本地化且无中文残留",
             "Fornax (Fornax Alliance) · Manifold 90-BF" in _en_body
             and "Elder Rustgarden" in _en_body
-            and "Lastbloom Lounge" in _en_body
+            and "Lastbloom Lounge · Route 1 (Direct)" in _en_body
+            and "Route 2 (Via another hub)" in _en_body
             and "Brysko Systems Blueprint" in _en_body
             and "Universal Amniotika" in _en_body
             and not any("\u4e00" <= ch <= "\u9fff" for ch in _en_body),
             _en_body[:400],
         )
 
+    summary = fmt._oracle_summary(
+        "TauFornax", "TauFornaxSyndicate", "熔城", _tents.fornax_bounties(90304)
+    )
+    check("一览四组各取最高档", sum("100-105" in line for line in summary) == 4)
+    with patch.object(_tents, "_FORNAX_ROUTE_OFFSETS", {}):
+        plain = "".join(fmt.fmt_bounties(synds, "熔城", {})[1])
+        check(
+            "关闭路线隐藏注脚",
+            "路线" not in plain and "串图" not in plain and plain.count("▸") == 12,
+        )
+    for kind in ("TauFastComplete", "TauAssassinationFastComplete"):
+        facts = fmt.oracle_bounty_facts(
+            {"challenge": f"/Lotus/Types/Challenges/Tau/{kind}VeryHardChallenge"}
+        )
+        check(kind + " 保留 5.5 分钟", "5.5 分钟" in facts["desc"])
     # 4. 蹲 赏金 熔城 / 熔城联盟 规则解析与匹配（支持通用挑战按节点模式匹配）
     r_zh = _push.parse_bounty_rule("熔城联盟 黑产")
     r_en = _push.parse_bounty_rule("fornax racket")

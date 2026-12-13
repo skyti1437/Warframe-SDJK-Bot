@@ -225,6 +225,15 @@ def faction_of(node: dict) -> str:
     return _FACTION_FIX.get(raw, raw) if raw else ""
 
 
+def node_zh(key, n):
+    from .de_worldstate import nodes_zh
+
+    row = nodes_zh().get(key) or {}
+    if row.get("system") in ("火星", "水星", "死之阋神星"):
+        return row["name"], row["system"]
+    return n.get("nameZh") or "?", n.get("systemNameZh") or ""
+
+
 def node_line(nodes: dict, key: str, tier_of: dict) -> str:
     """把节点渲染成一行：节点（星球） · 类型 · 派系 · 评级。
 
@@ -232,8 +241,7 @@ def node_line(nodes: dict, key: str, tier_of: dict) -> str:
     会以为和「高效 / 传奇」筛选是一回事，反而起干扰（见 main 里的同款说明）。
     """
     n = nodes.get(key) or {}
-    name = n.get("nameZh") or "?"
-    system = n.get("systemNameZh") or ""
+    name, system = node_zh(key, n)
     mtype = mission_of(n)
     fac = faction_of(n)
     tv = tier_label(key, tier_of)
@@ -250,8 +258,7 @@ def node_cells(nodes: dict, key: str, tier_of: dict, *, with_median: bool = Fals
     ⚠️ **不丢空串**：字段缺失时保留空单元格，否则它后面的列会整体串位。
     """
     n = nodes.get(key) or {}
-    name = n.get("nameZh") or "?"
-    system = n.get("systemNameZh") or ""
+    name, system = node_zh(key, n)
     # ★ 2026-10-22：`with_median=True` 时评级列带社区实测中位数（`A 612`）——
     #   「仲裁」卡的「下一小时 / 下次高效」两行要它；排期卡（多列表格）不传，保持原样。
     tv = tier_label_with_median(key, tier_of) if with_median else tier_label(key, tier_of)
@@ -396,6 +403,7 @@ def slot(sched: dict, nodes: dict, tier_of: dict, ts: Optional[float] = None) ->
     """当前场次信息（推送与「仲裁」指令共用口径）。"""
     key, idx, start, step = key_at(sched, ts)
     n = nodes.get(key) or {}
+    name, system = node_zh(key, n)
     seq = sched["seq"]
     nxt_key = sched["nodes"][seq[idx + 1]] if idx + 1 < len(seq) else ""
     tier = tier_of.get(key, "") or ""
@@ -403,8 +411,8 @@ def slot(sched: dict, nodes: dict, tier_of: dict, ts: Optional[float] = None) ->
         tier = ""
     return {
         "key": key,
-        "node": n.get("nameZh") or "?",
-        "system": n.get("systemNameZh") or "",
+        "node": name,
+        "system": system,
         "mission": mission_of(n),
         "faction": faction_of(n),
         "tier": tier,
@@ -564,3 +572,7 @@ def match_rule(rule: str | dict, sl: dict) -> bool:
 def rule_supported(event: str) -> bool:
     """裂隙、仲裁和赏金各自按事件规则筛选推送。"""
     return event in ("裂隙", "仲裁", "赏金")
+
+
+def _release_cached_data():
+    reset_measured()

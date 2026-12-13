@@ -525,6 +525,11 @@ async def hit_count_checks() -> None:
     check("「2次」不再混进筛选词", s and "次" not in s[0].rule, str([x.rule for x in s]))
     check("回执写明「命中 2 次后取消」", "命中 2 次后取消" in _txt(r), _txt(r))
     _f = _pff(s[0].rule) if s else None
+    updated = {"node": "Xini（死之阋神星）", "missionType": "生存", "isHard": True}
+    check(
+        "历史订阅匹配新星区并保留钢铁限制",
+        _f.match(updated) and not _f.match(dict(updated, isHard=False)),
+    )
     _hit = {"tier": "Neo", "isHard": True, "node": "某节点（阋神星）", "missionType": "生存"}
     _miss = {"tier": "Neo", "isHard": False, "node": "某节点（阋神星）", "missionType": "生存"}
     check(

@@ -437,7 +437,72 @@ def main_en(check_only: bool) -> None:
     print("完成 ✔")
 
 
+def refresh_regions(directory: Path, check: bool) -> None:
+    """更新 45.0.2 已确认的名称和派系索引，保留扩展节点及任务元数据。"""
+    pending = {}
+    keys = None
+    for lang, old, new in (("zh", "阋神星", "死之阋神星"), ("en", "Eris", "Eris Mortem")):
+        path = DATA / f"nodes_{lang}.json"
+        table = json.loads(path.read_text(encoding="utf-8"))
+        rows = json.loads((directory / f"ExportRegions_{lang}.json").read_text(encoding="utf-8"))[
+            "ExportRegions"
+        ]
+        if not isinstance(rows, list) or len(rows) != 281 or len(table) != 372:
+            raise ValueError("区域表规模异常")
+        seen = {}
+        changes = 0
+        for row in rows:
+            if not isinstance(row, dict) or not all(
+                isinstance(row.get(k), str) and row[k].strip()
+                for k in ("uniqueName", "name", "systemName")
+            ):
+                raise ValueError("区域字段异常")
+            key = row["uniqueName"]
+            if key in seen or key not in table:
+                raise ValueError(key)
+            index = row.get("factionIndex")
+            if type(index) is not int or index < 0:
+                raise ValueError(f"{key}: factionIndex")
+            seen[key] = index
+            rec = table[key]
+            rec["factionIndex"] = index
+            if rec["system"] in (old, new) and row["systemName"] != new:
+                raise ValueError(key)
+            if (
+                lang == "zh"
+                and rec["system"] in ("水星", "火星")
+                and row["systemName"] == rec["system"]
+                and rec["name"] != row["name"]
+            ):
+                print(key, rec["name"], "→", row["name"])
+                rec["name"] = row["name"]
+                changes += 1
+        if keys is not None and keys != seen:
+            raise ValueError("双语节点不一致")
+        keys = seen
+        systems = 0
+        for rec in table.values():
+            if rec["system"] == old:
+                rec["system"] = new
+                systems += 1
+        print(lang, "name", changes, "system", systems)
+        pending[path] = json.dumps(table, ensure_ascii=False, separators=(",", ":"))
+    if not check:
+        for path, body in pending.items():
+            path.write_text(body, encoding="utf-8")
+
+
 def main() -> None:
+    if "--regions-dir" in sys.argv:
+        import argparse
+
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--only", choices=["nodes"], required=True)
+        parser.add_argument("--regions-dir", type=Path, required=True)
+        parser.add_argument("--check", action="store_true")
+        args = parser.parse_args()
+        refresh_regions(args.regions_dir, args.check)
+        return
     check_only = "--check" in sys.argv
     if "--lang=en" in sys.argv or ("--lang" in sys.argv and "en" in sys.argv):
         main_en(check_only)

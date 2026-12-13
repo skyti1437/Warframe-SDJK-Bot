@@ -375,3 +375,9 @@ def predict(
     # 越接近 1 越「按节奏该来」；同分时更常上架的优先
     out.sort(key=lambda r: (abs(r["score"] - 1.0), -r["times"], r["name"]))
     return out[:limit]
+
+
+def _release_cached_data():
+    global _NAMES
+    _NAMES = None
+    reset()

@@ -178,6 +178,18 @@ class ViewTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([data["rows"][i]["node"] for i in data["visible"]], expected)
         self.plugin.locales.request.assert_awaited()
 
+    async def test_eris_identity(self):
+        self.batch[0].update(
+            node="Akkad (Eris)", nodeKey=de_worldstate.node_display_keys()["akkad (eris)"]
+        )
+        data = await self.open()
+        for name in ("死之阋神星", "Eris Mortem", "阋神星"):
+            data = (await self.click(data, fv.FILTER, {"query": name, "window": ""}))["data"]
+            self.assertEqual(len(data["visible"]), 1)
+        await self.click(data, fv.CONFIRM)
+        (row,) = self.plugin.subs.all()
+        self.assertEqual(row.rule, "阋神星")
+
     async def test_preview_command_matches_manual_subscription(self):
         data = await self.open("裂隙 -xb")
         data = (

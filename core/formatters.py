@@ -1204,7 +1204,7 @@ def fmt_archon(archon: Optional[dict]) -> tuple[str, list[str]]:
 
 def format_currency(kind: str, amount, style: str = "full") -> str:
     """正文用完整币名，窄列按语言和币种缩短单位。"""
-    if style not in {"compact", "full"}:
+    if style not in {"compact", "full", "alert"}:
         raise ValueError(style)
     if kind == "ducats":
         if style == "full":
@@ -1224,13 +1224,16 @@ def format_currency(kind: str, amount, style: str = "full") -> str:
     if spec.formatting.currency == "compact-wan":
         if credits >= 10000:
             value = f"{credits / 10000:.1f}".rstrip("0").rstrip(".")
-            return ui("currency.credits_wan_compact", amount=value)
+            return ui(
+                "currency.alert_wan" if style == "alert" else "currency.credits_wan_compact",
+                amount=value,
+            )
         return ui("reward.credits", amount=credits)
     if i18n.locale_view():
         return ui("reward.credits", amount=f"{credits:,}")
     if i18n.is_en() and credits >= 1000:
         value = f"{credits / 1000:.1f}".rstrip("0").rstrip(".")
-        return ui("currency.credits_k", amount=value)
+        return ui("currency.alert_k" if style == "alert" else "currency.credits_k", amount=value)
     if credits >= 10000:
         value = f"{credits / 10000:.1f}".rstrip("0").rstrip(".")
         return ui("baro.credits_wan", value=value)
@@ -1991,16 +1994,7 @@ def alert_reward_labels(reward: dict) -> list[str]:
     amount = reward.get("credits")
     if not amount:
         return names
-    cash = (
-        ui(
-            "currency.amount",
-            amount=amount,
-            currency=language_term("/Lotus/Language/CompanionApp/Credits").text,
-        )
-        if i18n.uses_tc_pack()
-        else ui("alerts.credit_reward", v1=amount)
-    )
-    return [*names, cash]
+    return [*names, format_currency("credits", amount, "alert")]
 
 
 def fmt_alerts(alerts: Iterable[dict]) -> tuple[str, list[str]]:
@@ -2362,6 +2356,10 @@ def _synd_title(key: str) -> str:
     """赏金地区显示名（SYNDICATE_BOUNTY 的双语取值）。"""
     if i18n.uses_tc_pack():
         location, region = _BOUNTY_LOCATIONS.get(key, ("", ""))
+        if key == "TauFornax" and any(
+            language_term(k).resolved_locale != "tc" for k in (location, region)
+        ):
+            return ui("bounty.fornax")
         if location and region:
             return ui(
                 "bounty.location",
@@ -2589,11 +2587,25 @@ def _bounty_reward_name(name):
     return identity.get("official_en") or legacy
 
 
+def _compact_pool_qty(qty_text: str) -> str:
+    try:
+        amount = int(qty_text.replace(",", ""))
+    except ValueError:
+        return qty_text
+    if amount < 10000:
+        return qty_text
+    if i18n.locale_spec().formatting.currency == "compact-wan" or not i18n.is_en():
+        value = f"{amount / 10000:.1f}".rstrip("0").rstrip(".")
+        return ui("currency.qty_wan", amount=value)
+    value = f"{amount / 1000:.1f}".rstrip("0").rstrip(".")
+    return ui("currency.qty_k", amount=value)
+
+
 def _pool_token_en(tok: str) -> str:
     mark = tok[0] if tok[:1] in ("★", "▣") else ""
     body = tok[len(mark) :].strip()
     if m := re.match(r"^([\d,]+)\s*[×x]\s*(.+)$", body):
-        return f"{mark}{m[1]} × {_bounty_reward_name(m[2])}"
+        return f"{mark}{_compact_pool_qty(m[1])} × {_bounty_reward_name(m[2])}"
     if m := re.match(r"^([\d,]+)\s+(\S+?)(\s*×\d+)?$", body):
         if i18n.uses_tc_pack() and m[2] == "现金匣":
             return mark + _bounty_reward_tc(f"{m[1]} {m[2]}")
@@ -2601,17 +2613,25 @@ def _pool_token_en(tok: str) -> str:
     return mark + _bounty_reward_name(body)
 
 
+def _pool_token_disp(tok: str) -> str:
+    if i18n.is_en():
+        return _pool_token_en(tok)
+    mark = tok[0] if tok[:1] in ("★", "▣") else ""
+    body = tok[len(mark) :].strip()
+    if m := re.match(r"^([\d,]+)\s*[×x]\s*(.+)$", body):
+        return f"{mark}{_compact_pool_qty(m[1])} × {m[2]}"
+    return tok
+
+
 def _disp_items(joined: str) -> str:
-    if not i18n.is_en():
-        return joined
-    return ui("common.list_separator").join(_pool_token_en(t) for t in joined.split("、") if t)
+    sep = ui("common.list_separator") if i18n.is_en() else "、"
+    return sep.join(_pool_token_disp(t) for t in joined.split("、") if t)
 
 
 def _render_pool_rewards(items):
     rows = _pool_items(items)
-    if i18n.is_en():
-        return ui("common.list_separator").join(_pool_token_en(row) for row in rows)
-    return "、".join(rows)
+    sep = ui("common.list_separator") if i18n.is_en() else "、"
+    return sep.join(_pool_token_disp(row) for row in rows)
 
 
 def _pool_key_en(key: str) -> str:
@@ -3524,6 +3544,19 @@ def _oracle_task_lines(
     return lines
 
 
+def fornax_hub_label(hub, route=None):
+    meta = _tents.FORNAX_HUB_META.get(hub)
+    if not meta:
+        return hub
+    label = ui("bounty." + hub)
+    if i18n.uses_tc_pack():
+        term_result = language_term(meta[0])
+        if term_result.resolved_locale == "tc":
+            label = term_result.text
+    suffix = {1: "bounty.direct", 2: "bounty.via", "both": "bounty.both"}.get(route)
+    return f"{label} · {ui(suffix)}" if suffix else label
+
+
 def _oracle_summary(
     pool_key: str,
     tag: str,
@@ -3566,29 +3599,28 @@ def _oracle_summary(
     if not bounties:
         if pool_key == "TauFornax":
             for hub_id in ("docks", "junkyard", "casino"):
-                hub_meta = _tents.FORNAX_HUB_META[hub_id]
                 lines.append(
-                    f"{_BOUNTY_HEAD_PREFIX}{game_label(*hub_meta)}｜{_lv_txt('等级100-105')}"
+                    f"{_BOUNTY_HEAD_PREFIX}{fornax_hub_label(hub_id)}｜{_lv_txt('等级100-105')}"
                 )
             return lines
         for lv in tiers[-_OVERVIEW_N:]:
             lines.append(f"{_BOUNTY_HEAD_PREFIX}{_lv_txt(lv)}")
         return lines
     if pool_key == "TauFornax":
-        # 熔城三据点各自取最高档（100-105级），一览保持三行紧凑样式。
+        # 按据点及进入路线分别取最高档。
         picked = []
-        seen_hubs: set[str] = set()
+        seen_hubs: set[tuple] = set()
         for b in reversed(bounties):
             hub = b.get("hub") or ""
-            if hub and hub not in seen_hubs:
-                seen_hubs.add(hub)
+            group = (hub, b.get("route"))
+            if hub and group not in seen_hubs:
+                seen_hubs.add(group)
                 picked.append(b)
         picked.reverse()
         for b in picked or bounties[-_OVERVIEW_N:]:
             lv = b.get("pool_tier") or (tiers[-1] if tiers else "")
             facts = oracle_bounty_facts(b)
-            hub_meta = _tents.FORNAX_HUB_META.get(b.get("hub") or "")
-            hub_label = game_label(*hub_meta) if hub_meta else ""
+            hub_label = fornax_hub_label(b.get("hub") or "", b.get("route"))
             mtype = _one_word(facts["mission"])
             cname = _one_word(facts["name"])
             detail = " ".join(filter(None, (mtype, cname)))
@@ -3674,14 +3706,13 @@ def _oracle_region_block(
     current_hub = None
     for i, b in enumerate(bounties):
         hub_id = b.get("hub") or ""
-        if pool_key == "TauFornax" and hub_id and hub_id != current_hub:
-            hub_meta = _tents.FORNAX_HUB_META.get(hub_id)
-            hub_label = game_label(*hub_meta) if hub_meta else hub_id
+        if pool_key == "TauFornax" and hub_id and (hub_id, b.get("route")) != current_hub:
+            hub_label = fornax_hub_label(hub_id, b.get("route"))
             if current_hub is None:
                 _bounty_region(lines, semantic, f"{title} · {hub_label}", expiry, tag)
             else:
                 _bounty_region(lines, semantic, hub_label, "", tag)
-            current_hub = hub_id
+            current_hub = (hub_id, b.get("route"))
         lv = b.get("pool_tier") or (tiers[i] if i < len(tiers) else (tiers[-1] if tiers else ""))
         node_key = b.get("node") or ""
         facts = oracle_bounty_facts(b)
@@ -3717,6 +3748,8 @@ def _oracle_region_block(
         items = _pool_at_rot(region_pool.get(lv) or {}, rot)
         if items:
             lines.append("　　" + _render_pool_rewards(items))
+    if pool_key == "TauFornax" and any(b.get("route") for b in bounties):
+        lines.append(ui("bounty.route_note"))
     return lines
 
 
@@ -4448,7 +4481,7 @@ def _enemy_display(enemy: str) -> str:
         return faction_name(e)
     if i18n.is_en():
         return e
-    return {"The Murmur": "低语者", "Orokin": "奥罗金"}.get(e, e)
+    return _FACTION_ZH.get(e, e)
 
 
 # 沉沦之地（炼狱塔）任务类型的中文叫法 —— **兜底表**（主路径查官方键）。
@@ -9054,3 +9087,18 @@ def fmt_farm_plan(
     if picks:
         lines.append(ui("farm.sources_note"))
     return title, lines
+
+
+def _release_cached_data():
+    global \
+        _DE_ZH_CACHE, \
+        _SORTIE_REWARD_CACHE, \
+        _STEEL_SHOP_CACHE, \
+        _PALLADINO_SHOP_CACHE, \
+        _POOL_EN_REV, \
+        _MOD_NAMES, \
+        _RECIPE_NAMES
+    _DE_ZH_CACHE = {}
+    _SORTIE_REWARD_CACHE = _STEEL_SHOP_CACHE = _PALLADINO_SHOP_CACHE = _POOL_EN_REV = _MOD_NAMES = (
+        _RECIPE_NAMES
+    ) = None

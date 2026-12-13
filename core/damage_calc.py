@@ -3000,7 +3000,11 @@ _TYPE_EN = {
 }
 
 
+_TAU_TC = {"tau_impact": "束縛", "tau_puncture": "鑽鑿", "tau_slash": "撕裂"}
 _DAMAGE_TYPE_TERMS = {
+    "tau_impact": "/Lotus/Language/Game/DT_SENTIENT_IMPACT_NoIcon",
+    "tau_puncture": "/Lotus/Language/Game/DT_SENTIENT_PUNCTURE_NoIcon",
+    "tau_slash": "/Lotus/Language/Game/DT_SENTIENT_SLASH_NoIcon",
     "impact": "/Lotus/Language/Game/DT_IMPACT_NoIcon",
     "puncture": "/Lotus/Language/Game/DT_PUNCTURE_NoIcon",
     "slash": "/Lotus/Language/Game/DT_SLASH_NoIcon",
@@ -3075,7 +3079,10 @@ _EVO_SKIP_MESSAGES = {
 def _ty(k: str) -> str:
     if i18n.uses_tc_pack():
         if key := _DAMAGE_TYPE_TERMS.get(k):
-            return language_term(key).text
+            label = language_term(key)
+            if k in _TAU_TC and label.resolved_locale != "tc":
+                return _TAU_TC[k]
+            return label.text
         if k == "true":
             return ui("damage.type.true")
         return ui("damage.segment.unconfirmed")
@@ -3136,3 +3143,19 @@ def _zh_or_name(row: dict) -> str:
     if i18n.current_lang() != "zh":
         return row.get("name") or row.get("zh") or ""
     return row.get("zh") or row.get("name")
+
+
+def _release_cached_data():
+    global \
+        _cache, \
+        _arcanes_cache, \
+        _stances_cache, \
+        _EVO_DATA, \
+        _LICH_DATA, \
+        _INC_FORMS, \
+        _WEAPON_ATTACKS, \
+        _DEPLOYMENTS
+    _cache = {}
+    _arcanes_cache = {}
+    _stances_cache = {}
+    _EVO_DATA = _LICH_DATA = _INC_FORMS = _WEAPON_ATTACKS = _DEPLOYMENTS = None

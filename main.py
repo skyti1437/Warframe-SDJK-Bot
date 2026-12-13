@@ -37,7 +37,7 @@ from astrbot.api.star import Context, Star, register
 
 try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core import __brand__ as BRAND
-    from .core import api_client, damage_calc as dc, display_time
+    from .core import api_client, cache as plugin_cache, damage_calc as dc, display_time
     from .core.api_client import (
         DEFAULT_DE_WORLDSTATE,
         WarframeAPIError,
@@ -110,7 +110,7 @@ except ImportError as _imp_err:  # pragma: no cover
         raise
     from core import __brand__ as BRAND
 
-    from core import api_client, damage_calc as dc, display_time
+    from core import api_client, cache as plugin_cache, damage_calc as dc, display_time
     from core.api_client import (
         DEFAULT_DE_WORLDSTATE,
         WarframeAPIError,
@@ -682,6 +682,8 @@ class WarframeSDJK(
 
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
+        self._generation = plugin_cache.register_instance(self)
+        self._active_requests = set()
         self.cfg: dict = dict(config) if config else {}
         self.cfg["text_chunk_limit"] = _num(self.cfg, "text_chunk_limit", 0, cast=int)
         self._config = config  # 运维面板「设置」页写回用（save_config）；cfg 是快照
@@ -959,7 +961,7 @@ class WarframeSDJK(
         self._boot_task = asyncio.create_task(self._boot_warm())
         self._boot_task.add_done_callback(self._log_task_death("_boot_warm"))
         # 后台预热伤害计算数据，避免首次查询集中读入多份 JSON。
-        # 挂回调以记录异常。卸载时取消等待，已开始的本地读取会自行结束。
+        # 挂回调以记录异常。卸载时等待本地读取实际结束。
         self._warm_task = asyncio.create_task(asyncio.to_thread(self._warmup))
         self._warm_task.add_done_callback(self._log_task_death("_warmup"))
         logger.info(
@@ -1469,7 +1471,8 @@ class WarframeSDJK(
             ):
                 task = getattr(self, name, None)
                 if task and not task.done():
-                    cancel_background_task(task)
+                    if name != "_warm_task" or not hasattr(self, "_generation"):
+                        cancel_background_task(task)
                     pending.append(task)
             # 手动触发的爬取：「排行 刷新」全量价格榜、「紫卡排行 刷新」紫卡 WM 现价（含面板按钮）
             for name in ("_rank_crawl_task", "_riven_rt_crawl_task"):
@@ -1489,6 +1492,40 @@ class WarframeSDJK(
             if stats is not None:
                 await bounded(stats.flush, "指令统计落盘", force=True)
             await bounded(self.client.close, "连接池关闭")
+            if hasattr(self, "_generation"):
+                draining = (
+                    unfinished
+                    | set(getattr(self, "_terminate_pending", ()))
+                    | set(self._active_requests)
+                )
+
+                async def release():
+                    if draining:
+                        await asyncio.gather(*draining, return_exceptions=True)
+                    # 已入场消息可能在卸载期间启动识别线程，等待其真实回收。
+                    while self._active_requests:
+                        await asyncio.wait(tuple(self._active_requests))
+                    renders = tuple(getattr(self, "_card_render_tasks", ()))
+                    if renders:
+                        await asyncio.gather(*renders, return_exceptions=True)
+                    for component in (
+                        self.client,
+                        asset_packs,
+                        getattr(self, "locales", None),
+                        getattr(self, "renderer", None),
+                    ):
+                        clear = getattr(component, "release_cached_data", None)
+                        if clear:
+                            close_gate(clear, "实例缓存释放")
+                    await asyncio.to_thread(plugin_cache.release_instance, self, self._generation)
+
+                if any(not item.done() for item in draining) or getattr(
+                    self, "_card_render_tasks", None
+                ):
+                    self._release_task = asyncio.create_task(release())
+                    self._release_task.add_done_callback(self._log_task_death("release"))
+                else:
+                    await release()
             if getattr(self, "_terminate_pending", None) or any(
                 not task.done() for task in unfinished
             ):
@@ -1551,24 +1588,42 @@ class WarframeSDJK(
         @filter.ui_action()
         async def on_view_action(self, event: AstrMessageEvent):
             action = event.get_ui_interaction()
-            if not action or getattr(self, "_terminating", False):
+            if not action:
                 return
-            if action.action_id in fissure_view.VIEW_SPEC["actions"]:
-                yield await self._fissure_watch.handle(event)
-            elif action.action_id in loadout_compare.VIEW_SPEC["actions"]:
-                yield await loadout_compare.handle_compare_action(self, event)
+            if getattr(self, "_terminating", False):
+                return
+            active = getattr(self, "_active_requests", set())
+            done = asyncio.get_running_loop().create_future()
+            active.add(done)
+            try:
+                if action.action_id in fissure_view.VIEW_SPEC["actions"]:
+                    yield await self._fissure_watch.handle(event)
+                elif action.action_id in loadout_compare.VIEW_SPEC["actions"]:
+                    yield await loadout_compare.handle_compare_action(self, event)
+            finally:
+                active.discard(done)
+                done.set_result(None)
 
     @_on_message_filter()
     async def on_message(self, event: AstrMessageEvent):
         from contextlib import aclosing
 
-        provider = getattr(self, "locales", None)
-        view = await provider.request() if provider else i18n.registry()
-        async with aclosing(
-            i18n.localized_stream(self._on_localized_message(event), view)
-        ) as results:
-            async for result in results:
-                yield result
+        if getattr(self, "_terminating", False):
+            return
+        active = getattr(self, "_active_requests", set())
+        done = asyncio.get_running_loop().create_future()
+        active.add(done)
+        try:
+            provider = getattr(self, "locales", None)
+            view = await provider.request() if provider else i18n.registry()
+            async with aclosing(
+                i18n.localized_stream(self._on_localized_message(event), view)
+            ) as results:
+                async for result in results:
+                    yield result
+        finally:
+            active.discard(done)
+            done.set_result(None)
 
     async def _on_localized_message(self, event: AstrMessageEvent):
         from contextlib import aclosing

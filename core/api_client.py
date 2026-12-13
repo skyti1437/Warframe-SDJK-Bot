@@ -282,6 +282,37 @@ class PublicURLRejected(httpx.RequestError if httpx is not None else RuntimeErro
     """地址未通过公网检查，尚未尝试连接。"""
 
 
+_SSL_LOCK = threading.Lock()
+_SSL_CONTEXTS = {}
+
+
+def _ssl_policy(trust_env):
+    return (os.getenv("SSL_CERT_FILE"), os.getenv("SSL_CERT_DIR")) if trust_env else ()
+
+
+def _get_ssl_context(trust_env=True):
+    with _SSL_LOCK:
+        policy = _ssl_policy(trust_env)
+        current = _SSL_CONTEXTS.get(trust_env)
+        if not current or current[0] != policy:
+            context = httpx.create_ssl_context(verify=True, trust_env=trust_env)
+            _SSL_CONTEXTS[trust_env] = (policy, context)
+            return context
+        return current[1]
+
+
+def _clear_ssl_contexts():
+    with _SSL_LOCK:
+        _SSL_CONTEXTS.clear()
+
+
+async def _public_ssl_context():
+    current = _SSL_CONTEXTS.get(True)
+    if current and current[0] == _ssl_policy(True):
+        return current[1]
+    return await asyncio.to_thread(_get_ssl_context)
+
+
 def public_url_transport(
     proxy: str | None = None,
     *,
@@ -301,7 +332,6 @@ def public_url_transport(
 
     # 不能让 AsyncClient 的环境代理 mount 绕过此传输；在这里选择环境代理。
     environment = getproxies() if proxy is None else {}
-    context = ssl_context or httpx.create_ssl_context()
     core_errors = (
         httpcore.TimeoutException,
         httpcore.NetworkError,
@@ -417,6 +447,7 @@ def public_url_transport(
             base_extensions.setdefault("trace", redact_httpcore_trace)
             response = None
             fallback_403 = None
+            context = ssl_context if ssl_context is not None else await _public_ssl_context()
             for idx, ip in enumerate(candidates):
                 key = (request.url.scheme, request.url.host, request.url.port, ip, selected)
                 pool = self.pools.get(key)
@@ -2340,6 +2371,7 @@ class WarframeClient:
         # 社区快照采用记录（2026-10-17 批次 B「全链路健康记录」插件侧）：文件名 → 最近一次检查的结论、
         #   走的通道、数据自身时间、原因。运维面板「数据」页展示；只在内存里，重启清空（这是「本进程看到了什么」）。
         self.community_log: dict[str, dict] = {}
+        self._owns_cache = cache is None
         self.cache = cache or TTLCache(maxsize=1024)
         self._price_view_instance = next(_PRICE_VIEW_INSTANCES)
         self._proxy = proxy or None
@@ -2690,6 +2722,20 @@ class WarframeClient:
             "attempts": attempts,
             "skipped_reason": "",
         }
+
+    def release_cached_data(self):
+        for table in (
+            self._wm_item_tables,
+            self._riven_tables,
+            self._ws_parsed,
+            self._ws_last_good,
+            self._wiki_source_cache,
+            self._flare_cache,
+        ):
+            table.clear()
+        self._ws_parse_registry = None
+        if self._owns_cache:
+            self.cache.drop_prefix("")
 
     async def close(self) -> None:
         self.begin_close()
@@ -3093,7 +3139,7 @@ class WarframeClient:
             return value
         if de_worldstate._NODE_KEY_RE.fullmatch(stripped):
             return stripped
-        normalized = re.sub(r"\s*（", " (", value.strip()).replace("）", ")")
+        normalized = re.sub(r"\s*[(（]", " (", value.strip()).replace("）", ")")
         if key := de_worldstate.node_display_keys().get(normalized.casefold()):
             return key
         name, _, system = value.partition("(")
@@ -3105,11 +3151,12 @@ class WarframeClient:
         if "(" not in normalized:
             matches = {
                 key
-                for key, info in (de_worldstate._load("nodes_en.json") or {}).items()
+                for table in (localized, de_worldstate._load("nodes_en.json") or {})
+                for key, info in table.items()
                 if info.get("name", "").casefold() == normalized.casefold()
             }
-            if len(matches) == 1:
-                return matches.pop()
+            if matches:
+                return matches.pop() if len(matches) == 1 else ""
         if _CJK_RE.search(value):
             for key, info in localized.items():
                 name, system = info.get("name"), info.get("system")
@@ -3802,6 +3849,7 @@ class WarframeClient:
                 nm = (
                     (store_item_zh(p) if locale == "zh" else "")
                     or de_worldstate.official_item_zh(p)
+                    or de_worldstate.warframe_blueprint(p)
                     or ""
                 )
                 if not nm and p.lower() in (
@@ -3812,7 +3860,7 @@ class WarframeClient:
                         "/Lotus/Language/TauPrologue/RoadToTauEventResourceName"
                     )
                 if not nm:
-                    nm = de_worldstate._credits_asset(p)
+                    nm = de_worldstate._credits_asset(p, alert=True)
                 if not nm:
                     nm = next(
                         (by_ref[k] for k in store_items_path_variants(p) if by_ref.get(k)), ""
@@ -8681,3 +8729,9 @@ class WarframeClient:
     async def wiki_search_link(self, query: str) -> str:
         """本地词库未命中时的兜底：返回中文维基搜索链接。"""
         return "https://warframe.huijiwiki.com/w/index.php?search=" + quote(query)
+
+
+def _release_cached_data():
+    global _STOREITEMS_ZH, _STOREITEMS_ZH_STAMP
+    _STOREITEMS_ZH = _STOREITEMS_ZH_STAMP = None
+    _clear_ssl_contexts()

@@ -1,42 +1,47 @@
-"""从固定 DE 原料和审校目录构建繁中语言包。"""
+"""从固定 DE 原料和审校目录构建繁中语言包。
+
+优先读取 --tc-source 目录内的私有冻结原料；目录内缺失时再回退到仓外
+SDJK_TC_RAW_DIR（默认 ~/.cache/sdjk/locale-tc）。离线构建不触网。
+"""
 
 from __future__ import annotations
 
 import hashlib
 import io
 import json
+import os
 import re
 import zipfile
 from collections import Counter
 from pathlib import Path
 
-PEP = "513105d5c4e56d2a3238b7c7914e8ef4e87e829a"
-CLIENT = "7f12e5fd33f72d9d2689f47ec0871c817266e603"
-CLIENT_VERSION = "44.1.4"
 SOURCE_LOCK = {
-    "pep-513105d5.zip": {
-        "bytes": 14587891,
-        "sha256": "aded5b02d40d57fc6afa1f3c1baf8a06e5e4cd3a5c09c537f7fec4461ce331c2",
-        "commit": PEP,
-        "repository": "calamity-inc/warframe-public-export-plus",
-    },
-    "client-tc-44.1.4.json": {
-        "bytes": 18105931,
-        "sha256": "e08dca7f1e7fe5c80bf66b69420ba2e541527c6aa1fe138b98ff3af41bbbba27",
-        "commit": CLIENT,
-        "repository": "calamity-inc/warframe-languages-bin-data",
-        "path": "tc.json",
-        "version": CLIENT_VERSION,
-    },
-    "client-en-44.1.4.json": {
-        "bytes": 17912840,
-        "sha256": "0844c5f32ce891fcbc6b07e5911fe26ce4f6f1fcac073225c852322f5c1c473e",
-        "commit": CLIENT,
-        "repository": "calamity-inc/warframe-languages-bin-data",
+    "client-en-45.0.2.json": {
+        "bytes": 18630209,
+        "commit": "95b67a97e7371a798811771ebe45c419cabb60d7",
         "path": "en.json",
-        "version": CLIENT_VERSION,
+        "repository": "calamity-inc/warframe-languages-bin-data",
+        "sha256": "6784aa6afb0576ef82410fe56fda17e276262f62cb6ff9ae2bdfa817cdbcc4db",
+        "version": "45.0.2",
+    },
+    "client-tc-45.0.2.json": {
+        "bytes": 18831533,
+        "commit": "95b67a97e7371a798811771ebe45c419cabb60d7",
+        "path": "tc.json",
+        "repository": "calamity-inc/warframe-languages-bin-data",
+        "sha256": "7606fbdfa675a11d3396a855c69081be28e7832ca13603823e0013713f1950ed",
+        "version": "45.0.2",
+    },
+    "pep-770729f9.zip": {
+        "bytes": 14809985,
+        "commit": "770729f942d238a431d9e75df816730dfaf30c1c",
+        "date": "2026-12-10T23:54:25Z",
+        "repository": "calamity-inc/warframe-public-export-plus",
+        "sha256": "97f79128c919e76106f5cd016a98a1c0dbdbb837f12e0b12eeae4d2021fea641",
     },
 }
+CLIENT_VERSION = "45.0.2"
+PEP = SOURCE_LOCK["pep-770729f9.zip"]["commit"]
 BASES = (
     "de/languages_en.json",
     "de/name_en.json",
@@ -85,8 +90,15 @@ EXPORT_FIELDS = {
     "ExportBounties.json": ("bounty", {"name": "name", "desc": "description"}),
 }
 PEP_ONLY = {
-    "/Lotus/Language/Titles/Frumentarius_MarketTitle",
-    "/Lotus/Language/Upgrades/OnPistolHeadshotKillCondition_Description",
+    "/Lotus/Language/CapturaScenes/DateMarieSanctumBureauDesc",
+    "/Lotus/Language/Game/Faction_CorpusUC",
+    "/Lotus/Language/Game/Faction_GrineerUC",
+    "/Lotus/Language/Game/Faction_InfestationUC",
+    "/Lotus/Language/Game/Faction_MITW",
+    "/Lotus/Language/Game/Faction_NarmerUC",
+    "/Lotus/Language/Game/Faction_OrokinUC",
+    "/Lotus/Language/Game/Faction_RedVeilUC",
+    "/Lotus/Language/Game/Faction_SentientUC",
 }
 CLIENT_LANGUAGE_PREFIXES = (
     "/Lotus/Language/Bosses/Boss",
@@ -241,6 +253,36 @@ def encode(value):
     ).encode()
 
 
+def raw_directory():
+    return Path(os.environ.get("SDJK_TC_RAW_DIR", Path.home() / ".cache/sdjk/locale-tc"))
+
+
+def verify_source(filename, data):
+    record = SOURCE_LOCK[filename]
+    if len(data) != record["bytes"] or hashlib.sha256(data).hexdigest() != record["sha256"]:
+        raise ValueError(f"冻结原料大小或摘要不匹配：{filename}")
+
+
+def fetch_sources():
+    """CI 在构建前单独下载原料，校验通过后才写入仓外缓存。"""
+    import subprocess
+
+    directory = raw_directory().resolve()
+    if directory.is_relative_to(Path(__file__).resolve().parents[1]):
+        raise ValueError("原料目录必须位于仓库外")
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, record in SOURCE_LOCK.items():
+        repo, commit = record["repository"], record["commit"]
+        url = (
+            f"https://raw.githubusercontent.com/{repo}/{commit}/{record['path']}"
+            if "path" in record
+            else f"https://codeload.github.com/{repo}/zip/{commit}"
+        )
+        data = subprocess.check_output(["curl", "-fsSL", "--retry", "3", url])
+        verify_source(filename, data)
+        (directory / filename).write_bytes(data)
+
+
 def _read_sources(source):
     from core.i18n import _unique_object
 
@@ -250,13 +292,15 @@ def _read_sources(source):
     if read((source / "sources.lock.json").read_bytes()) != SOURCE_LOCK:
         raise ValueError("冻结原料清单与构建器不一致")
     raw = {}
-    for filename, record in SOURCE_LOCK.items():
-        data = (source / filename).read_bytes()
-        if len(data) != record["bytes"] or hashlib.sha256(data).hexdigest() != record["sha256"]:
-            raise ValueError(f"冻结原料大小或摘要不匹配：{filename}")
+    for filename in SOURCE_LOCK:
+        path = source / filename
+        if not path.is_file():
+            path = raw_directory() / filename
+        data = path.read_bytes()
+        verify_source(filename, data)
         raw[filename] = data
 
-    with zipfile.ZipFile(io.BytesIO(raw["pep-513105d5.zip"])) as archive:
+    with zipfile.ZipFile(io.BytesIO(raw["pep-770729f9.zip"])) as archive:
         prefix = f"warframe-public-export-plus-{PEP}/"
         exports = {
             name.removeprefix(prefix): read(archive.read(name))
@@ -264,7 +308,7 @@ def _read_sources(source):
             if name.startswith(prefix + "Export") and name.endswith(".json")
         }
         pep = read(archive.read(prefix + "dict.tc.json"))
-    return pep, read(raw["client-tc-44.1.4.json"]), read(raw["client-en-44.1.4.json"]), exports
+    return pep, read(raw["client-tc-45.0.2.json"]), read(raw["client-en-45.0.2.json"]), exports
 
 
 _EVO_NUMBER = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
@@ -306,7 +350,7 @@ def build_terms(source, data):
     known_keys = pep.keys() | client.keys() | english.keys() | base_en.keys()
     only = pep.keys() - client.keys()
     changed = {key for key in pep.keys() & client.keys() if pep[key] != client[key]}
-    if only != PEP_ONLY or len(changed) != 176 or len(pep) != 36165:
+    if only != PEP_ONLY or len(changed) != 174 or len(pep) != 36741:
         raise ValueError((only, len(changed), len(pep)))
 
     refs, conflicts = {}, set()

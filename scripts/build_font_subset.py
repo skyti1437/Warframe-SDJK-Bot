@@ -70,6 +70,7 @@ def _json_chars(obj):
 
 
 _NON_SC_LITERALS = {
+    "core/damage_calc.py": {"_TAU_TC"},
     "core/commands/daily.py": {"_BARO_PREDICT_TC"},
     "core/commands/market.py": {"_TC_DUCAT_TIERS"},
     "core/commands/riven.py": {"_TC_NEGATIVE_MARK"},

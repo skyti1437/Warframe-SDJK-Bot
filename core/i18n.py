@@ -591,6 +591,11 @@ class LocaleProvider:
         self._observed: tuple[LocaleView, ...] = ()
         self._catalog = ()
 
+    def release_cached_data(self):
+        with self._publish_lock:
+            self._published = BUILTIN_REGISTRY
+            self._observed = self._catalog = ()
+
     def snapshot(self):
         if self.manager is None:
             return BUILTIN_REGISTRY

@@ -148,6 +148,8 @@ else:
             "12日13时　Apollodorus　水星　生存　Infested",
             "12日15时　Stöfler　月球　防御　Grineer　A+* 705",
             "13日00时　Cinxia　谷神星　拦截　Grineer　A- 480",
+            "13日01时　阿波罗多罗斯号　水星　生存　Grineer　A 733",
+            "13日02时　Akkad　Eris Mortem　Defense　Infested　A 733",
         ]
         p = probe.render("仲裁时间表·北京时间（第1/23页，共336条）", arb_med, "")
         if p:

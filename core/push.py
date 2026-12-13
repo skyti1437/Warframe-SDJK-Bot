@@ -42,6 +42,7 @@ from .formatters import (
     _RAILJACK_TYPE_CN,
     mission_cn,
     oracle_bounty_facts,
+    fornax_hub_label,
     palladino_shop,
     parse_iso,
     rotation_window,
@@ -2694,6 +2695,7 @@ class PushDaemon:
                     except Exception:  # noqa: BLE001 - 熔城种子不可达不影响其余地区
                         pass
                 _lines: list[tuple[set, str]] = []  # (命中的 sub.sid 集合, 一条赏金文本)
+                route_hits = {}
                 for _pool, _tag, _title in ORACLE_REGIONS:
                     for _b in _bs.get(_tag) or []:
                         facts = oracle_bounty_facts(_b)
@@ -2712,23 +2714,40 @@ class PushDaemon:
                             )
                         }
                         if hit:
+                            hub = _b.get("hub", "") if _pool == "TauFornax" else ""
+                            route = _b.get("route")
+                            pos = len(_lines)
+                            if hub and route:
+                                identity = (
+                                    hub,
+                                    _b.get("tier", _b.get("pool_tier")),
+                                    _b.get("node"),
+                                    _ck,
+                                    json.dumps(facts["parameters"], sort_keys=True),
+                                )
+                                pos, first = route_hits.setdefault(identity, (pos, route))
+                                if pos < len(_lines):
+                                    hit.update(_lines[pos][0])
+                                    if route != first:
+                                        route = "both"
                             _desc = facts["desc"]
                             _seg = " · ".join(
                                 x
                                 for x in (
                                     _synd_title(_pool) if i18n.current_lang() != "zh" else _title,
+                                    fornax_hub_label(hub, route),
                                     facts["node"],
                                     _ctype,
                                     _cname,
                                 )
                                 if x
                             )
-                            _lines.append(
+                            _lines[pos : pos + 1] = [
                                 (
                                     hit,
                                     ui("cycles.phase", phase=_seg, state=_desc) if _desc else _seg,
                                 )
-                            )
+                            ]
                 if _lines:
                     key = f"bounty-{_exp}"
                     union = set().union(*(h for h, _t in _lines))

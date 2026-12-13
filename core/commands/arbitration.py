@@ -448,7 +448,7 @@ class ArbitrationCommands:
                 + S.join(["", *_ecells])
                 + ui("arbi.next_efficient_in", left=_eleft_disp)
             )
-        _sys = n.get("systemNameZh")
+        raw_name, _sys = _arbi.node_zh(key_now, n)
         _en_name, _en_sys, _en_mission, _en_faction = _arb_en_node(nodes, key_now)
         if is_en():
             node_name = (
@@ -456,7 +456,6 @@ class ArbitrationCommands:
             )
             now_mission, now_faction = _en_mission, _en_faction or "?"
         else:
-            raw_name = n.get("nameZh", "?")
             node_name = ui("arbi.now_node_system", name=raw_name, system=_sys) if _sys else raw_name
             now_mission, now_faction = _arb_mission(n), _arb_faction(n) or "?"
         lines = [
@@ -513,8 +512,7 @@ class ArbitrationCommands:
         for h in range(0, min(24 * 14, len(seq) - idx0)):  # 逐小时，14 天
             key = sched["nodes"][seq[idx0 + h]]
             n = nodes.get(key, {})
-            name = n.get("nameZh", "?")
-            system = n.get("systemNameZh", "")
+            name, system = _arbi.node_zh(key, n)
             mtype = _arb_mission(n)
             fac = _arb_faction(n)
             # ★ 2026-10-22：评级后带该节点**社区实测每小时生息中位数**（如「A 612」）；

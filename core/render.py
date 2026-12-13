@@ -1338,6 +1338,8 @@ _ELEMENT_WORDS_TC = (
 )
 _PANEL_EXTRA_ELEMENTS_TC = ("虛空", "真實", "Tau")
 _FACTION_WORDS_TC = (
+    "焚市沉溺幫",
+    "合污流達贊納",
     "喃喃者",
     "赤毒",
     "那爾邁",
@@ -1653,6 +1655,7 @@ FACTION_WORDS_EN: tuple[str, ...] = (
     "Narmer",
     "Scaldra",
     "Technocyte",
+    "Techrot",
     "Fornax Drowners",
     "Sump Dazannah",
 )
@@ -3523,6 +3526,11 @@ class ImageRenderer:
     def user_font_dir(self) -> Path:
         """用户字体目录（plugin_data/<插件>/fonts/；运维面板下载完整字库的落点）。"""
         return self.cache_dir.parent / "fonts"
+
+    def release_cached_data(self):
+        with self._fonts_lock:
+            self.fonts = None
+            self._wrap_cache = {}
 
     def reload_fonts(self) -> None:
         """按用户配置构建一整代字体，完成后一次发布。"""
@@ -6599,3 +6607,9 @@ def _paste_logo(img: "Image.Image", logo: "Image.Image", right: int, yc: int, he
     k = height / max(1, lg.height)
     lg = lg.resize((max(1, int(lg.width * k)), height), Image.LANCZOS)
     img.paste(lg, (right - lg.width, int(yc - height / 2)), lg)
+
+
+def _release_cached_data():
+    global _MEASURE_DRAW, _BG_COL
+    _MEASURE_DRAW = _BG_COL = None
+    _POL_ICONS.clear()

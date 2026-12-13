@@ -1729,5 +1729,68 @@ class AssetPackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(dns.await_count, 2)
 
 
+@unittest.skipUnless(
+    (Path(__file__).resolve().parents[1] / "scripts/build_asset_packs.py").is_file(),
+    "冻结构建器仅在私有构建树中提供",
+)
+class FrozenBuildTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        scripts = str(Path(__file__).resolve().parents[1] / "scripts")
+        with patch.object(sys, "path", [scripts, *sys.path]):
+            import build_asset_packs
+
+        cls.builder = build_asset_packs
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="sdjk-frozen-build-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.old, self.old_raw, _ = pack("1.0.0")
+        self.current, self.current_raw, _ = pack("1.0.1")
+        self.manifest = self.root / A.MANIFEST
+        self.original = (json.dumps({"schema": 1, "packs": [self.old]}, indent=2) + "\n").encode()
+        self.manifest.write_bytes(self.original)
+        data = patch.object(self.builder, "DATA", self.root)
+        data.start()
+        self.addCleanup(data.stop)
+
+    def test_new_version_preserves_history_and_identical_rebuild_is_idempotent(self):
+        packs = [("old.zip", self.old_raw, self.old), ("new.zip", self.current_raw, self.current)]
+        rows = self.builder.merge_rows(packs)
+        self.assertEqual(rows, [self.old, self.current])
+        self.assertEqual(self.manifest.read_bytes(), self.original)
+        self.manifest.write_text(json.dumps({"schema": 1, "packs": rows}), encoding="utf-8")
+        self.assertEqual(self.builder.merge_rows(packs), rows)
+
+    def test_frozen_version_rejects_content_and_compatibility_changes(self):
+        for field, value in (
+            ("archive_sha256", "0" * 64),
+            ("base_fingerprints", {BASE: sha(b"changed base")}),
+            ("files", [{"path": "tables/first.json", "sha256": "0" * 64}]),
+        ):
+            with self.subTest(field=field):
+                changed = {**self.old, field: value}
+                with self.assertRaises(SystemExit) as rejected:
+                    self.builder.merge_rows([("old.zip", self.old_raw, changed)])
+                self.assertIn("必须使用新版本", str(rejected.exception))
+                self.assertIn(field, str(rejected.exception))
+                self.assertEqual(self.manifest.read_bytes(), self.original)
+
+    def test_manifest_mismatch_reports_diff_before_writing_any_output(self):
+        out = self.root / "out"
+        with self.assertRaises(SystemExit) as rejected:
+            self.builder.write_packs(
+                out,
+                [("new.zip", self.current_raw, self.current)],
+                [self.old, self.current],
+                self.manifest,
+            )
+        self.assertIn("冻结清单与构建结果不一致", str(rejected.exception))
+        self.assertIn('"version": "1.0.1"', str(rejected.exception))
+        self.assertFalse(out.exists())
+        self.assertEqual(self.manifest.read_bytes(), self.original)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

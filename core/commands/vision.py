@@ -169,11 +169,19 @@ def _vision_slot(host, key, *, scan=False):
             host._scan_running = set()
         host._scan_running.add(key)
     pending = set()
+    active = getattr(host, "_active_requests", None)
+    drained = None
+    if active is not None:
+        drained = asyncio.get_running_loop().create_future()
+        active.add(drained)
     finished = False
 
     def release(waiter=None):
         pending.discard(waiter)
         if finished and not pending:
+            if drained is not None and not drained.done():
+                active.discard(drained)
+                drained.set_result(None)
             host._ocr_busy.discard(key)
             if scan:
                 host._scan_running.discard(key)

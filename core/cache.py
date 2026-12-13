@@ -8,9 +8,14 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+import threading
 import time
+import weakref
 from collections import OrderedDict
 from typing import Any, Callable, Coroutine, Optional
+
+from .logging_compat import logger
 
 
 class TTLCache:
@@ -120,3 +125,73 @@ class TTLCache:
             "misses": self._misses,
             "hit_rate": round(self._hits / total, 3) if total else 0.0,
         }
+
+
+# 每个实例独立持有一代标识。旧代延迟结束时，仍须与新实例登记互斥。
+_lifecycle_lock = threading.Lock()
+_instances = weakref.WeakValueDictionary()
+
+
+def register_instance(host):
+    token = object()
+    with _lifecycle_lock:
+        _instances[token] = host
+    return token
+
+
+def _trim_heap():
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        import ctypes
+
+        trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
+        if trim is not None:
+            trim.argtypes = [ctypes.c_size_t]
+            trim.restype = ctypes.c_int
+            return trim(0)
+    except Exception as exc:
+        logger.debug("[sdjk] malloc_trim 跳过 %s", type(exc).__name__)
+    return None
+
+
+def _clear_shared():
+    # 只访问本插件已加载模块。装饰器持有的源表和派生索引一起失效。
+    prefix = __package__ + "."
+    for name, module in tuple(sys.modules.items()):
+        if not name.startswith(prefix) or module is None:
+            continue
+        try:
+            reset = getattr(module, "_release_cached_data", None)
+            if reset:
+                reset()
+            for fn in tuple(vars(module).values()):
+                if (
+                    callable(fn)
+                    and getattr(fn, "__module__", None) == name
+                    and hasattr(fn, "cache_clear")
+                ):
+                    fn.cache_clear()
+        except Exception as exc:
+            logger.warning("[sdjk] 缓存释放失败 %s %s", name, type(exc).__name__)
+
+
+def release_instance(host, token):
+    import gc
+
+    with _lifecycle_lock:
+        if _instances.get(token) is not host:
+            return
+        del _instances[token]
+        if _instances:
+            return
+        started = time.monotonic()
+        _clear_shared()
+    collected = gc.collect()
+    trimmed = _trim_heap()
+    logger.debug(
+        "[sdjk] 卸载回收 %d，trim=%s，耗时 %.1f ms",
+        collected,
+        trimmed,
+        (time.monotonic() - started) * 1000,
+    )

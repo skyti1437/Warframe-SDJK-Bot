@@ -4594,6 +4594,7 @@ async def t_public_source_transport():
     address = "8.8.8.8"
     public = "data-source.example"
     mixed = "mixed-source.example"
+    contexts = []
     dns_calls, connections, tls_names, sent = [], [], [], []
     responses = deque(
         json.dumps(payload).encode()
@@ -4614,6 +4615,7 @@ async def t_public_source_transport():
             return f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n".encode() + payload
 
         async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            contexts.append(ssl_context)
             tls_names.append(server_hostname)
             return self
 
@@ -4655,6 +4657,12 @@ async def t_public_source_transport():
                 f"{source}/sale", {"name": "Lex", "category": "secondary"}
             )
             assert sale.row.positive == "CC"
+            check(
+                "公网独立连接池复用校验上下文",
+                len(contexts) == 4
+                and len({id(ctx) for ctx in contexts}) == 1
+                and contexts[0].check_hostname,
+            )
             assert not responses
             assert dns_calls == [(public, 8443)] * 4
             assert connections == [(address, 8443)] * 4
@@ -5166,4 +5174,12 @@ async def t_httpx_request_log_isolation():
 
 
 if __name__ == "__main__":
+    for old, new in [
+        ("Alator (Mars)", "暗猎区"),
+        ("Odin（水星）", "奥丁号"),
+        ("Akkad (Eris)", "Akkad（死之阋神星）"),
+        ("Xini（阋神星）", "Xini (Eris Mortem)"),
+    ]:
+        key = WarframeClient._community_node_key(old)
+        check(old + " 社区反查", bool(key) and key == WarframeClient._community_node_key(new))
     asyncio.run(main())

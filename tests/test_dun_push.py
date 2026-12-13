@@ -151,6 +151,15 @@ NODES = {
 TIERS = {"tierBuckets": {"A+": ["nodeA"], "S": []}}
 
 
+_legacy = {"SolNode94": {"nameZh": "Apollodorus", "systemNameZh": "水星"}}
+_real = arbi.slot(dict(SCHED, nodes=["SolNode94", "nodeB"]), _legacy, {})
+check(
+    "仲裁推送与卡面优先使用 DE 节点",
+    _real["node"] == "阿波罗多罗斯号"
+    and arbi.node_cells(_legacy, "SolNode94", {})[0] == "阿波罗多罗斯号（水星）",
+)
+
+
 class StubClient:
     """只实现蹲点采集用到的方法（其余类型不在本测试的订阅里）。"""
 

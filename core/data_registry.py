@@ -342,7 +342,7 @@ REGISTRY: dict[str, dict] = {
     "de/nodes_en.json": _e(
         "names_zh",
         "build_de_data.py",
-        "DE ExportRegions + dict.en",
+        "DE ExportRegions + dict.en，45.0.2 双语 ExportRegions 定向覆盖节点和星区名称",
         readers=["core/de_worldstate.py"],
         risk="medium",
     ),
@@ -444,7 +444,7 @@ REGISTRY: dict[str, dict] = {
     "de/nodes_zh.json": _e(
         "names_zh",
         "build_de_data.py",
-        "DE ExportRegions + dict.zh",
+        "DE ExportRegions + dict.zh，45.0.2 双语 ExportRegions 定向覆盖节点和星区名称",
         readers=["core/de_worldstate.py", "core/formatters.py", "core/push.py"],
         risk="medium",
     ),
@@ -1784,3 +1784,9 @@ def _main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(_main())
+
+
+def _release_cached_data():
+    global _FIELD_CACHE, _RUN_CACHE
+    _FIELD_CACHE = {}
+    _RUN_CACHE = {}

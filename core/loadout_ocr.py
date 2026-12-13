@@ -5734,3 +5734,9 @@ def card_lines(
 
     lines.append(ui("scan.card_lines.mod_ranks_checked_against_upgrade_pips"))
     return limit_notes(lines)
+
+
+def _release_cached_data():
+    global _payload, _incarnon_cache, _incarnon_forms_cache, _lich_keys_cache
+    _payload = {}
+    _incarnon_cache = _incarnon_forms_cache = _lich_keys_cache = None

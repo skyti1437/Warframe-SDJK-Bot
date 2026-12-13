@@ -164,6 +164,14 @@ _VCA = _fix("Circulus（月球）", "虚空覆涌", "Omnia")
 _HARD_CAP = _fix("V（火星）", "捕获", hard=True)
 _STORM = _fix("虚天神殿（地球比邻星域）", "", "Neo", storm=True)
 
+for shown, terms in [
+    ("Alator（火星）", ("暗猎区", "Alator")),
+    ("Odin（水星）", ("奥丁号", "Odin")),
+    ("Xini（阋神星）", ("Eris Mortem", "死之阋神星")),
+    ("Akkad (Eris Mortem)", ("阋神星", "Eris")),
+]:
+    for query in terms:
+        check(f"{shown} 无键跨语筛选 {query}", parse_fissure_filter(query).match({"node": shown}))
 check("玩家报障规则「捕获」能命中捕获裂隙", parse_fissure_filter("捕获").match(_CAP))
 _VOID_CAP = _fix("Ukko（虚空）", "捕获", "Meso")
 check(

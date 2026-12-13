@@ -2388,16 +2388,7 @@ def _weapon_stat_text(zh, en, stat):
 
 
 def damage_type_label(kind):
-    api_kind = {
-        "electricity": "ELECTRICITY",
-        "toxin": "POISON",
-        "blast": "EXPLOSION",
-        "heat": "FIRE",
-        "cold": "FREEZE",
-        "void": "RADIANT",
-        "tau": "SENTIENT",
-    }.get(kind, kind.upper())
-    return language_term(f"/Lotus/Language/Game/DT_{api_kind}_NoIcon").text
+    return dc._ty(kind)
 
 
 def _tc_weapon_panel(stats, *, melee):

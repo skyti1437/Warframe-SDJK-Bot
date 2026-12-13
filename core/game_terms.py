@@ -491,3 +491,7 @@ def tc_query_english(query: str) -> str:
     if not names and alias:
         return alias
     return next(iter(names)) if len(names) == 1 else query
+
+
+def _release_cached_data():
+    _LOCALE_NAME_INDEXES.clear()

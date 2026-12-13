@@ -178,7 +178,7 @@ check(
     and asset_meta["readers"] == ["core/asset_packs.py"],
 )
 check(
-    "资产清单登记四个正式包、繁中三个版本及对应发行地址",
+    "资产清单登记四种资产包的八个版本及对应发行地址",
     {key: desc.download_urls for key, desc in asset_descriptors.items()}
     == {
         (pack, version): (f"{AP.OFFICIAL_BASE}/{release}/{pack}-{version}.zip",)
@@ -189,6 +189,8 @@ check(
             ("locale-tc", "1.0.1", "assets-v1.1.1"),
             ("locale-tc", "1.1.0", "assets-v1.2.0"),
             ("fonts-tc", "1.0.0", "assets-v1.1.0"),
+            ("wiki-intro", "1.0.1", "assets-v1.2.1"),
+            ("locale-tc", "1.1.1", "assets-v1.2.1"),
         )
     },
 )

@@ -406,5 +406,141 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(seen[1], loop_thread)
 
 
+class ReloadMemoryTests(unittest.IsolatedAsyncioTestCase):
+    def host(self):
+        host = object.__new__(plugin.WarframeSDJK)
+        host.push = SimpleNamespace(stop=AsyncMock())
+        host.client = SimpleNamespace(close=AsyncMock())
+        host._generation = plugin.plugin_cache.register_instance(host)
+        host._active_requests = set()
+        return host
+
+    async def test_last_generation_and_repeated_cold_load(self):
+        from core import de_worldstate, drops, tents
+        import weakref
+        import tracemalloc
+
+        lifecycle = plugin.plugin_cache
+        if not tracemalloc.is_tracing():
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+        refs = []
+        sizes = []
+        with patch.object(lifecycle, "_trim_heap") as trim:
+            for idx in range(5):
+                old, current = self.host(), self.host()
+                refs.append(weakref.ref(old))
+                await asyncio.to_thread(damage_calc.warmup)
+                self.assertTrue(de_worldstate.nodes_zh())
+                self.assertTrue(drops.relic_tables()[0])
+                self.assertEqual(len(tents.fornax_bounties(96706)), 16)
+                if idx == 0:
+                    self.assertTrue(await asyncio.to_thread(search._index))
+                await old.terminate()
+                self.assertTrue(damage_calc._cache)
+                del old
+                await asyncio.gather(current.terminate(), current.terminate())
+                current.client.close.assert_awaited_once()
+                self.assertFalse(damage_calc._cache)
+                self.assertFalse(paths._JSON_CACHE)
+                self.assertEqual(search._index.cache_info().currsize, 0)
+                self.assertEqual(trim.call_count, idx + 1)
+                sizes.append(tracemalloc.get_traced_memory()[0])
+            self.assertTrue(all(ref() is None for ref in refs), sizes)
+
+    async def test_drain_before_cleanup(self):
+        host = self.host()
+        done = asyncio.get_running_loop().create_future()
+        host._active_requests.add(done)
+        rendered = asyncio.Event()
+        host._card_render_tasks = {asyncio.create_task(rendered.wait())}
+        host.renderer = SimpleNamespace(release_cached_data=lambda: setattr(host, "released", True))
+        await host.terminate()
+        self.assertFalse(hasattr(host, "released"))
+        host._active_requests.remove(done)
+        done.set_result(None)
+        rendered.set()
+        await host._release_task
+        self.assertTrue(host.released)
+
+    async def test_warm_thread_and_caller_cancellation(self):
+        host = self.host()
+        gate = WorkerGate()
+        host._warm_task = asyncio.create_task(asyncio.to_thread(gate.wait))
+        await gate.entered.wait()
+        caller = asyncio.create_task(host.terminate())
+        await asyncio.sleep(0)
+        caller.cancel()
+        gate.release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await caller
+        self.assertFalse(host._warm_task.cancelled())
+        host.client.close.assert_awaited_once()
+
+    def test_optional_trim(self):
+        import ctypes
+        from unittest.mock import Mock
+
+        lifecycle = plugin.plugin_cache
+        with patch.object(sys, "platform", "linux"), patch.object(ctypes, "CDLL") as libc:
+            trim = Mock(return_value=1)
+            libc.return_value = SimpleNamespace(malloc_trim=trim)
+            self.assertEqual(lifecycle._trim_heap(), 1)
+            trim.assert_called_once_with(0)
+            libc.return_value = SimpleNamespace()
+            self.assertIsNone(lifecycle._trim_heap())
+            libc.side_effect = OSError
+            self.assertIsNone(lifecycle._trim_heap())
+        with patch.object(sys, "platform", "darwin"), patch.object(ctypes, "CDLL") as libc:
+            self.assertIsNone(lifecycle._trim_heap())
+            libc.assert_not_called()
+
+    async def test_late_release_and_isolated_failure(self):
+        host = self.host()
+        gate = asyncio.Event()
+        host._warm_task = asyncio.create_task(gate.wait())
+        wait = asyncio.wait
+
+        async def short(tasks, **kw):
+            return await wait(tasks, timeout=0.05)
+
+        with patch.object(asyncio, "wait", short):
+            await host.terminate()
+        self.assertFalse(host._release_task.done())
+        current = self.host()
+        gate.set()
+        await host._release_task
+        with (
+            patch.object(matching, "_release_cached_data", side_effect=ValueError),
+            patch.object(paths, "_release_cached_data") as clear,
+        ):
+            await current.terminate()
+            clear.assert_called_once()
+
+    async def test_ssl_single_flight(self):
+        api_client._clear_ssl_contexts()
+        self.addCleanup(api_client._clear_ssl_contexts)
+        gate = WorkerGate()
+        create = httpx.create_ssl_context
+
+        def cold(**kwargs):
+            gate.wait()
+            return create(**kwargs)
+
+        with patch.object(httpx, "create_ssl_context", side_effect=cold) as init:
+            requests = asyncio.gather(*(api_client._public_ssl_context() for _ in range(8)))
+            await gate.heartbeat()
+            contexts = await requests
+            self.assertTrue(all(ctx is contexts[0] for ctx in contexts))
+            init.assert_called_once_with(verify=True, trust_env=True)
+        self.assertIsNot(api_client._get_ssl_context(False), contexts[0])
+        with patch.dict(os.environ, {"SSL_CERT_FILE": "invalid-test-path"}):
+            with self.assertRaises(OSError):
+                await api_client._public_ssl_context()
+        self.assertIs(await api_client._public_ssl_context(), contexts[0])
+        api_client._clear_ssl_contexts()
+        self.assertIsNot(await api_client._public_ssl_context(), contexts[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -224,6 +224,67 @@ check(
 )
 
 # ---------------------------------------------------------------------------
+# 独立单路线算法分别推进 0、30、15 步后的固定向量。
+for seed, expected in {
+    53247: [
+        (112, "TauMayhemHighValueDestructiblesEasyChallenge"),
+        (104, "TauCascadeProtectPillarsChallenge"),
+        (102, "TauKillWithSlotMachineWeaponHardChallenge"),
+        (124, "TauKillEximusVeryHardChallenge"),
+        (102, "TauDestroyDecorationEasyChallenge"),
+        (104, "TauKillWithSlotMachineWeaponChallenge"),
+        (124, "TauCasinoUseSlotMachineHardChallenge"),
+        (112, "TauFastCompleteVeryHardChallenge"),
+    ],
+    98773: [
+        (125, "TauKillEximusEasyChallenge"),
+        (122, "TauKillBlackRainEnemiesChallenge"),
+        (120, "TauDestroyDecorationHardChallenge"),
+        (113, "TauKillWithSlotMachineWeaponVeryHardChallenge"),
+        (121, "TauKillBlackRainEnemiesEasyChallenge"),
+        (103, "TauAssassinationFastCompleteChallenge"),
+        (105, "TauKillEximusHardChallenge"),
+        (123, "TauFastCompleteVeryHardChallenge"),
+        (112, "TauKillWithSlotMachineWeaponEasyChallenge"),
+        (104, "TauCascadeProtectPillarsChallenge"),
+        (124, "TauDestroyDecorationHardChallenge"),
+        (102, "TauAssassinationFastCompleteVeryHardChallenge"),
+        (112, "TauCasinoUseSlotMachineEasyChallenge"),
+        (124, "TauDestroyDecorationChallenge"),
+        (104, "TauKillWithSlotMachineWeaponHardChallenge"),
+        (102, "TauKillBlackRainEnemiesVeryHardChallenge"),
+    ],
+    96706: [
+        (122, "TauDestroyDecorationEasyChallenge"),
+        (113, "TauCasinoUseSlotMachineChallenge"),
+        (125, "TauKillBlackRainEnemiesHardChallenge"),
+        (120, "TauFastCompleteVeryHardChallenge"),
+        (123, "TauCasinoUseSlotMachineEasyChallenge"),
+        (121, "TauRacketKillThievesChallenge"),
+        (103, "TauKillBlackRainEnemiesHardChallenge"),
+        (105, "TauKillEximusVeryHardChallenge"),
+        (104, "TauDestroyDecorationEasyChallenge"),
+        (102, "TauAssassinationFastCompleteChallenge"),
+        (112, "TauCasinoUseSlotMachineHardChallenge"),
+        (124, "TauKillWithSlotMachineWeaponVeryHardChallenge"),
+        (102, "TauKillBlackRainEnemiesEasyChallenge"),
+        (104, "TauCasinoUseSlotMachineChallenge"),
+        (112, "TauFastCompleteHardChallenge"),
+        (124, "TauKillWithSlotMachineWeaponVeryHardChallenge"),
+    ],
+}.items():
+    rows = tents.fornax_bounties(seed)
+    check(
+        f"{seed} 双路线复用 12 档",
+        len(rows) == 16
+        and [r.get("route") for r in rows] == [None] * 8 + [1] * 4 + [2] * 4
+        and len({r["pool_tier"] for r in rows}) == 12,
+    )
+    check(
+        f"{seed} 逐档节点和完整挑战路径",
+        [(r["node"], r["challenge"]) for r in rows[-len(expected) :]]
+        == [(f"TauNode{node}", "/Lotus/Types/Challenges/Tau/" + name) for node, name in expected],
+    )
 if FAILED:
     print(f"\n{len(FAILED)} FAILED: {FAILED}")
     sys.exit(1)

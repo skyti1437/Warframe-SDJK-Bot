@@ -2254,6 +2254,33 @@ def _u45_tau_and_data_updates():
         a = dc.find_arcane(arc_q)
         check(f"U45 新赋能 {arc_q}", a is not None, repr(a))
 
+    from core import portable_riven
+    from unittest.mock import patch
+
+    darkshot = dc.find_arcane("主要·影击")
+    # 45.0.2 发行说明 portable-rust-e2aef55bf17e5ade，按实测全等级固定 4 秒。
+    engine_seconds = (4, 4, 4, 4, 4, 4)
+    check(
+        "Primary Darkshot 官方满级 24s，独立引擎全等级按实测 4s 模拟",
+        darkshot["name"] == "Primary Darkshot"
+        and "24 seconds" in darkshot["effects"]["conditional"][0]
+        and len(darkshot["levels"]) == len(engine_seconds)
+        and all(
+            f"for {duration * (rank + 1)} seconds." in level["conditional"][0]
+            for rank, (level, duration) in enumerate(zip(darkshot["levels"], engine_seconds))
+        ),
+    )
+    for lang, labels in (
+        ("zh", ["束缚", "穿骨", "撕裂"]),
+        ("en", ["Bind", "Marrow", "Rend"]),
+        ("tc", ["束縛", "鑽鑿", "撕裂"]),
+    ):
+        with _i18n.use_lang(lang), patch.object(_i18n, "uses_tc_pack", return_value=lang == "tc"):
+            for labeler in (dc._ty, portable_riven.damage_type_label):
+                check(
+                    lang + " " + labeler.__name__ + " Tau 复合元素",
+                    [labeler(k) for k in ("tau_impact", "tau_puncture", "tau_slash")] == labels,
+                )
     # 4. Tau-物理复合规则（对齐 wfsim 29e9957b8）
     base_ips = {"impact": 20.0, "puncture": 30.0, "slash": 50.0}
     spec_pure_tau, _ = dc.parse_args(["Braton", "感知弹壳"])

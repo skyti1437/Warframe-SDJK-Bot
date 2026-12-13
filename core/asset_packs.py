@@ -867,6 +867,12 @@ class AssetPackManager:
             latest[desc.pack_id] = desc
         return latest
 
+    def release_cached_data(self):
+        with self._snapshot_lock:
+            self._snapshot_cache.clear()
+            self._base_cache.clear()
+            self._snapshot_errors.clear()
+
     def locale_catalog(self):
         with self._snapshot_lock:
             self.descriptor_ids("locale")

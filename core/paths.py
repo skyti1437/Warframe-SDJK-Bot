@@ -190,6 +190,12 @@ def table_index(*names: str):
                     sources = current
                 return result
 
+        def clear():
+            nonlocal sources, result
+            with lock:
+                sources = result = None
+
+        get.cache_clear = clear
         return get
 
     return decorate
@@ -249,3 +255,9 @@ __all__ = [
     "table_section",
     "table_index",
 ]
+
+
+def _release_cached_data():
+    global _JSON_CACHE, _RUN_JSON_OK
+    _JSON_CACHE = {}
+    _RUN_JSON_OK = {}

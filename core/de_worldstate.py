@@ -139,8 +139,29 @@ def path_table_index(*names: str, localized: bool = False):
     return decorate
 
 
+# ExportRegions 的索引与 ExportFactions 的旧索引在 10、11 处不同。
+_REGION_ENEMIES = {
+    0: "Grineer",
+    1: "Corpus",
+    2: "Infested",
+    3: "Orokin",
+    5: "Sentient",
+    7: "The Murmur",
+    8: "Scaldra",
+    9: "Techrot",
+    10: "Sump Dazannah",
+    11: "Fornax Drowners",
+    12: "Duviri",
+}
+
+
 def sol_node(key: str) -> dict:
-    return (_load("solNodes.json") or {}).get(key) or {}
+    row = (_load("solNodes.json") or {}).get(key) or {}
+    if not row.get("enemy"):
+        index = nodes_zh().get(key, {}).get("factionIndex")
+        if enemy := _REGION_ENEMIES.get(index):
+            return {**row, "enemy": enemy}
+    return row
 
 
 def nodes_zh() -> dict:
@@ -152,13 +173,17 @@ def nodes_zh() -> dict:
 def node_display_keys(english, chinese) -> dict[str, str]:
     """按官方中英全名和星区反查节点键。"""
     out = {}
-    for table in (english, chinese):
-        if not isinstance(table, dict):
-            continue
-        for key, info in table.items():
-            if isinstance(info, dict) and info.get("name") and info.get("system"):
-                shown = f"{info['name']} ({info['system']})"
-                out.setdefault(shown.casefold(), key)
+    english, chinese = english or {}, chinese or {}
+    for key in dict.fromkeys((*english, *chinese)):
+        rows = [t.get(key) or {} for t in (english, chinese)]
+        systems = {r.get("system") for r in rows}
+        if "Eris Mortem" in systems:
+            systems.update(("Eris", "阋神星"))
+        for row in rows:
+            if name := row.get("name"):
+                for system in systems:
+                    if system:
+                        out.setdefault(f"{name} ({system})".casefold(), key)
     return out
 
 
@@ -234,6 +259,8 @@ def node_key_of(mission: str, planet: str) -> str:
     want_node = _PLANET_RE.sub("", mission).strip().lower()  # 去掉 "(Unconfirmed)" 之类注解
     want_node = want_node.replace("-", " ")  # E-Prime == E Prime
     want_planet = (planet or "").strip().lower()
+    if want_planet == "eris mortem":
+        want_planet = "eris"
     table = _load("solNodes.json") or {}
     indexed = _sol_node_index(table)
     if indexed is not None:
@@ -617,6 +644,29 @@ def _blueprint_synth(path: str) -> Optional[str]:
     return None
 
 
+def warframe_blueprint(path: str, *, lookup=True) -> Optional[str]:
+    """总图缺键时按同系列部件反查战甲名，兼容带独立子目录的配方。"""
+    key = _STRIP_STORE.sub("", path).casefold()
+    root = "/lotus/types/recipes/warframerecipes/"
+    if not key.startswith(root) or not key.endswith("blueprint"):
+        return None
+    if lookup and (direct := term(path, "name")).resolved_locale == i18n.current_lang():
+        return direct.text
+    stem = key[len(root) : -len("blueprint")]
+    names = _load("name_zh.json")
+    for prefix in (stem, f"{stem}/{stem}"):
+        for part, zh, en in (
+            ("chassis", "机体", " Chassis"),
+            ("helmet", "头部神经光元", " Neuroptics"),
+            ("systems", "系统", " Systems"),
+        ):
+            name = names.get(root + prefix + part + "component", "")
+            suffix = en if i18n.is_en() else zh
+            if name.endswith(suffix) and (frame := name.removesuffix(suffix).strip()):
+                return frame + " " + ui("item.blueprint_suffix").strip()
+    return None
+
+
 def item_name_opt_ex(path: str) -> tuple[Optional[str], bool]:
     """同 :func:`item_name_opt`，另给「是否合成译名（非游戏内原文）」标记。
 
@@ -626,6 +676,11 @@ def item_name_opt_ex(path: str) -> tuple[Optional[str], bool]:
         return (None, False)
     if path.casefold().endswith(_ITEM_BLUEPRINT_MARK.casefold()):
         key = _STRIP_STORE.sub("", path).casefold()
+        if key.startswith("/lotus/types/recipes/warframerecipes/"):
+            if (direct := term(path, "name")).resolved_locale == i18n.current_lang():
+                return direct.text, False
+            if name := warframe_blueprint(path, lookup=False):
+                return name, True
         if key.startswith("/lotus/language/"):
             resolved = language_term(path)
             return (resolved.text if resolved.resolved_locale else None, False)
@@ -934,7 +989,7 @@ PLANET_CN = {
     "Neptune": "海王星",
     "Pluto": "冥王星",
     "Sedna": "赛德娜",
-    "Eris": "阋神星",
+    "Eris": "死之阋神星",
     "Deimos": "火卫二",
     "Lua": "月球",
     "Void": "虚空",
@@ -993,7 +1048,14 @@ _REGION_LANGUAGE_KEYS = {
     "Dojo": "Locations/Dojo",
     "Sanctuary": "Locations/RelayStationSanctuary",
 }
-_REGION_ALIASES = {"Veil": "Veil Proxima", "Sanctum": "Sanctum Anatomica", "FORNAX": "Fornax"}
+_REGION_ALIASES = {
+    "Eris": "Eris Mortem",
+    "阋神星": "Eris Mortem",
+    "死之阋神星": "Eris Mortem",
+    "Veil": "Veil Proxima",
+    "Sanctum": "Sanctum Anatomica",
+    "FORNAX": "Fornax",
+}
 _REGION_DISPLAY_ZH = {
     "Höllvania": "霍瓦尼亚",
     "Sanctum": "解剖圣所",
@@ -1016,6 +1078,8 @@ _REGION_DISPLAY_ZH = {
 
 def planet_name(planet_en: str) -> str:
     """通过显式区域身份显示星区，保留既有简中别名。"""
+    if planet_en == "Eris":
+        planet_en = "Eris Mortem"
     if i18n.uses_tc_pack() and (
         key := _REGION_LANGUAGE_KEYS.get(_REGION_ALIASES.get(planet_en, planet_en))
     ):
@@ -1812,10 +1876,15 @@ _EVENT_TEXT_ZH = {
 }
 
 
-def _credits_asset(path):
+def _credits_asset(path, *, alert=False):
     if "/types/pickups/credits/" in path.casefold():
         if match := _CREDIT_PATH.fullmatch(path.rstrip("/").rsplit("/", 1)[-1]):
-            return credits_text(int(match[1].replace(",", "")))
+            amount = int(match[1].replace(",", ""))
+            if alert:
+                from .formatters import format_currency
+
+                return format_currency("credits", amount, "alert")
+            return credits_text(amount)
     return ""
 
 
@@ -1858,7 +1927,11 @@ def tc_alert_rewards(reward: dict) -> list[str]:
     counts = reward.get("counts") or []
     for index, path in enumerate(reward.get("items") or []):
         result = term(path, "name")
-        name = _credits_asset(path) or (result.text if result.resolved_locale else _prettify(path))
+        name = (
+            _credits_asset(path, alert=True)
+            or warframe_blueprint(path)
+            or (result.text if result.resolved_locale else _prettify(path))
+        )
         count = counts[index] if index < len(counts) else 1
         names.append(f"{name} ×{count}" if count > 1 else name)
     return names
@@ -4782,3 +4855,8 @@ def next_update_ms(raw: dict, bundle: dict, now_ms: int) -> Optional[int]:
                         _ms(row.get(field)) for field in ("Activation", "Expiry", "GracePeriod")
                     )
     return min((v for v in edges if v is not None and v > now_ms), default=None)
+
+
+def _release_cached_data():
+    global _SOL_NODE_INDEX
+    _SOL_NODE_INDEX = None
