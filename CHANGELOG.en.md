@@ -6,6 +6,14 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.7
+
+**Fornax Dual-Route Fix, 45.0.2 Star-Chart Factions & Alerts, and 45.0.2 TC / Wiki Asset Pack Updates**
+
+- **Fornax Bounties & Compact Chip Counts**: Fixed Fornax hub rotation offsets and added dual-route display for **Lastbloom Lounge** (Direct / Chained), while keeping the 5.5-minute speedrun objective intact. Large bounty pool quantities (such as Fornax Chips) now display compactly (`100K × Chips` / `65K × Chips`, `10万 × 筹码`, `10萬 × 籌碼幣`).
+- **45.0.2 Star-Chart Nodes, Fissure Factions & Alerts**: Refreshed official node names for Mars, Mercury, and `Eris Mortem` (with old and community name lookup compatibility across fissures and arbitration). Restored missing fissure factions across 29 star-chart nodes (Fornax `Fornax Drowners`, Perita `Sump Dazannah`, Höllvania `Scaldra` / `Techrot`, Dark Refractory, and Earth `Saya's Visions`). Added universal Warframe blueprint recipe resolution (fixing `Caliban Blueprint` and 120+ Warframe main blueprints showing as uncataloged) and compact alert credits (`10K cr` / `1万现金` / `1萬現金`).
+- **45.0.2 Asset Packs & Drop Table Sync**: Added `45.0.2`-compatible Traditional Chinese locale pack `1.1.1` and Wiki intro pack `1.0.1` (`assets-v1.2.1`), resolving all 12 missing Fornax TC reward names and official Tau compound element labels (`束縛` / `鑽鑿` / `撕裂`)—existing pack users can update directly from the asset panel or automatic updates. Refreshed official DE drop tables (`10 December, 2026`) and improved resource cleanup on plugin hot-reload.
+
 ## v1.4.6
 
 **Update 45.0.2 Hotfix & Data Sync, Tau-Physical Coalescing, and Automatic Engine Upgrades**
