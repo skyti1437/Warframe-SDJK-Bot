@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "published_at": "2026-12-13T00:12:20+00:00",
+ "published_at": "2026-12-14T03:05:26+00:00",
  "source": "wiki《Reset》页，经插件在有 FlareSolverr 的机器上抓取后发布；快照时间 2026-12-13T00:12:20+00:00",
  "license_note": "数据来自 wiki.warframe.com（CC BY-NC-SA 3.0）；Warframe 相关内容版权归 Digital Extremes 所有，本仓库仅供查询。",
  "tenet": {
@@ -39,44 +39,44 @@
   ]
  },
  "coda": {
-  "snapshot": "2026-12-10T08:12:56+00:00",
+  "snapshot": "2026-12-14T03:05:26+00:00",
   "batch": "B",
   "items": [
    {
     "en": "Coda Bassocyst",
     "cn": "终幕·低音爆囊",
-    "element": "Cold",
-    "bonus": 46.3
+    "element": "Impact",
+    "bonus": 29.3
    },
    {
     "en": "Coda Bubonico",
     "cn": "终幕·横痃重炮",
-    "element": "Impact",
-    "bonus": 28.8
+    "element": "Cold",
+    "bonus": 31.4
    },
    {
     "en": "Coda Synapse",
     "cn": "终幕·突触生化枪",
-    "element": "Heat",
-    "bonus": 30.8
+    "element": "Cold",
+    "bonus": 25.6
    },
    {
     "en": "Coda Tysis",
     "cn": "终幕·啐沫者",
     "element": "Electricity",
-    "bonus": 39.0
+    "bonus": 25.1
    },
    {
     "en": "Coda Caustacyst",
     "cn": "终幕·灼蚀变体镰",
-    "element": "Impact",
-    "bonus": 25.1
+    "element": "Magnetic",
+    "bonus": 26.6
    },
    {
     "en": "Coda Hirudo",
     "cn": "终幕·蚂蟥",
-    "element": "Radiation",
-    "bonus": 31.4
+    "element": "Cold",
+    "bonus": 25.2
    },
    {
     "en": "Coda Pathocyst",
