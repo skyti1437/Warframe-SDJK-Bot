@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "published_at": "2026-12-17T00:38:35+00:00",
+ "published_at": "2026-12-18T08:25:11+00:00",
  "source": "wiki《Reset》页，经插件在有 FlareSolverr 的机器上抓取后发布；快照时间 2026-12-17T00:38:35+00:00",
  "license_note": "数据来自 wiki.warframe.com（CC BY-NC-SA 3.0）；Warframe 相关内容版权归 Digital Extremes 所有，本仓库仅供查询。",
  "tenet": {
@@ -39,50 +39,50 @@
   ]
  },
  "coda": {
-  "snapshot": "2026-12-14T03:05:26+00:00",
+  "snapshot": "2026-12-18T08:25:11+00:00",
   "batch": "A",
   "items": [
    {
     "en": "Coda Hema",
     "cn": "终幕·血肢",
-    "element": "Cold",
-    "bonus": 25.1
+    "element": "Magnetic",
+    "bonus": 26.5
    },
    {
     "en": "Coda Sporothrix",
     "cn": "终幕·孢丝感染枪",
-    "element": "Toxin",
-    "bonus": 45.6
+    "element": "Heat",
+    "bonus": 25.1
    },
    {
     "en": "Coda Catabolyst",
     "cn": "终幕·异化者",
-    "element": "Toxin",
-    "bonus": 30.7
+    "element": "Cold",
+    "bonus": 25.1
    },
    {
     "en": "Coda Pox",
     "cn": "终幕·脓痘",
-    "element": "Electricity",
-    "bonus": 27.8
+    "element": "Radiation",
+    "bonus": 31.9
    },
    {
     "en": "Dual Coda Torxica",
     "cn": "终幕·孢蚀双枪",
-    "element": "Cold",
-    "bonus": 28.2
+    "element": "Heat",
+    "bonus": 31.9
    },
    {
     "en": "Coda Mire",
     "cn": "终幕·米尔",
-    "element": "Heat",
-    "bonus": 42.8
+    "element": "Toxin",
+    "bonus": 57.9
    },
    {
     "en": "Coda Motovore",
     "cn": "终幕·噬轮",
-    "element": "Cold",
-    "bonus": 25.2
+    "element": "Electricity",
+    "bonus": 30.0
    }
   ]
  }
