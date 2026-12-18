@@ -10284,6 +10284,60 @@ const assert = require("node:assert/strict");
 const [body, source, replies] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const attrPattern = /\[([\w-]+)(?:="?([^"\]]*)"?)?\]/g;
 const noop = () => {};
+const selectorCache = new Map();
+function compileTerm(term) {
+  const attrs = [...term.matchAll(attrPattern)].map(([, key, value]) => [key, value]);
+  const name = term.replace(attrPattern, "");
+  assert.match(name, /^(?:[\w-]+)?(?:[.#:][\w-]+)*$/, term);
+  const tag = name.match(/^[\w-]+/)?.[0] || "";
+  const checks = [...name.matchAll(/([.#:])([\w-]+)/g)].map(([, type, value]) => {
+    if (type === ":" && value !== "checked") assert.equal(value, "invalid", term);
+    return [type, value];
+  });
+  return {tag, attrs, checks};
+}
+function compileSelector(selector) {
+  let compiled = selectorCache.get(selector);
+  if (compiled) return compiled;
+  compiled = selector.split(",").map(part =>
+    part.trim().split(/\s+/).map(tok => (tok === ">" ? ">" : compileTerm(tok)))
+  );
+  selectorCache.set(selector, compiled);
+  return compiled;
+}
+function matchTerm(node, term) {
+  if (!node?.tag) return false;
+  if (term.tag && term.tag !== node.tag) return false;
+  for (const [key, value] of term.attrs) {
+    const actual = node.getAttribute(key);
+    if (actual === null || (value !== undefined && value !== actual)) return false;
+  }
+  for (const [type, value] of term.checks) {
+    if (type === ".") {
+      if (!node.classList.contains(value)) return false;
+    } else if (type === "#") {
+      if (node.id !== value) return false;
+    } else if (value === "checked") {
+      if (!node.checked) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+function matchChain(node, parts, index) {
+  if (!matchTerm(node, parts[index])) return false;
+  if (!index) return true;
+  if (parts[index - 1] === ">") return matchChain(node.parentElement, parts, index - 2);
+  for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+    if (matchChain(parent, parts, index - 1)) return true;
+  }
+  return false;
+}
+function matchCompiled(node, compiled) {
+  for (const parts of compiled) if (matchChain(node, parts, parts.length - 1)) return true;
+  return false;
+}
 class Node {
   static ELEMENT_NODE = 1;
   static TEXT_NODE = 3;
@@ -10353,43 +10407,40 @@ class Node {
     this.parentElement = null;
   }
   matches(selector) {
-    const simple = (node, term) => {
-      if (!node?.tag) return false;
-      for (const [, key, value] of term.matchAll(attrPattern)) {
-        const actual = node.getAttribute(key);
-        if (actual === null || value !== undefined && value !== actual) return false;
-      }
-      const name = term.replace(attrPattern, "");
-      assert.match(name, /^(?:[\w-]+)?(?:[.#:][\w-]+)*$/, term);
-      const tag = name.match(/^[\w-]+/)?.[0];
-      if (tag && tag !== node.tag) return false;
-      return [...name.matchAll(/([.#:])([\w-]+)/g)].every(([, type, value]) => {
-        if (type === ".") return node.classList.contains(value);
-        if (type === "#") return node.id === value;
-        if (value === "checked") return node.checked;
-        assert.equal(value, "invalid", term);
-        return false;
-      });
-    };
-    const chain = (node, parts, index) => {
-      if (!simple(node, parts[index])) return false;
-      if (!index) return true;
-      if (parts[index - 1] === ">") return chain(node.parentElement, parts, index - 2);
-      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-        if (chain(parent, parts, index - 1)) return true;
-      }
-      return false;
-    };
-    return selector.split(",").some(part => {
-      const parts = part.trim().split(/\s+/);
-      return chain(this, parts, parts.length - 1);
-    });
+    return matchCompiled(this, compileSelector(selector));
   }
-  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
+  closest(selector) {
+    const compiled = compileSelector(selector);
+    for (let current = this; current; current = current.parentElement) {
+      if (matchCompiled(current, compiled)) return current;
+    }
+    return null;
+  }
   querySelectorAll(selector) {
-    return this.children.flatMap(node => [...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector)]);
+    const compiled = compileSelector(selector), out = [];
+    const walk = root => {
+      for (const node of root.childNodes) {
+        if (!node.tag) continue;
+        if (matchCompiled(node, compiled)) out.push(node);
+        walk(node);
+      }
+    };
+    walk(this);
+    return out;
   }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+  querySelector(selector) {
+    const compiled = compileSelector(selector);
+    const walk = root => {
+      for (const node of root.childNodes) {
+        if (!node.tag) continue;
+        if (matchCompiled(node, compiled)) return node;
+        const hit = walk(node);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    return walk(this);
+  }
   contains(node) {
     for (let current = node; current; current = current.parentElement) if (this === current) return true;
     return false;
@@ -10783,6 +10834,37 @@ const probe = `
   await testThemeDiscardDuringRelease();
   await testFontPollLifecycle();
   await testFailedFontUploadKeepsSelection();
+  {
+    const root = document.createElement("div");
+    const first = document.createElement("section");
+    first.setAttribute("id", "dup");
+    first.classList.add("box");
+    first.setAttribute("data-k", "a");
+    const child = document.createElement("span");
+    child.classList.add("leaf");
+    first.append(child);
+    const second = document.createElement("section");
+    second.setAttribute("id", "dup");
+    second.classList.add("box");
+    second.setAttribute("data-k", "b");
+    const input = document.createElement("input");
+    input.checked = true;
+    second.append(input);
+    root.append(first, second);
+    for (const sel of [
+      "#dup",
+      "section.box",
+      "section > span.leaf",
+      'section[data-k="b"] input:checked',
+      '.missing, [data-k="b"]',
+      ".nope",
+    ]) {
+      assert.strictEqual(root.querySelector(sel), root.querySelectorAll(sel)[0] ?? null, sel);
+    }
+    first.remove();
+    assert.strictEqual(root.querySelector("#dup"), second);
+    assert.throws(() => root.querySelector("div:unknown-pseudo"));
+  }
   assert.deepEqual([...missed], []);
   console.log("panel-dom-complete");
 `;
@@ -10798,19 +10880,60 @@ new AsyncFunction("assert", "audit", "scan", "settle", "missed", "leaks", "repli
         "url_receipts": payload["url_receipts"],
         "reviewed": payload["dictionary"],
     }
-    proc = subprocess.run(
-        [node, "-e", program],
-        input=json.dumps([parser.body, script, replies], ensure_ascii=False),
-        text=True,
-        capture_output=True,
-        timeout=15,
-        check=False,
-    )
+
+    def _decode_tail(raw):
+        if raw is None:
+            return ""
+        text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+        return text[-2000:]
+
+    try:
+        proc = subprocess.run(
+            [node, "-e", program],
+            input=json.dumps([parser.body, script, replies], ensure_ascii=False),
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        print(
+            "[S4 DOM timeout diagnostic]",
+            f"timeout={exc.timeout}s",
+            f"stdout_tail={_decode_tail(exc.stdout)!r}",
+            f"stderr_tail={_decode_tail(exc.stderr)!r}",
+            file=sys.stderr,
+        )
+        raise
     check(
         "S4 英文无外部语言包：页面文案与异步控件回执",
         proc.returncode == 0 and "panel-dom-complete" in proc.stdout,
         proc.stderr,
     )
+    neg_fail = subprocess.run(
+        [node, "-e", 'process.exitCode = 1; console.error("intentional-fail");'],
+        text=True,
+        capture_output=True,
+        timeout=5,
+        check=False,
+    )
+    check(
+        "S4 探针负例：故意失败退出非零且不含完成标记",
+        neg_fail.returncode != 0 and "panel-dom-complete" not in neg_fail.stdout,
+        neg_fail.stdout + neg_fail.stderr,
+    )
+    timer_timed_out = False
+    try:
+        subprocess.run(
+            [node, "-e", 'console.log("panel-dom-complete"); setInterval(() => {}, 1000);'],
+            text=True,
+            capture_output=True,
+            timeout=0.3,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        timer_timed_out = "panel-dom-complete" in _decode_tail(exc.stdout)
+    check("S4 探针负例：未清理活跃定时器按预期超时而非伪造通过", timer_timed_out)
 
 
 def _web_baseline_observations(payload, rendered):

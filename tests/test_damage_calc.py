@@ -2249,10 +2249,34 @@ def _u45_tau_and_data_updates():
         and ci["effects"]["fire_rate"] == 40.0,
     )
 
-    # 3. 45.0.2 新武器赋能
-    for arc_q in ("主要·影击", "霰弹枪逆转", "次要·英勇", "近战·灾祸"):
+    # 3. 45.0.2–45.0.5 新武器赋能（含 45.0.3 改名与旧名兼容、45.0.4 Shotgun Chipflip 重做）
+    for arc_q in (
+        "主要·影击",
+        "霰弹·逆转",
+        "霰弹枪逆转",
+        "主要·衰变",
+        "主要·衰弱",
+        "次要·英勇",
+        "近战·灾祸",
+    ):
         a = dc.find_arcane(arc_q)
         check(f"U45 新赋能 {arc_q}", a is not None, repr(a))
+    chipflip = dc.find_arcane("霰弹·逆转")
+    check(
+        "Shotgun Chipflip 45.0.4/45.0.5 重做为 +150% 暴率/暴伤 5s（新旧中文名均命中）",
+        chipflip is not None
+        and chipflip["name"] == "Shotgun Chipflip"
+        and chipflip["zh"] == "霰弹·逆转"
+        and dc.find_arcane("霰弹枪逆转", exact=True) == chipflip
+        and "+150% Critical Hit Chance for 5s." in chipflip["effects"]["conditional"][0]
+        and "+150% Critical Hit Damage for 5s" in chipflip["effects"]["conditional"][1]
+        and len(chipflip["levels"]) == 6
+        and all(
+            f"with {8 - rank} pellets: +150% Critical Hit Chance for 5s." in level["conditional"][0]
+            for rank, level in enumerate(chipflip["levels"])
+        ),
+        repr(chipflip),
+    )
 
     from core import portable_riven
     from unittest.mock import patch

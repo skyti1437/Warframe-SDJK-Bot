@@ -307,7 +307,11 @@ def find_arcane(query: str, *, exact: bool = False) -> Optional[dict]:
     if ids := loadout_names.candidates("arcanes", query):
         return pool.get(ids[0].lower()) if len(ids) == 1 else None
     for rec in pool.values():
-        if q == _norm(rec.get("zh")) or q == _norm(rec.get("name")):
+        if (
+            q == _norm(rec.get("zh"))
+            or q == _norm(rec.get("name"))
+            or any(q == _norm(alias) for alias in (rec.get("aliases") or ()))
+        ):
             return rec
     if hit := _tc_equipment(query, pool):
         return hit

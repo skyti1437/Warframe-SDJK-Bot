@@ -1413,7 +1413,10 @@
   },
   "primary debilitate": {
    "name": "Primary Debilitate",
-   "zh": "主要·衰弱",
+   "zh": "主要·衰变",
+   "aliases": [
+    "主要·衰弱"
+   ],
    "type": "Primary Arcane",
    "rarity": "Rare",
    "max_rank": 5,
@@ -2493,55 +2496,58 @@
   },
   "shotgun chipflip": {
    "name": "Shotgun Chipflip",
-   "zh": "霰弹枪逆转",
+   "zh": "霰弹·逆转",
+   "aliases": [
+    "霰弹枪逆转"
+   ],
    "type": "Primary Arcane",
    "rarity": "Rare",
    "max_rank": 5,
    "effects": {
     "conditional": [
-     "Weak Point hits with 3 pellets: +200% Non-Weak Point Status Chance for 4s.",
-     "Non-Weak Point hits with 3 pellets: +200% Weak Point Damage for 4s"
+     "Weak Point hits with 3 pellets: +150% Critical Hit Chance for 5s.",
+     "Non-Weak Point hits with 3 pellets: +150% Critical Hit Damage for 5s"
     ]
    },
    "levels": [
     {
      "conditional": [
-      "Weak Point hits with 8 pellets: +200% Non-Weak Point Status Chance for 4s.",
-      "Non-Weak Point hits with 8 pellets: +200% Weak Point Damage for 4s"
+      "Weak Point hits with 8 pellets: +150% Critical Hit Chance for 5s.",
+      "Non-Weak Point hits with 8 pellets: +150% Critical Hit Damage for 5s"
      ]
     },
     {
      "conditional": [
-      "Weak Point hits with 7 pellets: +200% Non-Weak Point Status Chance for 4s.",
-      "Non-Weak Point hits with 7 pellets: +200% Weak Point Damage for 4s"
+      "Weak Point hits with 7 pellets: +150% Critical Hit Chance for 5s.",
+      "Non-Weak Point hits with 7 pellets: +150% Critical Hit Damage for 5s"
      ]
     },
     {
      "conditional": [
-      "Weak Point hits with 6 pellets: +200% Non-Weak Point Status Chance for 4s.",
-      "Non-Weak Point hits with 6 pellets: +200% Weak Point Damage for 4s"
+      "Weak Point hits with 6 pellets: +150% Critical Hit Chance for 5s.",
+      "Non-Weak Point hits with 6 pellets: +150% Critical Hit Damage for 5s"
      ]
     },
     {
      "conditional": [
-      "Weak Point hits with 5 pellets: +200% Non-Weak Point Status Chance for 4s.",
-      "Non-Weak Point hits with 5 pellets: +200% Weak Point Damage for 4s"
+      "Weak Point hits with 5 pellets: +150% Critical Hit Chance for 5s.",
+      "Non-Weak Point hits with 5 pellets: +150% Critical Hit Damage for 5s"
      ]
     },
     {
      "conditional": [
-      "Weak Point hits with 4 pellets: +200% Non-Weak Point Status Chance for 4s.",
-      "Non-Weak Point hits with 4 pellets: +200% Weak Point Damage for 4s"
+      "Weak Point hits with 4 pellets: +150% Critical Hit Chance for 5s.",
+      "Non-Weak Point hits with 4 pellets: +150% Critical Hit Damage for 5s"
      ]
     },
     {
      "conditional": [
-      "Weak Point hits with 3 pellets: +200% Non-Weak Point Status Chance for 4s.",
-      "Non-Weak Point hits with 3 pellets: +200% Weak Point Damage for 4s"
+      "Weak Point hits with 3 pellets: +150% Critical Hit Chance for 5s.",
+      "Non-Weak Point hits with 3 pellets: +150% Critical Hit Damage for 5s"
      ]
     }
    ],
-   "source": "DE ExportRelicArcane 45.0.2 (37fbdd50) /Lotus/Upgrades/CosmeticEnhancers/Offensive/ShotgunCrossBuff"
+   "source": "DE ExportRelicArcane 45.0.5 (8WWOnOtq) /Lotus/Upgrades/CosmeticEnhancers/Offensive/ShotgunCrossBuff"
   },
   "shotgun vendetta": {
    "name": "Shotgun Vendetta",

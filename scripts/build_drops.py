@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "core" / "data" / "drops.json"
-WFCD_REF = "470842072676eb07f817a6b46091252268b03a2a"
+WFCD_REF = "6e95fef8c4aa2f083688d0e3aefa3ea1ffd7b264"
 SRC_URL = f"https://raw.githubusercontent.com/WFCD/warframe-drop-data/{WFCD_REF}/data/all.slim.json"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts/kb"))

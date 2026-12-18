@@ -1529,8 +1529,8 @@ check(
 )
 _raw_drops = drops_db.load()
 check(
-    "U45 官方掉落日期已更新至 10 December, 2026",
-    _raw_drops.get("updated") == "10 December, 2026",
+    "U45 官方掉落日期已更新至 16 December, 2026",
+    _raw_drops.get("updated") == "16 December, 2026",
     str(_raw_drops.get("updated")),
 )
 for _brysko_part in (
