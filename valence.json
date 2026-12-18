@@ -40,49 +40,49 @@
  },
  "coda": {
   "snapshot": "2026-12-14T03:05:26+00:00",
-  "batch": "B",
+  "batch": "A",
   "items": [
    {
-    "en": "Coda Bassocyst",
-    "cn": "终幕·低音爆囊",
-    "element": "Impact",
-    "bonus": 29.3
-   },
-   {
-    "en": "Coda Bubonico",
-    "cn": "终幕·横痃重炮",
+    "en": "Coda Hema",
+    "cn": "终幕·血肢",
     "element": "Cold",
-    "bonus": 31.4
-   },
-   {
-    "en": "Coda Synapse",
-    "cn": "终幕·突触生化枪",
-    "element": "Cold",
-    "bonus": 25.6
-   },
-   {
-    "en": "Coda Tysis",
-    "cn": "终幕·啐沫者",
-    "element": "Electricity",
     "bonus": 25.1
    },
    {
-    "en": "Coda Caustacyst",
-    "cn": "终幕·灼蚀变体镰",
-    "element": "Magnetic",
-    "bonus": 26.6
+    "en": "Coda Sporothrix",
+    "cn": "终幕·孢丝感染枪",
+    "element": "Toxin",
+    "bonus": 45.6
    },
    {
-    "en": "Coda Hirudo",
-    "cn": "终幕·蚂蟥",
+    "en": "Coda Catabolyst",
+    "cn": "终幕·异化者",
+    "element": "Toxin",
+    "bonus": 30.7
+   },
+   {
+    "en": "Coda Pox",
+    "cn": "终幕·脓痘",
+    "element": "Electricity",
+    "bonus": 27.8
+   },
+   {
+    "en": "Dual Coda Torxica",
+    "cn": "终幕·孢蚀双枪",
+    "element": "Cold",
+    "bonus": 28.2
+   },
+   {
+    "en": "Coda Mire",
+    "cn": "终幕·米尔",
+    "element": "Heat",
+    "bonus": 42.8
+   },
+   {
+    "en": "Coda Motovore",
+    "cn": "终幕·噬轮",
     "element": "Cold",
     "bonus": 25.2
-   },
-   {
-    "en": "Coda Pathocyst",
-    "cn": "终幕·病囊飞刃",
-    "element": "Toxin",
-    "bonus": 25.1
    }
   ]
  }
