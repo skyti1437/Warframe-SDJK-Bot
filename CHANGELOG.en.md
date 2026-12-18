@@ -6,6 +6,14 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.8
+
+**Update 45.0.3–45.0.5 Hotfix Data Sync: Official Drop Rates & Shotgun Chipflip Rework**
+
+- **45.0.4 Official Drop Tables**: Synced to DE's `16 December, 2026` official drop tables (114 drop-chance updates, including doubled Sump Elite `Caustic` mod drop rates, increased Fornax `Sensate` and Weak Point mod rates, and syndicate augment updates), while keeping historical `Meso V20` lookup alongside active `Meso V21`.
+- **Shotgun Chipflip Rework & 45.0.3 Arcane Name Compatibility**: Updated `Shotgun Chipflip` (`霰弹·逆转`) to its reworked `45.0.4`/`45.0.5` stats (`+150% Critical Hit Chance` on Weak Point hits and `+150% Critical Hit Damage` on Non-Weak Point hits for `5s` across `8→3` pellets) and synced `Primary Debilitate` (`主要·衰变`), keeping legacy Chinese aliases (`霰弹枪逆转`, `主要·衰弱`) working seamlessly.
+- **No Asset Pack Reinstall Needed**: Fully compatible with existing `assets-v1.2.1` packs (`wiki-intro 1.0.1`, `locale-tc 1.1.1`, and font packs).
+
 ## v1.4.7
 
 **Fornax Dual-Route Fix, 45.0.2 Star-Chart Factions & Alerts, and 45.0.2 TC / Wiki Asset Pack Updates**
