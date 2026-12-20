@@ -3018,6 +3018,9 @@ else:
 
 # 边界加固回归：arbi 节点表校验、ducats_board 坏载荷降级与本地静态快照非 dict 自愈。
 async def _v149_resilience_checks():
+    import tempfile as _tempfile
+    from unittest.mock import patch as _patch
+
     from core import api_client as _ac
     from core import arbi as _arbi
 
@@ -3069,7 +3072,7 @@ async def _v149_resilience_checks():
         )
 
         # 本地静态快照内容为合法非对象 JSON（如 [1]）时，refresh_community_static 能覆盖自愈不崩溃。
-        with tempfile.TemporaryDirectory(prefix="sdjk-static-heal-") as _td:
+        with _tempfile.TemporaryDirectory(prefix="sdjk-static-heal-") as _td:
             _td_p = Path(_td)
             (_td_p / "arb_ratings.json").write_text("[1]", encoding="utf-8")
             _valid_arbi = {
@@ -3082,9 +3085,9 @@ async def _v149_resilience_checks():
 
             _c._community_json = _fake_comm_json
             with (
-                patch.object(_ac.paths, "read_path", lambda name: _td_p / name),
-                patch.object(_ac.paths, "write_path", lambda name: _td_p / name),
-                patch.object(_ac, "community_static_ok", lambda _n, _p: (True, "")),
+                _patch.object(_ac.paths, "read_path", lambda name: _td_p / name),
+                _patch.object(_ac.paths, "write_path", lambda name: _td_p / name),
+                _patch.object(_ac, "community_static_ok", lambda _n, _p: (True, "")),
             ):
                 _res = await _c.refresh_community_static(("arb_ratings.json",))
             check(
