@@ -2233,7 +2233,10 @@ class PushDaemon:
             for fid, f in live.items() if "fissure_ids" in last else []:
                 if fid in prev_ids:
                     continue
-                self._event_meta[("裂隙", fid)] = {"expires": parse_iso(f["expiry"]).timestamp()}
+                exp = parse_iso(f["expiry"])
+                if exp is None:
+                    continue
+                self._event_meta[("裂隙", fid)] = {"expires": exp.timestamp()}
                 out.append(
                     (
                         "裂隙",
@@ -2424,9 +2427,16 @@ class PushDaemon:
 
         async def _ev_trader() -> None:
             trader = await self.client.void_trader(platform)
-            active = bool(trader.get("active"))
-            # 空响应（源失败）既不比对也不写基线：否则 True→{} 会被当成「奸商已离开」误推
-            if trader and last.get("trader_active") is not None and last["trader_active"] != active:
+            valid = isinstance(trader, dict) and isinstance(trader.get("active"), bool)
+            if not valid:
+                # 空响应或缺少合法 bool active（源失败/残缺）既不比对也不写基线，
+                # 防止 True→{} / True→{"location": ...} 被当成「奸商已离开」误推。
+                self.log.warning(
+                    "[warframe] trader_active 响应为空或缺少布尔 active，保留旧基线不更新"
+                )
+                return
+            active = trader["active"]
+            if last.get("trader_active") is not None and last["trader_active"] != active:
                 if active:
                     out.append(
                         (
@@ -2477,10 +2487,7 @@ class PushDaemon:
                             ),
                         )
                     )
-            if trader:  # 空响应（源失败）不写基线
-                self._set_baseline(last, "trader_active", active, "bool")
-            else:
-                self.log.warning("[warframe] trader_active 响应为空，保留旧基线不更新")
+            self._set_baseline(last, "trader_active", active, "bool")
 
         async def _ev_sortie() -> None:
             sortie = await self.client.sortie(platform)

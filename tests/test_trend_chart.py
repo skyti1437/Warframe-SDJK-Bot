@@ -474,4 +474,27 @@ check(
     str(_s25),
 )
 
+# 负数等值/全负曲线不得因 lo 强制归零导致 ZeroDivisionError 或纵轴倒置。
+import tempfile as _tf_chart  # noqa: E402
+from pathlib import Path as _Path_chart  # noqa: E402
+
+with _tf_chart.TemporaryDirectory(prefix="sdjk-neg-chart-") as _neg_dir:
+    _r_neg = R.ImageRenderer(_Path_chart(_neg_dir))
+    for _label_neg, _vals_neg in (
+        ("负常数", [-1.0, -1.0, -1.0]),
+        ("全负不等", [-10.0, -7.5, -5.0]),
+    ):
+        _line_neg = cline(
+            f"{_label_neg}测试",
+            ["t1", "t2", "t3"],
+            _vals_neg,
+            unit="p",
+        )
+        _out_neg = _r_neg.render("图表边界测试", [_line_neg], "测试页脚")
+        check(
+            f"★ 走势图 {_label_neg} 序列可正常渲染不除零",
+            bool(_out_neg and _Path_chart(_out_neg).exists()),
+            str(_out_neg),
+        )
+
 print("ALL PASS")

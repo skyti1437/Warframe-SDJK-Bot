@@ -379,6 +379,34 @@ with tempfile.TemporaryDirectory(prefix="sdjk-preview-chips-") as temporary:
     renderer = R.ImageRenderer(Path(temporary))
     check_preview_chips(renderer, "zh", ("古纪", "前纪", "中纪", "后纪"))
     check_preview_chips(renderer, "en", ("Lith", "Meso", "Neo", "Axi"))
+    # 低样本仲裁评级带全角「＊」时表格单元格仍应保留对应档位着色而非退回纯白 INK。
+    from core import arbi as _arbi
+
+    for _grade, _expected_color in (
+        (f"S{_arbi.LOW_MARK}", R._token_style("S")[3]),
+        (f"A+{_arbi.LOW_MARK}", R._token_style("A+")[3]),
+        (f"A{_arbi.LOW_MARK}", R._token_style("A")[3]),
+    ):
+        _label = _grade.strip("[]").rstrip("*＊")
+        assert R._token_style(_label)[3] == _expected_color and _expected_color is not None, _grade
+    _arbi_img = R.Image.new("RGBA", (600, 120), R.BG_TOP + (255,))
+    _arbi_draw = R.ImageDraw.Draw(_arbi_img)
+    _arbi_font = renderer.fonts.get("bold", R.FS_BODY)
+    _arbi_row = {
+        "thead": False,
+        "table_columns": [(0, 180, "rating"), (190, 120, "mission")],
+        "table_lines": [[f"S{_arbi.LOW_MARK} 100"], ["防御"]],
+    }
+    renderer._draw_card_table_row(_arbi_draw, _arbi_row, 20, 20, _arbi_font)
+    _s_col = R._token_style("S")[3]
+    _has_s_pixel = any(
+        abs(px[0] - _s_col[0]) + abs(px[1] - _s_col[1]) + abs(px[2] - _s_col[2]) <= 12
+        for px in _arbi_img.crop((16, 16, 120, 80)).getdata()
+    )
+    if not _has_s_pixel:
+        FAILED.append("低样本仲裁评级全角＊表格着色")
+    else:
+        print("[PASS] 低样本仲裁评级全角＊表格保留对应档位着色")
 
 if pack_dir := os.environ.get("SDJK_AUDIT_PACKS"):
     asyncio.run(check_tc_semantics(pack_dir))

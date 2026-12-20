@@ -479,6 +479,21 @@ def riven_read_selection(
     return "dual"
 
 
+_EN_WR_DISPLAY_TO_ALIAS = {
+    "Heat": "Heat Damage",
+    "Additional Combo Count Chance": "Extra Combo Count Chance",
+    "Heavy Attack Windup Speed": "Heavy Attack Wind Up Speed",
+    "Critical Chance for Slide Attack": "Slide Critical Chance",
+    "Magazine Reload While Holstered": "Reload While Holstered",
+}
+
+
+def _wr_stat_query_word(stat: str, cls: str) -> str:
+    """将紫卡分析词条 ID 转为可被 parse_wr 无损解析的筛选词（修正 5 项英文展示名）。"""
+    word = fmt._stat_name(stat, cls)
+    return _EN_WR_DISPLAY_TO_ALIAS.get(word, word)
+
+
 class RivenCommands:
     """Mixin：紫卡分析 / 倾向 / 玄骸拍卖 handler（挂载于 main.WarframeSDJK）。"""
 
@@ -2928,7 +2943,7 @@ class RivenCommands:
             if more
             else (title, lines)
         )
-        if getattr(self, "cfg", {}).get("qq_markdown_cards", True):
+        if (getattr(self, "cfg", None) or {}).get("qq_markdown_cards", True):
             if more and replay_line:
                 full.append(replay_line)
             reply.markdown = card_markdown(
@@ -2964,8 +2979,8 @@ class RivenCommands:
                 )
             if price_ref is not None:
                 # 与卡上「匹配条件」同一组词条；wr 认短名与「负」前缀
-                words = [fmt._stat_name(s, cls) for s in price_ref["pos"]] + [
-                    ui("riven.analysis.neg") + fmt._stat_name(s, cls) for s in price_ref["neg"]
+                words = [_wr_stat_query_word(s, cls) for s in price_ref["pos"]] + [
+                    ui("riven.analysis.neg") + _wr_stat_query_word(s, cls) for s in price_ref["neg"]
                 ]
                 reply.actions.append(
                     Action(

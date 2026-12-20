@@ -1334,6 +1334,40 @@ async def z_empty_response_scenarios():
         and d._last["pc"].get("trader_active") is True,
         str(d._last),
     )
+    cl.data["trader"] = {"location": "L"}  # 非空但缺少布尔 active
+    await d.tick()
+    cl.data["trader"] = {"active": "yes", "location": "L"}  # active 非布尔
+    await d.tick()
+    check(
+        "★ 奸商残缺非空响应或非布尔 active 不误推离开且保留旧基线",
+        box == [] and d._last["pc"].get("trader_active") is True,
+        f"box={box} last={d._last}",
+    )
+    # 裂隙 expiry 为整数毫秒（过 _in_window 但 parse_iso 返回 None）时不崩溃也不丢弃同轮有效新裂隙
+    await st.add(_zsub("g1", "裂隙", once=False))
+    cl.data["fissures"] = [
+        {"id": "f0", "tier": "Lith", "nodeKey": "SolNode1", "expiry": _zfut()},
+    ]
+    await d.tick()
+    box.clear()
+    cl.data["fissures"] = [
+        {"id": "f0", "tier": "Lith", "nodeKey": "SolNode1", "expiry": _zfut()},
+        {
+            "id": "f_bad",
+            "tier": "Lith",
+            "nodeKey": "SolNode2",
+            "expiry": int((time.time() + 3600) * 1000),
+        },
+        {"id": "f_ok", "tier": "Axi", "nodeKey": "SolNode3", "expiry": _zfut()},
+    ]
+    await d.tick()
+    check(
+        "★ 单条裂隙 expiry 非 ISO 时跳过坏条且保留同轮有效新裂隙推送",
+        len(box) == 1 and "f_ok" in str(d._last["pc"].get("fissure_ids")),
+        f"box={box}",
+    )
+    box.clear()
+    cl.data["fissures"] = []
     cl.data.update(sortie={"id": "S1"}, archon={"id": "A1"}, deals=[{"id": "D1", "item": "x"}])
     await d.tick()
     check("P1-4 源恢复且 id 未变 ⇒ 仍不推", box == [], str(box))

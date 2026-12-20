@@ -1679,6 +1679,86 @@ with _i18n.use_lang("en"):
         repr(_en_narrow_lines),
     )
 
+
+# 回归：遗物 ·（归一化为空串）不返回全库无关候选；rank refresh riven 路由至紫卡排行；
+# _read_slot_capacities 空图不调用视觉渠道；英文同词条按钮 4 项特例词条可被 parse_wr 完整解析。
+async def _v149_command_checks():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from core import parser as _parser
+    from core.commands.market import MarketCommands
+    from core.commands.relic import RelicCommands
+    from core.commands.scan import ScanCommands
+
+    # 1) 遗物 ·
+    rc = type("RC", (RelicCommands,), {"page_size": 12, "client": SimpleNamespace()})()
+    rep = await rc._h_relic(_parser.parse("遗物 ·"), None, "pc")
+    txt = "\n".join(rep.lines or ())
+    check("遗物 · 不输出无关候选列表", "2X Forma" not in txt and "你是不是想找" not in txt, txt)
+
+    # 2) rank refresh riven 走紫卡排行，不误触全量爬榜
+    called = {"riven": 0, "rank_crawl": 0}
+
+    class _MC(MarketCommands):
+        client = SimpleNamespace(
+            start_rank_crawl=lambda: called.__setitem__("rank_crawl", 1) or (True, 0, 0)
+        )
+
+        def _is_admin(self, _ev):
+            return True
+
+        async def _h_riven_rank(self, parsed, event, platform):
+            called["riven"] += 1
+            return SimpleNamespace(title="ok", lines=[])
+
+    mc = _MC()
+    await mc._h_rank(_parser.parse("rank refresh riven"), None, "pc")
+    check(
+        "rank refresh riven 路由紫卡排行且不误触发全量爬榜",
+        called["riven"] == 1 and called["rank_crawl"] == 0,
+        str(called),
+    )
+
+    # 3) _read_slot_capacities 空图直接返回原 ocr，不调 _vision_chat
+    sc = type("SC", (ScanCommands,), {"_equipment_tile_image": lambda *a, **kw: (None, [])})()
+    sentinel = {"kept": True}
+    with patch("core.commands.scan._vision_chat", new_callable=AsyncMock) as _vchat:
+        res = await sc._read_slot_capacities(sentinel, object(), "u", [], {}, False, {}, {}, [], {})
+    check(
+        "_read_slot_capacities 空图早退不浪费视觉调用",
+        res is sentinel and _vchat.await_count == 0,
+        f"awaited={_vchat.await_count}",
+    )
+
+    # 4) 英文模式紫卡分析 Same-Stat Auctions 按钮词条全量 52 项均可被 parse_wr 无损解析
+    from core.commands.riven import _wr_stat_query_word
+
+    with _i18n.use_lang("en"):
+        bad_stats = []
+        for stat in _parser.RIVEN_STAT_ZH:
+            word = _wr_stat_query_word(
+                stat,
+                "melee"
+                if stat == "attack_speed" or "combo" in stat or "slide" in stat or "melee" in stat
+                else "rifle",
+            )
+            q_pos = _parser.parse_wr(f"Rubico {word}".split())
+            q_neg = _parser.parse_wr(f"Rubico neg {word}".split())
+            if (
+                q_pos.stats != [stat]
+                or q_pos.unrecognized_stats
+                or q_neg.negatives != [stat]
+                or q_neg.unrecognized_stats
+            ):
+                bad_stats.append((stat, word, q_pos.stats, q_neg.negatives))
+        check("英文同词条 wr 按钮全量词条均可无损解析", not bad_stats, str(bad_stats[:5]))
+
+
+import asyncio as _asyncio_v149  # noqa: E402
+
+_asyncio_v149.run(_v149_command_checks())
+
 if FAILED:
     print(f"✗ {len(FAILED)} 项失败：" + "、".join(FAILED))
     sys.exit(1)

@@ -315,6 +315,12 @@ async def upsert_chat_subscription(
         )
 
     rule_parts, duration, hits, window = split_chat_conditions(rest)
+    if duration == 0:
+        return err_card(
+            ui("subscription.duration_zero"),
+            ui("subscription.duration_zero_fix"),
+            title=ui("subscription.title"),
+        )
     now = time.time()
     event_id = event_code(event_type)
     raw_rule = subscription_rule(event_type, rule_parts)

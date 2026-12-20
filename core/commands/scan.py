@@ -1458,6 +1458,8 @@ class ScanCommands:
             image, crops = await _vision_thread(
                 self._equipment_tile_image, image_url, rows, layout, melee=melee, badges=True
             )
+            if not image:
+                return ocr
             prompt = lo.VISION_PROMPT
             response = await asyncio.wait_for(
                 _vision_chat(

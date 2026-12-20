@@ -5531,8 +5531,10 @@ class ImageRenderer:
         else:
             pad = (hi - lo) * 0.08
             lo, hi = lo - pad, hi + pad
-        if lo < 0:
+        if lo < 0 and hi > 0 and min(known) >= 0:
             lo = 0.0
+        if hi <= lo:
+            hi = lo + 1.0
 
         def _xv(i: int) -> float:
             return px0 + (px1 - px0) * i / (n - 1)
@@ -5964,7 +5966,7 @@ class ImageRenderer:
                     self._draw_tokens(d, text, left, top, font, INK, edge)
                 elif role == "rating":
                     grade, _, median = text.partition(" ")
-                    label = grade.strip("[]").rstrip("*")
+                    label = grade.strip("[]").rstrip("*＊")
                     color = _token_style(label)[3] or INK
                     d.text((left, top), grade, font=font, fill=color)
                     if median:

@@ -6290,7 +6290,12 @@ def inventory_callsites(path, *, scope=None):
                     return "玄骸武器内部 slug 构造"
                 if self.file == "core/commands/rotations.py" and func in {"_rotation_lines"}:
                     return "轮换变体英文实体名组装（再交由 official_item_display 查官方繁中）"
-                if self.file == "main.py" and func in {"_boot_warm", "_dispatch", "_h_translate"}:
+                if self.file == "main.py" and func in {
+                    "_boot_warm",
+                    "_reconcile_boot_recovery",
+                    "_dispatch",
+                    "_h_translate",
+                }:
                     return f"main.py:{func} 启动后台状态、调用栈定位或双语对照行"
             return None
 

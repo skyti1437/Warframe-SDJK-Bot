@@ -3015,6 +3015,93 @@ if _sentinel_path.is_file():
 else:
     print("[SKIP] 运行期哨兵：私有运维脚本不在本树")
 
+
+# 边界加固回归：arbi 节点表校验、ducats_board 坏载荷降级与本地静态快照非 dict 自愈。
+async def _v149_resilience_checks():
+    from core import api_client as _ac
+    from core import arbi as _arbi
+
+    for _bad_nodes in ([], {"nodes": ["bad"]}):
+        try:
+            _arbi._validate_nodes(_bad_nodes)
+            check(f"arbi._validate_nodes 应拒绝 {_bad_nodes!r}", False)
+        except _ac.WarframeAPIError:
+            check(f"arbi._validate_nodes 拒绝非法结构 {_bad_nodes!r}", True)
+    _arbi._validate_nodes({"nodes": {"SolNode1": {"name": "地球"}}})
+    check("arbi._validate_nodes 接受合法对象", True)
+
+    _c = _ac.WarframeClient()
+    try:
+
+        async def _bad_ducats(*_a, **_kw):
+            v = _kw.get("validator")
+            bad = {"payload": {"previous_hour": "not-a-list"}}
+            if v:
+                v(bad)
+            return bad
+
+        _c._fetch_json = _bad_ducats
+        check("ducats_board 非法结构返回空列表", await _c.ducats_board() == [])
+
+        async def _mixed_ducats(*_a, **_kw):
+            payload = {
+                "payload": {
+                    "previous_hour": [
+                        "bad-row",
+                        {"item": "id1", "ducats_per_platinum": "NaN-text"},
+                        {"item": "id1", "ducats_per_platinum": 12.5, "wa_price": 8, "volume": 5},
+                    ]
+                }
+            }
+            if _kw.get("validator"):
+                _kw["validator"](payload)
+            return payload
+
+        async def _fake_items():
+            return [{"id": "id1", "url_name": "test_part", "zh": "测试部件", "ducats": 100}]
+
+        _c._fetch_json = _mixed_ducats
+        _c.wm_items = _fake_items
+        _rows = await _c.ducats_board()
+        check(
+            "ducats_board 跳过坏行并保留有效记录",
+            len(_rows) == 1 and _rows[0]["dpp"] == 12.5 and _rows[0]["volume"] == 5,
+        )
+
+        # 本地静态快照内容为合法非对象 JSON（如 [1]）时，refresh_community_static 能覆盖自愈不崩溃。
+        with tempfile.TemporaryDirectory(prefix="sdjk-static-heal-") as _td:
+            _td_p = Path(_td)
+            (_td_p / "arb_ratings.json").write_text("[1]", encoding="utf-8")
+            _valid_arbi = {
+                "_updated": "2026-12-20T00:00:00Z",
+                "tiers": {"S": [{"node": "SolNode1", "median": 120}]},
+            }
+
+            async def _fake_comm_json(*_a, **_kw):
+                return _valid_arbi
+
+            _c._community_json = _fake_comm_json
+            with (
+                patch.object(_ac.paths, "read_path", lambda name: _td_p / name),
+                patch.object(_ac.paths, "write_path", lambda name: _td_p / name),
+                patch.object(_ac, "community_static_ok", lambda _n, _p: (True, "")),
+            ):
+                _res = await _c.refresh_community_static(("arb_ratings.json",))
+            check(
+                "本地静态快照为非 dict 时 refresh_community_static 自愈覆盖",
+                str(_res.get("arb_ratings.json", "")).startswith("refreshed")
+                and json.loads((_td_p / "arb_ratings.json").read_text(encoding="utf-8"))
+                == _valid_arbi,
+                str(_res),
+            )
+    finally:
+        await _c.close()
+
+
+import asyncio as _asyncio_v149  # noqa: E402
+
+_asyncio_v149.run(_v149_resilience_checks())
+
 if FAILED:
     print(f"✗ {len(FAILED)} 项失败：" + "、".join(FAILED))
     sys.exit(1)

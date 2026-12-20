@@ -1166,6 +1166,55 @@ class WarframeSDJK(
             "（容器内 127.0.0.1 到不了宿主机，常用 http://172.17.0.1:8191）。"
         )
 
+    _BOOT_CHECK_COMMUNITY = "社区快照（元素加成 / 言录使）"
+    _BOOT_CHECK_STATIC = "社区静态快照（仲裁评级 / 奸商）"
+    _BOOT_CHECK_WM_ITEMS = "WM 物品表"
+    _BOOT_CHECK_WM_RIVEN = "WM 紫卡武器表"
+
+    def _reconcile_boot_recovery(self, *tags: str, now: float | None = None) -> bool:
+        """后续定时或手动刷新把启动降级项补齐后，自动收敛 boot 行的降级标记。"""
+        if not tags:
+            return False
+        records = getattr(self, "_background_status", None)
+        if not isinstance(records, dict):
+            return False
+        boot = records.get("boot")
+        if not isinstance(boot, dict) or boot.get("result") != "degraded":
+            return False
+        checks = boot.get("checks")
+        if not isinstance(checks, dict) or not checks:
+            return False
+        updated = False
+        new_checks = {k: (dict(v) if isinstance(v, dict) else v) for k, v in checks.items()}
+        for tag in tags:
+            item = new_checks.get(tag)
+            if isinstance(item, dict) and item.get("result") != "ok":
+                item["result"] = "ok"
+                item["detail"] = "后续已恢复"
+                updated = True
+        if not updated:
+            return False
+        total = len(new_checks)
+        ok = sum(
+            1
+            for item in new_checks.values()
+            if isinstance(item, dict) and item.get("result") == "ok"
+        )
+        row = dict(boot)
+        row["checks"] = new_checks
+        if ok == total:
+            ts = time.time() if now is None else now
+            row["result"] = "ok"
+            row["state"] = "completed"
+            row["detail"] = f"{ok}/{total} 项检查正常；启动降级项后续已恢复"
+            row["last_success"] = ts
+            row.pop("last_error", None)
+            row.pop("last_error_at", None)
+        else:
+            row["detail"] = f"{ok}/{total} 项检查正常；实际采用情况见数据页"
+        records["boot"] = row
+        return True
+
     async def _boot_warm(self) -> None:
         """后台预热社区快照、WM 物品与紫卡武器表。
 
@@ -1176,10 +1225,10 @@ class WarframeSDJK(
         WarframeSDJK._note_background(self, "boot", "running")
         ok, wm_ok, checks = 0, 0, {}
         for tag, make, limit in (
-            ("社区快照（元素加成 / 言录使）", self._refresh_from_community, 90),
-            ("社区静态快照（仲裁评级 / 奸商）", self._refresh_static_community, 90),
-            ("WM 物品表", self.client.wm_items, 120),
-            ("WM 紫卡武器表", self.client.wm_riven_weapons, 120),
+            (WarframeSDJK._BOOT_CHECK_COMMUNITY, self._refresh_from_community, 90),
+            (WarframeSDJK._BOOT_CHECK_STATIC, self._refresh_static_community, 90),
+            (WarframeSDJK._BOOT_CHECK_WM_ITEMS, self.client.wm_items, 120),
+            (WarframeSDJK._BOOT_CHECK_WM_RIVEN, self.client.wm_riven_weapons, 120),
         ):
             started = time.perf_counter()
             try:
@@ -1281,11 +1330,21 @@ class WarframeSDJK(
                 self._note_background("community", "running")
                 n += 1
                 results = {}
+                recovered = []
                 if n % 6 == 0:
-                    results.update(await self._refresh_static_community())
-                results.update(await self._refresh_from_community())
+                    static_res = await self._refresh_static_community()
+                    results.update(static_res)
+                    if self._refresh_outcome(static_res)[0] == "ok":
+                        recovered.append("社区静态快照（仲裁评级 / 奸商）")
+                comm_res = await self._refresh_from_community()
+                results.update(comm_res)
+                if self._refresh_outcome(comm_res)[0] == "ok":
+                    recovered.append("社区快照（元素加成 / 言录使）")
                 state, detail = self._refresh_outcome(results)
                 self._note_background("community", state, detail)
+                reconcile = getattr(self, "_reconcile_boot_recovery", None)
+                if recovered and callable(reconcile):
+                    reconcile(*recovered)
             except asyncio.CancelledError:
                 self._note_background("community", "cancelled")
                 raise
@@ -1330,6 +1389,9 @@ class WarframeSDJK(
                     detail += "；已更新：" + "、".join(changed)
                     logger.info("[sdjk] 文档修订驱动已更新：%s", "、".join(changed))
                 self._note_background("revision", state, detail)
+                reconcile = getattr(self, "_reconcile_boot_recovery", None)
+                if state == "ok" and callable(reconcile):
+                    reconcile("社区快照（元素加成 / 言录使）")
             except asyncio.CancelledError:
                 self._note_background("revision", "cancelled")
                 raise
@@ -1387,10 +1449,13 @@ class WarframeSDJK(
                             "[sdjk] 言录使本周货单自动抓取失败："
                             "保留已有运行缓存，后台下轮自动重试；缺值卡面展示待获取与候选池"
                         )
-                except Exception:  # noqa: BLE001 - 自检失败不阻断
-                    pass
+                except Exception as exc:  # noqa: BLE001 - 自检失败不阻断
+                    logger.warning("[sdjk] 言录使本周货单自动刷新异常：%s", type(exc).__name__)
                 state, detail = self._refresh_outcome({"效价": status, "言录使": acr_status})
                 self._note_background("valence", state, detail)
+                reconcile = getattr(self, "_reconcile_boot_recovery", None)
+                if state == "ok" and callable(reconcile):
+                    reconcile("社区快照（元素加成 / 言录使）")
                 await self._background_sleep("valence", self._secs_to_aligned_tick())
             except asyncio.CancelledError:
                 self._note_background("valence", "cancelled")

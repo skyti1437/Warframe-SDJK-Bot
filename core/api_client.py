@@ -740,7 +740,11 @@ def store_item_zh(path: str) -> str:
         except (OSError, ValueError) as e:  # noqa: BLE001
             logger.warning("[sdjk] storeitems_zh.json 读取失败：%s", e)
             return ""
-        _STOREITEMS_ZH = data.get("items") or {}
+        if not isinstance(data, dict):
+            logger.warning("[sdjk] storeitems_zh.json 结构异常：顶层非 JSON 对象")
+            return ""
+        items = data.get("items")
+        _STOREITEMS_ZH = items if isinstance(items, dict) else {}
         _STOREITEMS_ZH_STAMP = stamp
     for k in store_items_path_variants(path):
         v = _STOREITEMS_ZH.get(k)
@@ -4691,22 +4695,52 @@ class WarframeClient:
         Returns:
             按 ``ducats_per_platinum`` 倒序的榜单；接口不可用时返回空列表。
         """
+
+        def _validate_ducats(data) -> None:
+            if not isinstance(data, dict) or data.get("error"):
+                raise WarframeAPIError("ducats payload invalid")
+            payload = data.get("payload")
+            if payload is not None and not isinstance(payload, dict):
+                raise WarframeAPIError("ducats payload invalid")
+            if isinstance(payload, dict):
+                prev = payload.get("previous_hour")
+                if prev is not None and not isinstance(prev, list):
+                    raise WarframeAPIError("ducats previous_hour invalid")
+
         try:
             raw = await self._fetch_json(
                 f"{self.wm_base}/tools/ducats",
                 ttl=TTL_WM_DUCATS,
                 wm_rate_limit=True,
                 cache_key="wmv1:tools/ducats",
+                validator=_validate_ducats,
             )
+            payload = raw.get("payload") if isinstance(raw, dict) else None
+            rows = payload.get("previous_hour") if isinstance(payload, dict) else None
+            if not isinstance(rows, list):
+                return []
+            items = await self.wm_items()
         except Exception:  # noqa: BLE001 - 该接口是增强项，失败要能降级
             return []
-        rows = ((raw or {}).get("payload") or {}).get("previous_hour") or []
-        items = await self.wm_items()
         by_id = items.by_id if isinstance(items, _WMItems) else {it.get("id"): it for it in items}
         out = []
         for r in rows:
+            if not isinstance(r, dict):
+                continue
             it = by_id.get(r.get("item"))
             if not it:
+                continue
+            try:
+                dpp = (
+                    float(r["ducats_per_platinum"])
+                    if r.get("ducats_per_platinum") is not None
+                    else None
+                )
+                dpp_wa = float(r.get("ducats_per_platinum_wa") or 0)
+                plat = float(r["wa_price"]) if r.get("wa_price") is not None else None
+                median = float(r["median"]) if r.get("median") is not None else None
+                volume = int(r.get("volume") or 0)
+            except (TypeError, ValueError):
                 continue
             out.append(
                 {
@@ -4722,13 +4756,11 @@ class WarframeClient:
                     "official_en": it.get("en"),
                     "game_ref": it.get("game_ref"),
                     "ducats": r.get("ducats") if r.get("ducats") is not None else it.get("ducats"),
-                    "dpp": float(r["ducats_per_platinum"])
-                    if r.get("ducats_per_platinum") is not None
-                    else None,
-                    "dpp_wa": float(r.get("ducats_per_platinum_wa") or 0),
-                    "plat": float(r["wa_price"]) if r.get("wa_price") is not None else None,
-                    "median": float(r["median"]) if r.get("median") is not None else None,
-                    "volume": int(r.get("volume") or 0),
+                    "dpp": dpp,
+                    "dpp_wa": dpp_wa,
+                    "plat": plat,
+                    "median": median,
+                    "volume": volume,
                     "tags": it.get("tags") or [],
                 }
             )
@@ -7962,7 +7994,9 @@ class WarframeClient:
                 out[name] = f"invalid: {why}"
                 self._note_comm(name, "invalid", why, payload.get(spec["stamp"]))
                 continue
-            local = self._load_json_file(paths.read_path(spec["local"])) or {}
+            local = self._load_json_file(paths.read_path(spec["local"]))
+            if not isinstance(local, dict):
+                local = {}
             new_t, old_t = (
                 _stamp_dt(payload.get(spec["stamp"])),
                 _stamp_dt(local.get(spec["stamp"])),
@@ -8057,7 +8091,10 @@ class WarframeClient:
                     # 不在这里判断是否过期，避免把正常旧货单误判为网络故障。
                     from datetime import datetime
 
-                    expiry = datetime.fromisoformat(str(payload.get("expiry") or ""))
+                    raw_expiry = str(payload.get("expiry") or "")
+                    if raw_expiry.endswith("Z"):
+                        raw_expiry = raw_expiry[:-1] + "+00:00"
+                    expiry = datetime.fromisoformat(raw_expiry)
                     if expiry.tzinfo is None:
                         raise ValueError("expiry 缺少时区")
                     items = payload.get("items")

@@ -916,6 +916,22 @@ async def isolated_group_checks():
         )
 
 
+async def zero_duration_rejected():
+    """零时长（0小时/0h/0天0小时）必须拒绝，不能静默落盘成永久不限次订阅。"""
+    with tempfile.TemporaryDirectory() as td:
+        p = _make_plugin(Path(td))
+        ev = _StubEvent("g:zero")
+        await p.groups.set_switch("g:zero", "push", True)
+        for cmd in ("蹲 裂隙 0小时", "蹲 裂隙 0天0小时", "subscribe fissures 0h"):
+            rep = await p._h_dun(parse(cmd), ev, "pc")
+            txt = "\n".join(rep.lines or ()) + (rep.raw_text or "")
+            check(
+                f"零时长拒绝：{cmd}",
+                ("大于 0" in txt or "greater than 0" in txt) and len(p.subs.all()) == 0,
+                f"subs={len(p.subs.all())} txt={txt!r}",
+            )
+
+
 if __name__ == "__main__":
     asyncio.run(isolated_group_checks())
     asyncio.run(main())
@@ -925,6 +941,7 @@ if __name__ == "__main__":
     asyncio.run(subscription_limit_and_cancel_candidate())
     asyncio.run(chat_quota_and_identity())
     asyncio.run(chat_upsert_and_consumption())
+    asyncio.run(zero_duration_rejected())
     print()
     if FAILED:
         print(f"共 {len(FAILED)} 项失败：{FAILED}")

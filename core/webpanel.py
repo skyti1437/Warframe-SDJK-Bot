@@ -2839,6 +2839,70 @@ class WebPanel:
                 return None
             return value if math.isfinite(value) and value > 0 else None
 
+        def boot_recovery(meta: dict) -> tuple[bool, float | None]:
+            """只读检查启动预热中降级的项是否已在当前进程恢复，不修改原始元数据。"""
+            checks = meta.get("checks")
+            if meta.get("result") != "degraded" or not isinstance(checks, dict) or not checks:
+                return False, None
+            boot_end = epoch(meta.get("last_finished")) or 0.0
+            client = getattr(self.p, "client", None)
+            recovered_times = []
+            for tag, item in checks.items():
+                if isinstance(item, dict) and item.get("result") == "ok":
+                    continue
+                if tag == "社区快照（元素加成 / 言录使）":
+                    times = [
+                        ts
+                        for name in ("valence", "revision", "community")
+                        if isinstance(records.get(name), dict)
+                        and records[name].get("result") == "ok"
+                        and (ts := epoch(records[name].get("last_success"))) is not None
+                        and ts >= boot_end
+                    ]
+                    if not times:
+                        return False, None
+                    recovered_times.append(max(times))
+                elif tag == "社区静态快照（仲裁评级 / 奸商）":
+                    comm_log = getattr(client, "community_log", None)
+                    if not isinstance(comm_log, dict):
+                        return False, None
+                    static_times = []
+                    for name in ("arb_ratings.json", "baro_history.json"):
+                        ent = comm_log.get(name)
+                        ts = epoch(ent.get("checked_at")) if isinstance(ent, dict) else None
+                        if (
+                            not isinstance(ent, dict)
+                            or ent.get("result") not in ("fresh", "adopted")
+                            or ts is None
+                            or ts < boot_end
+                        ):
+                            return False, None
+                        static_times.append(ts)
+                    recovered_times.append(max(static_times))
+                elif tag == "WM 物品表":
+                    tables = getattr(client, "_wm_item_tables", None)
+                    if not (
+                        isinstance(tables, dict)
+                        and any(
+                            isinstance(entry, tuple) and len(entry) >= 2 and bool(entry[1])
+                            for entry in tables.values()
+                        )
+                    ):
+                        return False, None
+                elif tag == "WM 紫卡武器表":
+                    tables = getattr(client, "_riven_tables", None)
+                    if not (
+                        isinstance(tables, dict)
+                        and any(
+                            isinstance(entry, tuple) and len(entry) >= 3 and bool(entry[2])
+                            for entry in tables.values()
+                        )
+                    ):
+                        return False, None
+                else:
+                    return False, None
+            return True, (max(recovered_times) if recovered_times else boot_end or None)
+
         rows = []
         for key, label, owner, attr, permanent in specs:
             meta = records.get(key) or {}
@@ -2862,6 +2926,15 @@ class WebPanel:
                     r"^([A-Za-z_]\w*(?:Error|Exception|Timeout))(?::|$)", str(meta["last_error"])
                 )
                 error = match.group(1) if match else "有异常记录"
+            recovered_at = None
+            boot_recovered = False
+            if key == "boot" and not alive:
+                boot_recovered, recovered_at = boot_recovery(meta)
+                if boot_recovered:
+                    total = len(meta.get("checks") or {})
+                    result = "ok"
+                    detail = f"{total}/{total} 项检查正常；启动降级项后续已恢复"
+                    error = ""
             status = STALE if result == "error" else WARN if result == "degraded" else INFO
             if alive:
                 state = "waiting" if state == "waiting" else "running"
@@ -2889,10 +2962,25 @@ class WebPanel:
                 state, status = "idle", INFO
             elif permanent and meta:
                 state, status, detail = "failed", WARN, "常驻任务未运行"
+            elif boot_recovered:
+                state, status = "completed", OK
             if key == "font" and task is not None and task.done() and not task.cancelled():
                 if self.font_job.get("state") == "failed":
                     state, status, result = "failed", STALE, "error"
                     detail = "下载或导入失败，详情见外观页"
+            timestamps = {
+                field: epoch(meta.get(field))
+                for field in (
+                    "last_attempt",
+                    "last_finished",
+                    "last_success",
+                    "last_error_at",
+                )
+            }
+            if boot_recovered:
+                if timestamps["last_success"] is None:
+                    timestamps["last_success"] = recovered_at
+                timestamps["last_error_at"] = None
             rows.append(
                 {
                     "key": key,
@@ -2903,15 +2991,7 @@ class WebPanel:
                     "result": result,
                     "detail": detail,
                     "last_error": error,
-                    **{
-                        field: epoch(meta.get(field))
-                        for field in (
-                            "last_attempt",
-                            "last_finished",
-                            "last_success",
-                            "last_error_at",
-                        )
-                    },
+                    **timestamps,
                     "next_run": epoch(meta.get("next_run")) if alive else None,
                 }
             )
@@ -3048,6 +3128,25 @@ class WebPanel:
                             "diagnostic": _panel_diagnostic(exc),
                         }
                     }
+        reconcile = getattr(self.p, "_reconcile_boot_recovery", None)
+        if callable(reconcile):
+
+            def _good_refresh(val) -> bool:
+                text = str(val)
+                return text == "fresh" or text.startswith("refreshed")
+
+            recovered = []
+            if _good_refresh(out.get("valence", "")) and _good_refresh(out.get("acrithis", "")):
+                recovered.append("社区快照（元素加成 / 言录使）")
+            static_out = out.get("static")
+            if (
+                isinstance(static_out, dict)
+                and static_out
+                and all(_good_refresh(v) for v in static_out.values())
+            ):
+                recovered.append("社区静态快照（仲裁评级 / 奸商）")
+            if recovered:
+                reconcile(*recovered)
         logger.info("[sdjk] 面板手动刷新快照：%s", out)
         return {"results": out, "receipts": receipts, "freshness": freshness()}
 
@@ -3087,6 +3186,13 @@ class WebPanel:
                     }
                 if self.closed:
                     return self._gone()
+        reconcile = getattr(self.p, "_reconcile_boot_recovery", None)
+        if callable(reconcile):
+            if all(
+                str(out.get(k, "")) == "fresh" or str(out.get(k, "")).startswith("refreshed")
+                for k in ("valence", "acrithis")
+            ):
+                reconcile("社区快照（元素加成 / 言录使）")
         logger.info("[sdjk] 面板从源头重抓：%s", out)
         return {"results": out, "receipts": receipts, "freshness": freshness()}
 

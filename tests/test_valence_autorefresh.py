@@ -1481,6 +1481,61 @@ def _background_result_checks():
             obj._background_status["boot"]["result"] == "degraded"
             and obj._background_status["boot"]["last_success"] == success,
         )
+        # 启动 2/4 降级：只恢复 1 项保持 3/4 degraded，4/4 全恢复后才清掉降级与异常记录。
+        obj._refresh_from_community = unavailable
+        obj._refresh_static_community = unavailable
+        obj.client.wm_items = items
+        obj._background_status.pop("boot", None)
+        await obj._boot_warm()
+        check(
+            "启动 2/4 降级进入恢复测试前置",
+            obj._background_status["boot"]["result"] == "degraded"
+            and "2/4" in obj._background_status["boot"]["detail"]
+            and "last_error" in obj._background_status["boot"],
+        )
+        obj._reconcile_boot_recovery(P.WarframeSDJK._BOOT_CHECK_COMMUNITY)
+        check(
+            "仅恢复 1 项仍保持 3/4 降级且不推进成功时间",
+            obj._background_status["boot"]["result"] == "degraded"
+            and "3/4" in obj._background_status["boot"]["detail"]
+            and "last_success" not in obj._background_status["boot"],
+        )
+        obj._reconcile_boot_recovery(P.WarframeSDJK._BOOT_CHECK_STATIC)
+        recovered_boot = obj._background_status["boot"]
+        check(
+            "全部 4/4 恢复后清除降级与异常记录并推进成功时间",
+            recovered_boot["result"] == "ok"
+            and recovered_boot["state"] == "completed"
+            and "4/4" in recovered_boot["detail"]
+            and recovered_boot.get("last_success", 0) > 0
+            and "last_error" not in recovered_boot
+            and "last_error_at" not in recovered_boot,
+        )
+        # 真实轮换循环成功后自动清除开机社区快照降级标记。
+        obj._refresh_from_community = unavailable
+        obj._refresh_static_community = healthy
+        obj._background_status.pop("boot", None)
+        await obj._boot_warm()
+
+        async def _fresh():
+            return "fresh"
+
+        obj.client.refresh_valence = _fresh
+        obj.client.refresh_acrichis_week = _fresh
+
+        async def stop_after_one(_seconds):
+            raise asyncio.CancelledError
+
+        with patch.object(P.asyncio, "sleep", stop_after_one):
+            try:
+                await obj._valence_autoloop()
+            except asyncio.CancelledError:
+                pass
+        check(
+            "轮换检查正常完成后自动清除启动预热的社区快照降级标记",
+            obj._background_status["boot"]["result"] == "ok"
+            and "last_error" not in obj._background_status["boot"],
+        )
         entered = asyncio.Event()
 
         async def blocked():

@@ -4884,6 +4884,76 @@ async def _background_overview_checks():
                 "收尾完成后显示已取消",
                 cancelled["state"] == "cancelled" and not cancelled["alive"],
             )
+            # 启动预热降级在后续任务/WM缓存恢复后只读收敛为正常，不修改底层 _background_status。
+            host._background_status["boot"] = {
+                "state": "completed",
+                "result": "degraded",
+                "detail": "2/4 项检查正常；实际采用情况见数据页",
+                "last_attempt": now - 60,
+                "last_finished": now - 50,
+                "last_error": "2/4 项检查正常；实际采用情况见数据页",
+                "last_error_at": now - 50,
+                "checks": {
+                    "社区快照（元素加成 / 言录使）": {"result": "degraded", "detail": "未更新"},
+                    "社区静态快照（仲裁评级 / 奸商）": {"result": "ok", "detail": "本地有效"},
+                    "WM 物品表": {"result": "degraded", "detail": "物品表为空"},
+                    "WM 紫卡武器表": {"result": "ok", "detail": "ok"},
+                },
+            }
+            host._background_status["valence"] = {
+                "state": "waiting",
+                "result": "ok",
+                "last_success": now - 100,  # 早于 boot.last_finished，不应视为已恢复
+            }
+            host.client._wm_item_tables = {"zh-hans": ([], [{"slug": "serration"}])}
+            boot_still_degraded = next(r for r in panel.background_rows() if r["key"] == "boot")
+            check(
+                "早于开机预热结束的成功记录不误判恢复",
+                boot_still_degraded["result"] == "degraded"
+                and boot_still_degraded["status"] == W.WARN,
+            )
+            host._background_status["valence"]["last_success"] = now - 10
+            host._background_status["boot"]["checks"]["社区静态快照（仲裁评级 / 奸商）"] = {
+                "result": "degraded",
+                "detail": "未更新",
+            }
+            host.client.community_log = {
+                "arb_ratings.json": {"result": "fresh", "checked_at": now - 15},
+                "baro_history.json": {"result": "adopted", "checked_at": now - 12},
+            }
+            before_boot = json.dumps(host._background_status, sort_keys=True)
+            boot_recovered = next(r for r in panel.background_rows() if r["key"] == "boot")
+            check(
+                "社区动态/静态与WM表均已恢复时启动预热自动清掉黄色降级且只读不改原表",
+                boot_recovered["status"] == W.OK
+                and boot_recovered["result"] == "ok"
+                and boot_recovered["last_error"] == ""
+                and boot_recovered["last_error_at"] is None
+                and boot_recovered["last_success"] == now - 10
+                and before_boot == json.dumps(host._background_status, sort_keys=True),
+            )
+            # 面板手动 refresh / pull 成功后也应调用宿主恢复收敛。
+            recovered_calls = []
+            host._reconcile_boot_recovery = lambda *tags: recovered_calls.append(tags)
+            host.client.refresh_valence = lambda community_only=False, force=False: asyncio.sleep(
+                0, result="fresh"
+            )
+            host.client.refresh_acrichis_week = lambda community_only=False, force=False: (
+                asyncio.sleep(0, result="fresh")
+            )
+            host.client.refresh_community_static = lambda: asyncio.sleep(
+                0, result={"arb_ratings.json": "fresh", "baro_history.json": "fresh"}
+            )
+            await panel.refresh()
+            await panel.pull()
+            check(
+                "面板手动刷新与重抓全通过时通知宿主收敛启动预热降级",
+                recovered_calls
+                == [
+                    ("社区快照（元素加成 / 言录使）", "社区静态快照（仲裁评级 / 奸商）"),
+                    ("社区快照（元素加成 / 言录使）",),
+                ],
+            )
         finally:
             for task in tasks:
                 if not task.done():
@@ -4893,9 +4963,12 @@ async def _background_overview_checks():
 
 asyncio.run(_background_overview_checks())
 check(
-    "概览后台任务表沿用安全节点渲染并解释成功时间口径",
+    "概览后台任务表沿用安全节点渲染、预留状态列宽度并解释成功时间口径",
     'id="background"' in html
     and "renderBackground(ov.background)" in html
+    and "#background-panel td:nth-child(2) { min-width: 14em; }" in html
+    and "#background-panel table.cards td { min-width: 0; }" in html
+    and ':root:not([lang="zh-CN"]) .bg-detail { display: none; }' in html
     and "最近正常检查" in html
     and "不是数据更新时间" in html,
 )
@@ -4923,14 +4996,17 @@ const render = eval(source + "\nrenderBackground");
 const healthy = {state: "waiting", result: "ok", status: "ok", detail: "本地数据仍有效", next_run: 37};
 render([healthy, {...healthy, result: "degraded", status: "warn", detail: "检查失败"},
   {...healthy, state: "running", detail: "正在取消并释放资源"},
+  {state: "running", status: "info", detail: "正在取消并释放资源"},
   {state: "failed", result: "error", status: "stale", last_error: "RuntimeError"},
   {state: "unknown", status: "info"}]);
-const [normal, degraded, cancelling, failed, unknown] = table.rows;
+const [normal, degraded, cancelling, cancellingNoResult, failed, unknown] = table.rows;
 const status = row => row.children[1].children;
 assert.deepEqual(status(normal), [{tag: "span", attrs: {class: "tag s-ok"}, children: ["正常"]}]);
 assert.equal(normal.children[5].children[0], "37");
 assert.equal(status(degraded)[2].children[0], "检查失败");
+assert.equal(status(degraded)[2].attrs.class, "dim bg-detail");
 assert.equal(status(cancelling)[2].children[0], "正在取消并释放资源");
+assert.equal(status(cancellingNoResult)[2].attrs.class, "dim");
 assert.equal(status(failed)[0].children[0], "background.state.failed");
 assert.equal(failed.children[6].children[0], "RuntimeError");
 assert.equal(status(unknown)[0].children[0], "background.state.unknown");

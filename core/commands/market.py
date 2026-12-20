@@ -1276,7 +1276,7 @@ class MarketCommands:
         content = parsed.content_str or ""
         # 英文写法「rank riven …」等价于「紫卡排行 …」（别名只在这里认）
         _toks_en = [t.lower() for t in (parsed.content or [])]
-        _riven_en = (parsed.preset or "") != "紫卡" and _toks_en[:1] == ["riven"]
+        _riven_en = (parsed.preset or "") != "紫卡" and "riven" in _toks_en
         if _is_refresh(content) and (parsed.preset or "") != "紫卡" and not _riven_en:
             if not self._is_admin(event):
                 return Reply(

@@ -135,6 +135,8 @@
   td.dim, .dim { color: var(--ink-dim); }
   td.cond { min-width: 7em; }
   td.used { min-width: 12em; max-width: 22em; font-size: 13px; }
+  #background-panel td:nth-child(2) { min-width: 14em; }
+  :root:not([lang="zh-CN"]) .bg-detail { display: none; }
   tr.expired td { color: var(--ink-faint); }
 
   .tag { display: inline-block; padding: 1px 10px 1px 8px; font-size: 12px; white-space: nowrap; letter-spacing: .06em;
@@ -500,6 +502,7 @@
     table.cards td[data-label]:not(:first-child)::before { content: attr(data-label) "　"; color: var(--ink-faint); font-size: 12px; font-weight: 400; }
     table.cards td.nil { display: none; }
     #subs table.cards td { min-width: 0; overflow-wrap: anywhere; }
+    #background-panel table.cards td { min-width: 0; }
     /* 横向导航还有没露出来的标签时，右端渐隐提示可以滑 */
     nav::before, nav::after { content: ""; position: sticky; z-index: 1; flex: 0 0 28px; pointer-events: none; opacity: 0; transition: opacity .15s; }
     nav::before { left: 0; margin-right: -28px; background: linear-gradient(90deg, var(--panel), transparent); }
@@ -4659,9 +4662,10 @@
     $("background").replaceChildren(...(rows || []).map((r) => {
       const healthy = r.state === "waiting" && r.result === "ok" && r.status === "ok";
       const tagColor = { ok: "ok", warn: "warn", stale: "stale", info: "info" }[r.status] || "info";
+      const hasResultKey = !!(r.result && catalog.has("background.result." + r.result));
       const detail = healthy ? [] : [
         r.result ? el("div", { class: "dim" }, templateText("background.result." + r.result, {})) : "",
-        r.detail ? el("div", { class: "dim" }, backgroundDetail(r)) : "",
+        r.detail ? el("div", { class: hasResultKey ? "dim bg-detail" : "dim" }, backgroundDetail(r)) : "",
       ];
       return el("tr", {},
         el("td", { class: "nw" }, templateText("background.label." + r.key, {}, r.label)),

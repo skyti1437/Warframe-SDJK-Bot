@@ -443,7 +443,7 @@ class RelicCommands:
             # 模糊：任一槽位包含 q
             # ★ C1：归一化包含（大小写/空格/中点无关）
             _nq = matching.normalize_name(q)
-            cand = [r for r in idx if _nq in matching.normalize_name(r)]
+            cand = [r for r in idx if _nq in matching.normalize_name(r)] if _nq else []
             if len(cand) == 1:
                 hit = idx[cand[0]]
                 nq = cand[0]
@@ -537,9 +537,9 @@ class RelicCommands:
         #   ★ C1：两侧归一化（大小写/空格/中点无关）——「阿索代prime」曾因
         #   裸 replace(" ","") 大小写敏感而在此静默落空。
         qn = matching.normalize_name(q)
-        fz = [k for k in inv if qn in matching.normalize_name(k)]
+        fz = [k for k in inv if qn in matching.normalize_name(k)] if qn else []
         # 词序反转：绝路枪机 -> 枪机绝路
-        if not fz:
+        if qn and not fz:
             fz = [
                 k
                 for k in inv

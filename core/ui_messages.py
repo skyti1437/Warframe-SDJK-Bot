@@ -1942,6 +1942,14 @@ _MESSAGES = {
     ),
     "subscription.arbi_no_filter": ("没有识别到仲裁筛选条件", "No arbitration filters recognized"),
     "subscription.arbi_no_filter_fix": ("请检查任务类型或评级", "Check the mission type or rating"),
+    "subscription.duration_zero": (
+        "订阅时长须大于 0，不能为 0",
+        "Subscription duration must be greater than 0",
+    ),
+    "subscription.duration_zero_fix": (
+        "请填写正时长（如 2小时 / 3天），或省略时长表示单次命中后取消",
+        "Use a positive duration (e.g. 2h / 3d), or omit it for a one-shot alert",
+    ),
     "subscription.limit_reached": (
         "本群蹲订阅已达上限（全群共享 {limit} 条）",
         "This group has reached its shared limit of {limit} watch subscriptions",

@@ -318,6 +318,14 @@ def _validate_schedule(sched) -> None:
         raise invalid("startTs / stepSec") from exc
 
 
+def _validate_nodes(payload) -> None:
+    if not isinstance(payload, dict):
+        raise WarframeAPIError(ui("arbi.invalid_data", field="nodes"))
+    nodes = payload.get("nodes")
+    if nodes is not None and not isinstance(nodes, dict):
+        raise WarframeAPIError(ui("arbi.invalid_data", field="nodes"))
+
+
 async def fetch_tables(client) -> tuple[dict, dict, dict]:
     """拉三张表：排期序列 / 节点中文表 / 站点评级。返回 (sched, nodes, tier_of)。
 
@@ -327,7 +335,9 @@ async def fetch_tables(client) -> tuple[dict, dict, dict]:
     sched = await client._fetch_json(
         BASE + "arbys.schedule.v2.json", ttl=3600, validator=_validate_schedule
     )
-    nodes = (await client._fetch_json(BASE + "arbys.nodes.zh.json", ttl=86400)).get("nodes") or {}
+    nodes = (
+        await client._fetch_json(BASE + "arbys.nodes.zh.json", ttl=86400, validator=_validate_nodes)
+    ).get("nodes") or {}
     try:
         tier = await client._fetch_json(BASE + "tierlist.default.json", ttl=86400)
     except Exception:  # noqa: BLE001 - 评级表缺了不影响排期
