@@ -6,6 +6,14 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.4.9
+
+**WebPanel Warmup Auto-Recovery, Command & Button Fixes, and Push/Chart Stability**
+
+- **WebPanel Startup Warmup Recovery & Layout**: Startup warmup degradation badges now clear automatically once subsequent background polls or manual refreshes recover all checks instead of staying stuck; widened desktop background status columns to prevent vertical text wrapping and removed duplicate Chinese detail lines in English and Traditional Chinese UI modes.
+- **Command & Interactive Button Fixes**: Watch subscriptions (`subscribe` / `蹲`) now reject zero-duration inputs (`0h` / `0小时`) with a helpful hint instead of creating permanent subscriptions; fixed 5 English riven stat quick-query buttons (`Heat`, `Additional Combo Count Chance`, `Heavy Attack Windup Speed`, `Critical Chance for Slide Attack`, `Magazine Reload While Holstered`) so they resolve cleanly; routed `rank refresh riven` to riven rankings instead of full market crawls; and filtered empty symbol-only relic queries from returning noisy suggestions.
+- **Push, Rendering & Data Resilience**: Hardened Baro Ki'Teer and Void Fissure push checks alongside Arbitration node, Ducats board, and community snapshot parsers against malformed entries so single bad rows no longer abort batches; fixed trend chart Y-axis bounds on negative ranges and preserved tier colors on Arbitration rating cells marked with the full-width low-sample marker `＊`.
+
 ## v1.4.8
 
 **Update 45.0.3–45.0.5 Hotfix Data Sync: Official Drop Rates & Shotgun Chipflip Rework**
