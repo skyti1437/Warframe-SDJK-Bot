@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """紫卡多形态词条（主要/次要/大气/近战等）繁体中文展示与反查回归测试。"""
 
+from contextlib import ExitStack
 import sys
 import unittest
 from pathlib import Path
@@ -15,8 +16,10 @@ from core.commands import riven  # noqa: E402
 
 class RivenModeLabels(unittest.TestCase):
     def setUp(self):
-        self.enterContext(i18n.use_registry(i18n.riven_tc_registry(i18n.registry())))
-        self.enterContext(i18n.use_lang("tc"))
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(i18n.use_registry(i18n.riven_tc_registry(i18n.registry())))
+        stack.enter_context(i18n.use_lang("tc"))
 
     def test_mode_name_resolves_to_the_same_family_entry_in_commands_and_lookup(self):
         raw = matching.riven_tc_names()
