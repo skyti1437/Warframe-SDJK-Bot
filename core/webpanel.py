@@ -52,12 +52,14 @@ from .game_terms import term
 from .ui_messages import ui
 from .api_client import (
     ACRITHIS_WEEK_NAME,
+    NATAHGASA_WEEK_NAME,
     RANKS_NAME,
     RIVEN_RT_NAME,
     RIVEN_WEEKLY_NAME,
     WarframeAPIError,
     RIVEN_RT_MANUAL_COOLDOWN,
     WarframeClient,
+    community_natahgasa_ok,
     font_url_transport,
     normalize_community_base,
     parse_de_worldstate_urls,
@@ -232,6 +234,7 @@ FRESH_USED = {
     "信条元素加成": "「信条」卡的元素与加成数值；过期时卡面标「上一轮快照，数值可能已变」（换批时间按固定周期推算，不受影响）",
     "终幕元素加成": "「终幕」卡的本批元素与加成数值；过期时卡面标「上一轮快照，数值可能已变」（换批时间按固定周期推算，不受影响）",
     "言录使本周货单": "「言录使」卡的本周货单；过期后不再展示本周货单",
+    "娜塔喀萨本周货单": "「娜塔喀萨」卡的本周货单；过期后标明上期或等待更新，不自动顺延",
     "紫卡周报（DE 官方）": "「紫卡排行」周报卡的成交排行",
     "紫卡 WM 现价（手动拉取）": "「紫卡排行」卡末尾的「WM挂单 / 变化」两列（仅 PC）",
     "WM 价格排行": "「排行」及「甲 / 卡 / 部件 / 赋能 / 主武 / 副武 / 近战 / 遗物排行」",
@@ -248,6 +251,7 @@ _FRESH_ITEMS = dict(
             "tenet",
             "coda",
             "acrithis",
+            "natahgasa",
             "riven_weekly",
             "riven_rt",
             "wm_ranks",
@@ -396,6 +400,26 @@ def freshness(now: Optional[datetime] = None, *, run_dir: Path | None = None) ->
         _load(ACRITHIS_WEEK_NAME, run_dir),
         {"expiry": (str,), "observed": (str,)},
         acrithis,
+    )
+
+    def natahgasa(nw):
+        ok, _ = community_natahgasa_ok(nw, now)
+        parts = []
+        if observed := nw.get("observed"):
+            parts.append(_fresh_part("observed", f"观测于 {observed}", time=observed))
+        parts.append(
+            _fresh_part("natahgasa_current", "未到轮换时间")
+            if ok
+            else _fresh_part("natahgasa_expired", "已过期或待更新，卡面标明上期或等待更新")
+        )
+        return OK if ok else STALE, str(nw.get("expiry") or ""), parts
+
+    add(
+        "娜塔喀萨本周货单",
+        NATAHGASA_WEEK_NAME,
+        _load(NATAHGASA_WEEK_NAME, run_dir),
+        {"expiry": (str,), "observed": (str,), "items": (list,)},
+        natahgasa,
     )
 
     def weekly(rw):
@@ -1338,6 +1362,8 @@ SETTINGS_GROUPS = [
             "asset_auto_download",
             "asset_mirror_base_url",
             "wfhelper_valence",
+            "builtin_proxy_dns",
+            "riven_market_enabled",
         ],
     ),
     (
@@ -1470,6 +1496,20 @@ _COMMAND_GROUPS = {
     ),
     ("world", "世界状态与周期", "World State and Cycles"): (
         _Command("timers", "时效", "Timers", "汇总各周期剩余时间", "See time left in each cycle"),
+        _Command(
+            "today",
+            "今日",
+            "Today",
+            "汇总当前周期轮换与个人待办",
+            "View active cycles and personal tasks",
+        ),
+        _Command(
+            "checklist",
+            "清单",
+            "Checklist",
+            "管理个人每日与周常任务清单",
+            "Track personal daily and weekly tasks",
+        ),
         _Command(
             "cetus",
             "夜灵",
@@ -1624,6 +1664,14 @@ _COMMAND_GROUPS = {
             ("Wiki",),
         ),
         _Command(
+            "natahgasa",
+            "娜塔喀萨",
+            "Natahgasa",
+            "查看娜塔喀萨周常商店",
+            "See Natahgasa's weekly wares",
+            ("Wiki",),
+        ),
+        _Command(
             "primevault",
             "阿耶",
             "Prime Vault",
@@ -1723,6 +1771,34 @@ _COMMAND_GROUPS = {
             "Ducats",
             "按杜卡德价值查询 Prime 部件",
             "List Prime parts by Ducat value",
+        ),
+        _Command(
+            "drops",
+            "掉落",
+            "Drop Tables",
+            "双向查本地掉落表与 MOD 效果检索",
+            "Search local drop tables and mod effects",
+        ),
+        _Command(
+            "wfplan",
+            "远征",
+            "Expedition Plan",
+            "按人数、轮数和光体规划 Prime 遗物路线",
+            "Plan Prime relic refinement and farming routes",
+        ),
+        _Command(
+            "foundry",
+            "缺件",
+            "Foundry",
+            "记录个人 Prime 部件库存与缺件清单",
+            "Track personal Prime part stock and missing pieces",
+        ),
+        _Command(
+            "mastery",
+            "精通",
+            "Mastery",
+            "手动记录个人装备练满与精通进度",
+            "Track personal weapon and frame mastery progress",
         ),
     ),
     ("builds", "紫卡与伤害配卡", "Rivens, Damage, and Builds"): (
@@ -3090,10 +3166,14 @@ class WebPanel:
             )
         out, receipts = {}, {}
         async with self._refresh_lock:
-            for key, fn in (
+            refresh_targets = [
                 ("valence", self.p.client.refresh_valence),
                 ("acrithis", self.p.client.refresh_acrichis_week),
-            ):
+            ]
+            nata_fn = getattr(self.p.client, "refresh_natahgasa_week", None)
+            if callable(nata_fn):
+                refresh_targets.append(("natahgasa", nata_fn))
+            for key, fn in refresh_targets:
                 try:
                     out[key] = str(await self._wait_for_operation(fn(community_only=True), 60))
                     receipts[key] = refresh_receipt(out[key])
@@ -3167,10 +3247,14 @@ class WebPanel:
         c = self.p.client
         out, receipts = {}, {}
         async with self._refresh_lock:
-            for key, fn in (
+            pull_targets = [
                 ("valence", lambda: c.refresh_valence(force=True)),
                 ("acrithis", lambda: c.refresh_acrichis_week(force=True)),
-            ):
+            ]
+            nata_fn = getattr(c, "refresh_natahgasa_week", None)
+            if callable(nata_fn):
+                pull_targets.append(("natahgasa", lambda: nata_fn(force=True)))
+            for key, fn in pull_targets:
                 try:
                     out[key] = str(await self._wait_for_operation(fn(), 150))
                     receipts[key] = refresh_receipt(out[key], pulled=True)
@@ -3253,6 +3337,7 @@ class WebPanel:
             "community",
             "wiki",
             "market",
+            "riven_market",
         ):
             return _panel_error(
                 "connection.invalid_target", f"未知测试项：{target}", params={"target": target}
@@ -3292,7 +3377,7 @@ class WebPanel:
         async with self._test_lock:
             if (g := self._gone()) is not None:
                 return g
-            if target in ("worldstate", "community", "wiki", "market"):
+            if target in ("worldstate", "community", "wiki", "market", "riven_market"):
                 return await self._test_data_source(target)
             t0 = time.perf_counter()
             if target == "flare":
@@ -3327,6 +3412,7 @@ class WebPanel:
             getattr(client, "wm_v2_base", ""),
             getattr(client, "flare_enabled", False),
             tuple(getattr(client, "_flare_urls", ())),
+            cfg.get("riven_market_enabled") is True,
         )
 
     def _running_de_urls(self) -> tuple[str, ...]:
@@ -3356,6 +3442,8 @@ class WebPanel:
                 pending_de_urls = (
                     tuple(parse_de_worldstate_urls(saved_de_url)) != self._running_de_urls()
                 )
+        elif target == "riven_market":
+            probe_options["riven_market_enabled"] = cfg.get("riven_market_enabled") is True
         try:
             result = await self._wait_for_operation(
                 self.p.client.probe_data_source(
@@ -6046,7 +6134,7 @@ class WebPanel:
         if client is None:
             return
         source_changed = False
-        for key in ("allow_private_urls", "wfhelper_valence"):
+        for key in ("allow_private_urls", "builtin_proxy_dns", "wfhelper_valence"):
             if key in clean and bool(clean[key]) != getattr(client, key, False):
                 setattr(client, key, bool(clean[key]))
                 source_changed = True

@@ -1208,6 +1208,8 @@ if _ch_path.exists():
         _arb=None,
         _baro=None,
         _valence_snaps=None,
+        _natahgasa_exp=None,
+        _natahgasa_obs=None,
     ):
         # ★ 2026-10-19 分段时间戳：`_valence_snaps={"tenet": …, "coda": …}` 时给对应段写
         #   `<段>.snapshot`；不传则**不写该字段**（= 旧格式快照，检查器应回退 published_at）。
@@ -1217,6 +1219,10 @@ if _ch_path.exists():
             _s = (_valence_snaps or {}).get(_sect)
             if _s:
                 _blk["snapshot"] = _s
+        _n_exp = _natahgasa_exp or _acrithis_exp
+        _n_obs = _natahgasa_obs or (datetime.fromisoformat(_n_exp) - timedelta(days=7)).strftime(
+            "%Y-%m-%d"
+        )
         return {
             "valence.json": _txt(
                 {
@@ -1232,6 +1238,25 @@ if _ch_path.exists():
                     "published_at": "2026-10-12T00:00:00+00:00",
                     "expiry": _acrithis_exp,
                     "items": [{"name": "x"}],
+                }
+            ),
+            "natahgasa_week.json": _txt(
+                {
+                    "schema": 1,
+                    "published_at": f"{_n_obs}T00:00:00+00:00",
+                    "expiry": _n_exp,
+                    "observed": _n_obs,
+                    "items": [
+                        {
+                            "name": "Umbra Forma",
+                            "en": "Umbra Forma",
+                            "pack_qty": None,
+                            "badge_count": None,
+                            "weekly_limit": None,
+                            "personal_remaining": None,
+                            "costs": [{"name": "筹码", "en": "Chips", "qty": 10000}],
+                        }
+                    ],
                 }
             ),
             "arb_ratings.json": _txt(_arb if _arb is not None else _arb_doc()),

@@ -374,7 +374,7 @@ class RotationCommands:
         )
 
     async def _pull_now(self, key: str, event) -> str:
-        """立即从源头重抓（``key``：valence = 信条 + 终幕，acrichis = 言录使）；返回一行说明。"""
+        """立即从源头重抓（``key``：valence = 信条 + 终幕，acrichis = 言录使，natahgasa = 娜塔喀萨）；返回一行说明。"""
         hist = self.__dict__.setdefault("_pull_hist", {}).setdefault(key, [])
         lock = self.__dict__.setdefault("_pull_lock", asyncio.Lock())
         now = time.monotonic()
@@ -398,6 +398,8 @@ class RotationCommands:
             fn = (
                 self.client.refresh_acrichis_week
                 if key == "acrichis"
+                else self.client.refresh_natahgasa_week
+                if key == "natahgasa"
                 else self.client.refresh_valence
             )
             try:
@@ -442,4 +444,27 @@ class RotationCommands:
                 stale=bool(snapshot.get("items")),
                 pending=not bool(snapshot.get("items")),
             )
+        return self._with_note(Reply(title, lines, footer=fmt.fmt_platform_footer(platform)), note)
+
+    async def _h_natahgasa(self, parsed, event, platform) -> Reply:
+        note = await self._pull_now("natahgasa", event) if self._wants_pull(parsed) else ""
+        week = await self.client.natahgasa_week()
+        if week:
+            title, lines = fmt.fmt_natahgasa_week(week)
+        else:
+            snapshot = (
+                self.client._natahgasa_snapshot()
+                if hasattr(self.client, "_natahgasa_snapshot")
+                else {}
+            )
+            nxt = (
+                self.client.natahgasa_next_reset()
+                if hasattr(self.client, "natahgasa_next_reset")
+                else ""
+            )
+            if snapshot.get("items"):
+                # 过期时标明上期或等待更新，不得自动顺延
+                title, lines = fmt.fmt_natahgasa_week(snapshot, stale=True, next_reset=nxt)
+            else:
+                title, lines = fmt.fmt_natahgasa_pending(next_reset=nxt)
         return self._with_note(Reply(title, lines, footer=fmt.fmt_platform_footer(platform)), note)

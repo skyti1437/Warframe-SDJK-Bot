@@ -366,5 +366,16 @@
   "items": [],
   "_items_note": "DE 不下发本周实际 5 件（AcrithisVendorManifest 只有候选池 + 权重），本周货单见 core/data/de/acrichis_week.json（社区维护快照）。",
   "_source": "https://wiki.warframe.com/w/Acrithis（实时抓取，含倒计时）；https://wiki.warframe.com/w/Reset"
+ },
+ "natahgasa": {
+  "_note": "娜塔喀萨（Natahgasa / Tau 星系熔城联盟 5 级解锁）周常商店。官方周期：每周一 00:00 UTC 轮换，商品与材料消耗随机刷新。核对货单本身更新日期，倒计时不证明本周已更新。",
+  "period_hours": 168,
+  "mode": "weekly_cycle",
+  "reset_weekday": 0,
+  "reset_hour_utc": 0,
+  "_reset_weekday_note": "0=周一 … 6=周日；0 即 wiki 当前的周一",
+  "items": [],
+  "_items_note": "本周货单见运行期 core/data/de/natahgasa_week.json（社区快照优先，直读 wiki《Natahgasa》Wares 兜底）。",
+  "_source": "https://wiki.warframe.com/w/Natahgasa"
  }
 }

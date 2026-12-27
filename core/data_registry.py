@@ -519,6 +519,18 @@ REGISTRY: dict[str, dict] = {
         risk="high",
         note="包内仅静态候选目录；运行期校验商品/价格与每周一 00:00 UTC 到期时间。",
     ),
+    "de/natahgasa_week.json": _e(
+        "rotation",
+        "runtime",
+        "wiki《Natahgasa》当期 Wares",
+        observed="observed",
+        policy="rotating",
+        check="natahgasa_expiry",
+        readers=["core/api_client.py", "main.py"],
+        override="runtime_refresh",
+        risk="high",
+        note="包内仅静态商品/材料译名目录；运行期按周一 00:00 UTC 划周，强制核对货单更新日期与全部材料消耗。",
+    ),
     "de/acrichis_pool.json": _e(
         "rotation",
         "build_de_data.py",
@@ -960,6 +972,57 @@ def acrithis_seed_problems(data) -> list[str]:
     return problems
 
 
+def natahgasa_seed_problems(data) -> list[str]:
+    """包内仅含静态译名目录与周规则，不得携带当前周货单动态字段。"""
+    if not isinstance(data, dict):
+        return ["娜塔喀萨种子不是对象"]
+    problems = []
+    for key in ("items", "expiry", "observed", "updated_label", "source"):
+        if key in data:
+            problems.append(f"娜塔喀萨种子残留动态字段：{key}")
+    catalog = data.get("_en_catalog")
+    required_items = {
+        "Veiled Riven Cipher",
+        "Umbra Forma",
+        "3 Day Affinity Booster",
+        "Exilus Weapon Adapter",
+        "Tauforged Azure Archon Shard",
+        "Violet Archon Shard",
+        "Vosfor Cache",
+        "Kuva",
+    }
+    if not isinstance(catalog, dict) or not required_items.issubset(set(catalog)):
+        problems.append("娜塔喀萨商品译名目录缺项")
+    if isinstance(catalog, dict):
+        for key, item in catalog.items():
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("name"), str)
+                or not item["name"].strip()
+            ):
+                problems.append(f"娜塔喀萨商品译名畸形：{key}")
+    resources = data.get("_resource_catalog")
+    required_resources = {
+        "Chips",
+        "Hive-Drowned Core",
+        "Sentient Vitalizer",
+        "Distilled Lashali",
+        "Hydraulystic Fluid",
+        "Lastbloom Signet",
+        "Universal Amniotika",
+        "Chimeric Distillate",
+    }
+    if not isinstance(resources, dict) or not required_resources.issubset(set(resources)):
+        problems.append("娜塔喀萨材料译名目录缺项")
+    if isinstance(resources, dict):
+        for key, value in resources.items():
+            if not isinstance(value, str) or not value.strip():
+                problems.append(f"娜塔喀萨材料译名畸形：{key}")
+    if data.get("_reset_rule") != "每周一 00:00 UTC 轮换（wiki《Natahgasa》页 Wares 实时口径）":
+        problems.append("娜塔喀萨周轮换规则缺失或畸形")
+    return problems
+
+
 def valence_seed_problems(data) -> list[str]:
     """包内效价仅保留名称与轮换骨架；动态字段即使为空也拒绝。"""
     problems = []
@@ -1079,6 +1142,18 @@ def _judge_timed(meta: dict, data, now: datetime) -> tuple[str, str, str, dict]:
             "ok",
             f"未到期（expiry={data.get('expiry')!r}）",
             "acrichis_current",
+            {"expiry": data.get("expiry")},
+        )
+    if check == "natahgasa_expiry":
+        from .api_client import community_natahgasa_ok
+
+        ok, reason = community_natahgasa_ok(data, now)
+        if not ok:
+            return "stale", reason, "natahgasa_invalid", {"expiry": data.get("expiry")}
+        return (
+            "ok",
+            f"未到期（expiry={data.get('expiry')!r}）",
+            "natahgasa_current",
             {"expiry": data.get("expiry")},
         )
     if check == "baro_missed":
@@ -1329,6 +1404,14 @@ def _eval_one(
                 "；".join(problems) if problems else "包内仅含静态候选目录，周货单由运行期自动获取"
             )
             code = "acrichis_seed_invalid" if problems else "acrichis_seed"
+            params = {}
+        elif key == "de/natahgasa_week.json" and seed:
+            problems = natahgasa_seed_problems(data)
+            status = "stale" if problems else "ok"
+            detail = (
+                "；".join(problems) if problems else "包内仅含静态译名目录，周货单由运行期自动获取"
+            )
+            code = "natahgasa_seed_invalid" if problems else "natahgasa_seed"
             params = {}
         elif meta.get("check") == "valence" and seed:
             problems = valence_seed_problems(data)

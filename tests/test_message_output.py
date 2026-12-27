@@ -133,6 +133,9 @@ class Event:
     def get_platform_id(self):
         return "fixture-instance"
 
+    def get_group_id(self):
+        return self.message_obj.group_id
+
     def get_sender_id(self):
         return "fixture-user"
 

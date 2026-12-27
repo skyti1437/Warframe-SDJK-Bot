@@ -932,6 +932,54 @@ async def zero_duration_rejected():
             )
 
 
+async def cancel_by_receipt_id_checks():
+    """#<8-hex> 回执编号精确取消：只删目标条、格式错误拒删、跨作用域和非本人保护。"""
+    with tempfile.TemporaryDirectory() as td:
+        p = _make_plugin(Path(td))
+
+        def _ev(umo: str, sender: str):
+            ev = _StubEvent(umo, role="member")
+            ev.get_sender_id = lambda: sender
+            return ev
+
+        ev_a = _ev("bot:GroupMessage:rid", "u1")
+        ev_b = _ev("bot:GroupMessage:rid", "u2")
+        ev_other = _ev("bot:GroupMessage:other", "u1")
+        await p.groups.set_switch("bot:GroupMessage:rid", "push", True)
+        await p.groups.set_switch("bot:GroupMessage:other", "push", True)
+        r1 = await p._h_dun(parse("蹲 裂隙 捕获"), ev_a, "pc")
+        r2 = await p._h_dun(parse("蹲 裂隙 歼灭"), ev_a, "pc")
+        rows = p.subs.all()
+        check(
+            "创建两条裂隙订阅且回执带 #sid",
+            len(rows) == 2 and f"#{rows[0].sid}" in _txt(r1) and f"#{rows[1].sid}" in _txt(r2),
+        )
+        sid1, sid2 = rows[0].sid, rows[1].sid
+
+        bad = _txt(await p._h_dun(parse("蹲 取消 #xyz"), ev_a, "pc"))
+        check("非法 #编号拒绝且不删任何订阅", "格式不正确" in bad and len(p.subs.all()) == 2, bad)
+
+        cross = _txt(await p._h_dun(parse(f"蹲 取消 #{sid1}"), ev_other, "pc"))
+        check(
+            "跨作用域 #编号不可删除",
+            len(p.subs.all()) == 2 and ("未找到" in cross or "No matching" in cross),
+            cross,
+        )
+
+        other_user = _txt(await p._h_dun(parse(f"蹲 取消 #{sid1}"), ev_b, "pc"))
+        check(
+            "群内非本人不可用 #编号删他人订阅",
+            len(p.subs.all()) == 2 and ("未找到" in other_user or "No matching" in other_user),
+            other_user,
+        )
+
+        ok = _txt(await p._h_dun(parse(f"蹲 取消 #{sid1}"), ev_a, "pc"))
+        rem = p.subs.all()
+        check(
+            "本人 #编号精确只删一条", len(rem) == 1 and rem[0].sid == sid2 and f"#{sid1}" in ok, ok
+        )
+
+
 if __name__ == "__main__":
     asyncio.run(isolated_group_checks())
     asyncio.run(main())
@@ -942,6 +990,7 @@ if __name__ == "__main__":
     asyncio.run(chat_quota_and_identity())
     asyncio.run(chat_upsert_and_consumption())
     asyncio.run(zero_duration_rejected())
+    asyncio.run(cancel_by_receipt_id_checks())
     print()
     if FAILED:
         print(f"共 {len(FAILED)} 项失败：{FAILED}")

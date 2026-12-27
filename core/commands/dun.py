@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from dataclasses import dataclass
 
 from .. import arbi as _arbi
@@ -383,6 +384,35 @@ async def upsert_chat_subscription(
     return ChatSubscription(sub, result, duration, rule_parts)
 
 
+_RECEIPT_ID_RE = re.compile(r"#[a-f0-9]{8}")
+
+
+def _dun_cancel_cmd() -> str:
+    return (
+        ui("subscription.cancel_command", command=i18n.tc_commands()["dun"].aliases[0])
+        if i18n.uses_tc_pack()
+        else ("subscribe cancel" if i18n.is_en() else "蹲 取消")
+    )
+
+
+async def _cancel_by_receipt_id(store, heads, *, scopes, actor, admin) -> Reply | None:
+    """None 表示走常规事件/条件取消；出现 '#' 时只按精确 8 位 hex 编号处理，不退化宽删。"""
+    text = unicodedata.normalize("NFKC", " ".join(str(x) for x in heads)).strip().lower()
+    if "#" not in text:
+        return None
+    title = ui("subscription.title")
+    cmd = _dun_cancel_cmd()
+    if not _RECEIPT_ID_RE.fullmatch(text):
+        return err_card(
+            ui("subscription.cancel_id_invalid"),
+            ui("subscription.help_cancel_id", command=cmd).removeprefix("· "),
+            title=title,
+        )
+    if not await store.remove_one(text[1:], scopes=scopes, actor=actor, admin=admin):
+        return Reply(title, [ui("subscription.cancel_id_not_found")])
+    return Reply(title, [ui("subscription.cancel_id_done", sid=text)])
+
+
 class DunCommands:
     """Mixin：蹲订阅 handler（挂载于 main.WarframeSDJK）。"""
 
@@ -414,6 +444,7 @@ class DunCommands:
                 ui("subscription.help_filter"),
                 ui("subscription.help_tier"),
                 ui("subscription.help_bounty"),
+                ui("subscription.help_cancel_id", command=_dun_cancel_cmd()),
                 ui("subscription.help_cancel"),
                 ui("subscription.help_filter_tip"),
             ]
@@ -434,6 +465,12 @@ class DunCommands:
                 scopes.add(legacy)
             _admin = self._is_admin(event)
             _me = str(event.get_sender_id() or "").strip()
+
+            id_reply = await _cancel_by_receipt_id(
+                self.subs, heads, scopes=scopes, actor=_me, admin=_admin
+            )
+            if id_reply is not None:
+                return id_reply
 
             def _mine(s) -> bool:
                 return _admin or (bool(_me) and s.created_by == _me)
@@ -474,14 +511,7 @@ class DunCommands:
                     matches = [s for s in scoped if _fuzzy(s)]
                 candidates = sorted({(s.event, s.rule) for s in matches})
                 if candidates:
-                    cancel_prefix = (
-                        ui(
-                            "subscription.cancel_command",
-                            command=i18n.tc_commands()["dun"].aliases[0],
-                        )
-                        if i18n.uses_tc_pack()
-                        else ("subscribe cancel" if i18n.is_en() else "蹲 取消")
-                    )
+                    cancel_prefix = _dun_cancel_cmd()
                     return Reply(
                         ui("subscription.cancel_choose_title"),
                         [
@@ -670,6 +700,7 @@ class DunCommands:
                 duration=dur_text,
             ),
             ui("subscription.cancel", cancel=cancel, cancel_event=cancel_event),
+            ui("subscription.receipt_cancel", command=cancel, sid=result.sid),
             ui("subscription.heading"),
             ui("subscription.type", event=_ev_show, platform=_plat),
             ui("subscription.filter", rule=rule_text),

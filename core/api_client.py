@@ -53,7 +53,8 @@ try:  # 缺依赖时保持模块可导入（离线工具/测试），实例化�
 except ImportError:  # pragma: no cover
     httpx = None  # type: ignore[assignment]
 
-from . import de_worldstate, i18n, paths
+from . import de_worldstate, i18n, paths, source_network
+from .riven_listings import LIST_URL, Listings, RivenListings
 from . import __version__ as _CORE_VERSION  # UA 版本段随插件版本派生（单一来源）
 from .cache import TTLCache
 from .store import finish_write, write_json_atomic
@@ -78,15 +79,23 @@ RANK_MIN_COVERAGE = 0.8  # 价格排行整轮成功率 ≥ 此值才刷新 ts（
 WIKI_DISP_NAME = "de/wiki_disp.json"  # wiki 变体倾向快照（2026-10 倾向取消后冻结，只作旧截图判据）
 ROTATION_REVISIONS_NAME = "rotation_revisions.json"  # 仅运行目录：已处理的源页修订与业务指纹
 ACRITHIS_WEEK_NAME = "de/acrichis_week.json"  # 言录使本周货单（运行期覆盖包内种子）
+NATAHGASA_WEEK_NAME = "de/natahgasa_week.json"  # 娜塔喀萨本周货单（运行期覆盖包内种子）
 STOREITEMS_ZH_NAME = "de/storeitems_zh.json"  # StoreItems 路径 → 官方简中名（警报换名）
 ACRITHIS_CURRENT_URL = (
     "https://wiki.warframe.com/w/Acrithis/Current_Offerings?action=raw"  # 社区当期 5 件上报页
+)
+NATAHGASA_WIKI_URL = (
+    "https://wiki.warframe.com/w/Natahgasa?action=raw"  # 英文 Wiki 娜塔喀萨当期 Wares 页
 )
 # 该页最近修订时间（防陈旧闸门用；2026-10-05 立——wiki 把 observed 改成了魔法词，
 # 恒等于「今天」，原「observed ≥ 本周一」判据失效，改用修订时间戳）
 ACRITHIS_REVISION_API = (
     "https://wiki.warframe.com/api.php?action=query&prop=revisions"
     "&titles=Acrithis/Current_Offerings&rvprop=timestamp&rvlimit=1&format=json&maxlag=5"
+)
+NATAHGASA_REVISION_API = (
+    "https://wiki.warframe.com/api.php?action=query&prop=revisions"
+    "&titles=Natahgasa&rvprop=timestamp&rvlimit=1&format=json&maxlag=5"
 )
 # 信条/终幕源页的最近修订时间（2026-10-18 立）：wiki 是玩家人工上报，换轮后常拖几小时才有人改
 # （10-02 拖 12h、10-03 终幕拖 18h、10-18 信条）；页面最后修订早于本轮起点 ⇒ 页面上还是上一轮
@@ -126,6 +135,7 @@ WIKI_RAW_TENET = "https://wiki.warframe.com/w/Tenet_Weapons?action=raw"
 COMMUNITY_SNAPSHOT_BASE = "https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/bot-data"
 COMMUNITY_VALENCE_URL = f"{COMMUNITY_SNAPSHOT_BASE}/valence.json"  # 主通道
 COMMUNITY_ACRITHIS_URL = f"{COMMUNITY_SNAPSHOT_BASE}/acrithis_week.json"
+COMMUNITY_NATAHGASA_URL = f"{COMMUNITY_SNAPSHOT_BASE}/natahgasa_week.json"
 _REPO_SLUG = "skyti1437/Warframe-SDJK-Bot"
 # Contents API 的 raw 媒体类型直接返回文件，不跳回 raw 域名；公开仓读取无需凭据。
 # https://docs.github.com/en/rest/repos/contents#get-repository-content
@@ -142,6 +152,11 @@ COMMUNITY_ACRITHIS_URLS = (
     COMMUNITY_ACRITHIS_URL,
     f"https://cdn.jsdelivr.net/gh/{_REPO_SLUG}@bot-data/acrithis_week.json",
     f"https://gcore.jsdelivr.net/gh/{_REPO_SLUG}@bot-data/acrithis_week.json",
+)
+COMMUNITY_NATAHGASA_URLS = (
+    COMMUNITY_NATAHGASA_URL,
+    f"https://cdn.jsdelivr.net/gh/{_REPO_SLUG}@bot-data/natahgasa_week.json",
+    f"https://gcore.jsdelivr.net/gh/{_REPO_SLUG}@bot-data/natahgasa_week.json",
 )
 # ★ 2026-10-16 维护者定：原本只随版本更新的静态快照也进 bot-data，让用户能拉新的
 #   （掉落表 + 遗物表这一组先不做）。文件内容与包内种子**同结构**，校验通过且比本地新才落盘。
@@ -163,6 +178,7 @@ COMMUNITY_STATIC = {
 COMMUNITY_FILES = (
     ("valence.json", "元素加成"),
     ("acrithis_week.json", "言录使货单"),
+    ("natahgasa_week.json", "娜塔喀萨货单"),
     ("arb_ratings.json", "仲裁评级"),
     ("baro_history.json", "奸商到访历史"),
 )
@@ -246,6 +262,8 @@ async def resolve_public_url(url: str) -> tuple[str, tuple[str, ...]]:
         except (OSError, UnicodeError, ValueError):
             return "域名解析失败", ()
         ips = [i[4][0] for i in infos]
+        if source_network.synthetic_only(ips):
+            return source_network.SYNTHETIC_DNS, ()
     if not ips or not all(public_ip_address(ip) for ip in ips):
         return "地址指向内网 / 本机（如确需使用内网镜像，在配置里开启 allow_private_urls）", ()
     return "", tuple(dict.fromkeys(ips))
@@ -321,6 +339,7 @@ def public_url_transport(
     dns_timeout: float = 8.0,
     resolver=None,
     bearer_token="",
+    builtin_proxy_dns: bool = False,
 ):
     """公网直链传输：HTTPX 保留域名语义，HTTPcore 仅连接已校验 IP。
 
@@ -428,12 +447,24 @@ def public_url_transport(
                 )
             except asyncio.TimeoutError:
                 raise httpx.ConnectTimeout("公网地址解析超时", request=request) from None
-            if reason:
+            may_delegate = (
+                reason == source_network.SYNTHETIC_DNS
+                and builtin_proxy_dns is True
+                and not bearer_token
+                and source_network.fixed_source(request)
+            )
+            if reason and not may_delegate:
                 raise PublicURLRejected(reason, request=request)
             selected = proxy
             if selected is None and not proxy_bypass(request.url.netloc.decode("ascii")):
                 selected = environment.get(request.url.scheme) or environment.get("all")
+                if may_delegate and not selected:
+                    selected = source_network.system_https_proxy(environment, request.url.host)
             parsed_proxy = httpx.Proxy(selected) if selected else None
+            if may_delegate:
+                if not source_network.local_proxy(parsed_proxy):
+                    raise PublicURLRejected(reason, request=request)
+                ips = (request.url.host,)
             # 仅尝试本次单次解析且全部通过公网校验的地址；直连双栈默认优先 IPv4，建连切换后保持连通协议族，失败时仍可回退另一族。
             host_key = (request.url.host, request.url.port)
             prefer_v6 = self._preferred_family.get(host_key, self._default_family) == 6
@@ -911,21 +942,112 @@ def _parse_acrithis_observed(value: str):
         return None
 
 
-def community_acrithis_ok(payload: dict, now=None) -> tuple[bool, str]:
-    """发布的言录使货单是否可用：未过期、有物品、已知上报日期在本周内。"""
+_ENGLISH_MONTH_LOOKUP = {
+    **{name.lower(): idx for idx, name in enumerate(_ENGLISH_MONTHS, 1)},
+    **{name[:3].lower(): idx for idx, name in enumerate(_ENGLISH_MONTHS, 1)},
+    "sept": 9,
+}
+
+
+def _parse_natahgasa_updated(value: str, now=None):
+    """解析娜塔喀萨货单更新日期（支持 ISO、带年英文日期与无年英文序数日期如 ``December, 21st``）。
+
+    无年份时按 ``now``（UTC）所在年推算；若落在 ``now + 1 天`` 之后（例如元旦查去年 12 月下旬），
+    回退到上一年。返回 UTC 零点 datetime；解析不了返回 None。
+    """
+    from datetime import datetime, timedelta, timezone
+
+    text = str(value or "").strip()
+    if not text:
+        return None
+    base = _parse_acrithis_observed(text)
+    if base is not None:
+        return base
+    # 允许带可选年份与序数后缀：December, 21st / Dec 21st, 2026 / 21 December 2026
+    m = re.fullmatch(
+        r"([A-Za-z]+)\.?,?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?",
+        text,
+        flags=re.I,
+    )
+    if not m:
+        m_rev = re.fullmatch(
+            r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\.?(?:,?\s+(\d{4}))?",
+            text,
+            flags=re.I,
+        )
+        if not m_rev:
+            return None
+        day_s, mon_s, year_s = m_rev.group(1), m_rev.group(2), m_rev.group(3)
+    else:
+        mon_s, day_s, year_s = m.group(1), m.group(2), m.group(3)
+    month = _ENGLISH_MONTH_LOOKUP.get(mon_s.lower())
+    if not month:
+        return None
+    day = int(day_s)
+    ref = now or datetime.now(timezone.utc)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    if year_s:
+        try:
+            return datetime(int(year_s), month, day, tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    # 无年份：先试参考年，落在未来超过 1 天则回退上一年（跨年周常）
+    for yr in (ref.year, ref.year - 1):
+        try:
+            cand = datetime(yr, month, day, tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if cand <= ref + timedelta(days=1):
+            return cand
+    return None
+
+
+def _weekly_window_ok(
+    payload: dict, now=None, *, require_observed: bool = False
+) -> tuple[bool, str]:
+    """校验周一 00:00 UTC 周常货单的时间窗（expiry > now 且已知 observed 在 [本周一, now]）。"""
     from datetime import datetime, timedelta, timezone
 
     now = now or datetime.now(timezone.utc)
     if not isinstance(payload, dict):
         return False, "不是对象"
     try:
-        exp = datetime.fromisoformat(str(payload.get("expiry") or ""))
+        exp = datetime.fromisoformat(str(payload.get("expiry") or "").replace("Z", "+00:00"))
     except ValueError:
         return False, "expiry 缺失/畸形"
     if exp.tzinfo is None:
         return False, "expiry 缺时区"
     if exp <= now:
         return False, f"已过期（{payload.get('expiry')}）"
+    monday = (now - timedelta(days=now.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    obs_raw = str(payload.get("observed") or "").strip()
+    if require_observed and not obs_raw:
+        return False, "缺少更新日期 observed"
+    if obs_raw:
+        obs = (
+            _parse_natahgasa_updated(obs_raw, now=now)
+            if require_observed
+            else _parse_acrithis_observed(obs_raw)
+        )
+        if obs is None:
+            if require_observed:
+                return False, f"更新日期 observed 无法解析（{obs_raw}）"
+        else:
+            if obs < monday:
+                return False, f"observed 早于本周一（{obs_raw}）"
+            if obs > now:
+                return False, f"observed 晚于当前日期（{obs_raw}）"
+    return True, "ok"
+
+
+def community_acrithis_ok(payload: dict, now=None) -> tuple[bool, str]:
+    """发布的言录使货单是否可用：未过期、有物品、已知上报日期在本周内。"""
+    ok, why = _weekly_window_ok(payload, now=now, require_observed=False)
+    if not ok:
+        return False, why
     items = payload.get("items")
     if not isinstance(items, list) or not items:
         return False, "无物品"
@@ -941,18 +1063,46 @@ def community_acrithis_ok(payload: dict, now=None) -> tuple[bool, str]:
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 return False, f"{field} 非法"
-    obs_raw = str(payload.get("observed") or "")
-    if obs_raw:
-        obs = _parse_acrithis_observed(obs_raw)
-        # 解析不了的 observed 不算问题（expiry 才是硬判据）
-        if obs is not None:
-            monday = (now - timedelta(days=now.weekday())).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-            if obs < monday:
-                return False, f"observed 早于本周一（{obs_raw}）"
-            if obs > now:
-                return False, f"observed 晚于当前日期（{obs_raw}）"
+    return True, "ok"
+
+
+def community_natahgasa_ok(payload: dict, now=None) -> tuple[bool, str]:
+    """发布的娜塔喀萨周商店快照是否可用：沿用周一 00:00 UTC 划周，强制核对货单更新日期与全部材料消耗。"""
+    ok, why = _weekly_window_ok(payload, now=now, require_observed=True)
+    if not ok:
+        return False, why
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        return False, "无物品"
+    for it in items:
+        if (
+            not isinstance(it, dict)
+            or not isinstance(it.get("name"), str)
+            or not it["name"].strip()
+        ):
+            return False, "有条目缺 name"
+        for field in ("pack_qty", "badge_count", "weekly_limit"):
+            value = it.get(field)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                return False, f"{field} 非法"
+        rem = it.get("personal_remaining")
+        if rem is not None and (isinstance(rem, bool) or not isinstance(rem, int) or rem < 0):
+            return False, "personal_remaining 非法"
+        costs = it.get("costs")
+        if not isinstance(costs, list) or not costs:
+            return False, f"{it['name']} 缺材料消耗"
+        for cost in costs:
+            if (
+                not isinstance(cost, dict)
+                or not isinstance(cost.get("name"), str)
+                or not cost["name"].strip()
+                or isinstance(cost.get("qty"), bool)
+                or not isinstance(cost.get("qty"), int)
+                or cost["qty"] <= 0
+            ):
+                return False, f"{it['name']} 材料消耗非法"
     return True, "ok"
 
 
@@ -2348,6 +2498,7 @@ class WarframeClient:
         flare_urls: Optional[list[str]] = None,
         community_base: str = "",
         allow_private_urls: bool = False,
+        builtin_proxy_dns: bool = False,
         wfhelper_valence: bool = False,
     ):
         if httpx is None:
@@ -2367,6 +2518,7 @@ class WarframeClient:
         #   （用户不想用我们的数据时自建，目录下放同名文件：valence.json / arb_ratings.json …）
         self.community_base = normalize_community_base(community_base)
         self.allow_private_urls = bool(allow_private_urls)
+        self.builtin_proxy_dns = bool(builtin_proxy_dns)
         # 元素加成可选第三方通道 WFHelper（后台开关，默认关）：开了就排在社区快照前面
         self.wfhelper_valence = bool(wfhelper_valence)
         # 缓存上次成功的社区主机，并冷却失败主机，避免多个快照重复等待同一主机超时。
@@ -2410,6 +2562,7 @@ class WarframeClient:
         self._wm_auction_updated = time.monotonic()
         self._wm_auction_cool_until = 0.0
         self._valence_refresh_lock = asyncio.Lock()
+        self._riven_listings = RivenListings(self._listing_stream)
         self._parse_lock = asyncio.Lock()
         self._ws_parse_registry: i18n.LocaleRegistry | None = None
         self._ws_parsed: dict[tuple, tuple[dict, dict, float, tuple | None]] = {}
@@ -2531,13 +2684,14 @@ class WarframeClient:
         platform: str = "pc",
         worldsource: Optional[str] = None,
         de_worldstate_url: Optional[str] = None,
+        riven_market_enabled: bool = False,
     ) -> dict:
         """只探测传输，不采用、解析或缓存业务数据；WM 探测计入普通查询额度。
 
         面板可传入已保存、待重载的世界状态来源和 DE 地址。
         """
         self._ensure_open()
-        if target not in {"worldstate", "community", "wiki", "market"}:
+        if target not in {"worldstate", "community", "wiki", "market", "riven_market"}:
             raise ValueError("未知数据源测试项")
         source = worldsource if worldsource in ("de", "warframestat") else self.worldsource
         de_probe = target == "worldstate" and source == "de"
@@ -2574,6 +2728,8 @@ class WarframeClient:
                     "skipped_reason": "disabled",
                 }
             urls = (("wiki 源页", self._wiki_request_url(WIKI_RAW_CODA)),)
+        elif target == "riven_market":
+            urls = (("Riven.Market", LIST_URL),)
         else:
             reason = await self._wm_try_acquire()
             if reason:
@@ -2608,6 +2764,10 @@ class WarframeClient:
                             host = f"[{host}]"
                         row["url"] = f"{parts.scheme}://{host}" + (
                             f":{parts.port}" if parts.port else ""
+                        )
+                    if target == "riven_market":
+                        return await self._riven_listings.probe(
+                            platform, enabled=riven_market_enabled, attempt=row
                         )
                     timeout = 8.0 if de_probe else self._http.timeout.read
                     headers = _ORACLE_HEADERS if target == "community" else None
@@ -2771,8 +2931,13 @@ class WarframeClient:
     @asynccontextmanager
     async def _public_source_client(self):
         self._ensure_open()
+        transport = (
+            public_url_transport(self._proxy, builtin_proxy_dns=True)
+            if self.builtin_proxy_dns
+            else public_url_transport(self._proxy)
+        )
         client = httpx.AsyncClient(
-            transport=public_url_transport(self._proxy),
+            transport=transport,
             trust_env=False,
             follow_redirects=False,
             headers=self._default_headers,
@@ -2841,6 +3006,22 @@ class WarframeClient:
                         target, params = next_target, None
         except TimeoutError:
             raise httpx.ReadTimeout("数据源响应超时") from None
+
+    def _listing_stream(self, params):
+        return self._source_stream(
+            LIST_URL,
+            _SourcePolicy.PUBLIC_NO_REDIRECTS,
+            params=params,
+            headers={"Accept": "text/html"},
+            timeout=min(7.0, self._http.timeout.read or 7.0),
+        )
+
+    async def riven_market_listings(self, slug, platform):
+        self._ensure_open()
+        try:
+            return await self._riven_listings.query(slug, platform)
+        except (httpx.HTTPError, OSError, asyncio.TimeoutError):
+            return Listings(state="unavailable")
 
     async def _source_text(self, url, *, timeout=None):
         async with self._source_stream(
@@ -3700,6 +3881,12 @@ class WarframeClient:
     # ------------------------------------------------------------------
     # 世界状态统一入口
     # ------------------------------------------------------------------
+    async def today_bundle(self, platform: str) -> dict:
+        """读取单份已校验的世界状态整包，避免混用不同来源时间戳。"""
+        if self.worldsource == "de":
+            return await self._resilient_de_bundle(platform)
+        return await self._community_ws_bundle(platform, fallback=False)
+
     async def worldstate(
         self, platform: str, endpoint: str, ttl: float = TTL_WORLDSTATE_FAST
     ) -> Any:
@@ -4313,6 +4500,427 @@ class WarframeClient:
             len(items),
         )
         self._note_comm("acrithis_week.json", "adopted", "", payload.get("expiry"))
+        return "refreshed"
+
+    def natahgasa_next_reset(self, now=None) -> str:
+        """娜塔喀萨周商店下次轮换时刻（周一 00:00 UTC ISO）。"""
+        from datetime import timedelta, timezone
+
+        try:
+            cfg = json.loads(
+                (Path(__file__).resolve().parent / "data" / "rotations.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            sec = cfg.get("natahgasa") or {}
+        except Exception:  # noqa: BLE001
+            sec = {}
+        weekday = int(sec.get("reset_weekday", 0))
+        hour_utc = int(sec.get("reset_hour_utc", 0))
+        if now is None:
+            return self.next_weekly_reset(weekday=weekday, hour_utc=hour_utc)
+        ref = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        days = (weekday - ref.weekday()) % 7
+        nxt = ref.replace(hour=hour_utc, minute=0, second=0, microsecond=0) + timedelta(days=days)
+        if nxt <= ref:
+            nxt += timedelta(days=7)
+        return nxt.isoformat()
+
+    @staticmethod
+    def _natahgasa_runtime_ready() -> bool:
+        """离线未注入运行目录时禁止把动态数据写回包内静态种子。"""
+        if paths.run_dir().resolve() == paths.PKG_DATA.resolve():
+            logger.warning("[sdjk] 娜塔喀萨刷新未注入运行目录，已跳过以保护包内静态数据")
+            return False
+        return True
+
+    def _natahgasa_snapshot(self) -> dict:
+        """仅运行副本提供动态货单；缺少的静态目录/说明独立回退包内种子。"""
+        seed = self._load_json_file(paths.PKG_DATA / NATAHGASA_WEEK_NAME) or {}
+        cached = self._load_json_file(paths.run_dir() / NATAHGASA_WEEK_NAME) or {}
+        if not isinstance(cached, dict):
+            cached = {}
+        data = dict(cached) if paths.run_dir() != paths.PKG_DATA else {}
+        for key, value in seed.items():
+            if key.startswith("_") and not data.get(key):
+                data[key] = value
+        return data
+
+    def natahgasa_week_expired(self, now=None) -> bool:
+        """缺失、非法或过期的运行货单都需要自动获取。"""
+        return not community_natahgasa_ok(self._natahgasa_snapshot(), now=now)[0]
+
+    async def natahgasa_week(self, now=None) -> dict:
+        """仅返回合法且未过期的当周货单；过期不自动顺延，由上层标明上期或等待更新。"""
+        data = self._natahgasa_snapshot()
+        if not community_natahgasa_ok(data, now=now)[0]:
+            return {}
+        data["next_reset"] = self.natahgasa_next_reset(now=now)
+        return data
+
+    @staticmethod
+    def parse_natahgasa_wares(raw: str, now=None) -> dict:
+        """解析英文 Wiki《Natahgasa》页当期 ``Wares`` 区块。
+
+        只取 ``{{PrettyCollapsible|Wares}}`` … ``{{PrettyCollapsible/End}}``（或 ``===Wares===``）
+        内的 ``{{OfferingsBox|...}}``，绝不混入 ``Previously-Offered Wares``。
+        强制解析货单本身的更新日期（如 ``;Weekly Rotation - Updated December, 21st``）；
+        ``{{Countdown|...}}`` 为 2015 年起 7 天循环倒计时，**不作为本周已更新依据**。
+        任意条目缺失材料/价格或金额非正整数即判解析失败，返回空 dict。
+        """
+        import html as _html
+
+        text = _html.unescape(raw or "")
+        # 仅截取当期 Wares 区块，排除 Previously-Offered Wares
+        block_match = re.search(
+            r"\{\{\s*PrettyCollapsible\s*\|\s*Wares\s*\}\}(.*?)\{\{\s*PrettyCollapsible/End\s*\}\}",
+            text,
+            flags=re.S | re.I,
+        )
+        if not block_match:
+            sec_match = re.search(
+                r"===\s*Wares\s*===(.*?)(?:===\s*|\{\{\s*PrettyCollapsible\s*\|\s*Previously|\Z)",
+                text,
+                flags=re.S | re.I,
+            )
+            if not sec_match:
+                return {}
+            block = sec_match.group(1)
+        else:
+            block = block_match.group(1)
+
+        # 提取货单更新日期（忽略 {{Countdown|...}}）
+        block_no_countdown = re.sub(r"\{\{\s*Countdown\b.*?\}\}", "", block, flags=re.S | re.I)
+        upd_match = re.search(
+            r"(?:Weekly\s+Rotation\s*[-–—]\s*)?Updated\s+([^\n<{}]+)",
+            block_no_countdown,
+            flags=re.I,
+        )
+        if not upd_match:
+            return {}
+        updated_label = upd_match.group(1).strip().rstrip(".")
+        updated_dt = _parse_natahgasa_updated(updated_label, now=now)
+        if updated_dt is None:
+            return {}
+
+        items: list[dict] = []
+        for box in re.finditer(r"\{\{\s*OfferingsBox\s*\|(.*?)\}\}", block, flags=re.S | re.I):
+            parts = [p.strip() for p in box.group(1).split("|")]
+            pos: list[str] = []
+            named: dict[str, str] = {}
+            for p in parts:
+                if "=" in p:
+                    k, v = p.split("=", 1)
+                    named[k.strip().lower()] = v.strip()
+                else:
+                    pos.append(p)
+            if len(pos) < 5:
+                return {}
+            base_en = pos[1]
+            display = pos[2] or base_en
+            if not base_en:
+                return {}
+
+            # 解析角标份数（N X ...）与每包数量（如 5 X 20000 Kuva），不把 3 Day Booster 误拆
+            badge_count: int | None = None
+            pack_qty: int | None = None
+            rest = display
+            m_badge = re.match(r"^(\d+)\s*[xX×]\s*(.+)$", rest)
+            if m_badge:
+                badge_count = int(m_badge.group(1))
+                if badge_count <= 0:
+                    return {}
+                rest = m_badge.group(2).strip()
+            if rest.lower() != base_en.lower():
+                m_qty = re.match(r"^([\d,]+)\s+(.+)$", rest)
+                if m_qty and m_qty.group(2).strip().lower() == base_en.lower():
+                    pack_qty = int(m_qty.group(1).replace(",", ""))
+                    if pack_qty <= 0:
+                        return {}
+
+            # 解析所有材料及消耗（positional currency1/cost1 + named currency2/cost2 ...）
+            raw_costs: list[tuple[str, str]] = [(pos[3], pos[4])]
+            cost_indices = sorted(
+                {
+                    int(m.group(1))
+                    for k in named
+                    if (m := re.fullmatch(r"(?:currency|cost)(\d+)", k)) and int(m.group(1)) >= 2
+                }
+            )
+            for idx in cost_indices:
+                c_name = named.get(f"currency{idx}", "")
+                c_qty = named.get(f"cost{idx}", "")
+                if not c_name or not c_qty:
+                    return {}
+                raw_costs.append((c_name, c_qty))
+
+            costs: list[dict] = []
+            for c_name, c_qty_raw in raw_costs:
+                c_clean = c_qty_raw.replace(",", "").strip()
+                if not c_name or not c_clean.isdigit():
+                    return {}
+                c_qty = int(c_clean)
+                if c_qty <= 0:
+                    return {}
+                costs.append({"en": c_name, "qty": c_qty})
+
+            items.append(
+                {
+                    "en": base_en,
+                    "display": display,
+                    "pack_qty": pack_qty,
+                    "badge_count": badge_count,
+                    "weekly_limit": None,
+                    "personal_remaining": None,
+                    "costs": costs,
+                }
+            )
+
+        if not items:
+            return {}
+        return {
+            "observed": updated_dt.strftime("%Y-%m-%d"),
+            "updated_label": updated_label,
+            "items": items,
+        }
+
+    async def _natahgasa_page_revision(self):
+        """娜塔喀萨 Wiki 页面最近修订时间（UTC datetime）；失败返回 None。"""
+        revs = await self._wiki_revisions(NATAHGASA_REVISION_API, "娜塔喀萨")
+        return next(iter(revs.values()), None)
+
+    @staticmethod
+    def _natahgasa_values(items) -> list:
+        """娜塔喀萨货单业务指纹：用于识别跨周是否真有货单或材料变化。"""
+        out = []
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict):
+                continue
+            key = str(it.get("en") or it.get("name") or "")
+            if not key:
+                continue
+            costs = tuple(
+                sorted(
+                    (str(c.get("en") or c.get("name") or ""), int(c.get("qty") or 0))
+                    for c in (it.get("costs") or [])
+                    if isinstance(c, dict)
+                )
+            )
+            out.append(
+                (
+                    key,
+                    it.get("pack_qty"),
+                    it.get("badge_count"),
+                    it.get("weekly_limit"),
+                    costs,
+                )
+            )
+        return sorted(out)
+
+    async def refresh_natahgasa_week(
+        self, community_only: bool = False, force: bool = False
+    ) -> str:
+        self._ensure_open()
+        generation = self._community_generation
+        async with self._rotation_lock():
+            self._ensure_open()
+            if generation != self._community_generation:
+                return "failed"
+            return await self._refresh_natahgasa_week_locked(community_only, force)
+
+    async def _refresh_natahgasa_week_locked(
+        self, community_only: bool = False, force: bool = False
+    ) -> str:
+        """娜塔喀萨本周货单刷新：优先读有效社区快照，直读 Wiki 与本地缓存沿用现有策略。"""
+        if not self._natahgasa_runtime_ready():
+            return "failed"
+        generation = self._community_generation
+        expired = self.natahgasa_week_expired()
+        if not expired and not force:
+            self._note_comm("natahgasa_week.json", "local_ok", "本周货单未到期")
+            return "fresh"
+        snap = self._natahgasa_snapshot()
+        if community_only:
+            return await self._community_natahgasa_week(snap, expired)
+        # 优先读有效社区快照；已采用新快照直接返回，未更新或不可达再直读英文 Wiki
+        comm_st = await self._community_natahgasa_week(snap, expired)
+        if generation != self._community_generation:
+            return "failed"
+        if comm_st == "refreshed":
+            return "refreshed"
+        if comm_st == "fresh" and not force:
+            return "fresh"
+        try:
+            raw = await self.fetch_wiki_source(NATAHGASA_WIKI_URL, ttl=0)
+        except Exception as exc:  # noqa: BLE001 - 抓取失败保留本地缓存与社区状态
+            if generation != self._community_generation:
+                return "failed"
+            logger.warning("[sdjk] 娜塔喀萨 Wiki 页面抓取失败：%s", exc)
+            return comm_st if comm_st in ("fresh", "not-updated") else "failed"
+        rev = await self._natahgasa_page_revision()
+        self._ensure_open()
+        if generation != self._community_generation:
+            return "failed"
+        wiki_st = self._adopt_natahgasa_source(snap, raw, rev, expired)
+        if wiki_st == "failed" and comm_st in ("fresh", "not-updated"):
+            return comm_st
+        return wiki_st
+
+    def _adopt_natahgasa_source(self, snap: dict, raw: str, rev, expired: bool, now=None) -> str:
+        from datetime import datetime, timedelta, timezone
+
+        self._ensure_open()
+        if not self._natahgasa_runtime_ready():
+            return "failed"
+        now = now or datetime.now(timezone.utc)
+        parsed = self.parse_natahgasa_wares(raw, now=now)
+        if not parsed:
+            logger.warning("[sdjk] 娜塔喀萨 Wiki 当期 Wares 解析失败（格式或价格异常）")
+            return "failed"
+        observed_dt = _parse_natahgasa_updated(parsed.get("observed", ""), now=now)
+        if observed_dt is None:
+            logger.warning("[sdjk] 娜塔喀萨更新日期无法解析：%r", parsed.get("observed"))
+            return "failed"
+        monday = (now - timedelta(days=now.weekday())).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        if not monday <= observed_dt <= now:
+            logger.info(
+                "[sdjk] 娜塔喀萨货单更新日期不在本周已过时段（%s），本轮不落盘",
+                parsed["observed"],
+            )
+            return "not-updated"
+        if rev and (rev < monday or rev > now):
+            logger.info(
+                "[sdjk] 娜塔喀萨 Wiki 本周尚未修订（last rev %s < 本周一），本轮不落盘",
+                rev.isoformat(),
+            )
+            return "not-updated"
+        item_cat = snap.get("_en_catalog") or {}
+        res_cat = snap.get("_resource_catalog") or {}
+        items: list[dict] = []
+        for raw_it in parsed["items"]:
+            en = raw_it["en"]
+            ent = item_cat.get(en)
+            zh_name = ent["name"] if isinstance(ent, dict) and ent.get("name") else en
+            costs = []
+            for c in raw_it["costs"]:
+                c_en = c["en"]
+                c_zh = res_cat.get(c_en) or c_en
+                costs.append({"name": c_zh, "en": c_en, "qty": c["qty"]})
+            items.append(
+                {
+                    "name": zh_name,
+                    "en": en,
+                    "pack_qty": raw_it["pack_qty"],
+                    "badge_count": raw_it["badge_count"],
+                    "weekly_limit": raw_it["weekly_limit"],
+                    "personal_remaining": raw_it["personal_remaining"],
+                    "costs": costs,
+                }
+            )
+        prev = self._natahgasa_values(snap.get("items"))
+        if prev and self._natahgasa_values(items) == prev:
+            if not expired:
+                return "fresh"
+            logger.info("[sdjk] 娜塔喀萨 Wiki 货单与上周完全相同（尚未更新），本轮不落盘")
+            return "not-updated"
+        out = {
+            "expiry": self.natahgasa_next_reset(now=now),
+            "observed": parsed["observed"],
+            "updated_label": parsed["updated_label"],
+            "source": (
+                f"wiki《Natahgasa》当期 Wares（observed {parsed['observed']}）；插件自动抓取"
+            ),
+            "items": items,
+            "_en_catalog": item_cat,
+            "_resource_catalog": res_cat,
+            "_reset_rule": snap.get("_reset_rule", ""),
+            "_source_note": snap.get("_source_note", ""),
+            "_过期口径": snap.get("_过期口径", ""),
+        }
+        ok, why = community_natahgasa_ok(out, now=now)
+        if not ok:
+            logger.warning("[sdjk] 娜塔喀萨构建结果未通过校验：%s", why)
+            return "failed"
+        self._ensure_open()
+        paths.atomic_write_text(
+            paths.write_path(NATAHGASA_WEEK_NAME),
+            json.dumps(out, ensure_ascii=False, indent=1) + "\n",
+            mode=0o644,
+        )
+        logger.info(
+            "[sdjk] 娜塔喀萨本周货单已自动刷新（observed %s，%d 件）",
+            parsed["observed"],
+            len(items),
+        )
+        return "refreshed"
+
+    async def _community_natahgasa_week(self, snap: dict, expired: bool = True, now=None) -> str:
+        """娜塔喀萨社区快照通道：读公开仓 bot-data/natahgasa_week.json 并落盘。"""
+        if not self._natahgasa_runtime_ready():
+            return "failed"
+        generation = self._community_generation
+        payload = await self._community_json(COMMUNITY_NATAHGASA_URLS)
+        if generation != self._community_generation or payload is None:
+            return "failed"
+        ok, why = community_natahgasa_ok(payload, now=now)
+        if not ok:
+            logger.warning("[sdjk] 社区娜塔喀萨快照校验不过：%s", why)
+            self._note_comm("natahgasa_week.json", "invalid", why, payload.get("expiry"))
+            return "failed"
+        item_cat = snap.get("_en_catalog") or {}
+        res_cat = snap.get("_resource_catalog") or {}
+        items: list[dict] = []
+        for it in payload["items"]:
+            en = str(it.get("en") or "")
+            ent = item_cat.get(en) if en else None
+            zh_name = str(it.get("name") or (ent["name"] if isinstance(ent, dict) else en))
+            costs = []
+            for c in it["costs"]:
+                c_en = str(c.get("en") or "")
+                c_zh = str(c.get("name") or res_cat.get(c_en) or c_en)
+                costs.append({"name": c_zh, **({"en": c_en} if c_en else {}), "qty": c["qty"]})
+            items.append(
+                {
+                    "name": zh_name,
+                    **({"en": en} if en else {}),
+                    "pack_qty": it.get("pack_qty"),
+                    "badge_count": it.get("badge_count"),
+                    "weekly_limit": it.get("weekly_limit"),
+                    "personal_remaining": it.get("personal_remaining"),
+                    "costs": costs,
+                }
+            )
+        prev = self._natahgasa_values(snap.get("items"))
+        if prev and self._natahgasa_values(items) == prev:
+            if not expired:
+                return "fresh"
+            logger.info("[sdjk] 社区娜塔喀萨快照与上周货单完全相同（尚未更新），不采用")
+            return "not-updated"
+        out = {
+            **snap,
+            "expiry": payload["expiry"],
+            "observed": payload["observed"],
+            **({"updated_label": payload["updated_label"]} if payload.get("updated_label") else {}),
+            "items": items,
+            "source": (
+                payload.get("source")
+                or "社区快照（wiki《Natahgasa》当期 Wares 经有 FS 的机器发布）"
+            ),
+        }
+        self._ensure_open()
+        paths.atomic_write_text(
+            paths.write_path(NATAHGASA_WEEK_NAME),
+            json.dumps(out, ensure_ascii=False, indent=1) + "\n",
+            mode=0o644,
+        )
+        logger.info(
+            "[sdjk] 娜塔喀萨本周货单已从社区快照刷新（observed %s，%d 件）",
+            out["observed"],
+            len(items),
+        )
+        self._note_comm("natahgasa_week.json", "adopted", "", payload.get("expiry"))
         return "refreshed"
 
     async def steel_path_incursions(self, platform: str) -> dict:
@@ -5178,8 +5786,8 @@ class WarframeClient:
     def summarize_stats(stats: dict) -> dict:
         """把统计原始行汇总成「热度 + 价格」指标。"""
         h48, d90 = stats.get("h48") or [], stats.get("d90") or []
-        vol48 = sum(r["volume"] for r in h48)
-        vol90 = sum(r["volume"] for r in d90)
+        vol48 = sum(r["volume"] or 0 for r in h48)
+        vol90 = sum(r["volume"] or 0 for r in d90)
         med_all = [r["median"] for r in d90 if r["median"]] or [
             r["median"] for r in h48 if r["median"]
         ]
@@ -6636,7 +7244,9 @@ class WarframeClient:
         return self._resolve_riven_from_table(query, await self.wm_riven_weapons())
 
     def _resolve_riven_from_table(self, query, weapons):
-        if names := matching.riven_tc_ids(query):
+        from . import riven_modes
+
+        if names := riven_modes.names_for_query(query):
             hits = matching.riven_tc_rows(names, weapons)
             if len(hits) == 1:
                 return hits[0]

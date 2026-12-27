@@ -21,7 +21,16 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Optional
 
-from .. import damage_engine, matching, paths, portable_riven, riven_rating, riven_sale
+from .. import (
+    damage_engine,
+    matching,
+    paths,
+    portable_riven,
+    riven_modes,
+    riven_quotes,
+    riven_rating,
+    riven_sale,
+)
 from .. import damage_calc as dc
 from .. import formatters as fmt
 from .. import riven_analysis as RA
@@ -30,11 +39,12 @@ from .. import i18n
 from ..game_terms import game_label, tc_query_english, term
 from ..i18n import current_lang, is_en, uses_tc_pack
 from ..logging_compat import logger
+from ..render import CardPage, CardSemantics
 from ..request_queue import QueueUnavailable
 from ..ui_messages import ui
 from ..parser import RIVEN_STAT_ZH, tc_filter_tokens
 from .base import Action, Reply, err_card
-from .market import _disp_name
+from .market import _disp_name, _listing_reply
 from .vision import (
     _ImageRejected,
     _vision_request,
@@ -149,12 +159,13 @@ def _riven_stat_input(token, lookup):
     )
 
 
-@paths.table_index("dispositions_rivenmirror.json")
-def _multiword_riven_names(table):
+@paths.table_index("dispositions_rivenmirror.json", "de/riven_families.json")
+def _multiword_riven_names(table, _families):
     by_size = {}
     names = set()
-    for en, tc in matching.riven_tc_names().items():
-        names.update((en, tc))
+    for source in (matching.riven_tc_names(), riven_modes.labels_tc()):
+        for en, tc in source.items():
+            names.update((en, tc))
     for en, row in paths.table_section(table, "entries").items():
         names.add(en)
         if isinstance(row, dict) and row.get("zh"):
@@ -178,7 +189,7 @@ def _riven_filter_tokens(tokens):
 
 
 def _riven_query_name(name):
-    ids = matching.riven_tc_ids(name)
+    ids = riven_modes.names_for_query(name)
     if ids:
         return ids[0] if len(ids) == 1 else name
     return tc_query_english(name)
@@ -518,7 +529,7 @@ class RivenCommands:
                 ui("lich.examples"),
                 (ui("lich.elements_label"), ui("lich.elements_list")),
                 (ui("lich.known_label"), ui("lich.known_count", count=_n_alias)),
-                title=ui("lich.title"),
+                title=riven_quotes.listing_title(lich=True),
             )
         max_words = max(
             (len(name.split()) for name in self.client._aliases.get("lich_items", {})), default=1
@@ -554,7 +565,7 @@ class RivenCommands:
                 ui("lich.not_found", query=first),
                 ui("lich.not_found_fix"),
                 (ui("common.did_you_mean"), ui("common.list_separator").join(near)) if near else "",
-                title=ui("lich.title"),
+                title=riven_quotes.listing_title(lich=True),
             )
 
         info = self.client.lich_weapon_info(slug)
@@ -595,9 +606,12 @@ class RivenCommands:
             return err_card(
                 ui("lich.query_failed", error=public_error_text(exc)),
                 ui("lich.query_failed_fix"),
-                title=ui("lich.title"),
+                title=riven_quotes.listing_title(lich=True),
             )
         pool = fmt.market_auctions(auctions, riven=False)
+        complete = len(pool) == len(auctions)
+        pool = fmt.active_auctions(pool)
+        has_buyouts = bool(pool)
         if want_eph:
             pool = [a for a in pool if (a.get("item") or {}).get("having_ephemera")]
         if elem_en:
@@ -605,12 +619,12 @@ class RivenCommands:
         if min_dmg is not None:
             pool = [a for a in pool if int((a.get("item") or {}).get("damage") or 0) >= min_dmg]
 
-        # 排序：**在线优先**（能立刻交易）→ 伤害降序 → 价格升序
+        # 排序：**游戏在线优先**（能立刻交易）→ 伤害降序 → 一口价升序
         def _rank(a: dict):
             o = a.get("owner") or {}
             it = a.get("item") or {}
-            on = {"ingame": 0, "online": 1}.get(str(o.get("status") or ""), 2)
-            price = a.get("buyout_price") or a.get("starting_price") or 999999
+            on = fmt._ONLINE_RANK.get(o.get("status") or "offline", 3)
+            price = a["buyout_price"]
             return (on, -int(it.get("damage") or 0), price)
 
         pool = sorted(pool, key=_rank)
@@ -633,12 +647,15 @@ class RivenCommands:
             rendered_filters = (
                 ", " + " · ".join(filters) if current_lang() == "en" else "，" + "·".join(filters)
             )
-        title = ui(
-            "lich.auctions.one" if len(pool) == 1 and current_lang() == "en" else "lich.auctions",
-            weapon=name,
-            count=len(pool),
-            filters=rendered_filters,
-        )
+        count = len(pool)
+        label = riven_quotes.listing_title(lich=True)
+        if uses_tc_pack():
+            title = f"{name} {label}（{count} 筆{rendered_filters}）"
+        elif is_en():
+            title = f"{name} {label} ({count} {'listing' if count == 1 else 'listings'}{rendered_filters})"
+        else:
+            title = f"{name} {label}（{count}条{rendered_filters}）"
+        card = CardPage("xh", "auctions", "LICH LISTINGS", total=len(pool) if complete else None)
         if not pool:
             if self.client.lich_unsupported(slug):
                 return self._xh_no_category(name, slug, kind, platform)
@@ -647,6 +664,8 @@ class RivenCommands:
                     ui("lich.no_listings"),
                     ui("lich.no_listings_fix"),
                 ]
+            elif complete and not has_buyouts:
+                lines = [riven_quotes.no_buyouts()]
             else:
                 filt_sep = " · " if current_lang() == "en" else "·"
                 filt_txt = (
@@ -660,12 +679,24 @@ class RivenCommands:
                 title,
                 lines,
                 footer=fmt.fmt_platform_footer(platform, ui("lich.source")),
+                semantic=CardSemantics((card,)),
             )
-        lines = fmt.fmt_lich_table(pool[:12], total=len(pool))
-        return Reply(
+        lines = fmt.fmt_lich_table(
+            pool,
+            page=parsed.page,
+            whisper_item=info.get("en") or slug.replace("_", " "),
+            semantic=card,
+        )
+        capability = getattr(self, "_can_send_actions", None)
+        return _listing_reply(
             title,
             lines,
-            footer=fmt.fmt_platform_footer(platform, ui("lich.source")),
+            platform,
+            ui("lich.source"),
+            card,
+            whisper=getattr(parsed, "whisper", False),
+            can_actions=callable(capability) and capability(event),
+            button_limit=8,
         )
 
     def _xh_no_category(self, name: str, slug: str, kind: str, platform: str) -> Reply:
@@ -2984,7 +3015,7 @@ class RivenCommands:
                 ]
                 reply.actions.append(
                     Action(
-                        ui("riven.analysis.same_stat_auctions"),
+                        riven_quotes.same_stat_listings(),
                         f"wr {query_name} {' '.join(words)}",
                     )
                 )

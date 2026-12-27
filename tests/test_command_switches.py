@@ -109,15 +109,15 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(old["disabled"], sorted(DEFAULT_DISABLED))
         self.assertEqual(old["default_disabled"], schema[CONFIG_KEY]["default"])
         self.assertFalse(old["engine_ready"])
-        self.assertEqual(old["counts"], {"total": 59, "enabled": 54, "disabled": 5, "locked": 4})
+        self.assertEqual(old["counts"], {"total": 66, "enabled": 61, "disabled": 5, "locked": 4})
         self.bot.cfg[CONFIG_KEY] = []
         current = await self.panel.commands_config()
         self.assertEqual(current["default_disabled"], old["default_disabled"])
         self.assertEqual(
-            current["counts"], {"total": 59, "enabled": 59, "disabled": 0, "locked": 4}
+            current["counts"], {"total": 66, "enabled": 66, "disabled": 0, "locked": 4}
         )
         groups = current["groups"]
-        self.assertEqual([len(group["commands"]) for group in groups], [2, 13, 11, 7, 6, 5, 10, 5])
+        self.assertEqual([len(group["commands"]) for group in groups], [2, 15, 11, 8, 6, 9, 10, 5])
         rows = [row for group in groups for row in group["commands"]]
         self.assertCountEqual([row["key"] for row in rows], parser.COMMAND_ALIASES.keys())
         self.assertEqual({row["key"] for row in rows if row["locked"]}, LOCKED)
@@ -144,7 +144,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(command["group_id"], group["id"])
                 self.assertEqual(command["label_key"], f"command.{command['key']}.label")
                 self.assertEqual(command["summary_key"], f"command.{command['key']}.summary")
-        self.assertEqual(sum(len(group["commands"]) for group in groups), 59)
+        self.assertEqual(sum(len(group["commands"]) for group in groups), 66)
 
     async def test_scan_dispatch_defaults_and_explicit_enable(self):
         for key in EXPERIMENTAL:
@@ -216,7 +216,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(self.conf.path.read_text(encoding="utf-8")), dict(self.conf))
         result = await self.panel.commands_config()
         self.assertEqual(result["disabled"], disabled)
-        self.assertEqual(result["counts"], {"total": 59, "enabled": 4, "disabled": 55, "locked": 4})
+        self.assertEqual(result["counts"], {"total": 66, "enabled": 4, "disabled": 62, "locked": 4})
         for group in result["groups"]:
             self.assertTrue(all(row["enabled"] == row["locked"] for row in group["commands"]))
 
@@ -231,7 +231,7 @@ class CommandSwitchesTest(unittest.IsolatedAsyncioTestCase):
         self.conf.fail = False
         defaults = result["default_disabled"]
         self.assertEqual((await self.save(defaults))["disabled"], defaults)
-        self.assertEqual((await self.panel.commands_config())["counts"]["enabled"], 54)
+        self.assertEqual((await self.panel.commands_config())["counts"]["enabled"], 61)
         self.assertEqual((await self.panel.settings())[CONFIG_KEY], defaults)
         self.assertEqual(
             json.loads(self.conf.path.read_text(encoding="utf-8"))[CONFIG_KEY], defaults

@@ -1,4 +1,4 @@
-"""59 个真实指令的离线三语巡检，使用 AstrBot 输出入口和已验证字体。"""
+"""60 个真实指令的离线三语巡检，使用 AstrBot 输出入口和已验证字体。"""
 
 from __future__ import annotations
 
@@ -199,6 +199,7 @@ CASES = {
     "tenet": ("信条", "tenet"),
     "coda": ("终幕", "coda"),
     "acrichis": ("言录使", "acrithis"),
+    "natahgasa": ("娜塔喀萨", "natahgasa"),
     "descendia": ("沉沦之地", "descendia"),
     "incursions": ("侵袭", "incursions"),
     "wiki": ("wiki 膛线", "wiki Serration"),
@@ -226,6 +227,12 @@ CASES = {
     "parts": ("部件 Wisp Prime 系统", "parts Wisp Prime Systems Blueprint"),
     "farm": ("刷 Gyre Prime", "farm Gyre Prime"),
     "ducats": ("金垃圾", "ducats gold"),
+    "drops": ("掉落 重锤射击", "drops Hammer Shot"),
+    "wfplan": ("远征 伏特P 4人 2轮 200光体", "wfplan Volt Prime 4p 2r 200t"),
+    "checklist": ("清单", "checklist"),
+    "today": ("今日", "today"),
+    "foundry": ("缺件 伏特P", "foundry Volt Prime"),
+    "mastery": ("精通 伏特P", "mastery Volt Prime"),
     "dun": ("蹲 裂隙 钢铁 生存 1小时", "subscribe fissures steel survival 1h"),
 }
 PHASE_1B_2 = frozenset(
@@ -284,6 +291,11 @@ BASELINE_EXPECTATIONS = {
     "tenet": ("image", "31.5%", "31.5%"),
     "coda": ("image", "38.5%", "38.5%"),
     "acrichis": ("image", "Arcane Reaper　20 苦栓", "Arcane Reaper　20 Pathos Clamps"),
+    "natahgasa": (
+        "image",
+        "Umbra Forma　嵌合蒸馏液 ×32 + 终绽图章 ×214",
+        "Umbra Forma　Chimeric Distillate ×32 + Lastbloom Signet ×214",
+    ),
     "descendia": ("image", "易受元素瓶攻击的敌人", "Foes Vulnerable to Amphors"),
     "incursions": ("image", "木星-Carme", "Jupiter-Carme"),
     "wiki": (
@@ -312,6 +324,12 @@ BASELINE_EXPECTATIONS = {
     "parts": ("image", "古纪 N15", "Lith N15"),
     "farm": ("image", "前纪 D10", "Meso D10"),
     "ducats": ("image", "100杜　8p　12.5", "100 Ducats　8p　12.5"),
+    "drops": ("image", "重锤射击", "Hammer Shot"),
+    "wfplan": ("image", "推荐路线", "Recommended Route"),
+    "checklist": ("image", "每日突击", "Sortie"),
+    "today": ("image", "日常", "Daily"),
+    "foundry": ("image", "0 / 1", "0 / 1"),
+    "mastery": ("image", "未登记", "Unmarked"),
     "dun": ("image", "钢铁 生存", "Steel Path + Survival"),
 }
 EMPTY_CASES = {
@@ -611,6 +629,7 @@ class AuditHost(plugin.WarframeSDJK):
             "disabled_commands": [],
         }
         self.damage_engine = damage_engine.EngineService(root)
+        self.data_dir = root
         self.page_size = 15
         self.render_mode = "image"
         self.renderer = renderer
@@ -630,6 +649,7 @@ class AuditHost(plugin.WarframeSDJK):
         self.client.cycle = AsyncMock(
             side_effect=lambda _, name: dict(data[name + "Cycle"], _name=name)
         )
+        self.client.today_bundle = AsyncMock(return_value=data)
         self.client.bounty_cycle = AsyncMock(return_value=data["cetusCycle"])
         self.client.location_bounties = AsyncMock(return_value={})
         self.client.steel_path_incursions = AsyncMock(
@@ -650,6 +670,38 @@ class AuditHost(plugin.WarframeSDJK):
                 "items": [
                     {"name": "Arcane Reaper", "price": 20},
                     {"name": "Arcane Intention", "price": 15},
+                ],
+                "next_reset": EXPIRY,
+            }
+        )
+        self.client.natahgasa_week = AsyncMock(
+            return_value={
+                "observed": "2026-12-21",
+                "items": [
+                    {
+                        "name": "Umbra Forma",
+                        "en": "Umbra Forma",
+                        "pack_qty": None,
+                        "badge_count": None,
+                        "weekly_limit": None,
+                        "personal_remaining": None,
+                        "costs": [
+                            {"name": "嵌合蒸馏液", "en": "Chimeric Distillate", "qty": 32},
+                            {"name": "终绽图章", "en": "Lastbloom Signet", "qty": 214},
+                        ],
+                    },
+                    {
+                        "name": "赤毒",
+                        "en": "Kuva",
+                        "pack_qty": 20000,
+                        "badge_count": 5,
+                        "weekly_limit": None,
+                        "personal_remaining": None,
+                        "costs": [
+                            {"name": "液压流体", "en": "Hydraulystic Fluid", "qty": 40},
+                            {"name": "巢溺核心", "en": "Hive-Drowned Core", "qty": 200},
+                        ],
+                    },
                 ],
                 "next_reset": EXPIRY,
             }
@@ -1379,6 +1431,7 @@ BASELINE_FIELDS = {
     "tenet": (r"火焰 ([\d.]+)%", r"Heat ([\d.]+)%"),
     "coda": (r"当前批次 ([AB]) 批\s*｜共 (\d+) 批", r"Current batch ([AB])\s*｜(\d+) batches"),
     "acrichis": r"(Arcane Reaper|Arcane Intention) (\d+) (?:苦栓|Pathos Clamps)",
+    "natahgasa": (r"×(\d[\d,]*)", r"×(\d[\d,]*)"),
     "incursions": (r"今日侵袭 (\d+) 个节点", r"Today's incursions (\d+) nodes"),
     "wiki": (r"基础容量 (\d+)｜\s*满级 (\d+)", r"Base Drain (\d+)｜\s*Max Rank (\d+)"),
     "valence": (
@@ -1416,6 +1469,12 @@ BASELINE_FIELDS = {
     "splice": (r"通用 · 所有武器（(\d+) 个）", r"Universal · All Weapons \((\d+)\)"),
     "parts": (r"可获取 (\d+) 把｜已入库 (\d+) 把", r"Obtainable (\d+)｜Vaulted (\d+)"),
     "ducats": r"(\d+)(?:杜| Ducats) (\d+)p ([\d.]+)",
+    "drops": r"(\d+(?:\.\d+)?)%",
+    "wfplan": (r"(\d+)人同开 · (\d+)轮 · (\d+)光体", r"Squad (\d+) · (\d+) rounds · (\d+) traces"),
+    "checklist": (r"日常\s+(\d+)/(\d+)", r"Daily\s+(\d+)/(\d+)"),
+    "today": (r"日常\s+(\d+)/(\d+)", r"Daily\s+(\d+)/(\d+)"),
+    "foundry": r"(\d+)\s*/\s*(\d+)",
+    "mastery": r"(Volt Prime)",
     "dun": (r"时长 (\d+) 小时", r"Duration (\d+) hour\b"),
 }
 
@@ -1463,7 +1522,7 @@ def verify_rendered_baseline(row, fact=None):
 
 # 68103892，固定 DE 夹具和 NOW。依次为行数、章节、摘要、列表行、注释。
 ZH_PLAYER_STRUCTURE = {
-    "help": (61, 8, 0, 40, 13),
+    "help": (62, 8, 0, 41, 13),
     "status": (7, 2, 0, 5, 0),
     "cetus": (9, 1, 1, 6, 0),
     "timers": (19, 4, 0, 13, 1),
@@ -1497,6 +1556,7 @@ ZH_PLAYER_STRUCTURE = {
     "tenet": (9, 1, 1, 5, 2),
     "coda": (13, 1, 3, 7, 2),
     "acrichis": (6, 1, 1, 2, 1),
+    "natahgasa": (6, 1, 1, 2, 1),
     "descendia": (25, 1, 1, 21, 2),
     "incursions": (10, 1, 1, 6, 1),
     "wiki": (5, 0, 4, 0, 1),
@@ -1521,12 +1581,18 @@ ZH_PLAYER_STRUCTURE = {
     "parts": (12, 1, 1, 8, 1),
     "farm": (35, 4, 2, 20, 5),
     "ducats": (5, 1, 1, 1, 1),
-    "dun": (8, 1, 2, 4, 1),
+    "drops": (6, 1, 0, 2, 1),
+    "wfplan": (9, 2, 0, 4, 1),
+    "checklist": (23, 2, 0, 16, 3),
+    "today": (29, 2, 0, 24, 1),
+    "foundry": (12, 1, 0, 7, 2),
+    "mastery": (7, 1, 0, 4, 1),
+    "dun": (9, 1, 2, 5, 1),
 }
 # 默认内建巡检直接调 handler，帮助和状态保留该入口的独立基线。
 ZH_BUILTIN_STRUCTURE = {
     **ZH_PLAYER_STRUCTURE,
-    "help": (61, 8, 0, 40, 13),
+    "help": (64, 8, 0, 43, 13),
     "status": (9, 3, 0, 6, 0),
 }
 
@@ -4729,7 +4795,7 @@ async def audit(args, root):
                         == set(CASES)
                         == set(BASELINE_EXPECTATIONS)
                     )
-                    assert len(CASES) == 59
+                    assert len(CASES) == 66
                     order = [
                         "dun",
                         "scan",
@@ -4893,10 +4959,62 @@ def inventory_callsites(path, *, scope=None):
         "relic": ("relic", "parts", "openrelic", "farm"),
         "drops": ("relic", "parts", "openrelic", "farm"),
         "market": ("wm", "wr", "rm", "rank", "trend", "ducats"),
+        "market_contacts": ("wm", "wr", "rm", "xh"),
+        "riven_listings": ("wr", "rm"),
+        "riven_quotes": ("wr", "rm", "xh"),
+        "riven_limits": ("ranges", "riventraits"),
+        "riven_modes": ("analysis", "disposition", "riventraits", "ranges"),
+        "trend": ("trend",),
+        "player": ("drops", "wfplan", "checklist", "today", "foundry", "mastery"),
+        "player_tools": ("drops", "checklist", "today", "foundry", "mastery"),
+        "player_cards": ("drops", "checklist", "today"),
+        "player_storage": ("checklist", "foundry", "mastery"),
+        "digest": ("checklist", "foundry", "mastery"),
+        "checklist": ("checklist", "today"),
+        "today": ("today",),
+        "collection": ("foundry", "mastery"),
+        "collection_cards": ("foundry", "mastery"),
+        "collection_catalog": ("foundry", "mastery"),
+        "collection_links": ("foundry", "mastery"),
+        "collection_request": ("foundry", "mastery"),
+        "collection_store": ("foundry", "mastery"),
+        "drop_display": ("drops",),
+        "drop_index": ("drops",),
+        "drop_item_names": ("drops",),
+        "drop_locations": ("drops",),
+        "drop_rates": ("drops",),
+        "drop_results": ("drops",),
+        "drop_shops": ("drops",),
+        "drop_terms": ("drops",),
+        "mod_search": ("drops",),
+        "directory": ("drops", "wfplan", "checklist", "today", "foundry", "mastery"),
+        "inline_session": ("drops", "checklist", "today", "foundry", "mastery"),
+        "catalog": ("wfplan",),
+        "chat": ("wfplan",),
+        "language": ("wfplan",),
+        "planner": ("wfplan",),
         "search": ("wiki", "translate"),
         "wiki_intro": ("wiki",),
     }
-    public_modules = {"push", "messaging", "store", "webpanel", "display_time", "ui_messages"}
+    public_modules = {
+        "engine_scope",
+        "push",
+        "messaging",
+        "progenitor_replay",
+        "source_network",
+        "store",
+        "studio_arcanes",
+        "studio_builds",
+        "studio_catalog",
+        "studio_entries",
+        "studio_formation",
+        "studio_research",
+        "studio_rivens",
+        "tau_terms",
+        "webpanel",
+        "display_time",
+        "ui_messages",
+    }
     main_tree = ast.parse((ROOT / "main.py").read_bytes())
     registered = {
         value.attr: key.value
@@ -6093,6 +6211,13 @@ def inventory_callsites(path, *, scope=None):
                 if node.args and not isinstance(node.args[-1], ast.Constant):
                     return "Pillow 绘制接收调用者传入的已格式化字段，逐字绘制另由矩阵取证"
                 if (
+                    getattr(node.func, "attr", "") == "text"
+                    and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value == "0"
+                ):
+                    return "成交量柱状图零基准数字刻度"
+                if (
                     getattr(node.func, "attr", "") == "textbbox"
                     and len(node.args) >= 2
                     and isinstance(node.args[1], ast.Constant)
@@ -6166,6 +6291,8 @@ def inventory_callsites(path, *, scope=None):
                     self.reviewed_uses[usage] += 1
                     if self.reviewed_uses[usage] <= limit:
                         return reason
+            if self.file == "core/engine_scope.py" and kind == "locale_subscript":
+                return "engine_scope.cast_notice 三语能力提示映射"
             if phase != "1b-1":
                 return None
             func = self.stack[0] if self.stack else ""
@@ -6186,7 +6313,34 @@ def inventory_callsites(path, *, scope=None):
                     "core/arbi.py",
                     "core/baro.py",
                     "core/calculators.py",
+                    "core/checklist.py",
+                    "core/collection.py",
+                    "core/collection_cards.py",
+                    "core/collection_catalog.py",
+                    "core/collection_links.py",
+                    "core/drop_display.py",
+                    "core/drop_index.py",
+                    "core/drop_item_names.py",
+                    "core/drop_locations.py",
+                    "core/drop_results.py",
+                    "core/drop_shops.py",
+                    "core/drop_terms.py",
+                    "core/engine_scope.py",
+                    "core/mod_search.py",
+                    "core/player_cards.py",
+                    "core/player_tools.py",
+                    "core/progenitor_replay.py",
+                    "core/riven_modes.py",
+                    "core/studio_arcanes.py",
+                    "core/studio_builds.py",
+                    "core/studio_catalog.py",
+                    "core/studio_entries.py",
+                    "core/studio_formation.py",
+                    "core/studio_research.py",
+                    "core/studio_rivens.py",
+                    "core/tau_terms.py",
                     "core/tents.py",
+                    "core/today.py",
                 }:
                     return f"{self.file} 基础设施或非 TC 路径语言控制表达式"
                 if self.file == "core/api_client.py":
@@ -6204,11 +6358,17 @@ def inventory_callsites(path, *, scope=None):
                     return "WarframeClient 上游表构建、模糊匹配索引与内部名称规范化"
                 if self.file == "core/commands/market.py":
                     return "市场查表键、英文私聊指令或已由 tc_wm_display 覆盖的回落名"
+                if self.file == "core/commands/riven.py" and func == "_h_xh":
+                    return "玄骸挂单密语英文武器名回退"
                 if self.file == "core/commands/rotations.py":
                     return "轮换条目键提取，最终展示经 official_item_display 走官方多语"
                 if self.file == "core/commands/wiki_misc.py":
                     return "Wiki 查表与链接构造键，展示标题经 _wiki_localize 处理"
-                if self.file == "core/formatters.py" and func in {"_item_name", "fmt_acrichis"}:
+                if self.file == "core/formatters.py" and func in {
+                    "_item_name",
+                    "fmt_acrichis",
+                    "fmt_natahgasa_week",
+                }:
                     return (
                         "物品官方键查找，展示经 language_term 或 official_item_display 走官方多语"
                     )
@@ -6224,18 +6384,53 @@ def inventory_callsites(path, *, scope=None):
                     return "URL、资源键、缓存键、事件去重键或协议标识"
                 if self.file == "core/webpanel.py":
                     return "本地管理面板后端路由与管理状态描述，面板 UI 多语另由 panel.json 与 Chrome 验收"
-                if self.file in {"core/data_registry.py", "core/store.py", "core/arbi.py"}:
-                    return f"{self.file} 命令行诊断或内部状态描述"
+                if self.file in {
+                    "core/data_registry.py",
+                    "core/market_contacts.py",
+                    "core/riven_listings.py",
+                    "core/riven_quotes.py",
+                    "core/source_network.py",
+                    "core/store.py",
+                    "core/arbi.py",
+                    "core/tau_terms.py",
+                    "core/commands/trend.py",
+                    "core/commands/player.py",
+                    "core/collection_cards.py",
+                    "core/collection_links.py",
+                    "core/drop_display.py",
+                    "core/drop_index.py",
+                    "core/drop_locations.py",
+                    "core/drop_shops.py",
+                    "core/engine_scope.py",
+                    "core/mod_search.py",
+                    "core/player_cards.py",
+                    "core/progenitor_replay.py",
+                    "core/studio_arcanes.py",
+                    "core/studio_builds.py",
+                    "core/studio_catalog.py",
+                    "core/studio_entries.py",
+                    "core/studio_formation.py",
+                    "core/studio_research.py",
+                    "core/studio_rivens.py",
+                    "core/today.py",
+                    "core/expedition/chat.py",
+                    "core/expedition/language.py",
+                }:
+                    return f"{self.file} 命令行诊断、网络代理、多语玩家工具/挂单/走势文案或双语术语映射表"
                 if self.file == "core/wiki_intro.py":
                     return "wiki_intro 仅限 zh/en 内部辅助（TC 入口已由 uses_tc_pack 守卫隔离）"
                 if self.file == "core/render.py" and func in {"", "_card_slug"}:
                     return "ImageRenderer 品牌水印常量"
                 if self.file == "core/api_client.py" and func in {
                     "_public_error_text_en",
+                    "_weekly_window_ok",
                     "community_static_ok",
                     "community_acrithis_ok",
+                    "community_natahgasa_ok",
+                    "parse_natahgasa_wares",
                     "probe_data_source",
                     "_adopt_acrichis_source",
+                    "_adopt_natahgasa_source",
                     "refresh_community_static",
                     "localize_variant_en",
                     "_fetch_json",
@@ -6247,21 +6442,29 @@ def inventory_callsites(path, *, scope=None):
                 if self.file == "core/formatters.py" and func in {
                     "",
                     "_dur_en",
+                    "_listing_summary",
                     "_pool_name_en",
                     "_pool_key_en",
                     "fmt_ducat_junk",
                     "fmt_rank_table",
+                    "fmt_trend",
                     "fmt_void_storms",
+                    "fmt_wm_orders",
                     "relic_en_key",
                 }:
-                    return f"core/formatters.py:{func} 非 TC 英文辅助、遗留常量或已封装计时参数"
+                    return f"core/formatters.py:{func} 非 TC 英文辅助、三语分支、遗留常量或已封装计时参数"
                 if self.file == "core/drops.py" and func in {"place_en", "relic_reward_lookup"}:
                     return "drops 英文查询别名构造"
                 if self.file == "core/parser.py" and func in {"parse_wm", "describe"}:
                     return "parser 内部指令词形或 TimeWindow 非 TC 时段格式"
                 if self.file == "core/de_worldstate.py" and func in {"", "_solaris_supplement_job"}:
                     return "de_worldstate 英文专用补档或内部映射常量"
-                if self.file == "core/commands/market.py" and func in {"_h_wm", "_h_wr", "_h_rm"}:
+                if self.file == "core/commands/market.py" and func in {
+                    "_h_wm",
+                    "_h_wr",
+                    "_h_rm",
+                    "_wr_veiled",
+                }:
                     return "市场游戏内 /w 私聊英文模板"
                 if self.file == "core/commands/wiki_misc.py" and func in {
                     "_wiki_reply",
@@ -6286,8 +6489,11 @@ def inventory_callsites(path, *, scope=None):
                     "_farm_plan",
                 }:
                     return "遗物查询内部标识拼接"
-                if self.file == "core/commands/riven.py" and func in {"_lich_slug_by_riven"}:
-                    return "玄骸武器内部 slug 构造"
+                if self.file == "core/commands/riven.py" and func in {
+                    "_lich_slug_by_riven",
+                    "_h_xh",
+                }:
+                    return "玄骸武器内部 slug 构造与三语挂单标题"
                 if self.file == "core/commands/rotations.py" and func in {"_rotation_lines"}:
                     return "轮换变体英文实体名组装（再交由 official_item_display 查官方繁中）"
                 if self.file == "main.py" and func in {

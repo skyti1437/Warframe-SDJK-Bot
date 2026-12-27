@@ -214,7 +214,11 @@ def freshness_items(root: Path, now=None) -> list[dict]:
     except (OSError, ValueError) as exc:
         rot = {}
         items.append({"item": "rotations.json", "ok": False, "reason": f"不可读/损坏：{exc}"})
-    from core.data_registry import acrithis_seed_problems, valence_seed_problems
+    from core.data_registry import (
+        acrithis_seed_problems,
+        natahgasa_seed_problems,
+        valence_seed_problems,
+    )
 
     problems = valence_seed_problems(rot)
     items.append(
@@ -224,18 +228,22 @@ def freshness_items(root: Path, now=None) -> list[dict]:
             "reason": "；".join(problems) if problems else "包内不附效价，运行期自动获取",
         }
     )
-    acr_path = root / "core" / "data" / "de" / "acrichis_week.json"
-    row = {"item": "de/acrichis_week.json::seed_structure"}
-    try:
-        acr = json.loads(acr_path.read_text(encoding="utf-8"))
-        problems = acrithis_seed_problems(acr)
-        row["ok"] = not problems
-        row["reason"] = (
-            "；".join(problems) if problems else "包内仅静态目录，周货单由运行期自动获取"
-        )
-    except (OSError, ValueError) as exc:
-        row["ok"], row["reason"] = False, f"静态目录不可读/损坏：{exc}"
-    items.append(row)
+    for rel, checker in (
+        ("de/acrichis_week.json", acrithis_seed_problems),
+        ("de/natahgasa_week.json", natahgasa_seed_problems),
+    ):
+        seed_path = root / "core" / "data" / rel
+        row = {"item": f"{rel}::seed_structure"}
+        try:
+            seed_data = json.loads(seed_path.read_text(encoding="utf-8"))
+            problems = checker(seed_data)
+            row["ok"] = not problems
+            row["reason"] = (
+                "；".join(problems) if problems else "包内仅静态目录，周货单由运行期自动获取"
+            )
+        except (OSError, ValueError) as exc:
+            row["ok"], row["reason"] = False, f"静态目录不可读/损坏：{exc}"
+        items.append(row)
     for r in items:
         r["checked_at"] = now.isoformat()
     return items

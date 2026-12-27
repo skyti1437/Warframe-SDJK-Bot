@@ -1533,7 +1533,9 @@ async def _wr_price_checks():
         {**_cheap, "id": str(price), "buyout_price": price} for price in (499, 500, 1000, 1001)
     ]
     auctions[1]["starting_price"] = 200  # 一口价优先
-    auctions[2].update(buyout_price=None, starting_price=1000)
+    auctions.append(
+        {**_cheap, "id": "bid1000", "buyout_price": None, "starting_price": 1000}
+    )  # 纯竞价应排除
     weapon = {"en": "Rubico", "zh": "绝路", "url_name": "rubico", "riven_type": "rifle"}
     host = market.MarketCommands()
     host.page_size = 12
@@ -1622,7 +1624,7 @@ def missing_rerolls():
     from core.parser import parse_wr
 
     for value, expected in ((0, True), ("0", True), (None, False), ("?", False), (-1, False)):
-        auction = {"item": {"re_rolls": value}}
+        auction = {"buyout_price": 100, "item": {"re_rolls": value}}
         q = parse_wr(["绝路", "0洗"])
         check(
             f"洗数 {value!r} 的精确与放宽筛选一致",

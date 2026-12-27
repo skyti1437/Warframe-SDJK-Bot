@@ -1,0 +1,104 @@
+{
+ "_en_catalog": {
+  "Veiled Riven Cipher": {
+   "name": "裂罅破解器"
+  },
+  "Riven Splicer": {
+   "name": "裂罅拼接器"
+  },
+  "Omni Forma": {
+   "name": "全能 Forma"
+  },
+  "Umbra Forma": {
+   "name": "Umbra Forma"
+  },
+  "3 Day Affinity Booster": {
+   "name": "3 天经验值加成"
+  },
+  "3 Day Mod Drop Chance Booster": {
+   "name": "3 天 Mod 掉落几率加成"
+  },
+  "3 Day Resource Booster": {
+   "name": "3 天资源数量加成"
+  },
+  "3 Day Resource Drop Chance Booster": {
+   "name": "3 天资源掉落几率加成"
+  },
+  "3 Day Credit Booster": {
+   "name": "3 天现金加成"
+  },
+  "Exilus Weapon Adapter": {
+   "name": "武器特殊功能槽连接器"
+  },
+  "Exilus Warframe Adapter": {
+   "name": "战甲特殊功能槽连接器"
+  },
+  "Archgun Arcane Adapter": {
+   "name": "曲翼枪械赋能槽连接器"
+  },
+  "Primary Arcane Adapter": {
+   "name": "主要武器赋能槽连接器"
+  },
+  "Secondary Arcane Adapter": {
+   "name": "次要武器赋能槽连接器"
+  },
+  "Melee Arcane Adapter": {
+   "name": "近战武器赋能槽连接器"
+  },
+  "Crimson Archon Shard": {
+   "name": "深红执刑官源力石"
+  },
+  "Azure Archon Shard": {
+   "name": "蔚蓝执刑官源力石"
+  },
+  "Amber Archon Shard": {
+   "name": "琥珀执刑官源力石"
+  },
+  "Emerald Archon Shard": {
+   "name": "翡翠执刑官源力石"
+  },
+  "Topaz Archon Shard": {
+   "name": "黄玉执刑官源力石"
+  },
+  "Violet Archon Shard": {
+   "name": "紫晶执刑官源力石"
+  },
+  "Tauforged Crimson Archon Shard": {
+   "name": "深红执刑官 Tau 融造源力石"
+  },
+  "Tauforged Azure Archon Shard": {
+   "name": "蔚蓝执刑官 Tau 融造源力石"
+  },
+  "Tauforged Amber Archon Shard": {
+   "name": "琥珀执刑官 Tau 融造源力石"
+  },
+  "Tauforged Emerald Archon Shard": {
+   "name": "翡翠执刑官 Tau 融造源力石"
+  },
+  "Tauforged Topaz Archon Shard": {
+   "name": "黄玉执刑官 Tau 融造源力石"
+  },
+  "Tauforged Violet Archon Shard": {
+   "name": "紫晶执刑官 Tau 融造源力石"
+  },
+  "Vosfor Cache": {
+   "name": "荧尘储藏箱"
+  },
+  "Kuva": {
+   "name": "赤毒"
+  }
+ },
+ "_resource_catalog": {
+  "Chips": "筹码",
+  "Hive-Drowned Core": "巢溺核心",
+  "Sentient Vitalizer": "Sentient 活化剂",
+  "Distilled Lashali": "提纯拉沙利",
+  "Hydraulystic Fluid": "液压流体",
+  "Lastbloom Signet": "终绽图章",
+  "Universal Amniotika": "通用羊水",
+  "Chimeric Distillate": "嵌合蒸馏液"
+ },
+ "_reset_rule": "每周一 00:00 UTC 轮换（wiki《Natahgasa》页 Wares 实时口径）",
+ "_source_note": "wiki《Natahgasa》页 Wares 区块（需核对货单自身更新日期，倒计时不作为本周已更新依据）",
+ "_过期口径": "expiry 为 UTC；卡面展示换算北京时间"
+}

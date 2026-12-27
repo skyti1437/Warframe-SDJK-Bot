@@ -280,6 +280,18 @@
     "default": false,
     "hint": "自填 DE 镜像、社区数据地址、字体直链和资产包镜像默认只接受公网地址，均会做 DNS 解析检查。字体下载的每一跳重定向都检查，自填 DE 镜像和社区地址不跟随重定向。需要访问可信内网服务时才开启。"
   },
+  "builtin_proxy_dns": {
+    "description": "内置数据源兼容本机代理 Fake-IP（默认关）",
+    "type": "bool",
+    "default": false,
+    "hint": "仅当本机桌面代理使用 198.18.0.0/15 Fake-IP 且内置公开数据源报基准测试网段拒绝时开启；仅对随包匿名 HTTPS 源经本机回环 HTTP/HTTPS 代理放行，不影响自填地址或鉴权请求。"
+  },
+  "riven_market_enabled": {
+    "description": "wr / rm 双站查询 Riven.Market 挂单（默认关）",
+    "type": "bool",
+    "default": false,
+    "hint": "默认关闭，仅查 Warframe.Market。开启后在 wr 与 rm 查询时并行抓取 Riven.Market 公开首页一口价挂单并合并排序，附带 15 秒节流与 5 分钟缓存；保存后立即生效。"
+  },
   "scan_debug_save": {
     "description": "识卡对齐失败时留存截图（排查用，默认关）",
     "type": "bool",

@@ -20,11 +20,13 @@ from .scan import ScanCommands
 from .vision import VisionCommands
 from .wiki_misc import WikiMiscCommands
 from .rotations import RotationCommands
+from .player import PlayerCommands
 
 __all__ = [
     "ArbitrationCommands",
     "DailyCommands",
     "MarketCommands",
+    "PlayerCommands",
     "ProgressCommands",
     "RelicCommands",
     "Reply",

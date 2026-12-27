@@ -10,19 +10,19 @@
 
 from __future__ import annotations
 
-import collections
+import asyncio
 import difflib
 import json
 import re
 from dataclasses import dataclass
 from typing import Optional
 
-from .. import api_client
+from .. import api_client, i18n, matching, riven_listings, riven_quotes
+from .. import formatters as fmt
+from ..game_terms import term
 from ..i18n import is_en, upstream_lang
 from ..logging_compat import logger
-from .. import formatters as fmt
-from .. import i18n, matching
-from ..game_terms import term
+from ..market_contacts import public_name
 from ..parser import (
     DUCAT_TIERS,
     GROUP_BUY_MAX,
@@ -37,6 +37,7 @@ from ..qq_price_card import PRIVATE_HINT, PriceQuote, PriceSource
 from ..render import CardPage, CardSemantics, text_card
 from ..ui_messages import ui
 from .base import PLUGIN_DIR, Action, Reply, err_card
+from .trend import item_rank, trend_hint, trend_reply
 
 JUNK_FILE = PLUGIN_DIR / "core" / "data" / "junk.json"
 
@@ -252,9 +253,44 @@ def _disp_name(d: dict) -> str:
     )
 
 
-def _has_seller(user) -> bool:
-    name = (user or {}).get("ingame_name")
-    return isinstance(name, str) and name.strip() not in ("", "?")
+def _listing_reply(
+    title,
+    lines,
+    platform,
+    source,
+    card,
+    *,
+    whisper,
+    can_actions,
+    lead_only=False,
+    button_limit=None,
+):
+    """按当前页实际渲染出的挂单行生成密语与快捷复制按钮（含页码越界夹紧后）。"""
+    shown = list(card.listings.values())
+    candidates = shown[:1] if lead_only else shown
+    message = next((row.message for row in candidates if row.message), "")
+    hint = ui("riven.whisper_hint") if message and not whisper else ""
+    reply = Reply(
+        title,
+        lines,
+        footer=fmt.fmt_platform_footer(platform, source + hint),
+        semantic=CardSemantics((card,)),
+        page_position=card.page_position,
+    )
+    if message and whisper:
+        reply.whisper.append(message)
+    if can_actions:
+        for number, row in enumerate(shown[:button_limit], 1):
+            if row.message:
+                reply.actions.append(
+                    Action(
+                        ui("button.number", number=number),
+                        row.message,
+                        mode="copy",
+                        row=(number - 1) // 5,
+                    )
+                )
+    return reply
 
 
 def _stat_label(sid: str, riven_type: str = "", group: str = "") -> str:
@@ -561,20 +597,27 @@ class MarketCommands:
             notes.append(ui("market.atragraph_only"))
         display = _disp_name(item)
         semantic = CardPage("wm", "market", "WARFRAME.MARKET")
-        title, lines, best, pool = fmt.fmt_wm_orders(
+        page_size = self.page_size
+        title, lines, _, pool = fmt.fmt_wm_orders(
             display,
             orders,
             buy=q.buy,
             page=parsed.page,
-            page_size=self.page_size,
+            page_size=page_size,
             quantity=q.quantity,
             rank=rank,
             refinement=refinement,
             moran=moran,
             notes=notes,
+            whisper_item=item.get("en") or item["url_name"],
             semantic=semantic,
         )
-        hint = "" if parsed.whisper or not best else ui("market.orders.source_hint")
+        if not _info.get("partial"):
+            semantic.total = len(pool)
+        contacts = [
+            (n, row.message) for n, row in enumerate(semantic.listings.values(), 1) if row.message
+        ]
+        hint = "" if parsed.whisper or not contacts else ui("market.orders.source_hint")
         # 套装附带部件参考价（2026-09-14 维护者要求）：单查部件走上面的
         # 归一化匹配（wm 席瓦蓝图），这里只在命中套装时多拉几个部件订单。
         # 标签缺失时仍可从详情识别套装。
@@ -626,28 +669,15 @@ class MarketCommands:
                     fallback_text=fallback,
                 ),
             )
-        if parsed.whisper and pool:
-            # -r 给前 5 个卖家各生成一条密语（在线优先同展示顺序，
-            # 2026-09-14 维护者要求：原来只有第一个）
-            whisper_item = item.get("en") or item["url_name"]
-            for o in pool:
-                if _has_seller(o.get("user")):
-                    reply.whisper.append(fmt.build_whisper(o, whisper_item, sell=q.buy))
-                    if len(reply.whisper) == 5:
-                        break
-        if can_actions:
-            whisper_item = item.get("en") or item["url_name"]
-            page, _ = reply.page_position
-            shown = pool[(page - 1) * self.page_size : page * self.page_size]
-            for number, order in enumerate(shown[:4], 1):
-                if _has_seller(order.get("user")):
+        if parsed.whisper or can_actions:
+            for number, message in contacts[:5]:
+                if parsed.whisper:
+                    reply.whisper.append(message)
+                if can_actions and number <= 4:
                     reply.actions.append(
-                        Action(
-                            ui("button.number", number=number),
-                            fmt.build_whisper(order, whisper_item, sell=q.buy),
-                            mode="copy",
-                        )
+                        Action(ui("button.number", number=number), message, mode="copy")
                     )
+        if can_actions:
             query_name = _disp_name(item)
             if query_name:
                 trend_cmd = (
@@ -783,6 +813,7 @@ class MarketCommands:
             quantities[slug] = quantities.get(slug, 0) + qty
 
         sellers: dict[str, dict] = {}
+        web_only = set()
         for slug, qty in quantities.items():
             orders, _ = await self.client.wm_orders(slug, platform)
             for order in orders:
@@ -796,27 +827,36 @@ class MarketCommands:
                     or type(stock) is not int
                     or stock < qty
                     or user.get("status") not in ("ingame", "online")
-                    or not _has_seller(user)
+                    or not public_name(user)
                 ):
                     continue
+                if user.get("status") != "ingame":
+                    web_only.add(seller)
                 items = sellers.setdefault(seller, {})
                 price = order["platinum"]
                 if slug not in items or price < items[slug][0]:
                     items[slug] = (price, qty)
         ranked = sorted(
             sellers.items(),
-            key=lambda kv: (-len(kv[1]), sum(p * c for p, c in kv[1].values()), kv[0]),
+            key=lambda kv: (
+                kv[0] in web_only,
+                -len(kv[1]),
+                sum(p * c for p, c in kv[1].values()),
+                kv[0],
+            ),
         )
         n_items = len(quantities)
         lines = []
         for rank_i, (seller, items) in enumerate(ranked[:3]):
             total = sum(p * c for p, c in items.values())
             covered = len(items)
+            status = ui("market.status.online" if seller in web_only else "market.status.ingame")
+            name = f"[{status}] {seller}"
             if rank_i == 0:  # 卡首答案：最优卖家
                 lines.append(
                     ui(
                         "market.group_buy_best",
-                        seller=seller,
+                        seller=name,
                         covered=covered,
                         total=n_items,
                         price=total,
@@ -827,7 +867,7 @@ class MarketCommands:
             lines.append(
                 ui(
                     "market.group_buy_row",
-                    seller=seller,
+                    seller=name,
                     covered=covered,
                     total=n_items,
                     price=total,
@@ -939,7 +979,7 @@ class MarketCommands:
             return None
         return cat
 
-    async def _wr_veiled(self, cat: str, parsed, platform) -> Reply:
+    async def _wr_veiled(self, cat: str, parsed, platform, *, can_actions=False) -> Reply:
         """未开紫卡：有类别 ⇒ 该 slug 的 WM 挂单；无类别 ⇒ 8 类中位/最低/最高。"""
         if not cat:
             stats = await self.client.wm_veiled_stats(platform)
@@ -952,8 +992,6 @@ class MarketCommands:
                 ui("riven.veiled_unknown_fix"),
             )
         orders, _info = await self.client.wm_orders(slug, platform)
-        # 短名（「手枪」而不是「手枪未开紫卡」），免得标题变成「未开紫卡 · 手枪未开紫卡」；
-        # 短名从既有 _VEILED_TYPE_ZH 去后缀得到，不新造词表。
         label = (
             fmt._veiled_name(cat)
             if i18n.uses_tc_pack()
@@ -963,22 +1001,29 @@ class MarketCommands:
                 else fmt._VEILED_TYPE_ZH.get(cat, cat).removesuffix("未开紫卡").strip() or cat
             )
         )
-        semantic = CardPage("wr", "veiled_orders", "RIVEN AUCTIONS")
+        semantic = CardPage("wr", "veiled_orders", "RIVEN LISTINGS")
+        category = "Companion Weapon" if cat == "Robotic" else cat
         title, lines, _best, _pool = fmt.fmt_wm_orders(
             ui("riven.veiled_title", label=label),
             orders,
             buy=False,
             page=parsed.page,
             page_size=self.page_size,
+            whisper_item=f"{category} Riven Mod (Veiled)",
             semantic=semantic,
         )
+        if not _info.get("partial"):
+            semantic.total = len(_pool)
         lines.append(ui("riven.veiled_note"))
-        return Reply(
+        return _listing_reply(
             title,
             lines,
-            footer=fmt.fmt_platform_footer(platform),
-            semantic=CardSemantics((semantic,)),
-            page_position=semantic.page_position,
+            platform,
+            "Warframe.Market",
+            semantic,
+            whisper=parsed.whisper,
+            can_actions=can_actions,
+            button_limit=8,
         )
 
     async def _h_wr(self, parsed, event, platform) -> Reply:
@@ -987,7 +1032,7 @@ class MarketCommands:
 
         _vc = self._wr_veiled_query(parsed.content)
         if _vc is not None:
-            return await self._wr_veiled(_vc, parsed, platform)
+            return await self._wr_veiled(_vc, parsed, platform, can_actions=can_actions)
 
         q = parse_wr(parsed.content)
         if q.invalid_prices:
@@ -997,7 +1042,7 @@ class MarketCommands:
                     line=ui("common.list_separator").join(q.invalid_prices),
                 ),
                 f"wr {q.weapon or 'Rubico'} 500-1000p",
-                title=ui("riven.auctions_card_title"),
+                title=riven_quotes.listing_title(),
             )
         if q.unrecognized_stats:
             return err_card(
@@ -1006,14 +1051,14 @@ class MarketCommands:
                     words=ui("common.list_separator").join(q.unrecognized_stats),
                 ),
                 ui("riven.unknown_filter_fix"),
-                title=ui("riven.auctions_card_title"),
+                title=riven_quotes.listing_title(),
             )
         if not q.weapon:
             reply = err_card(
                 ui("lich.no_weapon"),
                 ui("riven.no_weapon_fix"),
                 (ui("common.usage"), ui("riven.usage_text")),
-                title=ui("riven.auctions_card_title"),
+                title=riven_quotes.listing_title(),
             )
             if can_actions:
                 reply.actions.append(
@@ -1024,8 +1069,25 @@ class MarketCommands:
                     )
                 )
             return reply
+        dual = getattr(self, "cfg", {}).get("riven_market_enabled") is True
+        wm_available = True
         with api_client.riven_query_tables():
-            asked = await self.client.resolve_riven_weapon(q.weapon)
+            try:
+                asked = await self.client.resolve_riven_weapon(q.weapon)
+                if asked:
+                    weapon = await riven_market_weapon(self.client, q.weapon, asked)
+            except riven_quotes.SOURCE_ERRORS:
+                if not dual:
+                    raise
+                asked, entries = await asyncio.to_thread(
+                    riven_quotes.local_weapon, self.client, q.weapon
+                )
+                if not asked:
+                    raise
+                wm_available = False
+                own = {e["url_name"] for e in entries}
+                key, candidates = _same_family_listed(asked, entries, own)
+                weapon = _riven_family_root(key, candidates) or asked
             if not asked:
                 tips = await self.client.suggest_riven_weapons(q.weapon)
                 if tips:
@@ -1033,21 +1095,23 @@ class MarketCommands:
                         ui("riven.weapon_not_found", weapon=q.weapon),
                         ui("riven.weapon_suggest_fix"),
                         (ui("common.did_you_mean"), ui("common.list_separator").join(tips)),
-                        title=ui("riven.auctions_card_title"),
+                        title=riven_quotes.listing_title(),
                     )
                 return err_card(
                     ui("riven.weapon_not_found", weapon=q.weapon),
                     ui("riven.weapon_not_found_fix"),
-                    title=ui("riven.auctions_card_title"),
+                    title=riven_quotes.listing_title(),
                 )
-            weapon = await riven_market_weapon(self.client, q.weapon, asked)
         url_name = weapon["url_name"]
         rtype = weapon.get("riven_type", "")
         positives = self.client.normalize_riven_stats(q.stats, rtype)
         negatives = self.client.normalize_riven_stats(q.negatives, rtype)
-        auctions = await self.client.wm_riven_auctions(
+        quotes = await riven_quotes.fetch(
+            self.client,
             url_name,
             platform,
+            dual=dual,
+            wm_available=wm_available,
             positives=positives,
             negatives=negatives,
             polarity=q.polarity,
@@ -1056,7 +1120,20 @@ class MarketCommands:
             min_rerolls=q.rerolls_min,
             require_negative=q.require_negative,
         )
-        auctions = fmt.market_auctions(auctions, riven=True)
+        if quotes.failed:
+            return err_card(
+                riven_quotes.unavailable(),
+                riven_quotes.retry_hint(),
+                title=riven_quotes.listing_title(),
+            )
+        auctions = fmt.market_auctions(quotes.wm or [], riven=True)
+        if quotes.rm:
+            for auction in auctions:
+                auction["_source"] = "wm"
+            auctions.extend(fmt.market_auctions(quotes.rm.rows, riven=True))
+        complete = quotes.complete(len(auctions))
+        had_quotes = bool(auctions)
+        auctions = fmt.active_auctions(auctions)
         neg_set = set(negatives)
         pos_set = set(positives)
         # 显式 3+1，或三个指定正词条 + 具体/任意负面，均不自动放宽条件。
@@ -1064,30 +1141,9 @@ class MarketCommands:
             q.negative_count == 1 or q.require_negative or bool(neg_set)
         )
         pool = [a for a in auctions if self._auction_match(a, q, neg_set, pos_set)]
-        # ★ 2026-10-08：可追溯日志 —— 「卡上少一条」类问题直接从日志对：
-        #   API 回来多少 / 本地筛完多少 / 各状态几条（玩家报障时按这个对 WM 网页）。
-        _st = collections.Counter(
-            ((a.get("owner") or {}).get("status") or "offline") for a in auctions
-        )
-        _st2 = collections.Counter(
-            ((a.get("owner") or {}).get("status") or "offline") for a in pool
-        )
-        logger.info(
-            "[sdjk] wr 挂单池：API %d 条%s → 本地筛后 %d 条%s（武器 %s，词条 %s）",
-            len(auctions),
-            dict(_st),
-            len(pool),
-            dict(_st2),
-            url_name,
-            sorted(pos_set),
-        )
+        logger.info("[sdjk] wr 挂单池：API %d 条，本地筛后 %d 条", len(auctions), len(pool))
         relaxed = ""
         if not strict_3p1 and not pool and auctions and (q.stats or q.negatives):
-            # 严格匹配为空时分两档放宽（2026-09-24 玩家报障「前排出现不匹配的
-            # 项目」——旧实现直接跳到「近似匹配」，而近似排序又被渲染层按
-            # 在线+价格重排，于是前排全是便宜但与词条无关的挂单）：
-            #   ① 先只放宽**在线状态**：词条完全匹配但卖家离线 → 仍排前面
-            #   ② 真没有完全匹配的，才按词条命中率给最接近的选项
             strict_offline = [
                 a
                 for a in auctions
@@ -1098,13 +1154,12 @@ class MarketCommands:
                     strict_offline,
                     key=lambda a: (
                         fmt._ONLINE_RANK.get((a.get("owner") or {}).get("status") or "offline", 3),
-                        a.get("buyout_price") or a.get("starting_price") or 0,
+                        a["buyout_price"],
                     ),
                 )
                 relaxed = "offline"
         if not strict_3p1 and not pool and auctions and (q.stats or q.negatives):
-            # 服务端降级时可能未筛词条，本地二次筛为空则按命中率给近似选项。
-            # 3+1 查询不进入此分支，避免指定整张卡的条件被自动放宽。
+
             def _rank(a: dict):
                 item = a.get("item", {}) or {}
                 attrs = item.get("attributes") or []
@@ -1114,12 +1169,10 @@ class MarketCommands:
                 neg_hit = len(neg_set & urls_n)
                 want_neg = 1 if (q.require_negative or q.negatives) else 0
                 score = pos_hit * 4 + neg_hit * 2 + (want_neg & (1 if urls_n else 0))
-                price = a.get("buyout_price") or a.get("starting_price") or 0
-                # 同档内再按「在线优先 → 价格升序」（与渲染层展示口径一致）
+                price = a["buyout_price"]
                 online = fmt._ONLINE_RANK.get((a.get("owner") or {}).get("status") or "offline", 3)
-                return (-score, online, price)
+                return (online, -score, price)
 
-            # 只放宽具体词条与在线状态，价格/洗数/词条数/有无负面仍是硬条件。
             cand = [
                 a for a in auctions if self._auction_match(a, q, set(), set(), ignore_status=True)
             ]
@@ -1127,30 +1180,32 @@ class MarketCommands:
             if pool:
                 relaxed = "loose"
         wname = _disp_name(weapon) or url_name
-        # 完全命中词条的 id 集合（2026-10-01 B 口径，仅排序用）：在线档优先、
-        # 档内恰好在前、超集仍可翻页。未指定词条 → None（退化为现行为）。
-        # 放宽档（offline/loose）走 presorted，此集合不参与。
         exact_ids = (
             {a.get("id") for a in pool if self._is_exact_match(a, q, neg_set, pos_set)}
             if (q.stats or q.negatives or q.require_negative)
             else None
         )
         ordered = fmt.wr_sorted_auctions(pool, presorted=bool(relaxed), exact_ids=exact_ids)
-        semantic = CardPage("wr", "auctions", "RIVEN AUCTIONS")
+        semantic = CardPage("wr", "auctions", "RIVEN LISTINGS")
         page_size = max(4, self.page_size - 4)
-        title, lines, best = fmt.fmt_wr_auctions(
+        title, lines, _ = fmt.fmt_wr_auctions(
             wname,
             ordered,
             page=parsed.page,
             page_size=page_size,
             riven_type=rtype,
             group=weapon.get("group", ""),
-            # 放宽档的排序是「词条命中率优先」，必须原样保留 —— 渲染层默认
-            # 按 在线+价格 重排会把命中的挂单冲散
-            presorted=True,  # 卡片与按钮使用上面的同一个排序结果
+            presorted=True,
             exact_ids=exact_ids,
+            approximate=relaxed == "loose",
+            dual=quotes.dual,
+            whisper_item=weapon.get("en") or url_name,
             semantic=semantic,
         )
+        if complete:
+            semantic.total = len(ordered)
+            if had_quotes and not auctions:
+                lines = [riven_quotes.no_buyouts()]
         formatted_count = len(lines)
         _grp = weapon.get("group", "")
         filters = [f"▲{_stat_label(s, rtype, _grp)}" for s in dict.fromkeys(q.stats)]
@@ -1190,41 +1245,34 @@ class MarketCommands:
             lines.append(ui("riven.relaxed_offline"))
         elif relaxed == "loose":
             lines.append(ui("riven.relaxed_loose"))
-        # 「加 -r 生成密语」是用法提示，进页脚（与 wm 同口径）；注脚收口到卡尾、最多 3 行
-        _hint = "" if parsed.whisper or not best else ui("riven.whisper_hint")
-        reply = Reply(
+        shown = list(semantic.listings.values())
+        lead = shown[0] if shown else None
+        source = quotes.footer()
+        if quotes.dual:
+            lines.append("※ " + quotes.source_note(pool))
+            if any(row.source == "RM" and not row.message for row in shown):
+                lines.append("※ " + riven_quotes.manual_hint())
+        reply = _listing_reply(
             title,
             fmt.limit_notes(lines),
-            footer=fmt.fmt_platform_footer(platform, ui("riven.market_source") + _hint),
-            semantic=CardSemantics((semantic,)),
-            page_position=semantic.page_position,
+            platform,
+            source,
+            semantic,
+            whisper=parsed.whisper,
+            can_actions=can_actions,
+            lead_only=quotes.dual,
         )
-
-        def auction_whisper(auction):
-            item = auction.get("item", {}) or {}
-            price = auction.get("buyout_price") or auction.get("starting_price")
-            return (
-                f"/w {auction.get('owner', {}).get('ingame_name', '?')} Hi! I want to buy: "
-                f'"{item.get("name", weapon.get("url_name"))}" for {price} platinum. (warframe.market)'
+        if (
+            parsed.whisper
+            and not reply.whisper
+            and lead
+            and lead.source == "RM"
+            and getattr(event, "get_platform_name", lambda: "")() == "webchat"
+        ):
+            reply.extra_text = await asyncio.to_thread(
+                riven_listings.weapon_page, url_name, platform
             )
-
-        if parsed.whisper:
-            if contact := next((a for a in ordered if _has_seller(a.get("owner"))), None):
-                reply.whisper.append(auction_whisper(contact))
         if can_actions:
-            page, _ = reply.page_position
-            shown = ordered[(page - 1) * page_size : page * page_size]
-            for number, auction in enumerate(shown, 1):
-                if not _has_seller(auction.get("owner")):
-                    continue
-                reply.actions.append(
-                    Action(
-                        ui("button.number", number=number),
-                        auction_whisper(auction),
-                        mode="copy",
-                        row=(number - 1) // 5,
-                    )
-                )
             row = (len(shown) + 4) // 5
             if _asked:
                 dispo_cmd = (
@@ -1504,39 +1552,29 @@ class MarketCommands:
         )
 
     async def _h_trend(self, parsed, event, platform) -> Reply:
-        """物品价格趋势（48h 逐小时 + 90d 逐日）。"""
-        name = parsed.content_str.strip()
+        """物品价格趋势（48h 逐小时 + 90d 逐日，支持按等级分档）。"""
+        name, rank = item_rank(parsed.content_str.strip())
         if not name:
             return err_card(
                 ui("market.no_item"),
-                ui("trend.no_item_fix"),
+                trend_hint() or ui("trend.no_item_fix"),
                 (ui("common.usage"), ui("trend.usage_text")),
                 title=ui("trend.card_title"),
             )
         item = await self.client.resolve_wm_item(name)
         if not item:
             return await self._wm_suggest(name)
-        stats = fmt.normalize_trend_stats(
-            await self.client.wm_statistics(item["url_name"], platform, for_trend=True)
-        )
-        summary = self.client.summarize_stats(stats)
-        display = _disp_name(item)
-        title, lines = fmt.fmt_trend(display, stats, summary)
-        return Reply(
-            title,
-            lines,
+        stats = await self.client.wm_statistics(item["url_name"], platform, for_trend=True)
+        return trend_reply(
+            _disp_name(item),
+            stats,
+            self.client.summarize_stats,
+            rank,
             footer=fmt.fmt_platform_footer(platform, ui("trend.footer")),
         )
 
     async def _h_rm(self, parsed, event, platform) -> Reply:
-        reply = await self._h_wr(parsed, event, platform)
-        # 2026-09-14 实测：riven.market 后端（Firebase riven-market）已停用
-        # （423 "database has been deactivated"，拍卖页 404），站点只剩静态页，
-        # 没有可用 API。紫卡数据统一走 warframe.market 的紫卡拍卖接口，
-        # 这行提示同步改掉，免得用户以为只是"没接线"。
-        if reply.title:
-            reply.footer = ui("riven.rm_source")
-        return reply
+        return await self._h_wr(parsed, event, platform)
 
     @staticmethod
     def _rolls_ok(a: dict, q) -> bool:
@@ -1557,15 +1595,14 @@ class MarketCommands:
         a: dict, q, neg_set: set, pos_set: Optional[set] = None, *, ignore_status: bool = False
     ) -> bool:
         item = a.get("item", {}) or {}
+        if a.get("_source") == "rm" and q.polarity and item.get("polarity") != q.polarity:
+            return False
         attrs = item.get("attributes") or []
         pos = [at for at in attrs if at.get("positive")]
         neg = [at for at in attrs if not at.get("positive")]
-        # 价格本地过滤（2026-10-01）：WM auctions/search 实测忽略 price_min/price_max
-        # 参数（服务端返回与基线逐字节同构）⇒ 此前「1000p 以内」这类条件静默不生效。
-        # 拍卖一口价优先（buyout_policy=direct 恒有 buyout），无 buyout 用起始价兜底。
-        price = a.get("buyout_price")
-        if price is None:
-            price = a.get("starting_price") or 0
+        price = fmt.market_int(a.get("buyout_price"))
+        if not price:
+            return False
         if q.max_price is not None and price > q.max_price:
             return False
         if q.min_price is not None and price < q.min_price:

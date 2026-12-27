@@ -105,6 +105,16 @@ button:disabled { opacity: .5; cursor: default }
   function buildRows() {
     const rows = el('rows');
     rows.replaceChildren();
+    const options = [];
+    const family = path => data.catalog[path]?.family || path;
+    function locks() {
+      const used = new Map(draft.map(m => [family(m.path), m.slot]));
+      for (const [option, path, slot, label] of options) {
+        const owner = used.get(family(path));
+        option.disabled = owner != null && owner !== slot;
+        option.text = label + (option.disabled ? ' · 槽 ' + (owner + 1) + ' 已用' : '');
+      }
+    }
     const catalog = Object.entries(data.catalog).sort((a,b) => a[1].name.localeCompare(b[1].name, 'zh-CN'));
     for (let slot = 0; slot < 8; slot++) {
       const row = document.createElement('tr');
@@ -119,7 +129,11 @@ button:disabled { opacity: .5; cursor: default }
       const select = document.createElement('select');
       select.setAttribute('aria-label', 'B 槽 ' + (slot + 1) + ' MOD');
       select.add(new Option(data.unconfirmedSlots && !a ? '待确认（未计入）' : '空槽', ''));
-      for (const [path, mod] of catalog) select.add(new Option(mod.name, path));
+      for (const [path, mod] of catalog) {
+        const option = new Option(mod.name, path);
+        options.push([option, path, slot, mod.name]);
+        select.add(option);
+      }
       select.value = b?.path || '';
       const rank = document.createElement('input');
       rank.type = 'number';
@@ -143,9 +157,15 @@ button:disabled { opacity: .5; cursor: default }
         el('status').textContent = '配装 B 已编辑，请复算。';
       }
       select.onchange = () => {
+        if (select.value && draft.some(m => m.slot !== slot && family(m.path) === family(select.value))) {
+          select.value = b?.path || '';
+          el('status').textContent = '这张 MOD 或同系列卡片已在其他槽位。';
+          return;
+        }
         draft = draft.filter(m => m.slot !== slot);
         b = select.value ? {slot, path: select.value, rank: data.catalog[select.value].maxRank} : null;
         if (b) draft.push(b);
+        locks();
         changed();
       };
       rank.oninput = () => {
@@ -157,6 +177,7 @@ button:disabled { opacity: .5; cursor: default }
       edit.append(select, rank);
       rows.append(row);
     }
+    locks();
   }
   function snapshot(snap) {
     if (closed || !snap || snap.id !== viewId || !Number.isInteger(snap.revision)
@@ -182,6 +203,11 @@ button:disabled { opacity: .5; cursor: default }
     controls();
   }
   function context(ctx) {
+    if (closed) return;
+    document.documentElement?.toggleAttribute?.('data-dark', !!ctx?.isDark);
+    if (document.documentElement?.style) {
+      document.documentElement.style.colorScheme = ctx?.isDark ? 'dark' : 'light';
+    }
     const id = ctx?.view?.id ?? null;
     const key = JSON.stringify([ctx?.sessionId ?? null, id]);
     if (key !== contextKey) {

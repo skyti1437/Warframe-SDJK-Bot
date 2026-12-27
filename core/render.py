@@ -41,16 +41,18 @@ import unicodedata
 import time
 import threading
 import weakref
+import zlib
 from collections import OrderedDict
 from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import zip_longest
+from itertools import groupby, zip_longest
 from pathlib import Path
 from types import MappingProxyType
 from typing import Optional
 
 from . import i18n
+from .market_contacts import ListingContact
 from .display_time import format_time
 from .ui_messages import ui
 from .logging_compat import logger as _LOGGER
@@ -115,8 +117,21 @@ _CHART_RE = re.compile(r"^§CHART(\{.*\})$")
 _CHART_BLOCKS = "▁▂▃▄▅▆▇█"
 
 
+def chart_volume_label() -> str:
+    return "成交量" if i18n.uses_tc_pack() or not i18n.is_en() else "Volume"
+
+
+def chart_volume(value: object) -> int | None:
+    """保持 0 笔成交与缺失数据分离；WebChat JSON 往返也安全。"""
+    if isinstance(value, str) and value.isdecimal() and len(value) <= 16:
+        value = int(value)
+    elif type(value) is float and value.is_integer():
+        value = int(value)
+    return value if type(value) is int and 0 <= value < 2**53 else None
+
+
 def parse_chart(text: str) -> Optional[dict]:
-    """解析 ``§CHART{json}`` 机器行 → ``{title, unit, labels, values}``；非机器行/坏行返回 None。
+    """解析 ``§CHART{json}`` 机器行 → ``{title, unit, labels, values[, volumes]}``；非机器行/坏行返回 None。
 
     ``values`` 里的 ``None`` **与 0 同义**（价格统计里 0 = 该小时 / 该日无成交），
     都记成「无数据」：折线在此断开，也不参与最高/最低 —— 否则图上会出现
@@ -150,12 +165,18 @@ def parse_chart(text: str) -> Optional[dict]:
     if not isinstance(labs, list):
         labs = []
     labs = [str(x) for x in labs[: len(vals)]] + [""] * max(0, len(vals) - len(labs))
-    return {
+    chart = {
         "title": str(obj.get("title") or ui("riven.render.trend")),
         "unit": str(obj.get("unit") or ""),
         "labels": labs,
         "values": vals,
     }
+    raw_volumes = obj.get("volumes")
+    if isinstance(raw_volumes, list) and len(raw_volumes) == len(vals):
+        volumes = [chart_volume(v) for v in raw_volumes]
+        if any(v is not None for v in volumes):
+            chart["volumes"] = volumes
+    return chart
 
 
 # ---------------------------------------------------------------------------
@@ -306,12 +327,12 @@ def _fmt_num(v: float) -> str:
     return f"{v:.1f}".rstrip("0").rstrip(".")
 
 
-def _spark(values: list[float], target: int = 30) -> str:
-    """把价格序列压成一行趋势条（8 档；分段取均值降到 ``target`` 格以内）。
+def _spark(values: list, target: int = 30, *, volume: bool = False) -> str:
+    """把价格或成交量序列压成一行趋势条（8 档；分段取均值降到 ``target`` 格以内）。
 
     分段的点**取段均值**而不是抽样 —— 抽样会把单小时的尖峰整个丢掉。
     """
-    v = [x for x in values if x]
+    v = [x for x in values if (x is not None if volume else x)]
     if len(v) < 2:
         return ""
     n = len(v)
@@ -323,7 +344,7 @@ def _spark(values: list[float], target: int = 30) -> str:
             seg = v[lo:hi]
             out.append(sum(seg) / len(seg))
         v = out
-    lo, hi = min(v), max(v)
+    lo, hi = (0, max(v)) if volume else (min(v), max(v))
     if hi <= lo:
         return _CHART_BLOCKS[0] * len(v)
     return "".join(_CHART_BLOCKS[min(7, int((x - lo) / (hi - lo) * 7.999))] for x in v)
@@ -351,6 +372,10 @@ def chart_text_lines(chart: dict) -> list[str]:
     spark = _spark([vals[i] for i in idx])
     if spark:
         out.append(f"· {title}　{spark}")
+    if chart.get("volumes"):
+        vspark = _spark(chart["volumes"], volume=True)
+        if vspark:
+            out.append(f"· {chart_volume_label()}　{vspark}")
     hi = max(idx, key=lambda i: vals[i])
     lo = min(idx, key=lambda i: vals[i])
     last = idx[-1]
@@ -892,8 +917,54 @@ def _bg_column() -> "Image.Image":
 
 
 def _gradient_background(width: int, height: int) -> "Image.Image":
+    # 连续同色行合并 paste，保留完全一致的双线性渐变且减少逐像素放大开销。
     with closing(_bg_column().resize((1, height), Image.BILINEAR)) as column:
-        return column.resize((width, height), Image.NEAREST)
+        if not hasattr(column, "get_flattened_data"):
+            return column.resize((width, height), Image.NEAREST)
+        rows = column.get_flattened_data()
+    canvas = Image.new("RGB", (width, height), None)
+    top = 0
+    for color, band in groupby(rows):
+        bottom = top + sum(1 for _ in band)
+        canvas.paste(color, (0, top, width, bottom))
+        top = bottom
+    return canvas
+
+
+def _png_bands(image: "Image.Image"):
+    width, height = image.size
+    stride = 3 * width
+    rows = max(1, min(256, (1 << 20) // max(1, stride)))
+    for y in range(0, height, rows):
+        with closing(image.crop((0, y, width, min(y + rows, height)))) as band:
+            raw = memoryview(band.tobytes())
+        scanlines = (raw[i : i + stride] for i in range(0, len(raw), stride))
+        yield b"\0".join((b"", *scanlines))
+
+
+def _save_flat_png(image: "Image.Image", path: Path, *, custom_background: bool = False) -> None:
+    """扁平不透明 RGB 卡片的无损极速 PNG 编码（filter 0）；含自定义底图或非 RGB 回退 Pillow。"""
+    from PIL import PngImagePlugin
+
+    chunk = getattr(PngImagePlugin, "putchunk", None)
+    target = path.open("xb")
+    try:
+        with target:
+            if custom_background or image.mode != "RGB" or image.info or chunk is None:
+                image.save(target, "PNG", optimize=False, compress_level=1)
+                return
+            stream = zlib.compressobj(level=1, memLevel=7)
+            header = struct.pack(">IIBBBBB", *image.size, 8, 2, 0, 0, 0)
+            target.write(b"\x89PNG\r\n\x1a\n")
+            chunk(target, b"IHDR", header)
+            for data in _png_bands(image):
+                if block := stream.compress(data):
+                    chunk(target, b"IDAT", block)
+            chunk(target, b"IDAT", stream.flush())
+            chunk(target, b"IEND")
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
 
 
 # 栏目英文名补表（TITLE_THEME 没覆盖或误命中的卡；先于 TITLE_THEME 匹配）
@@ -1136,6 +1207,15 @@ _TENT_BLUE_TASKS_TC = frozenset(
 # 留白是给刻度标签的，不能让折线压到标签上（维护者 2026-10-23：「线条看不见」）。
 CHART_MIN_W = 620  # 图表行要求的最小卡宽（其余正文行更宽时以它们为准）
 CHART_H = 236  # 图表行总高
+CHART_VOLUME_H = 96  # 附带成交量柱状图时增加的高度
+CHART_AXIS_GAP = 12
+
+
+def _chart_height(chart: dict) -> int:
+    """不含成交量的旧图表保持原几何高度。"""
+    return CHART_H + (CHART_VOLUME_H + CHART_AXIS_GAP if chart.get("volumes") else 0)
+
+
 CHART_PAD_T = 40  # 顶部标题带（标题 + 与顶网格线标签的净空）
 CHART_PAD_B = 34  # 底部时间轴带（刻度标签）
 CHART_PAD_L = 92  # 左侧价格刻度沟（「1.2kp」这类最宽标签）
@@ -1407,6 +1487,7 @@ TITLE_THEME: list[tuple[tuple[str, ...], tuple[tuple[int, int, int], str]]] = [
     (("灵化",), (GOLD, "INCARNON ROTATION")),
     (("沉沦",), (GOLD, "DESCENDIA")),
     (("言录使",), (GOLD, "ACRITHIS")),
+    (("娜塔喀萨", "娜塔喀薩"), (VIOLET, "NATAHGASA")),
     (("裂隙",), (CYAN, "VOID FISSURES")),
     (("平原", "夜灵", "周期"), (AMBER, "OPEN WORLD CYCLES")),
     (("时效",), (CYAN, "TIMERS OVERVIEW")),
@@ -1423,14 +1504,21 @@ TITLE_THEME: list[tuple[tuple[str, ...], tuple[tuple[int, int, int], str]]] = [
     (("入侵",), ((224, 130, 74), "INVASIONS")),
     (("新闻",), (BLUE, "NEWS FEED")),
     (("电波",), (MAGENTA, "NIGHTWAVE")),
-    (("玄骸拍卖",), (RED, "LICH AUCTIONS")),
+    (("玄骸拍卖", "玄骸挂单", "武器掛單"), (RED, "LICH LISTINGS")),
     (("赏金",), (AMBER, "SYNDICATE BOUNTIES")),
     (("结合",), (CYAN, "SIMARIS TARGETS")),
     (("舰队", "建造"), (GOLD, "CONSTRUCTION")),
-    (("紫卡",), (GOLD, "RIVEN AUCTIONS")),
+    (("紫卡",), (GOLD, "RIVEN LISTINGS")),
     (("在售", "收购", "合购"), (CYAN, "WARFRAME.MARKET")),
     (("垃圾", "杜卡德"), (GOLD, "DUCAT DIRECTORY")),
     (("物品", "搜索"), (TEAL, "ITEM SEARCH")),
+    (("掉落查询", "掉落查詢"), (TEAL, "DROP TABLES")),
+    (("MOD 检索", "MOD 檢索"), (TEAL, "MOD SEARCH")),
+    (("远征规划", "遠征規劃"), (GOLD, "EXPEDITION PLAN")),
+    (("日常与周常", "清单管理", "每日與每週清單", "清單管理"), (CYAN, "CHECKLIST")),
+    (("今日摘要",), (AMBER, "TODAY")),
+    (("缺件清单", "缺件清單", "铸造缺件"), (GOLD, "FOUNDRY")),
+    (("精通记录", "精通記錄"), (VIOLET, "MASTERY")),
     (("安魂", "升级", "融合", "赋能"), (VIOLET, "CALCULATOR")),
     (("对话",), (MAGENTA, "KIM CONSOLE")),
     (("指令", "帮助"), (GOLD, "COMMAND CODEX")),
@@ -2908,6 +2996,7 @@ class CardPage:
     page_position: tuple[int, int] | None = None
     page_line: int | None = None
     help_commands: dict[int, tuple[tuple[str, int], ...]] = field(default_factory=dict)
+    listings: dict[int, ListingContact] = field(default_factory=dict)
 
     def table(self, lines, roles, headers, *, split=0, aligned=False):
         table = CardTable(tuple(roles), split=split, aligned=aligned)
@@ -3259,6 +3348,7 @@ _SLUG_OVERRIDE_EN: list[tuple[tuple[str, ...], str]] = [
     (("void storm",), "VOID STORMS"),
     (("steel essence",), "STEEL ESSENCE SHOP"),
     (("acrithis",), "ACRITHIS"),
+    (("natahgasa",), "NATAHGASA"),
     (("sliver shop", "palladino"), "PALLADINO SHOP"),
     (("prime resurgence", "prime vault", "varzia"), "PRIME VAULT"),
     (("live event", "active event"), "LIVE EVENTS"),
@@ -4274,7 +4364,7 @@ class ImageRenderer:
                             "indent": 0,
                             "cells": None,
                             "chart": _chart,
-                            "_extra_h": CHART_H,
+                            "_extra_h": _chart_height(_chart),
                         }
                     )
                 continue
@@ -5274,7 +5364,7 @@ class ImageRenderer:
             final = img.resize((W, H), Image.Resampling.BOX)
         img = None
         out = self.cache_dir / f"card_{random.randrange(1 << 40):010x}.png"
-        final.save(out, "PNG", optimize=False, compress_level=1)
+        _save_flat_png(final, out, custom_background=_THEME["bg_image"] is not None)
         final = None
         # 正式回复由 main 的交付/取消路径清理，预览由面板读取后删除。
         # 不能按数量抢删：图片组件只持有路径，前一回复可能还没完成上传。
@@ -5478,6 +5568,41 @@ class ImageRenderer:
         for i, s in enumerate(lines):
             d.text(((rect[0] + rect[2]) / 2, cy + i * lh), s, font=font, fill=INK, anchor="mm")
 
+    @staticmethod
+    def _draw_volumes(d, counts, x, top, base, font) -> None:
+        peak = max((v for v in counts if v is not None), default=0)
+        left, right = x(0), x(len(counts) - 1)
+        color = _mix(PANEL_ALT, CYAN, 0.83)
+        width = min(18 * SS, (x(1) - left) * 0.70)
+        label_x = left - 12 * SS
+        d.text(
+            (label_x, (top + base) / 2),
+            chart_volume_label(),
+            font=font,
+            anchor="rm",
+            fill=INK_DIM,
+        )
+        d.text((label_x, base), "0", font=font, anchor="rm", fill=INK_DIM)
+        d.line([(left, base), (right, base)], fill=PANEL_LINE, width=SS)
+        if peak:
+            d.line([(left, top), (right, top)], fill=PANEL_LINE, width=SS)
+            peak_label = str(peak) if peak < 100000 else f"{peak:.1g}"
+            d.text((label_x, top), peak_label, font=font, anchor="rm", fill=INK_DIM)
+        for i, count in enumerate(counts):
+            if count is None:
+                continue
+            cx = x(i)
+            start, end = cx - width / 2, cx + width / 2
+            if count == 0:
+                d.line([(start, base), (end, base)], fill=color, width=2 * SS)
+                continue
+            height = max(SS, (base - top) * count / peak)
+            d.rounded_rectangle(
+                (start, base - height, end, base),
+                radius=min(2 * SS, height / 3, width / 3),
+                fill=color,
+            )
+
     def _draw_chart(
         self,
         img,
@@ -5491,22 +5616,24 @@ class ImageRenderer:
         label_font,
         title_font,
     ) -> None:
-        """价格趋势折线图（§CHART 行）：坐标轴 + 网格 + 折线 + 最高/最低/最新标注。
+        """价格趋势折线图（§CHART 行）：坐标轴 + 网格 + 折线 + 可选成交量柱 + 关键点标注。
 
         坐标：``x0/x1`` 是横向可用区（光栅像素），``y`` 是行顶、``h`` 是行高。
         画法固定四层：底板 → 网格与刻度 → 折线 → 三个关键点标注。配色全部取
         主题槽位（底板 PANEL_ALT、网格 PANEL_LINE、刻度 INK_DIM、折线 accent），
         所以**亮暗主题都成立**（主题改的是这些槽位本身，不是写死的颜色）。
-        空值（该小时/该日无成交）断开折线，不连成假直线。
+        空值（该小时/该日无成交）用浅色虚线示意跨度，不连成假实线。
         """
         vals: list[Optional[float]] = chart.get("values") or []
         labs: list[str] = chart.get("labels") or []
+        volumes = chart.get("volumes")
         unit = chart.get("unit") or ""
         n = len(vals)
         px0 = x0 + CHART_PAD_L * SS
         px1 = x1 - CHART_PAD_R * SS
         py0 = y + CHART_PAD_T * SS
-        py1 = y + h - CHART_PAD_B * SS
+        baseline = y + h - (CHART_PAD_B + (CHART_AXIS_GAP if volumes else 0)) * SS
+        py1 = baseline - (CHART_VOLUME_H * SS if volumes else 0)
         if n < 2 or px1 - px0 < 60 * SS or py1 - py0 < 40 * SS:
             return
         plot = (px0, py0, px1, py1)
@@ -5558,6 +5685,8 @@ class ImageRenderer:
                 fill=INK_DIM,
                 anchor="rm",
             )
+        if volumes:
+            self._draw_volumes(d, volumes, _xv, py1 + 22 * SS, baseline, label_font)
         # —— 横轴刻度：首/中/尾三点，避免 48 个小时标签糊成一片 ——
         # 首点左对齐、末点右对齐：居中画会有一半探进左侧价格沟里（与底部的
         # 纵轴刻度标签叠在一起）。
@@ -5566,22 +5695,38 @@ class ImageRenderer:
             if not lab:
                 continue
             d.text(
-                (_xv(ti), py1 + 6 * SS),
+                (_xv(ti), baseline + 6 * SS),
                 lab,
                 font=label_font,
                 fill=INK_FAINT,
                 anchor="la" if ti == 0 else ("ra" if ti == n - 1 else "ma"),
             )
-        # —— 折线：空值断段（相邻索引才连），末端圆角接合 ——
-        prev: Optional[tuple[float, float]] = None
+        # —— 折线：相邻观测用实线，缺口用浅色虚线示意跨度 ——
+        prev: Optional[tuple[int, tuple[float, float]]] = None
         for i, v in enumerate(vals):
             if v is None:
-                prev = None
                 continue
             pt = (_xv(i), _yv(v))
             if prev is not None:
-                d.line([prev, pt], fill=accent, width=CHART_LINE_W * SS, joint="curve")
-            prev = pt
+                prev_idx, start = prev
+                if prev_idx == i - 1:
+                    d.line([start, pt], fill=accent, width=CHART_LINE_W * SS, joint="curve")
+                else:
+                    dx, dy = pt[0] - start[0], pt[1] - start[1]
+                    count = max(2, round(math.hypot(dx, dy) / (10 * SS)))
+                    for j in range(count):
+                        d.line(
+                            [
+                                (start[0] + dx * k / count, start[1] + dy * k / count)
+                                for k in (j, j + 0.45)
+                            ],
+                            fill=INK_FAINT,
+                            width=max(1, SS * 2),
+                        )
+                    for x_pt, y_pt in (start, pt):
+                        r = 3 * SS
+                        d.ellipse((x_pt - r, y_pt - r, x_pt + r, y_pt + r), fill=accent)
+            prev = (i, pt)
         # —— 三个关键点：最高 / 最低 / 最新，各自标数值 + 时间 ——
         idx = [i for i, v in enumerate(vals) if v is not None]
         hi_i = max(idx, key=lambda i: vals[i])

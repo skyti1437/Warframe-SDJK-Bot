@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from . import damage_calc, damage_engine, formatters, matching, paths, riven_analysis
+from . import damage_calc, damage_engine, formatters, matching, paths, riven_analysis, riven_modes
 from .game_terms import game_label, language_term, tc_name_matches, tc_query_english, term
 from .i18n import is_en, uses_tc_pack
 from .ui_messages import ui
@@ -223,9 +223,13 @@ def physical_evidence(family: str, *, positive: bool) -> dict[str, bool]:
     except (OSError, ValueError):
         return {}
     families = paths.table_section(table, "range_evidence")
-    return paths.table_section(
+    evidence = paths.table_section(
         paths.table_section(families, family.lower()), "positive" if positive else "negative"
     )
+    # 贤者 Prime（GrnOrokinPistol）实测可洗出正负冲击词条；仅在内存视图补录该词条。
+    if family.lower() == "grnorokinpistol":
+        return {**evidence, "impact_damage": True}
+    return evidence
 
 
 @lru_cache(maxsize=1)
@@ -242,7 +246,7 @@ def _weapon_names() -> dict:
 
 
 def match_weapon(query: str) -> tuple[dict, ...]:
-    if ids := matching.riven_tc_ids(query):
+    if ids := riven_modes.names_for_query(query):
         if len(ids) != 1:
             return ()
         query = ids[0]
@@ -256,7 +260,7 @@ def match_weapon(query: str) -> tuple[dict, ...]:
 
 
 def match_portable_weapon(query, catalog):
-    if ids := matching.riven_tc_ids(query):
+    if ids := riven_modes.names_for_query(query):
         if len(ids) != 1:
             return ()
         query = ids[0]
@@ -344,6 +348,8 @@ def rank_context(weapon):
 def weapon_label(weapon: dict) -> str:
     name = weapon.get("name") or weapon.get("en") or weapon.get("nameEn") or ""
     if uses_tc_pack():
+        if title := riven_modes.mode_label_tc(name, weapon.get("label")):
+            return title
         ref = weapon.get("game_ref") or weapon.get("path") or weapon.get("uniqueName")
         engine_id = weapon.get("engine_id", "")
         if not ref and engine_id.casefold().startswith("/lotus/"):
@@ -381,7 +387,9 @@ def stat_label(sid: str, melee: bool = False, *, full: bool = False) -> str:
     if full and not is_en() and plugin not in {"melee_damage", "fire_rate", "attack_speed"}:
         names = {
             "crit_damage": "暴击伤害",
-            "status_duration": "触发持续时间",
+            # 45.0.4 官方术语（解析器仍保留旧别名）
+            "status_duration": "触发时间",
+            "status_damage": "异常状态伤害",
             "projectile_speed": "投射物速度",
             "reload_holstered": "收枪装填",
             "slide_crit": "滑行攻击暴击几率",
@@ -622,21 +630,25 @@ def trait_matrix(weapon: dict, complete: dict, *, roll=None, variant="default") 
     return lines
 
 
+def engine_stat_id(sid, *, melee):
+    """紫卡词条 ID → 独立引擎标准属性 ID。"""
+    if sid == "melee_damage" and not melee:
+        return "damage"
+    return _STAT.get(sid, sid).replace("damage_vs_", "damage_to_", 1)
+
+
 def typed_card(weapon, positive, negative, rank, polarity, *, faction_magnitudes=False):
     if len(positive) not in {2, 3} or len(negative) > 1:
         raise damage_engine.EngineError(ui("riven.traits.enter_2_or_3_bonuses_and_at"))
 
     def line(sid, magnitude, penalty):
         sign = -1 if penalty != riven_analysis.is_inverted(sid) else 1
+        stat = engine_stat_id(sid, melee=weapon["category"] == "Melee")
         if sid.startswith("damage_vs_"):
-            stat = sid.replace("damage_vs_", "damage_to_", 1)
             value = (
                 1 + sign * magnitude / 100 if faction_magnitudes or magnitude >= 3 else magnitude
             )
             return {"id": stat, "value": value}
-        stat = _STAT.get(sid, sid)
-        if sid == "melee_damage" and weapon["category"] != "Melee":
-            stat = "damage"
         return {"id": stat, "value": sign * magnitude}
 
     return {

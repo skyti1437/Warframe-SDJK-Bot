@@ -249,7 +249,7 @@ for key, meta in DR.REGISTRY.items():
             continue
         val = DR._dig(obj, path)
         if (
-            key in ("rotations.json", "de/acrichis_week.json")
+            key in ("rotations.json", "de/acrichis_week.json", "de/natahgasa_week.json")
             and field == "observed"
             and val is None
         ):

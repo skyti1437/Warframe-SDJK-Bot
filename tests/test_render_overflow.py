@@ -1839,6 +1839,25 @@ if R.Image is not None and probe.available:
             )
             result.close()
 
+    with tempfile.TemporaryDirectory(prefix="wf-flat-png-") as td:
+        grad = R._gradient_background(96, 48)
+        ref = R._bg_column().resize((1, 48), R.Image.BILINEAR).resize((96, 48), R.Image.NEAREST)
+        check(
+            "合并同色行渐变背景与逐像素放大结果完全一致",
+            grad.size == ref.size and grad.tobytes() == ref.tobytes(),
+        )
+        ref.close()
+        p_fast = Path(td) / "fast.png"
+        p_pil = Path(td) / "pil.png"
+        R._save_flat_png(grad, p_fast, custom_background=False)
+        grad.save(p_pil, "PNG", compress_level=1)
+        with R.Image.open(p_fast) as im_fast, R.Image.open(p_pil) as im_pil:
+            check(
+                "无损快写 PNG 与 Pillow 解码逐像素一致",
+                im_fast.size == im_pil.size and im_fast.tobytes() == im_pil.tobytes(),
+            )
+        grad.close()
+
 if FAILED:
     print(f"FAILED {len(FAILED)}: " + ", ".join(FAILED))
     sys.exit(1)

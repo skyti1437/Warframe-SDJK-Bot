@@ -997,6 +997,7 @@ if MK.is_file():
             "core/data/legacy_term_ids.json",
             "core/data/rotations.json",
             "core/data/de/acrichis_week.json",
+            "core/data/de/natahgasa_week.json",
         }
         public_files = {
             **archive_input,
@@ -1525,6 +1526,9 @@ if _PR is not None:
                 {
                     "core/data/rotations.json": rot.read_bytes(),
                     "core/data/de/acrichis_week.json": acr.read_bytes(),
+                    "core/data/de/natahgasa_week.json": (
+                        ROOT / "core/data/de/natahgasa_week.json"
+                    ).read_bytes(),
                     "core/data/asset_packs.json": b'{"schema":1,"packs":[]}',
                 }
             )
@@ -1543,6 +1547,9 @@ if _PR is not None:
             _assets = {
                 "core/data/rotations.json": _r1.read_bytes(),
                 "core/data/de/acrichis_week.json": _a1.read_bytes(),
+                "core/data/de/natahgasa_week.json": (
+                    ROOT / "core/data/de/natahgasa_week.json"
+                ).read_bytes(),
                 "core/data/asset_packs.json": b'{"schema":1,"packs":[{"pack_id":"broken"}]}',
             }
             check(
@@ -1575,6 +1582,9 @@ if _PR is not None:
             _acrfile = _stage / "core/data/de/acrichis_week.json"
             _acrfile.parent.mkdir(parents=True)
             _acrfile.write_text(_FRESH_ACR)
+            (_stage / "core/data/de/natahgasa_week.json").write_bytes(
+                (ROOT / "core/data/de/natahgasa_week.json").read_bytes()
+            )
             _dirty = _json.loads(_FRESH_ROT)
             _dirty["tenet"]["items"][0].update(element="Heat", bonus=40)
             _rotfile.write_text(_json.dumps(_dirty))

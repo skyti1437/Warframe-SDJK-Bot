@@ -78,6 +78,7 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core.commands import WikiMiscCommands
     from .core.commands import ScanCommands, VisionCommands
     from .core.commands import DunCommands
+    from .core.commands import PlayerCommands
     from .core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from .core.commands.base import Action, _num
     from .core import fissure_view, loadout_compare
@@ -151,6 +152,7 @@ except ImportError as _imp_err:  # pragma: no cover
     from core.commands import WikiMiscCommands
     from core.commands import ScanCommands, VisionCommands
     from core.commands import DunCommands
+    from core.commands import PlayerCommands
     from core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from core.commands.base import Action, _num
     from core import fissure_view, loadout_compare
@@ -456,12 +458,13 @@ HELP_TOPIC: dict[str, list[tuple[str, str]]] = {
         ("沉沦之地 / 炼狱塔", "本周 21 层与复杂化"),
         ("侵袭 / 九重天", "钢路侵袭节点｜虚空风暴"),
         ("灵化轮换 / 信条 / 终幕", "每周轮换武器与元素加成（加 刷新 立即重抓）"),
+        ("娜塔喀萨 / 言录使", "Tau 周商店｜苦栓周常（加 刷新 立即重抓）"),
         ("舰队进度 / 氏族奖励", "舰队建造｜氏族研究"),
     ],
     "商店": [
         ("奸商 / 虚空商人", "Baro 库存与抵达时间"),
         ("每日特惠 / 商城折扣", "每日折扣｜限时礼包"),
-        ("言录使 / 碎银 / 钢铁之路", "苦栓周常（加 刷新 重抓）｜碎银｜Teshin"),
+        ("言录使 / 娜塔喀萨 / 碎银 / 钢铁之路", "苦栓｜Tau 周商店（加 刷新 重抓）｜碎银｜Teshin"),
         ("出库 / 阿耶", "Prime 出库清单｜阿耶兑换"),
     ],
     "市场与紫卡": [
@@ -478,6 +481,7 @@ HELP_TOPIC: dict[str, list[tuple[str, str]]] = {
         ("遗物 / 核桃 名称", "奖励与出处；出库 / 入库 / 列表"),
         ("部件 物品名", "Prime 部件与蓝图出处"),
         ("刷 物品名", "整套刷取规划：开哪几把遗物、去哪刷、现在能开的裂隙"),
+        ("掉落 词 / MOD 词 / 远征 物品", "双向掉落表｜MOD 检索｜遗物路线概率规划"),
         ("金垃圾 / 银垃圾 / 铜垃圾", "按杜卡德分档"),
     ],
     "伤害与配卡": [
@@ -488,6 +492,7 @@ HELP_TOPIC: dict[str, list[tuple[str, str]]] = {
     ],
     "资料与推送": [
         ("新闻 / 结合目标", "官方公告｜Simaris 目标"),
+        ("今日 / 清单 / 缺件 / 精通", "今日轮换｜日常周常打卡｜Prime 缺件｜装备精通"),
         ("wiki 词 / 翻译 词", "维基直达（默认英文 wiki，末尾加「灰机」用灰机）｜中英对照"),
         ("蹲 类型 筛选 时长 时间", "订阅变化推送（需先 .开启 推送）"),
         ("蹲 取消 / 蹲 帮助", "取消订阅｜可蹲类型与写法"),
@@ -560,14 +565,18 @@ HELP_TOPIC_EN: dict[str, list[tuple[str, str]]] = {
             "incarnon / tenet / coda",
             "Weekly rotation weapons and element bonuses (add refresh to re-fetch)",
         ),
+        (
+            "natahgasa / acrithis",
+            "Tau weekly shop | Acrithis weekly offers (add refresh to re-fetch)",
+        ),
         ("wfleet / clanwk", "Fleet Construction | Weekly Clan Rewards"),
     ],
     "Shops": [
         ("baro / voidtrader", "Baro Ki'Teer's stock and arrival time"),
         ("darvo / wfsales", "Daily deal | limited-time bundles"),
         (
-            "acrithis / slivers / sp",
-            "Acrithis weekly offers (add refresh to re-fetch) | Riven Sliver shop | Teshin",
+            "acrithis / natahgasa / slivers / sp",
+            "Acrithis | Natahgasa weekly shop (add refresh to re-fetch) | Slivers | Teshin",
         ),
         ("primevault / varzia", "Prime Vault list | Varzia exchange"),
     ],
@@ -591,6 +600,10 @@ HELP_TOPIC_EN: dict[str, list[tuple[str, str]]] = {
             "farm <item>",
             "Set farming plan: which relics to crack, where to farm them, open fissures",
         ),
+        (
+            "drops <query> / mod <query> / wfplan <item>",
+            "Drop tables | Mod search | Relic route planner",
+        ),
         ("ducats / primejunk [gold/silver/bronze]", "Prime parts by ducat value"),
     ],
     "Damage and Builds": [
@@ -610,6 +623,10 @@ HELP_TOPIC_EN: dict[str, list[tuple[str, str]]] = {
     ],
     "Info and Push": [
         ("news / simaris", "Official news | Synthesis Targets"),
+        (
+            "today / checklist / foundry / mastery",
+            "Daily overview | Task checklist | Prime parts | Mastery",
+        ),
         ("wiki <term> / translate <term>", "Wiki link | Chinese-English lookup"),
         (
             "subscribe <type> <filter> <duration>",
@@ -675,6 +692,7 @@ class WarframeSDJK(
     VisionCommands,
     ScanCommands,
     DunCommands,
+    PlayerCommands,
     Star,
 ):
     _render_waiters: dict[asyncio.Task, object] = {}
@@ -731,6 +749,7 @@ class WarframeSDJK(
             flare_urls=_flare_urls or None,
             community_base=str(self.cfg.get("community_data_url") or ""),
             allow_private_urls=bool(self.cfg.get("allow_private_urls", False)),
+            builtin_proxy_dns=bool(self.cfg.get("builtin_proxy_dns", False)),
             wfhelper_valence=bool(self.cfg.get("wfhelper_valence", False)),
         )
         self.groups = GroupStore(
@@ -831,6 +850,7 @@ class WarframeSDJK(
             "tenet": self._h_rotation_tenet,
             "coda": self._h_rotation_coda,
             "acrichis": self._h_acrichis,
+            "natahgasa": self._h_natahgasa,
             "descendia": self._h_descendia,
             "incursions": self._h_incursions,
             "wiki": self._h_wiki,
@@ -855,6 +875,12 @@ class WarframeSDJK(
             "parts": self._h_parts,
             "farm": self._h_farm,
             "ducats": self._h_ducats,
+            "drops": self._h_drops,
+            "wfplan": self._h_wfplan,
+            "checklist": self._h_checklist,
+            "today": self._h_today,
+            "foundry": self._h_foundry,
+            "mastery": self._h_mastery,
             "dun": self._h_dun,
             "status": self._h_status_cmd,
         }
@@ -1283,10 +1309,14 @@ class WarframeSDJK(
         INFO，取不到 / 校验不过一律不吭声（没开该组件的用户不该被这类提示打扰）。
         """
         results = {}
-        for tag, make in (
+        tasks = [
             ("元素加成", lambda: self.client.refresh_valence(community_only=True)),
             ("言录使货单", lambda: self.client.refresh_acrichis_week(community_only=True)),
-        ):
+        ]
+        nata_fn = getattr(self.client, "refresh_natahgasa_week", None)
+        if callable(nata_fn):
+            tasks.append(("娜塔喀萨货单", lambda: nata_fn(community_only=True)))
+        for tag, make in tasks:
             try:
                 st = await make()
             except Exception as exc:  # noqa: BLE001
@@ -1451,7 +1481,28 @@ class WarframeSDJK(
                         )
                 except Exception as exc:  # noqa: BLE001 - 自检失败不阻断
                     logger.warning("[sdjk] 言录使本周货单自动刷新异常：%s", type(exc).__name__)
-                state, detail = self._refresh_outcome({"效价": status, "言录使": acr_status})
+                outcome_map = {"效价": status, "言录使": acr_status}
+                nata_fn = getattr(self.client, "refresh_natahgasa_week", None)
+                if callable(nata_fn):
+                    nata_status = "failed"
+                    try:
+                        nata_status = await nata_fn()
+                        if nata_status == "refreshed":
+                            logger.info("[sdjk] 娜塔喀萨本周货单已自动刷新")
+                        elif nata_status == "not-updated":
+                            logger.warning(
+                                "[sdjk] 娜塔喀萨货单待更新，本周尚未获取到新货单；保留已有缓存并标明上期"
+                            )
+                        elif nata_status == "failed":
+                            logger.warning(
+                                "[sdjk] 娜塔喀萨本周货单自动刷新失败：保留已有运行缓存，下轮自动重试"
+                            )
+                    except Exception as exc:  # noqa: BLE001 - 自检失败不阻断
+                        logger.warning(
+                            "[sdjk] 娜塔喀萨本周货单自动刷新异常：%s", type(exc).__name__
+                        )
+                    outcome_map["娜塔喀萨"] = nata_status
+                state, detail = self._refresh_outcome(outcome_map)
                 self._note_background("valence", state, detail)
                 reconcile = getattr(self, "_reconcile_boot_recovery", None)
                 if state == "ok" and callable(reconcile):

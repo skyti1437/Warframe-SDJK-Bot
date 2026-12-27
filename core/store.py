@@ -826,6 +826,30 @@ class SubscriptionStore(JsonStore):
                 await self._replace_rows(rows, retain_on_failure)
         return dead
 
+    async def remove_one(
+        self, sid: str, *, scopes: set[str], actor: str = "", admin: bool = False
+    ) -> bool:
+        """按回执编号精确移除单条订阅：当前会话内唯一且权限匹配才删，写盘后生效。"""
+        if not sid or not scopes or (not admin and not actor):
+            return False
+        async with self._lock:
+            match = None
+            for index, row in enumerate(self._data):
+                if not isinstance(row, dict) or row.get("sid") != sid:
+                    continue
+                sub = self._load_one(row)
+                if sub is None or sub.scope not in scopes:
+                    continue
+                if match is not None or (not admin and sub.created_by != actor):
+                    return False
+                match = index
+            if match is None:
+                return False
+            keep = self._data.copy()
+            keep.pop(match)
+            await self._write_locked(keep, publish=True)
+            return True
+
     async def remove(self, predicate, *, retain_on_failure=False) -> int:
         async with self._lock:
             keep = []

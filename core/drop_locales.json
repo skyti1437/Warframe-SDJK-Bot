@@ -1,0 +1,7830 @@
+{
+  "version": "45.0.3",
+  "terms": {
+    "1999/1999ResourceCommonB": [
+      "Höllvanian Pitchweave Fragment",
+      "霍瓦尼亚沥青布碎片",
+      "霍爾瓦尼亞紕織碎片"
+    ],
+    "1999PvPvE/PvPvE1999ExcavatorCell": [
+      "Gas Can",
+      "汽油罐",
+      "汽油罐"
+    ],
+    "Arcanes/ColdFromEnergyPickupOrbDmgBuffName": [
+      "Arcane Thermodynamic",
+      "赋能·热学",
+      "熱力學賦能"
+    ],
+    "Arcanes/CompanionDamageOnAbilityBlastName": [
+      "Arcane Rapport",
+      "赋能·亲善",
+      "默契賦能"
+    ],
+    "Arcanes/DamageReductionWhileExaltedName": [
+      "Arcane Barricade",
+      "赋能·屏障",
+      "障礙賦能"
+    ],
+    "Arcanes/EnergyPickupIncreaseMaxEnergyName": [
+      "Arcane Investment",
+      "赋能·积蓄",
+      "投資賦能"
+    ],
+    "Arcanes/IncreaseCritChanceOnDamagingOGWhileInvisName": [
+      "Primary Darkshot",
+      "主要·影击",
+      "主要暗射"
+    ],
+    "Arcanes/OnColdVulnerabilityAndDamageName": [
+      "Arcane Glacier",
+      "赋能·冰川",
+      "冰川賦能"
+    ],
+    "Arcanes/ShieldBreakWeakpointKillsName": [
+      "Secondary Targe",
+      "次要·圆盾",
+      "次要圓盾"
+    ],
+    "Arcanes/VoidSlingDamageImpactName": [
+      "Magus Phase",
+      "魔导·相位",
+      "魔導相位"
+    ],
+    "Consumables/FormaUmbra": [
+      "Umbra Forma",
+      "Umbra Forma",
+      "Umbra Forma"
+    ],
+    "CraftingComponents/BryskoChassisName": [
+      "Brysko Chassis",
+      "Brysko 机体",
+      "Brysko 機體"
+    ],
+    "CraftingComponents/BryskoHelmetName": [
+      "Brysko Neuroptics",
+      "Brysko 头部神经光元",
+      "Brysko 頭部神經光元"
+    ],
+    "CraftingComponents/BryskoSystemsName": [
+      "Brysko Systems",
+      "Brysko 系统",
+      "Brysko 系統"
+    ],
+    "CraftingComponents/InfTransformClawsWeaponBlade": [
+      "Keratinos Blades",
+      "卡提努之爪 刀刃",
+      "鋒角之爪 刀刃"
+    ],
+    "CraftingComponents/SentBryskoShotgunBarrelName": [
+      "Vondar Barrel",
+      "万噩 枪管",
+      "萬達 槍管"
+    ],
+    "CraftingComponents/SentBryskoShotgunReceiverName": [
+      "Vondar Receiver",
+      "万噩 枪机",
+      "萬達 槍機"
+    ],
+    "CraftingComponents/SentBryskoShotgunStockName": [
+      "Vondar Stock",
+      "万噩 枪托",
+      "萬達 槍托"
+    ],
+    "CraftingComponents/SentEntBryskoFistLeftGauntletName": [
+      "Rain & Shine Left Gauntlet",
+      "阴晴 左拳套",
+      "雨晴 左拳套"
+    ],
+    "CraftingComponents/SentEntBryskoFistRightGauntletName": [
+      "Rain & Shine Right Gauntlet",
+      "阴晴 右拳套",
+      "雨晴 右拳套"
+    ],
+    "CraftingComponents/SentEntTonfaBladeName": [
+      "Dabormu Blade",
+      "达博姆 刀刃",
+      "達伯穆 刀刃"
+    ],
+    "CraftingComponents/SentEntTonfaHandleName": [
+      "Dabormu Handle",
+      "达博姆 握柄",
+      "達伯穆 握柄"
+    ],
+    "Currency/50000Credits": [
+      "50,000 Credits Cache",
+      "50,000 现金匣",
+      "50,000 現金匣"
+    ],
+    "Duviri/DuviriKullervoDropItemName": [
+      "Kullervo's Bane",
+      "Kullervo 的灾刃",
+      "Kullervo 剋星"
+    ],
+    "EidolonPlains/SentientCoreConversion": [
+      "Exceptional Sentient Core Conversion",
+      "转换成卓越的 Sentient 核心",
+      "轉換成卓越的 Sentient 核心"
+    ],
+    "FiveFates/SyndicateVosforCacheName": [
+      "Vosfor Cache",
+      "荧尘储藏箱",
+      "虛光塵儲藏箱"
+    ],
+    "Game/GhoulDataFragment": [
+      "Encrypted Journal Fragment",
+      "加密的日记碎片",
+      "加密的日記碎片"
+    ],
+    "Game/Marker_FusionBundle": [
+      "Endo",
+      "内融核心",
+      "內融核心"
+    ],
+    "Gems/CommonGemACutA": [
+      "Tear Azurite",
+      "泪滴形石青",
+      "淚滴形藍銅礦石"
+    ],
+    "Gems/CommonGemBCutA": [
+      "Esher Devar",
+      "伊舍兄弟之石",
+      "伊舍兄弟之石"
+    ],
+    "Gems/CommonOreAAlloyA": [
+      "Pyrotic Alloy",
+      "炎晶合金",
+      "炎晶合金"
+    ],
+    "Gems/CommonOreBAlloyA": [
+      "Coprite Alloy",
+      "亚铜合金",
+      "亞銅合金"
+    ],
+    "Gems/DeimosCommonGemACut": [
+      "Faceted Tiametrite",
+      "多面提亚美凝石",
+      "琢化天磨石"
+    ],
+    "Gems/DeimosCommonGemBCut": [
+      "Purged Dagonic",
+      "净化达戈琥珀",
+      "淨化大滾石"
+    ],
+    "Gems/DeimosCommonOreAAlloy": [
+      "Adramal Alloy",
+      "阿德拉玛合金",
+      "亞脈合金礦"
+    ],
+    "Gems/DeimosCommonOreBAlloy": [
+      "Tempered Bapholite",
+      "淬炼巴弗结晶",
+      "強化巴弗礦"
+    ],
+    "Gems/DeimosEidolonGemACut": [
+      "Trapezium Xenorhast",
+      "梯型异源石",
+      "梯狀異骸石"
+    ],
+    "Gems/DeimosEidolonGemBCut": [
+      "Cabochon Embolos",
+      "弧面型栓子凝石",
+      "凸面凝晶石"
+    ],
+    "Gems/DeimosRareGemACut": [
+      "Stellated Necrathene",
+      "星形殁世烯",
+      "星狀亡骸石"
+    ],
+    "Gems/DeimosRareOreAAlloy": [
+      "Thaumic Distillate",
+      "精粹萨莫石",
+      "精萃奇魔礦"
+    ],
+    "Gems/DeimosUncommonGemACut": [
+      "Purified Heciphron",
+      "高纯聚合荧石",
+      "純化赫龍石"
+    ],
+    "Gems/DeimosUncommonOreAAlloy": [
+      "Devolved Namalon",
+      "粗加工纳莫石",
+      "退化擬模礦"
+    ],
+    "Gems/EidolonGemACutA": [
+      "Radian Sentirum",
+      "弧度心智晶核",
+      "弧度心智晶核"
+    ],
+    "Gems/EidolonGemBCutA": [
+      "Heart Nyth",
+      "心形灵息石",
+      "心形靈息石"
+    ],
+    "Gems/RareGemACutA": [
+      "Star Crimzian",
+      "星形绯红石",
+      "星形緋紅石"
+    ],
+    "Gems/RareOreAAlloyA": [
+      "Auroxium Alloy",
+      "金辉合金",
+      "金輝合金"
+    ],
+    "Gems/SolarisCommonGemACut": [
+      "Smooth Phasmin",
+      "光滑翡斯敏石",
+      "光滑翡斯敏石"
+    ],
+    "Gems/SolarisCommonGemBCut": [
+      "Heart Noctrul",
+      "心形夜石",
+      "心形夜石"
+    ],
+    "Gems/SolarisCommonOreAAlloy": [
+      "Travocyte Alloy",
+      "铁镍合金",
+      "鐵鎳合金"
+    ],
+    "Gems/SolarisCommonOreBAlloy": [
+      "Axidrol Alloy",
+      "酸化合金",
+      "酸化合金"
+    ],
+    "Gems/SolarisEidolonGemACut": [
+      "Radiant Zodian",
+      "发光的黄道宝石",
+      "發光的黃道寶石"
+    ],
+    "Gems/SolarisEidolonGemBCut": [
+      "Marquise Thyst",
+      "女侯爵赤色水晶",
+      "欖尖形赤色水晶"
+    ],
+    "Gems/SolarisRareGemACut": [
+      "Star Amarast",
+      "星形紫苋石",
+      "星形紫莧石"
+    ],
+    "Gems/SolarisRareOreAAlloy": [
+      "Hespazym Alloy",
+      "长庚合金",
+      "長庚合金"
+    ],
+    "Gems/SolarisUncommonGemACut": [
+      "Goblite Tears",
+      "泪滴形填充细石",
+      "淚滴形填充細石"
+    ],
+    "Gems/SolarisUncommonOreAAlloy": [
+      "Venerdo Alloy",
+      "启明合金",
+      "啟明合金"
+    ],
+    "Gems/UncommonGemACutA": [
+      "Marquise Veridos",
+      "女侯爵翠萤石",
+      "欖尖形翠螢石"
+    ],
+    "Gems/UncommonOreAAlloyA": [
+      "Fersteel Alloy",
+      "钢化铁岩",
+      "鋼化鐵岩"
+    ],
+    "InfestedMicroplanet/WyrmDebrisEntratiName": [
+      "Vome Residue",
+      "Vome 残留物",
+      "Vome 殘餘物"
+    ],
+    "InfestedNemesis/InfestedChipName": [
+      "AlbumChip",
+      "专辑芯片",
+      "專輯晶片"
+    ],
+    "Items/10000CreditsName": [
+      "10,000 Credits Cache",
+      "10,000 现金匣",
+      "10,000 現金匣"
+    ],
+    "Items/1500CreditsName": [
+      "1,500 Credits Cache",
+      "1,500 现金匣",
+      "1,500 現金匣"
+    ],
+    "Items/2000CreditsName": [
+      "2,000 Credits Cache",
+      "2,000 现金匣",
+      "2,000 現金匣"
+    ],
+    "Items/2500CreditsName": [
+      "2,500 Credits Cache",
+      "2,500 现金匣",
+      "2,500 現金匣"
+    ],
+    "Items/3000CreditsName": [
+      "3,000 Credits Cache",
+      "3,000 现金匣",
+      "3,000 現金匣"
+    ],
+    "Items/4000CreditsName": [
+      "4,000 Credits Cache",
+      "4,000 现金匣",
+      "4,000 現金匣"
+    ],
+    "Items/5000CreditsName": [
+      "5,000 Credits Cache",
+      "5,000 现金匣",
+      "5,000 現金匣"
+    ],
+    "Items/7500CreditsName": [
+      "7,500 Credits Cache",
+      "7,500 现金匣",
+      "7,500 現金匣"
+    ],
+    "Items/AncientHealerBall": [
+      "Ancient Protector Specter",
+      "远古守护者魅影",
+      "遠古保護者魅影"
+    ],
+    "Items/BlueprintAndItem": [
+      "|ITEM| Blueprint",
+      "|ITEM| 蓝图",
+      "|ITEM| 藍圖"
+    ],
+    "Items/ChargerBall": [
+      "Charger Specter",
+      "疾冲者魅影",
+      "疾衝者魅影"
+    ],
+    "Items/CorpusArenaRewardOneHard": [
+      "Return: 105,000",
+      "返还：105,000",
+      "返還：105,000"
+    ],
+    "Items/CorpusArenaRewardThreeHard": [
+      "Return: 250,000",
+      "返还：250,000",
+      "返還：250,000"
+    ],
+    "Items/CorpusArenaRewardTwoHard": [
+      "Return: 175,000",
+      "返还： 175,000",
+      "返還： 175,000"
+    ],
+    "Items/CorruptedLancerBall": [
+      "Corrupted Lancer Specter",
+      "堕落枪兵魅影",
+      "墮落槍兵魅影"
+    ],
+    "Items/FormaOmniName": [
+      "Omni Forma",
+      "全能 Forma",
+      "全極 Forma"
+    ],
+    "Items/InfestedBaitBall": [
+      "Pherliac Pods",
+      "费洛髂荚囊",
+      "費洛髂莢囊"
+    ],
+    "Items/InfestedEventIngredient": [
+      "Eidolon Phylaxis",
+      "夜灵抗体",
+      "夜靈抗體"
+    ],
+    "Items/LargeBatchBlueprintAndItem": [
+      "|ITEM| x |NUM| Blueprint",
+      "|ITEM| x |NUM| 蓝图",
+      "|ITEM| x |NUM| 藍圖"
+    ],
+    "Items/LegendaryFusionPart": [
+      "Legendary Core",
+      "传说核心",
+      "傳說核心"
+    ],
+    "Items/MoaBall": [
+      "Moa Specter",
+      "恐鸟魅影",
+      "恐鳥魅影"
+    ],
+    "Items/PowercellName": [
+      "Powercell",
+      "能量电池",
+      "能量電池"
+    ],
+    "Items/PrimeBucks": [
+      "Orokin Ducats",
+      "奥罗金杜卡德金币",
+      "Orokin 杜卡德金幣"
+    ],
+    "Items/ProjectionRandomKey": [
+      "Relic Pack",
+      "遗物组合包",
+      "遺物組合包"
+    ],
+    "Items/PvPLoadoutSlotItem": [
+      "Conclave Loadout Slot",
+      "武形秘仪配置槽位",
+      "武形秘儀配置欄位"
+    ],
+    "Items/RollerBall": [
+      "Roller Specter",
+      "滚子魅影",
+      "滾子魅影"
+    ],
+    "Items/ShieldDroneBall": [
+      "Shield Osprey Specter",
+      "护盾鱼鹰魅影",
+      "護盾魚鷹魅影"
+    ],
+    "Items/VoidProjectionGeneric": [
+      "Void Relic",
+      "虚空遗物",
+      "虛空遺物"
+    ],
+    "Labels/Random": [
+      "Random",
+      "随机",
+      "隨機"
+    ],
+    "Locations/Conclave": [
+      "Conclave",
+      "武形秘仪",
+      "武形秘儀"
+    ],
+    "Menu/SyndicateMissionName": [
+      "SYNDICATE",
+      "集团",
+      "集團"
+    ],
+    "Narmer/ArchonCrystalAmarMythicNameNoIcon": [
+      "Tauforged Crimson Archon Shard",
+      "深红执刑官 Tau 融造源力石",
+      "桃鑄赤紅執政官靈石"
+    ],
+    "Narmer/ArchonCrystalAmarNameNoIcon": [
+      "Crimson Archon Shard",
+      "深红执刑官源力石",
+      "赤紅執政官靈石"
+    ],
+    "Narmer/ArchonCrystalBorealMythicNameNoIcon": [
+      "Tauforged Azure Archon Shard",
+      "蔚蓝执刑官 Tau 融造源力石",
+      "桃鑄蔚藍執政官靈石"
+    ],
+    "Narmer/ArchonCrystalBorealNameNoIcon": [
+      "Azure Archon Shard",
+      "蔚蓝执刑官源力石",
+      "蔚藍執政官靈石"
+    ],
+    "Narmer/ArchonCrystalGreenMythicNameNoIcon": [
+      "Tauforged Emerald Archon Shard",
+      "翡翠执刑官 Tau 融造源力石",
+      "桃鑄翠綠執政官靈石"
+    ],
+    "Narmer/ArchonCrystalGreenNameNoIcon": [
+      "Emerald Archon Shard",
+      "翡翠执刑官源力石",
+      "翠綠執政官靈石"
+    ],
+    "Narmer/ArchonCrystalNiraMythicNameNoIcon": [
+      "Tauforged Amber Archon Shard",
+      "琥珀执刑官 Tau 融造源力石",
+      "桃鑄橙黃執政官靈石"
+    ],
+    "Narmer/ArchonCrystalNiraNameNoIcon": [
+      "Amber Archon Shard",
+      "琥珀执刑官源力石",
+      "橙黃執政官靈石"
+    ],
+    "Narmer/ArchonCrystalOrangeMythicNameNoIcon": [
+      "Tauforged Topaz Archon Shard",
+      "黄玉执刑官 Tau 融造源力石",
+      "桃鑄黃玉執政官靈石"
+    ],
+    "Narmer/ArchonCrystalOrangeNameNoIcon": [
+      "Topaz Archon Shard",
+      "黄玉执刑官源力石",
+      "黃玉執政官靈石"
+    ],
+    "Narmer/ArchonCrystalVioletMythicNameNoIcon": [
+      "Tauforged Violet Archon Shard",
+      "紫晶执刑官 Tau 融造源力石",
+      "桃鑄堇紫執政官靈石"
+    ],
+    "Narmer/ArchonCrystalVioletNameNoIcon": [
+      "Violet Archon Shard",
+      "紫晶执刑官源力石",
+      "堇紫執政官靈石"
+    ],
+    "Necromech/MechCategoryName": [
+      "Necramech",
+      "殁世机甲",
+      "亡骸機甲"
+    ],
+    "Necromech/MechNecroTechName": [
+      "Voidrig",
+      "虚空锐将",
+      "虛空魂"
+    ],
+    "OstronCrafting/OperatorTrainingAmpName": [
+      "Mote Amp",
+      "微尘增幅器",
+      "微塵增幅器"
+    ],
+    "Primes/CraftingComponent_KullervoPrimeChassisName": [
+      "Kullervo Prime Chassis",
+      "Kullervo Prime 机体",
+      "Kullervo Prime 機體"
+    ],
+    "Primes/CraftingComponent_KullervoPrimeHelmetName": [
+      "Kullervo Prime Neuroptics",
+      "Kullervo Prime 头部神经光元",
+      "Kullervo Prime 頭部神經光元"
+    ],
+    "Primes/CraftingComponent_KullervoPrimeSystemsName": [
+      "Kullervo Prime Systems",
+      "Kullervo Prime 系统",
+      "Kullervo Prime 系統"
+    ],
+    "Primes/CraftingComponent_RautaPrimeBarrel": [
+      "Rauta Prime Barrel",
+      "锐铁 Prime 枪管",
+      "牢銕 Prime 槍管"
+    ],
+    "Primes/CraftingComponent_RautaPrimeReceiver": [
+      "Rauta Prime Receiver",
+      "锐铁 Prime 枪机",
+      "牢銕 Prime 槍機"
+    ],
+    "Primes/CraftingComponent_RautaPrimeStock": [
+      "Rauta Prime Stock",
+      "锐铁 Prime 枪托",
+      "牢銕 Prime 槍托"
+    ],
+    "Primes/CraftingComponent_VitricaPrimeBlade": [
+      "Vitrica Prime Blade",
+      "金璃剑 Prime 刀刃",
+      "碎璃之劍 Prime 刀刃"
+    ],
+    "Primes/CraftingComponent_VitricaPrimeHandle": [
+      "Vitrica Prime Handle",
+      "金璃剑 Prime 握柄",
+      "碎璃之劍 Prime 握柄"
+    ],
+    "Primes/KullervoPrimeSuitName": [
+      "Kullervo Prime",
+      "Kullervo Prime",
+      "Kullervo Prime"
+    ],
+    "Primes/RautaPrimeName": [
+      "Rauta Prime",
+      "锐铁 Prime",
+      "牢銕 Prime"
+    ],
+    "Primes/VitricaPrimeName": [
+      "Vitrica Prime",
+      "金璃剑 Prime",
+      "碎璃之劍 Prime"
+    ],
+    "ShipDecorations/LisetPropOperatorHoodDisplayBlackName": [
+      "Hood Display Black Decoration",
+      "兜帽展示框黑色装饰",
+      "兜帽展示框黑色裝飾物"
+    ],
+    "ShipDecorations/LisetPropOperatorHoodDisplayDefaultName": [
+      "Hood Display Teal Decoration",
+      "兜帽展示框青色装饰",
+      "兜帽展示框青色裝飾物"
+    ],
+    "ShipDecorations/LisetPropOperatorHoodDisplayGreyName": [
+      "Hood Display Grey Decoration",
+      "兜帽展示框灰色装饰",
+      "兜帽展示框灰色裝飾物"
+    ],
+    "ShipDecorations/LisetPropSentientCoreName": [
+      "Glowing Sentient Core Decoration",
+      "发光的 Sentient 核心装饰",
+      "發光的 Sentient 核心裝飾物"
+    ],
+    "ShipDecorations/LisetPropSimarisOfferingsName": [
+      "Simaris Offerings Replica Console",
+      "Simaris 声望奖励复刻控制台",
+      "思碼睿聲望獎勵控制台複製品"
+    ],
+    "ShipDecorations/LisetPropSimarisResearchName": [
+      "Simaris Research Replica Console",
+      "Simaris 研究复刻控制台",
+      "思碼睿研究控制台複製品"
+    ],
+    "ShipDecorations/SyndicatePSWallpaperName": [
+      "Perrin Sequence Stencil",
+      "佩兰数列壁纸模板",
+      "佩蘭數列壁紙模板"
+    ],
+    "ShipFeatureItems/ShipFeatureAlchemyRoom": [
+      "Helminth Segment",
+      "Helminth 系统",
+      "Helminth 模組"
+    ],
+    "Sigils/SyndicateSigilArbitersOfHexisAName": [
+      "Arbiters of Hexis Sigil",
+      "均衡仲裁者纹章",
+      "均衡仲裁者紋章"
+    ],
+    "SolarisVenus/DebtTokenB": [
+      "SHELTER DEBT-BOND",
+      "庇护债务债券",
+      "庇護債務債券"
+    ],
+    "SolarisVenus/DebtTokenC": [
+      "MEDICAL DEBT-BOND",
+      "医疗债务债券",
+      "醫療債務債券"
+    ],
+    "SolarisVenus/DebtTokenD": [
+      "ADVANCES DEBT-BOND",
+      "预支债务债券",
+      "預支債務債券"
+    ],
+    "SolarisVenus/DebtTokenE": [
+      "FAMILIAL DEBT-BOND",
+      "家族债务债券",
+      "家族債務債券"
+    ],
+    "SolarisVenus/SUModularSecondaryBarrelD": [
+      "Gaze",
+      "凝目",
+      "凝目"
+    ],
+    "Suits/ExcaliburName": [
+      "Excalibur",
+      "Excalibur",
+      "Excalibur"
+    ],
+    "Suits/MagName": [
+      "Mag",
+      "Mag",
+      "Mag"
+    ],
+    "Suits/VoltName": [
+      "Volt",
+      "Volt",
+      "Volt"
+    ],
+    "Syndicates/UniversalSyndicateDogTagName": [
+      "Universal Medallion",
+      "万用勋章",
+      "萬用獎章"
+    ],
+    "Synthetics/FlareBlueName": [
+      "Fosfor Blau",
+      "青色磷光",
+      "青色磷光"
+    ],
+    "Synthetics/FlareRedName": [
+      "Fosfor Rahd",
+      "赤色磷光",
+      "赤色磷光"
+    ],
+    "TauHighMoon/SyndicateMedallionAName": [
+      "Coleoptera Lashalus",
+      "拉沙利鞘翅虫",
+      "拉沙利鞘翅蟲"
+    ],
+    "TauHighMoon/SyndicateMedallionBName": [
+      "Coprophage Feaster",
+      "食粪饕客",
+      "食糞饕客"
+    ],
+    "TauHighMoon/SyndicateMedallionCName": [
+      "Blattodea Skitter",
+      "蜚蠊疾行者",
+      "蜚蠊竄行者"
+    ],
+    "TauHighMoon/SyndicateMedallionDName": [
+      "Mantodea Imperatrix",
+      "螳螂女皇",
+      "螳螂女帝"
+    ],
+    "TauHighMoon/SyndicateMedallionEName": [
+      "Apexis Gouger",
+      "顶级开膛手",
+      "頂級鑿皮者"
+    ],
+    "TauHighMoon/SyndicateMedallionFName": [
+      "Vespidae Lashalus",
+      "拉沙利胡蜂",
+      "拉沙利胡蜂"
+    ],
+    "TauMafia/10000Bits": [
+      "10,000 Bits Cache",
+      "10,000 位元币储藏箱",
+      "10,000 位元匣"
+    ],
+    "TauMafia/5000Bits": [
+      "5,000 Bits Cache",
+      "5,000 位元币储藏箱",
+      "5,000 位元匣"
+    ],
+    "TauMafia/TauFornaxDogTagAceName": [
+      "Fornax Alliance Ace Card",
+      "熔城联盟 A 牌",
+      "焚市聯盟 A 牌"
+    ],
+    "TauMafia/TauFornaxDogTagJackName": [
+      "Fornax Alliance Jack Card",
+      "熔城联盟 J 牌",
+      "焚市聯盟 J 牌"
+    ],
+    "TauMafia/TauFornaxDogTagKingName": [
+      "Fornax Alliance King Card",
+      "熔城联盟 K 牌",
+      "焚市聯盟 K 牌"
+    ],
+    "TauMafia/TauFornaxDogTagQueenName": [
+      "Fornax Alliance Queen Card",
+      "熔城联盟 Q 牌",
+      "焚市聯盟 Q 牌"
+    ],
+    "TauMafia/TauFornaxResourceChimericDistillateName": [
+      "Chimeric Distillate",
+      "嵌合蒸馏液",
+      "嵌合蒸餾物"
+    ],
+    "TauMafia/TauFornaxResourceChipsName": [
+      "Chips",
+      "筹码",
+      "籌碼幣"
+    ],
+    "TauMafia/TauFornaxResourceHydraulysticFluidName": [
+      "Hydraulystic Fluid",
+      "液压流体",
+      "液壓流體"
+    ],
+    "TauMafia/TauFornaxResourceLastbloomSignetName": [
+      "Lastbloom Signet",
+      "终绽图章",
+      "末花飾章"
+    ],
+    "TauMafia/TauFornaxResourceUniversalAmniotikaName": [
+      "Universal Amniotika",
+      "通用羊水",
+      "通用羊膜液"
+    ],
+    "TauMafia/TauPeritaResourceUncommonName": [
+      "Distilled Lashali",
+      "提纯拉沙利",
+      "蒸餾拉沙利"
+    ],
+    "Titles/TitleArbitersOfHexis_Desc": [
+      "Seeker of Truth Honoria",
+      "求真者荣誉称号",
+      "尋真者美號"
+    ],
+    "Titles/TitleCephalonSuda_Desc": [
+      "Thirst for Knowledge Honoria",
+      "求知若渴荣誉称号",
+      "求知者美號"
+    ],
+    "Titles/TitleNewLoka_Desc": [
+      "Defender of the Earth Honoria",
+      "地球守护者荣誉称号",
+      "大地守護者美號"
+    ],
+    "Titles/TitlePerrinSequence_Desc": [
+      "Diplomatic Merchant Honoria",
+      "外贸商人荣誉称号",
+      "博弈商賈美號"
+    ],
+    "Titles/TitleRedVeil_Desc": [
+      "Eradicator of Corruption Honoria",
+      "反腐斗士荣誉称号",
+      "蕩穢清邪美號"
+    ],
+    "Titles/TitleSteelMeridian_Desc": [
+      "Liberated Grineer Honoria",
+      "解放的 Grineer 荣誉称号",
+      "被解放的 Grineer 美號"
+    ],
+    "Weapons/SentEntBryskoFistWeaponName": [
+      "Rain & Shine",
+      "阴晴",
+      "雨晴"
+    ],
+    "Weapons/SentEntBryskoShotgunWeaponName": [
+      "Vondar",
+      "万噩",
+      "萬達"
+    ],
+    "Weapons/SentEntTonfaWeaponName": [
+      "Dabormu",
+      "达博姆",
+      "達伯穆"
+    ],
+    "ZarimanApartment/ZARxPrpClassRoomPostersAhName": [
+      "Zariman Poster Arrangement",
+      "扎里曼组合海报",
+      "扎日曼海報編排"
+    ]
+  },
+  "sources": {
+    "002-Er": [
+      "002-ER",
+      "002-ER",
+      "002-ER",
+      "Enemies/CCTeamDOspreyName"
+    ],
+    "Ambulas": [
+      "Ambulas",
+      "Ambulas",
+      "Ambulas",
+      "Bosses/BossAmbulas"
+    ],
+    "Armis Ulta": [
+      "Armis Ulta",
+      "Armis Ulta",
+      "Armis Ulta",
+      "Enemies/CCTeamDBusterAName"
+    ],
+    "Auditor": [
+      "Auditor",
+      "Auditor",
+      "Auditor",
+      "Enemies/CCTeamBRiotMoaName"
+    ],
+    "Azoth": [
+      "Azoth",
+      "Azoth",
+      "Azoth",
+      "Enemies/CCTeamBHyenaName"
+    ],
+    "Blite 舰长": [
+      "Blite Captain",
+      "Blite 舰长",
+      "禍源艦長",
+      "Railjack/AdmiralPoisonName"
+    ],
+    "Butcher": [
+      "Butcher",
+      "屠夫",
+      "屠夫",
+      "Game/GrineerMeleeMarine"
+    ],
+    "Carrier": [
+      "Carrier",
+      "母舰",
+      "母艦",
+      "Game/CorpusSwarmShipName"
+    ],
+    "Charger": [
+      "Charger",
+      "疾冲者",
+      "疾衝者",
+      "Game/InfestedMeleeRunner"
+    ],
+    "Chroma": [
+      "Chroma",
+      "Chroma",
+      "Chroma",
+      "Suits/ChromaName"
+    ],
+    "Commander": [
+      "Commander",
+      "指挥官",
+      "指揮官",
+      "Game/GrineerLeader"
+    ],
+    "Corpus 典狱长": [
+      "Corpus Warden",
+      "Corpus 典狱长",
+      "Corpus 典獄長",
+      "Game/WardenCorpus"
+    ],
+    "Corpus 冲锋艇": [
+      "Corpus Ramsled",
+      "Corpus 冲锋艇",
+      "Corpus 攻船橇",
+      "Railjack/CorpusRamSledName"
+    ],
+    "Corpus 感染者": [
+      "Infested Corpus",
+      "Corpus 感染者",
+      "Corpus 感染者",
+      "Game/GolemBossGrenadeHead"
+    ],
+    "Corpus 技师": [
+      "Corpus Tech",
+      "Corpus 技师",
+      "Corpus 技師",
+      "Game/DeployCorpus"
+    ],
+    "Corpus 掘沟者目标": [
+      "Corpus Trencher Target",
+      "Corpus 掘沟者目标",
+      "Corpus 挖溝機目標",
+      "SolarisVenus/VenusVipPowerSpacemanName"
+    ],
+    "Corpus 狙击手目标": [
+      "Corpus Sniper Target",
+      "Corpus 狙击手目标",
+      "Corpus 狙擊手目標",
+      "SolarisVenus/VenusVipSniperSpacemanName"
+    ],
+    "Corpus 能量运送者": [
+      "Corpus Power Carrier",
+      "Corpus 能量运送者",
+      "Corpus 能量運送者",
+      "Game/CrpExcavationCarrier"
+    ],
+    "Corpus 苏普拉目标": [
+      "Corpus Supra Target",
+      "Corpus 苏普拉目标",
+      "Corpus 蘇普拉目標",
+      "SolarisVenus/VenusVipShotgunSpacemanName"
+    ],
+    "Corpus 货舱船": [
+      "Corpus Cargo Ship",
+      "Corpus 货舱船",
+      "Corpus 貨船",
+      "JadeShadowsPart2Mission/JS2MCorpusTransport"
+    ],
+    "Corpus 采矿炮台": [
+      "Corpus Mining Turret",
+      "Corpus 采矿炮台",
+      "Corpus 地雷砲塔",
+      "JadeShadowsPart2Mission/JS2MCorpusMineTurret"
+    ],
+    "Corpus 锡斯特目标": [
+      "Corpus Cestra Target",
+      "Corpus 锡斯特目标",
+      "Corpus 錫斯特目標",
+      "SolarisVenus/VenusVipRifleSpacemanName"
+    ],
+    "Corvette": [
+      "Corvette",
+      "护卫舰",
+      "護衛艦",
+      "Game/CorpusFlakShipName"
+    ],
+    "Councilor Vay Hek": [
+      "Councilor Vay Hek",
+      "韦·海克议员",
+      "Vay Hek 議員",
+      "Bosses/BossCouncilorVayHek"
+    ],
+    "Courier": [
+      "Courier",
+      "通信船",
+      "通信船",
+      "Game/PursuitShipName"
+    ],
+    "Deimos Jugulus Rex": [
+      "DEIMOS JUGULUS REX",
+      "惊惧喉骨刃王者",
+      "火衛二帝王血喉獸",
+      "InfestedMicroplanet/BoneBladeBossName"
+    ],
+    "Derim Zahn": [
+      "Derim Zahn",
+      "Derim Zahn",
+      "Derim Zahn",
+      "Enemies/CCTeamCHackerName"
+    ],
+    "Dorakk": [
+      "Dorakk",
+      "多拉克",
+      "多拉克",
+      "Enemies/SentientDoormanlystName"
+    ],
+    "Dru Pesfor": [
+      "Dru Pesfor",
+      "Dru Pesfor",
+      "Dru Pesfor",
+      "Enemies/CCTeamDBusterBName"
+    ],
+    "Ember 魅影": [
+      "Ember Specter",
+      "Ember 魅影",
+      "Ember 魅影",
+      "Enemies/IndexSpecterEmber"
+    ],
+    "Erra": [
+      "Erra",
+      "Erra",
+      "Erra",
+      "Enemies/ErraSentientName"
+    ],
+    "Frigate": [
+      "Frigate",
+      "驱逐舰",
+      "驅逐艦",
+      "Game/CorpusLaserShipName"
+    ],
+    "Glacik 指挥官": [
+      "Glacik Commander",
+      "Glacik 指挥官",
+      "冰川指揮官",
+      "Railjack/AdmiralIceName"
+    ],
+    "Grineer 典狱长": [
+      "Grineer Warden",
+      "Grineer 典狱长",
+      "Grineer 典獄長",
+      "Game/WardenGrineer"
+    ],
+    "Grineer 感染者": [
+      "Infested Grineer",
+      "Grineer 感染者",
+      "Grineer 感染者",
+      "Game/GolemBossMeleeHead"
+    ],
+    "Grineer 能量运送者": [
+      "Grineer Power Carrier",
+      "Grineer 能量运送者",
+      "Grineer 能量運送者",
+      "Game/GrnExcavationCarrier"
+    ],
+    "H-09 王者": [
+      "H-09 Apex",
+      "H-09 王者",
+      "H-09 尖端戰車",
+      "1999/LasrianTankAssassinateHardModeBossName"
+    ],
+    "H-09 艾弗旺坦克": [
+      "H-09 Efervon Tank",
+      "H-09 艾弗旺坦克",
+      "H-09 惡沸患戰車",
+      "1999/LasrianTankAssassinateBossName"
+    ],
+    "Hunhow": [
+      "Hunhow",
+      "Hunhow",
+      "Hunhow",
+      "Bosses/Hunhow"
+    ],
+    "Hyena Ln2": [
+      "Hyena LN2",
+      "鬣狗 液氮",
+      "鬣狗 液氮",
+      "Bosses/BossHyenaIce"
+    ],
+    "Hyena Ng": [
+      "Hyena NG",
+      "鬣狗 硝酸",
+      "鬣狗 硝酸",
+      "Bosses/BossHyenaFire"
+    ],
+    "Infested Mesa": [
+      "Infested Mesa",
+      "Infested Mesa",
+      "Infested Mesa",
+      "Game/InfestedMesaName"
+    ],
+    "J3 Jordas 魔像": [
+      "J3 Jordas Golem",
+      "J3 Jordas 魔像",
+      "J3 Jordas 魔像",
+      "Game/J3Golem"
+    ],
+    "Jad Teran": [
+      "Jad Teran",
+      "Jad Teran",
+      "Jad Teran",
+      "Enemies/CCTeamBDisruptorName"
+    ],
+    "Jade 模仿者": [
+      "Jade Mockery",
+      "Jade 模仿者",
+      "〈玉諷〉",
+      "JadeShadowsPart2Constellations/Stage10JadeMockeryName"
+    ],
+    "Jen Dro": [
+      "Jen Dro",
+      "Jen Dro",
+      "Jen Dro",
+      "Enemies/CCTeamCDeceptionName"
+    ],
+    "Jordas 魔像": [
+      "Jordas Golem",
+      "Jordas 魔像",
+      "Jordas 魔像",
+      "Game/JuniorGolemName"
+    ],
+    "Kela De Thaym": [
+      "Kela De Thaym",
+      "Kela De Thaym",
+      "Kela De Thaym",
+      "Bosses/BossKelaDeThaym"
+    ],
+    "Kuva Lich Agor Rok": [
+      "KUVA LICH AGOR ROK",
+      "赤毒玄骸 AGOR ROK",
+      "赤毒巫妖 AGOR ROK",
+      "Railjack/GrineerGalleonCommanderName"
+    ],
+    "Kuva Lich Agor Rok (Level 0 - 69)": [
+      "KUVA LICH AGOR ROK (Level 0 - 69)",
+      "赤毒玄骸 AGOR ROK · 0–69 级",
+      "赤毒巫妖 AGOR ROK · 0–69 級",
+      "Railjack/GrineerGalleonCommanderName"
+    ],
+    "Kuva Lich Agor Rok (Level 70 - 79)": [
+      "KUVA LICH AGOR ROK (Level 70 - 79)",
+      "赤毒玄骸 AGOR ROK · 70–79 级",
+      "赤毒巫妖 AGOR ROK · 70–79 級",
+      "Railjack/GrineerGalleonCommanderName"
+    ],
+    "Kuva Lich Agor Rok (Level 80 - 100)": [
+      "KUVA LICH AGOR ROK (Level 80 - 100)",
+      "赤毒玄骸 AGOR ROK · 80–100 级",
+      "赤毒巫妖 AGOR ROK · 80–100 級",
+      "Railjack/GrineerGalleonCommanderName"
+    ],
+    "Lech Kril 中尉": [
+      "Lt Lech Kril",
+      "Lech Kril 中尉",
+      "Lech Kril 中尉",
+      "Game/LieutenantLechKril"
+    ],
+    "Leekter": [
+      "Leekter",
+      "Leekter",
+      "Leekter",
+      "Bosses/DeathSquadBName"
+    ],
+    "Lektro 指挥官": [
+      "Lektro Commander",
+      "Lektro 指挥官",
+      "電光指揮官",
+      "Railjack/AdmiralLightningName"
+    ],
+    "Lockjaw & Sol": [
+      "Lockjaw & Sol",
+      "Lockjaw & Sol",
+      "Lockjaw & Sol",
+      "Enemies/CCTeamAZanukaName"
+    ],
+    "M-W.A.M.": [
+      "M-W.A.M.",
+      "M-W.A.M.",
+      "M-W.A.M.",
+      "Enemies/CCTeamCMoaName"
+    ],
+    "Machinist": [
+      "Machinist",
+      "机械师",
+      "機械師",
+      "Enemies/CarrusPilotName"
+    ],
+    "Mimic": [
+      "MIMIC",
+      "拟态者",
+      "擬態者",
+      "Sacrifice/SentientMimicName"
+    ],
+    "Nako Xol": [
+      "Nako Xol",
+      "Nako Xol",
+      "Nako Xol",
+      "Enemies/CCTeamARifleName"
+    ],
+    "Pelna Cade": [
+      "Pelna Cade",
+      "Pelna Cade",
+      "Pelna Cade",
+      "Enemies/CCTeamASkateName"
+    ],
+    "Phorid": [
+      "Phorid",
+      "Phorid",
+      "Phorid",
+      "Bosses/BossPhorid"
+    ],
+    "Primm": [
+      "PRIMM",
+      "小春",
+      "PRIMM",
+      "Zariman/GardenerBotAvatarHombaskName"
+    ],
+    "Pyr 舰长": [
+      "Pyr Captain",
+      "Pyr 舰长",
+      "火流艦長",
+      "Railjack/AdmiralFireName"
+    ],
+    "Rana Del": [
+      "Rana Del",
+      "Rana Del",
+      "Rana Del",
+      "Enemies/CCTeamDBusterCName"
+    ],
+    "Ranger": [
+      "Ranger",
+      "突击队员",
+      "突擊隊員",
+      "Game/CorpusJetSpaceManName"
+    ],
+    "Raptor Rx": [
+      "Raptor RX",
+      "猛禽 Rx",
+      "Raptor RX",
+      "Enemies/CCTeamBOspreyName"
+    ],
+    "Regulator": [
+      "Regulator",
+      "调整者",
+      "調整者",
+      "Game/GrineerRegulatorName"
+    ],
+    "Sargas Ruk 将军": [
+      "General Sargas Ruk",
+      "Sargas Ruk 将军",
+      "Sargas Ruk 將軍",
+      "Bosses/BossGeneralSargasRuk"
+    ],
+    "Scaldra Ti-92": [
+      "Scaldra TI-92",
+      "炽蛇军 TI-92 运兵车",
+      "清剿隊 TI－92",
+      "1999/LasrianDropshipName"
+    ],
+    "Scorch": [
+      "Scorch",
+      "怒焚者",
+      "怒焚者",
+      "Game/GrineerFlamer"
+    ],
+    "Seeker": [
+      "Seeker",
+      "追踪者",
+      "追蹤者",
+      "Game/GrineerPistol"
+    ],
+    "Sentient 研究主管": [
+      "Sentient Research Director",
+      "Sentient 研究主管",
+      "Sentient 研究總監",
+      "SolarisVenus/VenusCommanderOrangeName"
+    ],
+    "Shik Tal": [
+      "Shik Tal",
+      "Shik Tal",
+      "Shik Tal",
+      "Bosses/DeathSquadCName"
+    ],
+    "Tenno 魅影": [
+      "Tenno Specter",
+      "Tenno 魅影",
+      "Tenno 魅影",
+      "Game/TennoRival"
+    ],
+    "Tia Mayn": [
+      "Tia Mayn",
+      "Tia Mayn",
+      "Tia Mayn",
+      "Enemies/CCTeamCStealthName"
+    ],
+    "Ved Xol": [
+      "Ved Xol",
+      "Ved Xol",
+      "Ved Xol",
+      "Enemies/CCTeamAHeavyName"
+    ],
+    "Vem Tabook": [
+      "Vem Tabook",
+      "Vem Tabook",
+      "Vem Tabook",
+      "Bosses/DeathSquadAName"
+    ],
+    "Ven'Kra Tel": [
+      "Ven'kra Tel",
+      "文克拉·泰尔",
+      "Ven'kra Tel",
+      "Game/GrineerJetpackSniper"
+    ],
+    "Verd-Ie": [
+      "VERD-IE",
+      "环管-独立机",
+      "VERD-IE",
+      "Zariman/GardenerBotAvatarName"
+    ],
+    "Wolf Of Saturn Six": [
+      "Wolf of Saturn Six",
+      "土星六号之狼",
+      "土星六號之狼",
+      "Enemies/WolfStalkerName"
+    ],
+    "Zanuka 猎犬": [
+      "Zanuka Hunter",
+      "Zanuka 猎犬",
+      "Zanuka 獵犬",
+      "Game/ZanukaHunter"
+    ],
+    "不死飞行者": [
+      "Undying Flyer",
+      "不死飞行者",
+      "不死飛行者",
+      "Enemies/InfestedJetpackName"
+    ],
+    "仲裁者神盾无人机": [
+      "Arbitration Shield Drone",
+      "仲裁者神盾无人机",
+      "仲裁者神盾無人機",
+      "Enemies/CorpusEliteShieldDroneName"
+    ],
+    "伊莱体构造": [
+      "Iradite Formation",
+      "伊莱体构造",
+      "成形伊萊體",
+      "EidolonPlains/IraditeContainer"
+    ],
+    "侦查指挥官": [
+      "Recon Commander",
+      "侦查指挥官",
+      "偵查指揮官",
+      "Enemies/EidolonVipSniperName"
+    ],
+    "傲金光化者": [
+      "Aurax Actinic",
+      "傲金光化者",
+      "金銳轄制",
+      "CorpusRailjack/CrpCrpSpecOpsRangedAgentOneName"
+    ],
+    "傲金杖兵": [
+      "Aurax Baculus",
+      "傲金杖兵",
+      "金銳杖藝",
+      "CorpusRailjack/CrpSpecOpsStaffAgentName"
+    ],
+    "傲金极冻恐鸟": [
+      "Aurax Polaris Moa",
+      "傲金极冻恐鸟",
+      "金銳極凍恐鳥",
+      "CorpusRailjack/CrpSpecOpsIceMoaAgentName"
+    ],
+    "傲金终极者": [
+      "Aurax Vertec",
+      "傲金终极者",
+      "金銳衛德",
+      "CorpusRailjack/CrpCrpSpecOpsRangedAgentThreeName"
+    ],
+    "傲金重火恐鸟": [
+      "Aurax Culveri Moa",
+      "傲金重火恐鸟",
+      "金銳集燃恐鳥",
+      "CorpusRailjack/CrpSpecOpsFireMoaAgentName"
+    ],
+    "傲金锁战蛛形机": [
+      "Aurax Atloc Raknoid",
+      "傲金锁战蛛形机",
+      "金銳亞洛蛛形機",
+      "CorpusRailjack/CrpSpecOpsArachnoidAgentName"
+    ],
+    "元素弧犬": [
+      "Elementa Arcocanid",
+      "元素弧犬",
+      "元素尖銳犬",
+      "EntratiLab/EntratiGeneral/AlchemyNecramechMelee"
+    ],
+    "元素重型炮兵": [
+      "Elementa Culverin",
+      "元素重型炮兵",
+      "元素蛇銃兵",
+      "EntratiLab/EntratiGeneral/AlchemyNecramechRanged"
+    ],
+    "免疫血胞体": [
+      "Hemocyte",
+      "免疫血胞体",
+      "免疫血胞體",
+      "Game/EidolonLephantisBossFull"
+    ],
+    "兰花外皮": [
+      "Orphid Husks",
+      "兰花外皮",
+      "蘭花外皮",
+      "Enemies/FairyQuestSarynMolt"
+    ],
+    "兰花魅影": [
+      "Orphid Specter",
+      "兰花魅影",
+      "蘭花魅影",
+      "Enemies/FairyQuestSaryn"
+    ],
+    "共生使": [
+      "Symbilyst",
+      "共生使",
+      "共生使",
+      "Enemies/SentientSymbilystName"
+    ],
+    "再启动鱼鹰": [
+      "Remech Osprey",
+      "再启动鱼鹰",
+      "修補魚鷹",
+      "Game/BossAmbulasHackingDrone"
+    ],
+    "军备主管": [
+      "Armaments Director",
+      "军备主管",
+      "軍備總監",
+      "SolarisVenus/VenusCommanderAquaName"
+    ],
+    "冰沼鬣狗": [
+      "Icemire Hyena",
+      "冰沼鬣狗",
+      "冰沼鬣狗",
+      "SolarisVenus/VenusHyenaAstro"
+    ],
+    "冰陨碎弹": [
+      "Comet Shard",
+      "冰陨碎弹",
+      "彗星屑",
+      "Railjack/CorpusIceRamSledName"
+    ],
+    "冷却蛛形机": [
+      "Coolant Raknoid",
+      "冷却蛛形机",
+      "冷卻蛛形機",
+      "SolarisVenus/CoolantSpiderName"
+    ],
+    "凯塔蛛形机": [
+      "Kyta Raknoid",
+      "凯塔蛛形机",
+      "凱塔蛛形機",
+      "SolarisVenus/WrathSpiderName"
+    ],
+    "凶猛二倍体": [
+      "Feral Diploid",
+      "凶猛二倍体",
+      "兇猛雙倍體",
+      "InfestedMicroplanet/SplitterTopHalfName"
+    ],
+    "凶猛二倍体之王": [
+      "Feral Diploid Rex",
+      "凶猛二倍体之王",
+      "帝王兇猛雙倍體",
+      "InfestedMicroplanet/SplitterTopHalfVIPName"
+    ],
+    "凶魂副将": [
+      "Thrax Legatus",
+      "凶魂副将",
+      "戰雄司令長",
+      "Zariman/DuviriRangedAgent"
+    ],
+    "凶魂百夫长": [
+      "Thrax Centurion",
+      "凶魂百夫长",
+      "戰雄百夫長",
+      "Zariman/DuviriMeleeAgent"
+    ],
+    "初生囊": [
+      "Nascent Membroid",
+      "初生囊",
+      "初生膜囊",
+      "SentientDevourer/SentientLootCrateCommon"
+    ],
+    "初生囊 (Level 0 - 50)": [
+      "Nascent Membroid (Level 0 - 50)",
+      "初生囊 · 0–50 级",
+      "初生膜囊 · 0–50 級",
+      "SentientDevourer/SentientLootCrateCommon"
+    ],
+    "初生囊 (Level 51 - 75)": [
+      "Nascent Membroid (Level 51 - 75)",
+      "初生囊 · 51–75 级",
+      "初生膜囊 · 51–75 級",
+      "SentientDevourer/SentientLootCrateCommon"
+    ],
+    "初生囊 (Level 76 - 100)": [
+      "Nascent Membroid (Level 76 - 100)",
+      "初生囊 · 76–100 级",
+      "初生膜囊 · 76–100 級",
+      "SentientDevourer/SentientLootCrateCommon"
+    ],
+    "初级武装使": [
+      "Tyro Battalyst",
+      "初级武装使",
+      "初級武裝使",
+      "Enemies/SentientGruntAltName"
+    ],
+    "初级震荡使": [
+      "Tyro Conculyst",
+      "初级震荡使",
+      "初級震盪使",
+      "Enemies/SentientMeleeGruntAltName"
+    ],
+    "利刃豺狼": [
+      "Razorback",
+      "利刃豺狼",
+      "利刃豺狼",
+      "Game/ArmoredJackal"
+    ],
+    "利润收割者": [
+      "PROFIT-TAKER",
+      "利润收割者",
+      "利潤收割者",
+      "Npcs/ProfitTaker"
+    ],
+    "前线屠夫": [
+      "Frontier Butcher",
+      "前线屠夫",
+      "前線屠夫",
+      "Game/GrineerBladeSawmanForest"
+    ],
+    "前线开膛者": [
+      "Frontier Eviscerator",
+      "前线开膛者",
+      "前線開膛者",
+      "Game/GrineerEvisceratorLancerForest"
+    ],
+    "前线恶徒": [
+      "Frontier Hellion",
+      "前线恶徒",
+      "前線惡徒",
+      "Game/GrineerJetpackMarineForest"
+    ],
+    "前线执法员": [
+      "Frontier Bailiff",
+      "前线执法员",
+      "前線執法員",
+      "Game/GrineerChargerFrontierName"
+    ],
+    "前线枪兵": [
+      "Frontier Lancer",
+      "前线枪兵",
+      "前線槍兵",
+      "Game/GrineerRifleLancerForest"
+    ],
+    "前线调整者": [
+      "Frontier Regulator",
+      "前线调整者",
+      "前線調整者",
+      "Game/GrineerRegulatorForest"
+    ],
+    "前线追踪者": [
+      "Frontier Seeker",
+      "前线追踪者",
+      "前線追蹤者",
+      "Game/GrineerMarinePistolForest"
+    ],
+    "前线重型机枪手": [
+      "Frontier Heavy Gunner",
+      "前线重型机枪手",
+      "前線重型機槍兵",
+      "Game/GrineerHeavyGunnerForest"
+    ],
+    "前线骑兵": [
+      "Frontier Trooper",
+      "前线骑兵",
+      "前線騎兵",
+      "Game/GrineerShotgunLancerForest"
+    ],
+    "剥削者圆蛛": [
+      "Exploiter Orb",
+      "剥削者圆蛛",
+      "剝削者圓蛛",
+      "SolarisVenus/TerraSpiderName"
+    ],
+    "剧毒无人机": [
+      "Mutalist Osprey",
+      "剧毒无人机",
+      "異融無人機",
+      "Game/ToxicDroneName"
+    ],
+    "剧毒爬行者": [
+      "Toxic Crawler",
+      "剧毒爬行者",
+      "劇毒爬行者",
+      "Game/InfestedNoxiousCrawler"
+    ],
+    "加农炮台": [
+      "Cannon Battery",
+      "加农炮台",
+      "加農砲台",
+      "Game/CorpusSpaceTurretName"
+    ],
+    "加尔卡·拉尔": [
+      "Jarka Lar",
+      "加尔卡·拉尔",
+      "Jarka Lar",
+      "JadeShadowsPart2Constellations/JarkaLarName"
+    ],
+    "加弗": [
+      "Garv",
+      "加弗",
+      "Garv",
+      "Bosses/Garv"
+    ],
+    "加强型随身舱": [
+      "Reinforced Carrypod",
+      "加强型随身舱",
+      "強化攜帶箱",
+      "Zariman/ZarimanUncommonLootCrate"
+    ],
+    "南瓜巨兽": [
+      "Jack O'Naut",
+      "南瓜巨兽",
+      "傑克南瓜",
+      "Game/JuggernautTacName"
+    ],
+    "卫护追猎者": [
+      "Protector Stalker",
+      "卫护追猎者",
+      "護衛 Stalker",
+      "JadeShadows/StalkerThree"
+    ],
+    "原型感染肉块": [
+      "Proto-Infested Clump",
+      "原型感染肉块",
+      "原染團塊",
+      "1999/1999ResourceUncommonAContainer"
+    ],
+    "叛逃执法员": [
+      "Bailiff Defector",
+      "叛逃执法员",
+      "叛逃執法員",
+      "Game/GrineerDefectorName"
+    ],
+    "召唤使": [
+      "Summulyst",
+      "召唤使",
+      "召喚使",
+      "Enemies/SentientDolicholystName"
+    ],
+    "合一众 Corpus 技师": [
+      "Narmer Corpus Tech",
+      "合一众 Corpus 技师",
+      "那爾邁 Corpus 技師",
+      "Narmer/NarmerCorpusTech"
+    ],
+    "合一众传感使无人机": [
+      "Narmer Sensolyst Drone",
+      "合一众传感使无人机",
+      "那爾邁感策使無人機",
+      "Narmer/NarmerDefenseDroneName"
+    ],
+    "合一众储藏箱": [
+      "Narmer Cache",
+      "合一众储藏箱",
+      "那爾邁儲藏箱",
+      "Narmer/NarmerEncounterCache"
+    ],
+    "合一众冷冻光束步枪恐鸟": [
+      "Narmer Glaxion Moa",
+      "合一众冷冻光束步枪恐鸟",
+      "那爾邁冷凍光束步槍恐鳥",
+      "Narmer/NarmerCorpusGlaxionMoa"
+    ],
+    "合一众双子炮恐鸟": [
+      "Narmer Geminex Moa",
+      "合一众双子炮恐鸟",
+      "那爾邁雙管恐鳥",
+      "Narmer/NarmerCorpusGeminexMoa"
+    ],
+    "合一众吸血鱼鹰": [
+      "Narmer Leech Osprey",
+      "合一众吸血鱼鹰",
+      "那爾邁吸血魚鷹",
+      "Narmer/NarmerCorpusLeechOsprey"
+    ],
+    "合一众圆盘恐鸟": [
+      "Narmer Disc Moa",
+      "合一众圆盘恐鸟",
+      "那爾邁圓盤恐鳥",
+      "Narmer/NarmerCorpusDiscMoa"
+    ],
+    "合一众地雷鱼鹰": [
+      "Narmer Mine Osprey",
+      "合一众地雷鱼鹰",
+      "那爾邁地雷魚鷹",
+      "Narmer/NarmerCorpusMineOsprey"
+    ],
+    "合一众基蚀鱼鹰": [
+      "Narmer Sapping Osprey",
+      "合一众基蚀鱼鹰",
+      "那爾邁基蝕魚鷹",
+      "Narmer/NarmerCorpusSappingOsprey"
+    ],
+    "合一众天蝎": [
+      "Narmer Scorpion",
+      "合一众天蝎",
+      "那爾邁天蠍",
+      "Narmer/NarmerMacheteWoman"
+    ],
+    "合一众奥席金属鱼鹰": [
+      "Narmer Oxium Osprey",
+      "合一众奥席金属鱼鹰",
+      "那爾邁奧席金屬魚鷹",
+      "Narmer/NarmerCorpusSuicideOsprey"
+    ],
+    "合一众屠夫": [
+      "Narmer Butcher",
+      "合一众屠夫",
+      "那爾邁屠夫",
+      "Narmer/NarmerBladeSawman"
+    ],
+    "合一众弩炮": [
+      "Narmer Ballista",
+      "合一众弩炮",
+      "那爾邁弩炮",
+      "Narmer/NarmerFemaleGrineer"
+    ],
+    "合一众微螨": [
+      "Narmer Mite",
+      "合一众微螨",
+      "那爾邁微蟎",
+      "Narmer/NarmerArachnoidMicroAvatarName"
+    ],
+    "合一众德拉恐鸟": [
+      "Narmer Dera Moa",
+      "合一众德拉恐鸟",
+      "那爾邁德拉恐鳥",
+      "Narmer/NarmerCorpusDeraMoa"
+    ],
+    "合一众德特昂突击队员": [
+      "Narmer Detron Ranger",
+      "合一众德特昂突击队员",
+      "那爾邁德特昂突擊隊員",
+      "Narmer/NarmerCorpusRanger"
+    ],
+    "合一众德特昂船员": [
+      "Narmer Detron Crewman",
+      "合一众德特昂船员",
+      "那爾邁德特昂船員",
+      "Narmer/NarmerCorpusDeltronCrewman"
+    ],
+    "合一众怒焚者": [
+      "Narmer Scorch",
+      "合一众怒焚者",
+      "那爾邁怒焚者",
+      "Narmer/NarmerFlameLancer"
+    ],
+    "合一众恶徒": [
+      "Narmer Hellion",
+      "合一众恶徒",
+      "那爾邁惡徒",
+      "Narmer/NarmerJetpackMarine"
+    ],
+    "合一众技工": [
+      "Narmer Tech",
+      "合一众技工",
+      "那爾邁技師",
+      "Narmer/NarmerTech"
+    ],
+    "合一众技师突击队员": [
+      "Narmer Tech Ranger",
+      "合一众技师突击队员",
+      "那爾邁技師突擊隊員",
+      "Narmer/NarmerCorpusTechRanger"
+    ],
+    "合一众护盾鱼鹰": [
+      "Narmer Shield Osprey",
+      "合一众护盾鱼鹰",
+      "那爾邁護盾魚鷹",
+      "Narmer/NarmerCorpusShieldOsprey"
+    ],
+    "合一众指挥官": [
+      "Narmer Commander",
+      "合一众指挥官",
+      "那爾邁指揮官",
+      "Narmer/NarmerBossLancer"
+    ],
+    "合一众机枪手典狱长": [
+      "Narmer Gunner Warden",
+      "合一众机枪手典狱长",
+      "那爾邁機槍兵典獄長",
+      "Narmer/NarmerGrineerWarden"
+    ],
+    "合一众机械师": [
+      "Narmer Machinist",
+      "合一众机械师",
+      "那爾邁機械師",
+      "Narmer/NarmerMachinist"
+    ],
+    "合一众枪兵": [
+      "Narmer Lancer",
+      "合一众枪兵",
+      "那爾邁槍兵",
+      "Narmer/NarmerLancer"
+    ],
+    "合一众清道夫无人机": [
+      "Narmer Scavenger Drone",
+      "合一众清道夫无人机",
+      "那爾邁清道夫無人機",
+      "Narmer/NarmerCorpusScavengerDrone"
+    ],
+    "合一众火焰轰击者": [
+      "Narmer Napalm",
+      "合一众火焰轰击者",
+      "那爾邁火焰轟擊者",
+      "Narmer/NarmerIncendiaryBombard"
+    ],
+    "合一众烈焰刀客": [
+      "Narmer Flameblade",
+      "合一众烈焰刀客",
+      "那爾邁烈焰刀客",
+      "Narmer/NarmerBlowtorchSawman"
+    ],
+    "合一众爆破型执法员": [
+      "Narmer Demolisher Bailiff",
+      "合一众爆破型执法员",
+      "那爾邁爆破型執法員",
+      "Narmer/NarmerDisruptionCharger"
+    ],
+    "合一众爆破型机枪手": [
+      "Narmer Demolisher Gunner",
+      "合一众爆破型机枪手",
+      "那爾邁爆破型機槍兵",
+      "Narmer/NarmerDisruptionGunner"
+    ],
+    "合一众爆破型除役者": [
+      "Narmer Demolisher Expired",
+      "合一众爆破型除役者",
+      "那爾邁爆破型除役者",
+      "Narmer/NarmerDemoExpired"
+    ],
+    "合一众狙击手突击队员": [
+      "Narmer Sniper Ranger",
+      "合一众狙击手突击队员",
+      "那爾邁狙擊手突擊隊員",
+      "Narmer/NarmerCorpusSniperRanger"
+    ],
+    "合一众狙击手船员": [
+      "Narmer Sniper Crewman",
+      "合一众狙击手船员",
+      "那爾邁狙擊手船員",
+      "Narmer/NarmerCorpusSniperCrewman"
+    ],
+    "合一众狱吏": [
+      "Narmer Jailer",
+      "合一众狱吏",
+      "那爾邁獄吏",
+      "Narmer/NarmerCorpusGuardSpaceman"
+    ],
+    "合一众监工船员": [
+      "Narmer Prod Crewman",
+      "合一众监工船员",
+      "那爾邁監工船員",
+      "Narmer/NarmerCorpusProdCrewman"
+    ],
+    "合一众盾枪兵": [
+      "Narmer Shield Lancer",
+      "合一众盾枪兵",
+      "那爾邁盾槍兵",
+      "Narmer/NarmerShieldLancer"
+    ],
+    "合一众精英枪兵": [
+      "Narmer Elite Lancer",
+      "合一众精英枪兵",
+      "那爾邁精英槍兵",
+      "Narmer/NarmerEliteLancer"
+    ],
+    "合一众精英突击队员": [
+      "Narmer Elite Ranger",
+      "合一众精英突击队员",
+      "那爾邁精英突擊隊員",
+      "Narmer/NarmerCorpusEliteRanger"
+    ],
+    "合一众精英船员": [
+      "Narmer Elite Crewman",
+      "合一众精英船员",
+      "那爾邁精英船員",
+      "Narmer/NarmerEliteCrewman"
+    ],
+    "合一众线圈滚轮": [
+      "Narmer Coildrive",
+      "合一众线圈滚轮",
+      "那爾邁線圈滾輪",
+      "Narmer/NarmerWheelCar"
+    ],
+    "合一众能量运送者": [
+      "Narmer Power Carrier",
+      "合一众能量运送者",
+      "那爾邁能量運送者",
+      "Narmer/NarmerCarrierLancer"
+    ],
+    "合一众船员": [
+      "Narmer Crewman",
+      "合一众船员",
+      "那爾邁船員",
+      "Narmer/NarmerCrewman"
+    ],
+    "合一众船员典狱长": [
+      "Narmer Crewman Warden",
+      "合一众船员典狱长",
+      "那爾邁船員典獄長",
+      "Narmer/NarmerCorpusWarden"
+    ],
+    "合一众虚能突击队员": [
+      "Narmer Nullifier Ranger",
+      "合一众虚能突击队员",
+      "那爾邁虛能突擊隊員",
+      "Narmer/NarmerCorpusNullifyRanger"
+    ],
+    "合一众虚能船员": [
+      "Narmer Nullifier Crewman",
+      "合一众虚能船员",
+      "那爾邁虛能船員",
+      "Narmer/NarmerCorpusNullifierCrewman"
+    ],
+    "合一众蛛形机": [
+      "Narmer Raknoid",
+      "合一众蛛形机",
+      "那爾邁蛛形機",
+      "Narmer/NarmerSpecOpsRaknoidName"
+    ],
+    "合一众观察无人机": [
+      "Narmer Observation Drone",
+      "合一众观察无人机",
+      "那爾邁觀察無人機",
+      "Narmer/NarmerCameraDrone"
+    ],
+    "合一众调整者": [
+      "Narmer Regulator",
+      "合一众调整者",
+      "那爾邁調整者",
+      "Narmer/NarmerRegulator"
+    ],
+    "合一众赛托蛛形机": [
+      "Narmer Scyto Raknoid",
+      "合一众赛托蛛形机",
+      "那爾邁塞托蛛形機",
+      "Veilbreaker/HungerSpiderName"
+    ],
+    "合一众轰击者": [
+      "Narmer Bombard",
+      "合一众轰击者",
+      "那爾邁轟擊者",
+      "Narmer/NarmerBombard"
+    ],
+    "合一众追踪者": [
+      "Narmer Seeker",
+      "合一众追踪者",
+      "那爾邁追蹤者",
+      "Narmer/NarmerMarinePistol"
+    ],
+    "合一众重击手": [
+      "Narmer Powerfist",
+      "合一众重击手",
+      "那爾邁重擊手",
+      "Narmer/NarmerPistonSawman"
+    ],
+    "合一众重击者": [
+      "Narmer Thumper",
+      "合一众重击者",
+      "那爾邁重擊者",
+      "Narmer/NarmerThumperBotName"
+    ],
+    "合一众重击者公牛": [
+      "Narmer Thumper Bull",
+      "合一众重击者公牛",
+      "那爾邁重擊者公牛",
+      "Narmer/NarmerThumperBotMedName"
+    ],
+    "合一众重击者朵玛": [
+      "Narmer Thumper Doma",
+      "合一众重击者朵玛",
+      "那爾邁重擊者多瑪",
+      "Narmer/NarmerThumperBotLargeName"
+    ],
+    "合一众重型机枪手": [
+      "Narmer Heavy Gunner",
+      "合一众重型机枪手",
+      "那爾邁重型機槍兵",
+      "Narmer/NarmerHeavyFemaleGrineer"
+    ],
+    "合一众震荡恐鸟": [
+      "Narmer Shockwave Moa",
+      "合一众震荡恐鸟",
+      "那爾邁震蕩恐鳥",
+      "Narmer/NarmerCorpusShockwaveMoa"
+    ],
+    "合一众骑兵": [
+      "Narmer Trooper",
+      "合一众骑兵",
+      "那爾邁騎兵",
+      "Narmer/NarmerShotgunLancer"
+    ],
+    "合一众鱼鹰": [
+      "Narmer Osprey",
+      "合一众鱼鹰",
+      "那爾邁魚鷹",
+      "Narmer/NarmerTechDrone"
+    ],
+    "吞噬者尸鬼": [
+      "Ghoul Devourer",
+      "吞噬者尸鬼",
+      "吞噬者屍鬼",
+      "Game/GhoulDevourer"
+    ],
+    "吸血鱼鹰": [
+      "Leech Osprey",
+      "吸血鱼鹰",
+      "吸血魚鷹",
+      "Game/LeechDrone"
+    ],
+    "呕吐虚空之影": [
+      "Nauseous Void Shade",
+      "呕吐虚空之影",
+      "嘔吐虛空之影",
+      "Game/AcolyteGraspingCrawler"
+    ],
+    "呕心爬行者": [
+      "Nauseous Crawler",
+      "呕心爬行者",
+      "嘔心爬行者",
+      "Game/InfestedGraspingCrawler"
+    ],
+    "哲士伊赞": [
+      "Archimedean Itzam",
+      "哲士伊赞",
+      "哲士一盞",
+      "TauPrequel/TauPrequelFinal/MasterItzam"
+    ],
+    "喷吐爬行者": [
+      "Lobber Crawler",
+      "喷吐爬行者",
+      "噴吐爬行者",
+      "Game/InfestedGrenadeCrawler"
+    ],
+    "嗜血冲锋艇": [
+      "Bloodfrenzy Ramsled",
+      "嗜血冲锋艇",
+      "血狂攻船橇",
+      "JadeShadowsPart2Mission/JS2MGarudaRamsled"
+    ],
+    "嗜血奥穆神锋战机": [
+      "Bloodfrenzy Orm Gox",
+      "嗜血奥穆神锋战机",
+      "血狂奧姆高克司號",
+      "JadeShadowsPart2Mission/JS2MGarudaGunner"
+    ],
+    "嗜血姐妹": [
+      "Bloodfrenzy Sister",
+      "嗜血姐妹",
+      "血狂姊妹",
+      "JadeShadowsPart2Mission/JS2MBloodSister"
+    ],
+    "嗜血执法员": [
+      "Bloodfrenzy Bailiff",
+      "嗜血执法员",
+      "血狂執法員",
+      "JadeShadowsPart2Mission/JS2MGarudaHeavyMelee"
+    ],
+    "嗜血掘沟者": [
+      "Bloodfrenzy Trencher",
+      "嗜血掘沟者",
+      "血狂掘溝者",
+      "JadeShadowsPart2Mission/JS2MGarudaBerserker"
+    ],
+    "嗜血无人机": [
+      "Bloodfrenzy Dreg",
+      "嗜血无人机",
+      "血狂無人機",
+      "JadeShadowsPart2Mission/JS2MGarudaSpaceDrone"
+    ],
+    "嗜血机械师": [
+      "Bloodfrenzy Machinist",
+      "嗜血机械师",
+      "血狂機械師",
+      "JadeShadowsPart2Mission/JS2MGarudaSaboteur"
+    ],
+    "嗜血永冻副官": [
+      "Bloodfrenzy Optio",
+      "嗜血永冻副官",
+      "血狂強凍副長",
+      "JadeShadowsPart2Mission/JS2MGarudaSupport"
+    ],
+    "嗜血猛力爪兵": [
+      "Bloodfrenzy Powerclaw",
+      "嗜血猛力爪兵",
+      "血狂猛力爪兵",
+      "JadeShadowsPart2Mission/JS2MGarudaLightMelee"
+    ],
+    "嗜血猛禽": [
+      "Bloodfrenzy Raptor",
+      "嗜血猛禽",
+      "血狂猛禽",
+      "JadeShadowsPart2Mission/JS2MGarudaRaptor"
+    ],
+    "嗜血神锋战机": [
+      "Bloodfrenzy Gox",
+      "嗜血神锋战机",
+      "血狂高克司號",
+      "JadeShadowsPart2Mission/JS2MGarudaSprayer"
+    ],
+    "嗜血精英侦查员": [
+      "Bloodfrenzy Elite Outrider",
+      "嗜血精英侦查员",
+      "血狂先驅偵查機",
+      "JadeShadowsPart2Mission/JS2MGarudaSpaceHeavy"
+    ],
+    "嗜血终极者": [
+      "Bloodfrenzy Vertec",
+      "嗜血终极者",
+      "血狂衛德",
+      "JadeShadowsPart2Mission/JS2MGarudaHeavyRanged"
+    ],
+    "嗜血船员": [
+      "Bloodfrenzy Crewman",
+      "嗜血船员",
+      "血狂船員",
+      "JadeShadowsPart2Mission/JS2MGarudaLightRanged"
+    ],
+    "嗜血邃域切割战机": [
+      "Bloodfrenzy Exo Cutter",
+      "嗜血邃域切割战机",
+      "血狂深空截擊號",
+      "JadeShadowsPart2Mission/JS2MGarudaSiphoner"
+    ],
+    "嗜血除役者": [
+      "Bloodfrenzy Expired",
+      "嗜血除役者",
+      "血狂除役者",
+      "JadeShadowsPart2Mission/JS2MGarudaBloodJade"
+    ],
+    "嗜血鬣狗": [
+      "Bloodfrenzy Hyena",
+      "嗜血鬣狗",
+      "血狂鬣狗",
+      "JadeShadowsPart2Mission/JS2MGarudaGapCloser"
+    ],
+    "嗜血鹰掠战机": [
+      "Bloodfrenzy Harpi",
+      "嗜血鹰掠战机",
+      "血狂潑鷹號",
+      "JadeShadowsPart2Mission/JS2MGarudaSpaceProjectile"
+    ],
+    "嘲讽低语": [
+      "Mocking Whisper",
+      "嘲讽低语",
+      "譏刺低語",
+      "EntratiLab/EntratiGeneral/EntratiDoppelgangerMeleeName"
+    ],
+    "回旋先驱战机": [
+      "Gyre Outrider",
+      "回旋先驱战机",
+      "鎮星先驅偵查機",
+      "Railjack/GrineerFighterSaturnOutriderName"
+    ],
+    "回旋切割战机": [
+      "Gyre Cutter",
+      "回旋切割战机",
+      "鎮星截擊號",
+      "Railjack/GrineerFighterSaturnRagerName"
+    ],
+    "回旋屠夫": [
+      "Gyre Butcher",
+      "回旋屠夫",
+      "鎮星屠夫",
+      "Railjack/GrineerCrewSaturnButcherName"
+    ],
+    "回旋开膛者": [
+      "Gyre Eviscerator",
+      "回旋开膛者",
+      "鎮星開膛者",
+      "Railjack/GrineerCrewSaturnEvisceratorName"
+    ],
+    "回旋强袭切割者": [
+      "Gyre Raider Carver",
+      "回旋强袭切割者",
+      "鎮星突襲斬肉者",
+      "Railjack/GrineerBoardingSaturnMeleeName"
+    ],
+    "回旋强袭开膛者": [
+      "Gyre Raider Eviscerator",
+      "回旋强袭开膛者",
+      "鎮星突襲開膛者",
+      "Railjack/GrineerBoardingSaturnShotgunName"
+    ],
+    "回旋强袭者": [
+      "Gyre Raider",
+      "回旋强袭者",
+      "鎮星突襲者",
+      "Railjack/GrineerBoardingSaturnDemoName"
+    ],
+    "回旋怒焚镇压者": [
+      "Gyre Supressor",
+      "回旋怒焚镇压者",
+      "鎮星鎮壓者",
+      "Railjack/GrineerCrewSaturnScorchName"
+    ],
+    "回旋战术战机": [
+      "Gyre Taktis",
+      "回旋战术战机",
+      "鎮星戰略號",
+      "Railjack/GrineerFighterSaturnDredgerName"
+    ],
+    "回旋滚子哨兵": [
+      "Gyre Roller Sentry",
+      "回旋滚子哨兵",
+      "鎮星滾子哨兵",
+      "Railjack/GrnSaturnSentryName"
+    ],
+    "回旋精英枪兵": [
+      "Gyre Elite Lancer",
+      "回旋精英枪兵",
+      "鎮星精英槍兵",
+      "Railjack/GrineerCrewSaturnEliteLancerName"
+    ],
+    "回旋高克斯塔军官": [
+      "Gyre Gokstad Officer",
+      "回旋高克斯塔军官",
+      "鎮星高克斯塔軍官",
+      "Railjack/GrineerCaptainSaturnName"
+    ],
+    "回旋高克斯塔战舰 (Level 0 - 50)": [
+      "Gyre Gokstad Crewship (Level 0 - 50)",
+      "回旋高克斯塔战舰 · 0–50 级",
+      "鎮星高克斯塔戰艦 · 0–50 級",
+      "Railjack/GrineerCrewshipSaturnName"
+    ],
+    "回旋高克斯塔战舰 (Level 51 - 100)": [
+      "Gyre Gokstad Crewship (Level 51 - 100)",
+      "回旋高克斯塔战舰 · 51–100 级",
+      "鎮星高克斯塔戰艦 · 51–100 級",
+      "Railjack/GrineerCrewshipSaturnName"
+    ],
+    "回旋高克斯塔飞行员": [
+      "Gyre Gokstad Pilot",
+      "回旋高克斯塔飞行员",
+      "鎮星高克斯塔駕駛員",
+      "Railjack/GrineerPilotSaturnName"
+    ],
+    "回旋高炮战机": [
+      "Gyre Flak",
+      "回旋高炮战机",
+      "鎮星轟擊號",
+      "Railjack/GrineerFighterSaturnBrutalistName"
+    ],
+    "回旋鬣狗": [
+      "Gyre Hyena",
+      "回旋鬣狗",
+      "迴旋鬣狗",
+      "SolarisVenus/VenusHyenaHotrod"
+    ],
+    "土星六号逃犯": [
+      "Saturn Six Fugitive",
+      "土星六号逃犯",
+      "土星六號逃犯",
+      "Enemies/WolfGangsterName"
+    ],
+    "地雷鱼鹰": [
+      "Mine Osprey",
+      "地雷鱼鹰",
+      "地雷魚鷹",
+      "Game/MineDrone"
+    ],
+    "基底二倍体": [
+      "Basal Diploid",
+      "基底二倍体",
+      "下盤雙倍體",
+      "InfestedMicroplanet/SplitterBottomHalfName"
+    ],
+    "基底二倍体之王": [
+      "Basal Diploid Rex",
+      "基底二倍体之王",
+      "帝王下盤雙倍體",
+      "InfestedMicroplanet/SplitterBottomHalfVIPName"
+    ],
+    "基蚀鱼鹰": [
+      "Sapping Osprey",
+      "基蚀鱼鹰",
+      "基蝕魚鷹",
+      "Game/DiscOsprey"
+    ],
+    "堕落典狱长": [
+      "Corrupted Warden",
+      "堕落典狱长",
+      "墮落典獄長",
+      "Game/WardenCorrupted"
+    ],
+    "堕落屠夫": [
+      "Corrupted Butcher",
+      "堕落屠夫",
+      "墮落屠夫",
+      "Game/OrokinBladeSawman"
+    ],
+    "堕落恐鸟": [
+      "Corrupted Moa",
+      "堕落恐鸟",
+      "墮落恐鳥",
+      "Game/CorruptedMoa"
+    ],
+    "堕落枪兵": [
+      "Corrupted Lancer",
+      "堕落枪兵",
+      "墮落槍兵",
+      "Game/CorruptedLancer"
+    ],
+    "堕落爪喀": [
+      "Corrupted Drahk",
+      "堕落爪喀",
+      "墮落爪喀",
+      "Enemies/CorruptedCombatKubrowName"
+    ],
+    "堕落爪喀驯兽师": [
+      "Corrupted Drahk Master",
+      "堕落爪喀驯兽师",
+      "墮落爪喀馴獸師",
+      "Enemies/CorruptedBeastMasterName"
+    ],
+    "堕落的沃尔": [
+      "Corrupted Vor",
+      "堕落的沃尔",
+      "墮落的 Vor",
+      "CircleOfHell/CoHChallengeCorruptedVor"
+    ],
+    "堕落能量运送者": [
+      "Corrupted Power Carrier",
+      "堕落能量运送者",
+      "墮落能量運送者",
+      "Enemies/CorruptedPowerCarrier"
+    ],
+    "堕落船员": [
+      "Corrupted Crewman",
+      "堕落船员",
+      "墮落船員",
+      "Game/CorruptedCrewman"
+    ],
+    "堕落虚能者": [
+      "Corrupted Nullifier",
+      "堕落虚能者",
+      "墮落虛能者",
+      "Game/OrokinNullifier"
+    ],
+    "堕落豺狼": [
+      "Corrupted Jackal",
+      "堕落豺狼",
+      "墮落豺狼",
+      "Duviri/DuviriJackal"
+    ],
+    "堕落轰击者": [
+      "Corrupted Bombard",
+      "堕落轰击者",
+      "墮落轟擊者",
+      "Game/OrokinBombardRocket"
+    ],
+    "堕落重型机枪手": [
+      "Corrupted Heavy Gunner",
+      "堕落重型机枪手",
+      "墮落重型機槍兵",
+      "Game/CorruptedHeavyGunner"
+    ],
+    "塔塔羊": [
+      "Tamm",
+      "塔塔羊",
+      "塔姆",
+      "Duviri/DuviriSheepName"
+    ],
+    "备用实验性电弧继电器": [
+      "Experimental Arc-Relay Reserve",
+      "备用实验性电弧继电器",
+      "實驗性弧電驛儲備",
+      "1999/1999ResourceUncommonBContainer"
+    ],
+    "夜巡执法员": [
+      "Nightwatch Bailiff",
+      "夜巡执法员",
+      "夜巡執法員",
+      "Enemies/NightwatchBailiffName"
+    ],
+    "夜巡掠夺者": [
+      "Nightwatch Reaver",
+      "夜巡掠夺者",
+      "夜巡掠奪者",
+      "Enemies/JetpackHeavyMarineName"
+    ],
+    "夜巡搬运者": [
+      "Nightwatch Carrier",
+      "夜巡搬运者",
+      "夜巡搬運者",
+      "Enemies/NightwatchCarrierLancerName"
+    ],
+    "夜巡者强攻枪兵": [
+      "Nightwatch Brunt Lancer",
+      "夜巡者强攻枪兵",
+      "夜巡者強攻槍兵",
+      "Enemies/NightwatchShieldLancerName"
+    ],
+    "夜巡者机枪手": [
+      "Nightwatch Gunner",
+      "夜巡者机枪手",
+      "夜巡者機槍兵",
+      "Enemies/NightwatchBombardMinigunName"
+    ],
+    "夜巡者枪兵": [
+      "Nightwatch Lancer",
+      "夜巡者枪兵",
+      "夜巡者槍兵",
+      "Enemies/NightwatchLancerName"
+    ],
+    "夜巡者烈焰刀客": [
+      "Nightwatch Flameblade",
+      "夜巡者烈焰刀客",
+      "夜巡者烈焰刀客",
+      "Enemies/NightwatchFlamebladeName"
+    ],
+    "夜巡者猛力爪兵": [
+      "Nightwatch Powerclaw",
+      "夜巡者猛力爪兵",
+      "夜巡者猛力爪兵",
+      "Enemies/NightwatchPowerClawName"
+    ],
+    "夜巡者追踪兵": [
+      "Nightwatch Seeker",
+      "夜巡者追踪兵",
+      "夜巡者追蹤者",
+      "Enemies/NightwatchSeekerName"
+    ],
+    "夜巡者鬣猫驯兽师": [
+      "Nightwatch Hyekka Master",
+      "夜巡者鬣猫驯兽师",
+      "夜巡者鬣貓馴獸師",
+      "Enemies/NightwatchGrineerCatMasterName"
+    ],
+    "夜灵兆力使": [
+      "Eidolon Teralyst",
+      "夜灵兆力使",
+      "夜靈兆力使",
+      "Enemies/TeralystName"
+    ],
+    "夜灵巨力使": [
+      "Eidolon Gantulyst",
+      "夜灵巨力使",
+      "夜靈巨力使",
+      "Enemies/TeralystBigName"
+    ],
+    "夜灵水力使": [
+      "Eidolon Hydrolyst",
+      "夜灵水力使",
+      "夜靈水力使",
+      "Enemies/TeralystRainName"
+    ],
+    "夜灵轰击使": [
+      "Eidolon Vomvalyst",
+      "夜灵轰击使",
+      "夜靈轟擊使",
+      "Enemies/VomvalystName"
+    ],
+    "大地奥席金属鱼鹰": [
+      "Terra Oxium Osprey",
+      "大地奥席金属鱼鹰",
+      "大地奧席金屬魚鷹",
+      "SolarisVenus/VenusSuicideDrone"
+    ],
+    "大地布阵恐鸟": [
+      "Terra Embattor Moa",
+      "大地布阵恐鸟",
+      "大地佈雷型恐鳥",
+      "SolarisVenus/VenusIcewaveBipedName"
+    ],
+    "大地德特昂船员": [
+      "Terra Detron Crewman",
+      "大地德特昂船员",
+      "大地德特昂船員",
+      "SolarisVenus/VenusDetronSpaceman"
+    ],
+    "大地恐鸟": [
+      "Terra Moa",
+      "大地恐鸟",
+      "大地恐鳥",
+      "SolarisVenus/VenusLaserCannonBiped"
+    ],
+    "大地护盾鱼鹰": [
+      "Terra Shield Osprey",
+      "大地护盾鱼鹰",
+      "大地護盾魚鷹",
+      "SolarisVenus/VenusShieldDrone"
+    ],
+    "大地掘沟者": [
+      "Terra Trencher",
+      "大地掘沟者",
+      "大地掘溝者",
+      "SolarisVenus/VenusShockwaveSpacemanName"
+    ],
+    "大地掷弹者": [
+      "Terra Overtaker",
+      "大地掷弹者",
+      "大地擲彈者",
+      "SolarisVenus/VenusGrenadierSpacemanName"
+    ],
+    "大地攻击型无人机": [
+      "Terra Attack Drone",
+      "大地攻击型无人机",
+      "大地攻擊型無人機",
+      "SolarisVenus/VenusDroneAttack"
+    ],
+    "大地智踱恐鸟": [
+      "Terra Ambulas",
+      "大地智踱恐鸟",
+      "大地 Ambulas",
+      "SolarisVenus/VenusAmbulas"
+    ],
+    "大地残害者": [
+      "Terra Manker",
+      "大地残害者",
+      "大地殘害者",
+      "SolarisVenus/VenusCombatSpacemanName"
+    ],
+    "大地狙击手船员": [
+      "Terra Sniper Crewman",
+      "大地狙击手船员",
+      "大地狙擊手船員",
+      "SolarisVenus/VenusSniperSpaceman"
+    ],
+    "大地狱吏": [
+      "Terra Jailer",
+      "大地狱吏",
+      "大地獄吏",
+      "SolarisVenus/VenusGuardSpacemanName"
+    ],
+    "大地猛禽 Sx": [
+      "Terra Raptor Sx",
+      "大地猛禽 Sx",
+      "大地猛禽 Sx",
+      "SolarisVenus/VenusHeavyDroneName"
+    ],
+    "大地研发船员": [
+      "Terra Research Crewman",
+      "大地研发船员",
+      "大地研發船員",
+      "SolarisVenus/VenusExperimentalRifleSpaceman"
+    ],
+    "大地磁轨炮恐鸟": [
+      "Terra Railgun Moa",
+      "大地磁轨炮恐鸟",
+      "大地磁軌炮恐鳥",
+      "SolarisVenus/VenusRailgunBiped"
+    ],
+    "大地离子枪船员": [
+      "Terra Plasmor Crewman",
+      "大地离子枪船员",
+      "大地弧電離子槍船員",
+      "SolarisVenus/VenusShotgunSpaceman"
+    ],
+    "大地精英布阵恐鸟": [
+      "Terra Elite Embattor Moa",
+      "大地精英布阵恐鸟",
+      "大地精英佈雷型恐鳥",
+      "SolarisVenus/VenusIcewaveEliteBipedName"
+    ],
+    "大地精英掘沟者": [
+      "Terra Elite Trencher",
+      "大地精英掘沟者",
+      "大地菁英掘溝者",
+      "SolarisVenus/VenusHeavyMeleeEliteSpacemanName"
+    ],
+    "大地精英掷弹者": [
+      "Terra Elite Overtaker",
+      "大地精英掷弹者",
+      "大地菁英擲彈者",
+      "SolarisVenus/VenusGrenadierEliteSpacemanName"
+    ],
+    "大地精英猛禽 Sx": [
+      "Terra Elite Raptor Sx",
+      "大地精英猛禽 Sx",
+      "大地菁英猛禽 Sx",
+      "SolarisVenus/VenusHeavyEliteDroneName"
+    ],
+    "大地精英船员": [
+      "Terra Elite Crewman",
+      "大地精英船员",
+      "大地菁英船員",
+      "SolarisVenus/VenusHeavyEliteSpacemanName"
+    ],
+    "大地精英采办者": [
+      "Terra Elite Provisor",
+      "大地精英采办者",
+      "大地菁英偵察翔行員",
+      "SolarisVenus/VenusFlyingEliteSpacemanName"
+    ],
+    "大地船员": [
+      "Terra Crewman",
+      "大地船员",
+      "大地船員",
+      "SolarisVenus/VenusRifleSpaceman"
+    ],
+    "大地虚能船员": [
+      "Terra Nullifier Crewman",
+      "大地虚能船员",
+      "大地虛能船員",
+      "SolarisVenus/VenusNullifySpaceman"
+    ],
+    "大地豺狼": [
+      "Terra Jackal",
+      "大地豺狼",
+      "大地豺狼",
+      "Enemies/VenusJackal"
+    ],
+    "大地逆进恐鸟": [
+      "Terra Anti Moa",
+      "大地逆进恐鸟",
+      "大地逆進恐鳥",
+      "SolarisVenus/VenusLaserDiscBipedRobot"
+    ],
+    "大地采办者": [
+      "Terra Provisor",
+      "大地采办者",
+      "大地偵察翔行員",
+      "SolarisVenus/VenusFlyingSpacemanName"
+    ],
+    "大地锡斯特残害者": [
+      "Terra Cestra Manker",
+      "大地锡斯特残害者",
+      "大地錫斯特殘害者",
+      "SolarisVenus/VenusGunnerSpacemanName"
+    ],
+    "大地震荡恐鸟": [
+      "Terra Shockwave Moa",
+      "大地震荡恐鸟",
+      "大地震蕩恐鳥",
+      "SolarisVenus/VenusShockwaveBiped"
+    ],
+    "天蝎": [
+      "Scorpion",
+      "天蝎",
+      "天蠍",
+      "Game/MacheteWoman"
+    ],
+    "奔跳者": [
+      "Leaper",
+      "奔跳者",
+      "奔跳者",
+      "Game/InfestedLeapingRunner"
+    ],
+    "奥席金属鱼鹰": [
+      "Oxium Osprey",
+      "奥席金属鱼鹰",
+      "奧席金屬魚鷹",
+      "Game/SuicideDroneName"
+    ],
+    "奥穆圆盘恐鸟": [
+      "Orm Disc Moa",
+      "奥穆圆盘恐鸟",
+      "奧姆圓盤恐鳥",
+      "CorpusRailjack/DeepSpaceCrpCrewDiscBiped"
+    ],
+    "奥穆威击者": [
+      "Orm Vambac",
+      "奥穆威击者",
+      "奧姆範爆士",
+      "CorpusRailjack/DeepSpaceBoardingRifleSpaceman"
+    ],
+    "奥穆工程师": [
+      "Orm Engineer",
+      "奥穆工程师",
+      "奧姆工程師",
+      "CorpusRailjack/DeepSpaceCrpTechEngineer"
+    ],
+    "奥穆德特昂船员": [
+      "Orm Detron Crewman",
+      "奥穆德特昂船员",
+      "奧姆德特昂船員",
+      "CorpusRailjack/DeepSpaceCrpCrewShotgun"
+    ],
+    "奥穆恐鸟": [
+      "Orm Moa",
+      "奥穆恐鸟",
+      "奧姆恐鳥",
+      "CorpusRailjack/DeepSpaceCrpCrewCannonBiped"
+    ],
+    "奥穆战舰": [
+      "Orm Crewship",
+      "奥穆战舰",
+      "奧姆戰艦",
+      "Railjack/CorpusCrewshipNameVariantD"
+    ],
+    "奥穆战舰 (Level 0 - 70)": [
+      "Orm Crewship (Level 0 - 70)",
+      "奥穆战舰 · 0–70 级",
+      "奧姆戰艦 · 0–70 級",
+      "Railjack/CorpusCrewshipNameVariantD"
+    ],
+    "奥穆战舰 (Level 71 - 100)": [
+      "Orm Crewship (Level 71 - 100)",
+      "奥穆战舰 · 71–100 级",
+      "奧姆戰艦 · 71–100 級",
+      "Railjack/CorpusCrewshipNameVariantD"
+    ],
+    "奥穆技工": [
+      "Orm Tech",
+      "奥穆技工",
+      "奧姆技師",
+      "CorpusRailjack/DeepSpaceCrpTechDeployable"
+    ],
+    "奥穆护盾鱼鹰": [
+      "Orm Shield Osprey",
+      "奥穆护盾鱼鹰",
+      "奧姆護盾魚鷹",
+      "CorpusRailjack/DeepSpaceCrpCrewShieldDrone"
+    ],
+    "奥穆撕裂者": [
+      "Orm Numon",
+      "奥穆撕裂者",
+      "奧姆怒猛士",
+      "CorpusRailjack/DeepSpaceBoardingShotgunSpaceman"
+    ],
+    "奥穆旋织战机": [
+      "Orm Weaver",
+      "奥穆旋织战机",
+      "奧姆穿插號",
+      "Railjack/CorpusFighterDSPlasmaName"
+    ],
+    "奥穆狂暴者": [
+      "Orm Zerca",
+      "奥穆狂暴者",
+      "奧姆砸砍士",
+      "CorpusRailjack/DeepSpaceBoardingMeleeSpaceman"
+    ],
+    "奥穆磁轨炮恐鸟": [
+      "Orm Railgun Moa",
+      "奥穆磁轨炮恐鸟",
+      "奧姆磁軌炮恐鳥",
+      "CorpusRailjack/DeepSpaceCrpRJRailgunBiped"
+    ],
+    "奥穆神锋战机": [
+      "Orm Gox",
+      "奥穆神锋战机",
+      "奧姆高克司號",
+      "Railjack/CorpusFighterDSGoxName"
+    ],
+    "奥穆突击船员": [
+      "Orm Ranger Crewman",
+      "奥穆突击船员",
+      "奧姆突擊船員",
+      "CorpusRailjack/DeepSpaceCorpusRailjackFlyingSpaceman"
+    ],
+    "奥穆突击队员": [
+      "Orm Ranger",
+      "奥穆突击队员",
+      "奧姆突擊隊員",
+      "JadeShadowsPart2Mission/JS2MCorpusArchwing"
+    ],
+    "奥穆精英船员": [
+      "Orm Elite Crewman",
+      "奥穆精英船员",
+      "奧姆精英船員",
+      "CorpusRailjack/DeepSpaceCrpCrewElite"
+    ],
+    "奥穆自爆机": [
+      "Orm Nemes",
+      "奥穆自爆机",
+      "奧姆自爆機",
+      "JadeShadowsPart2Mission/JS2MCorpusReinfSpreaderName"
+    ],
+    "奥穆船员": [
+      "Orm Crewman",
+      "奥穆船员",
+      "奧姆船員",
+      "CorpusRailjack/DeepSpaceCrpCrewRifle"
+    ],
+    "奥穆虚能船员": [
+      "Orm Nullifier Crewman",
+      "奥穆虚能船员",
+      "奧姆虛能船員",
+      "CorpusRailjack/CrpCrewNullifierAgentDeepSpaceName"
+    ],
+    "奥穆蛇妖战机": [
+      "Orm Basilisk",
+      "奥穆蛇妖战机",
+      "奧姆蛇蜥號",
+      "Railjack/CorpusFighterDSChargeName"
+    ],
+    "奥穆诡计之刃船员": [
+      "Orm Stropha Crewman",
+      "奥穆诡计之刃船员",
+      "奧姆詭詐鋒刃船員",
+      "CorpusRailjack/DeepSpaceCrpCrewMelee"
+    ],
+    "奥穆震荡恐鸟": [
+      "Orm Shockwave Moa",
+      "奥穆震荡恐鸟",
+      "奧姆震蕩恐鳥",
+      "CorpusRailjack/DeepSpaceCrpRailjackShockwaveBiped"
+    ],
+    "奥穆飞行员": [
+      "Orm Pilot",
+      "奥穆飞行员",
+      "奧姆駕駛員",
+      "CorpusRailjack/DeepSpaceCrpCrewshipCaptain"
+    ],
+    "奥穆鹰掠战机": [
+      "Orm Harpi",
+      "奥穆鹰掠战机",
+      "奧姆潑鷹號",
+      "Railjack/CorpusFighterDSLaserName"
+    ],
+    "奥罗金存储容器": [
+      "Orokin Storage Container",
+      "奥罗金存储容器",
+      "Orokin 儲存容器",
+      "Game/OrokinLootCrate"
+    ],
+    "奥罗金存储容器 (Level 0 - 50)": [
+      "Orokin Storage Container (Level 0 - 50)",
+      "奥罗金存储容器 · 0–50 级",
+      "Orokin 儲存容器 · 0–50 級",
+      "Game/OrokinLootCrate"
+    ],
+    "奥罗金存储容器 (Level 51 - 75)": [
+      "Orokin Storage Container (Level 51 - 75)",
+      "奥罗金存储容器 · 51–75 级",
+      "Orokin 儲存容器 · 51–75 級",
+      "Game/OrokinLootCrate"
+    ],
+    "奥罗金存储容器 (Level 76 - 100)": [
+      "Orokin Storage Container (Level 76 - 100)",
+      "奥罗金存储容器 · 76–100 级",
+      "Orokin 儲存容器 · 76–100 級",
+      "Game/OrokinLootCrate"
+    ],
+    "奥罗金无人机": [
+      "Orokin Drone",
+      "奥罗金无人机",
+      "Orokin 無人機",
+      "Game/OrokinDrone"
+    ],
+    "奥罗金观察使": [
+      "Orokin Spectator",
+      "奥罗金观察使",
+      "Orokin 觀察使",
+      "Game/SensorRegulatorOrokinName"
+    ],
+    "存储容器": [
+      "Storage Container",
+      "存储容器",
+      "儲存容器",
+      "Game/MediumLootCrate"
+    ],
+    "守护金流恐鸟": [
+      "Denial Bursa",
+      "守护金流恐鸟",
+      "守護金流恐鳥",
+      "Game/PreventionRiotMoaName"
+    ],
+    "安努 共生使": [
+      "Anu Symbilyst",
+      "安努 共生使",
+      "安努共生使",
+      "Railjack/SentientBoardingSymbilystName"
+    ],
+    "安努 劫持使": [
+      "Anu Mantalyst",
+      "安努 劫持使",
+      "安努鬼蝠使",
+      "Railjack/SentientBoardingHackerName"
+    ],
+    "安努 烈焰使": [
+      "Anu Pyrolyst",
+      "安努 烈焰使",
+      "安努熾炎使",
+      "Railjack/SentientBoardingNoPowersName"
+    ],
+    "安努 狂战使": [
+      "Anu Brachiolyst",
+      "安努 狂战使",
+      "安努臂力使",
+      "Railjack/SentientBoardingBrachiolystName"
+    ],
+    "寻息巨兽": [
+      "Polyp-Hog Juggernaut",
+      "寻息巨兽",
+      "嗅肉巨獸",
+      "InfestedMicroplanet/DynamicRuinsEscortName"
+    ],
+    "小行星蛛形机": [
+      "Asteroid Raknoid",
+      "小行星蛛形机",
+      "小行星蛛形機",
+      "JadeShadowsPart2Mission/JS2MSpaceSpider"
+    ],
+    "尖刻低语": [
+      "Scathing Whisper",
+      "尖刻低语",
+      "苛刻低語",
+      "EntratiLab/EntratiGeneral/EntratiDoppelgangerRangedName"
+    ],
+    "山猫": [
+      "Lynx",
+      "山猫",
+      "山貓",
+      "Game/CorpusMiniJackal"
+    ],
+    "山谷侦查无人机": [
+      "Vallis Surveillance Drone",
+      "山谷侦查无人机",
+      "山谷偵查無人機",
+      "SolarisVenus/VenusDefenseDrone"
+    ],
+    "工程师": [
+      "Engineer",
+      "工程师",
+      "工程師",
+      "TauHighMoon/EngineerNPCName"
+    ],
+    "巨兽": [
+      "Juggernaut",
+      "巨兽",
+      "巨獸",
+      "Game/JuggernautName"
+    ],
+    "巨牙屠夫": [
+      "Tusk Butcher",
+      "巨牙屠夫",
+      "巨牙屠夫",
+      "Enemies/EidolonGrineerSawmanMelee"
+    ],
+    "巨牙开膛者": [
+      "Tusk Eviscerator",
+      "巨牙开膛者",
+      "巨牙開膛者",
+      "Enemies/EidolonEliteGrineerLancerShotgun"
+    ],
+    "巨牙弩炮": [
+      "Tusk Ballista",
+      "巨牙弩炮",
+      "巨牙弩砲",
+      "Enemies/EidolonGrineerSniper"
+    ],
+    "巨牙恶徒": [
+      "Tusk Hellion",
+      "巨牙恶徒",
+      "巨牙惡徒",
+      "Enemies/EidolonGrineerJetpackName"
+    ],
+    "巨牙护盾轻型艇": [
+      "Tusk Shield Dargyn",
+      "巨牙护盾轻型艇",
+      "巨牙護盾輕型艇",
+      "Enemies/EidolonGrineerShieldSkiffName"
+    ],
+    "巨牙指挥轻型艇": [
+      "Tusk Command Dargyn",
+      "巨牙指挥轻型艇",
+      "巨牙指揮輕型艇",
+      "Enemies/EidolonVipSkiffName"
+    ],
+    "巨牙掠夺者": [
+      "Tusk Reaver",
+      "巨牙掠夺者",
+      "巨牙掠奪者",
+      "Enemies/EidolonGrineerJetpackMeleeName"
+    ],
+    "巨牙掠食者": [
+      "Tusk Predator",
+      "巨牙掠食者",
+      "巨牙掠食者",
+      "Enemies/EidolonPredator"
+    ],
+    "巨牙枪兵": [
+      "Tusk Lancer",
+      "巨牙枪兵",
+      "巨牙槍兵",
+      "Enemies/EidolonGrineerLancerRifle"
+    ],
+    "巨牙滚子": [
+      "Tusk Roller",
+      "巨牙滚子",
+      "巨牙滾子",
+      "Enemies/EidolonGrineerRollingDrone"
+    ],
+    "巨牙火焰轰击者": [
+      "Tusk Napalm",
+      "巨牙火焰轰击者",
+      "巨牙火焰轟擊者",
+      "Enemies/EidolonGrineerBombardIncendiary"
+    ],
+    "巨牙烈焰刀客": [
+      "Tusk Flameblade",
+      "巨牙烈焰刀客",
+      "巨牙烈焰刀客",
+      "Enemies/EidolonGrineerSawmanBlowtorch"
+    ],
+    "巨牙盾枪兵": [
+      "Tusk Shield Lancer",
+      "巨牙盾枪兵",
+      "巨牙盾槍兵",
+      "Enemies/EidolonGrineerLancerShield"
+    ],
+    "巨牙精英枪兵": [
+      "Tusk Elite Lancer",
+      "巨牙精英枪兵",
+      "巨牙精英槍兵",
+      "Enemies/EidolonEliteGrineerLancerRifle"
+    ],
+    "巨牙轰击者": [
+      "Tusk Bombard",
+      "巨牙轰击者",
+      "巨牙轟擊者",
+      "Enemies/EidolonGrineerBombardRocket"
+    ],
+    "巨牙轻型艇": [
+      "Tusk Dargyn",
+      "巨牙轻型艇",
+      "巨牙輕型艇",
+      "Enemies/EidolonGrineerSkiffName"
+    ],
+    "巨牙迫击炮轰击者": [
+      "Tusk Mortar Bombard",
+      "巨牙迫击炮轰击者",
+      "巨牙迫擊砲轟擊者",
+      "Enemies/EidolonMortarBombardName"
+    ],
+    "巨牙追踪者": [
+      "Tusk Seeker",
+      "巨牙追踪者",
+      "巨牙追蹤者",
+      "Enemies/EidolonGrineerPistol"
+    ],
+    "巨牙重击者": [
+      "Tusk Thumper",
+      "巨牙重击者",
+      "巨牙重擊者",
+      "EidolonPlains/GrineerThumperBotName"
+    ],
+    "巨牙重击者公牛": [
+      "Tusk Thumper Bull",
+      "巨牙重击者公牛",
+      "巨牙重擊者公牛",
+      "EidolonPlains/GrineerThumperBotMedName"
+    ],
+    "巨牙重击者朵玛": [
+      "Tusk Thumper Doma",
+      "巨牙重击者朵玛",
+      "巨牙重擊者多瑪",
+      "EidolonPlains/GrineerThumperBotLargeName"
+    ],
+    "巨牙重型机枪手": [
+      "Tusk Heavy Gunner",
+      "巨牙重型机枪手",
+      "巨牙重型機槍兵",
+      "Enemies/EidolonGrineerBombardMinigun"
+    ],
+    "巨牙骑兵": [
+      "Tusk Trooper",
+      "巨牙骑兵",
+      "巨牙騎兵",
+      "Enemies/EidolonGrineerLancerShotgun"
+    ],
+    "巨缚总监": [
+      "Mawbound Director",
+      "巨缚总监",
+      "顎縛總監",
+      "JadeShadowsPart2Mission/JS2MCorruptedChampion"
+    ],
+    "巨锤使": [
+      "Typholyst",
+      "巨锤使",
+      "泰力使",
+      "NewWar/Clotholyst"
+    ],
+    "帝王秃鹰": [
+      "Emperor Condroc",
+      "帝王秃鹰",
+      "帝王禿鷹",
+      "EidolonPlains/CondrocRareName"
+    ],
+    "常见 Corpus 存储容器": [
+      "Common Corpus Storage Container",
+      "常见 Corpus 存储容器",
+      "Corpus 常見儲藏容器",
+      "Game/CorpusLootCrateCommon"
+    ],
+    "常见 Grineer 存储容器": [
+      "Common Grineer Storage Container",
+      "常见 Grineer 存储容器",
+      "Grineer 常見儲藏容器",
+      "Game/GrineerLootCrateCommon"
+    ],
+    "常见秃鹰": [
+      "Common Condroc",
+      "常见秃鹰",
+      "常見禿鷹",
+      "EidolonPlains/CondrocCommonName"
+    ],
+    "平野库阿卡": [
+      "Plains Kuaka",
+      "平野库阿卡",
+      "平野庫阿卡",
+      "EidolonPlains/ForestRodentCommonName"
+    ],
+    "平野指挥官": [
+      "Plains Commander",
+      "平野指挥官",
+      "平野指揮官",
+      "Enemies/EidolonVipGruntName"
+    ],
+    "并合半羊兽": [
+      "Amalgam Satyr",
+      "并合半羊兽",
+      "並合半羊獸",
+      "CorpusGasCity/AmalgamMoaSatyrName"
+    ],
+    "并合弧电灵蛙": [
+      "Amalgam Arca Heqet",
+      "并合弧电灵蛙",
+      "並合弧電靈蛙",
+      "CorpusGasCity/PrototypeMeleeName"
+    ],
+    "并合弧电羽蛇": [
+      "Amalgam Arca Kucumatz",
+      "并合弧电羽蛇",
+      "並合弧電羽蛇",
+      "CorpusGasCity/PrototypeCarrusName"
+    ],
+    "并合恐鸟": [
+      "Amalgam Moa",
+      "并合恐鸟",
+      "並合恐鳥",
+      "CorpusGasCity/AmalgamBipedName"
+    ],
+    "并合机械师": [
+      "Amalgam Machinist",
+      "并合机械师",
+      "並合機械師",
+      "CorpusGasCity/AmalgamPilotName"
+    ],
+    "并合灵蛙": [
+      "Amalgam Heqet",
+      "并合灵蛙",
+      "並合靈蛙",
+      "CorpusGasCity/AmalgamSniperName"
+    ],
+    "并合熔渣机械师": [
+      "Amalgam Cinder Machinist",
+      "并合熔渣机械师",
+      "並合熔渣機械師",
+      "CorpusGasCity/PrototypeAmalgamCarrusPilotName"
+    ],
+    "并合相位恐鸟": [
+      "Amalgam Phase Moa",
+      "并合相位恐鸟",
+      "並合相位恐鳥",
+      "CorpusGasCity/PrototypeMoaName"
+    ],
+    "并合群集半羊兽": [
+      "Amalgam Swarm Satyr",
+      "并合群集半羊兽",
+      "並合群集半羊獸",
+      "CorpusGasCity/PrototypeSatyrName"
+    ],
+    "并合羽蛇": [
+      "Amalgam Kucumatz",
+      "并合羽蛇",
+      "並合羽蛇",
+      "CorpusGasCity/AmalgamCarrusName"
+    ],
+    "并合翠莺": [
+      "Amalgam Alkonost",
+      "并合翠莺",
+      "並合翠鳶",
+      "CorpusGasCity/AmalgamOverrideName"
+    ],
+    "并合鱼鹰": [
+      "Amalgam Osprey",
+      "并合鱼鹰",
+      "並合魚鷹",
+      "CorpusGasCity/AmalgamDroneName"
+    ],
+    "幼年囊": [
+      "Juvenile Membroid",
+      "幼年囊",
+      "幼年膜囊",
+      "SentientDevourer/SentientLootCrateUncommon"
+    ],
+    "幼年囊 (Level 0 - 50)": [
+      "Juvenile Membroid (Level 0 - 50)",
+      "幼年囊 · 0–50 级",
+      "幼年膜囊 · 0–50 級",
+      "SentientDevourer/SentientLootCrateUncommon"
+    ],
+    "幼年囊 (Level 51 - 75)": [
+      "Juvenile Membroid (Level 51 - 75)",
+      "幼年囊 · 51–75 级",
+      "幼年膜囊 · 51–75 級",
+      "SentientDevourer/SentientLootCrateUncommon"
+    ],
+    "幼年囊 (Level 76 - 100)": [
+      "Juvenile Membroid (Level 76 - 100)",
+      "幼年囊 · 76–100 级",
+      "幼年膜囊 · 76–100 級",
+      "SentientDevourer/SentientLootCrateUncommon"
+    ],
+    "幽灵库阿卡": [
+      "Ghost Kuaka",
+      "幽灵库阿卡",
+      "幽靈庫阿卡",
+      "EidolonPlains/ForestRodentRareName"
+    ],
+    "库娃": [
+      "Kavat",
+      "库娃",
+      "庫娃",
+      "Game/CatbrowName"
+    ],
+    "库狛": [
+      "Kubrow",
+      "库狛",
+      "庫狛",
+      "Game/FeralKubrowName"
+    ],
+    "废弃的存储容器": [
+      "Abandoned Storage Container",
+      "废弃的存储容器",
+      "廢棄的儲存容器",
+      "Game/DerelictOrokinLootCrate"
+    ],
+    "开膛者": [
+      "Eviscerator",
+      "开膛者",
+      "開膛者",
+      "Game/EliteGrineerLancerShotgun"
+    ],
+    "异融剧毒运送者": [
+      "Mutalist Toxic Carrier",
+      "异融剧毒运送者",
+      "異融劇毒運送者",
+      "Game/InfestedSpaceToxicCarrier"
+    ],
+    "异融加农炮台": [
+      "Mutalist Cannon Battery",
+      "异融加农炮台",
+      "異融加農砲台",
+      "Game/InfestedSpaceTurretName"
+    ],
+    "异融焦油恐鸟": [
+      "Tar Mutalist Moa",
+      "异融焦油恐鸟",
+      "異融焦油恐鳥",
+      "Game/InfestedMoaGoo"
+    ],
+    "异融电击运送者": [
+      "Mutalist Lightning Carrier",
+      "异融电击运送者",
+      "異融電擊運送者",
+      "Game/InfestedSpaceLightningCarrier"
+    ],
+    "异融胞群恐鸟": [
+      "Swarm Mutalist Moa",
+      "异融胞群恐鸟",
+      "異融胞群恐鳥",
+      "Game/InfestedMoaNanite"
+    ],
+    "异融运输者鱼鹰": [
+      "Mutalist Osprey Carrier",
+      "异融运输者鱼鹰",
+      "異融運輸者魚鷹",
+      "Game/CellCarrierDroneName"
+    ],
+    "异融阿拉德 V": [
+      "Mutalist Alad V",
+      "异融阿拉德 V",
+      "異融者 Alad V",
+      "Bosses/BossInfestedAladV"
+    ],
+    "引能船员": [
+      "Derivator Crewman",
+      "引能船员",
+      "衍生船員",
+      "Enemies/CrpInterrupterName"
+    ],
+    "弩炮": [
+      "Ballista",
+      "弩炮",
+      "弩炮",
+      "Game/GrineerSniper"
+    ],
+    "强化 Corpus 存储容器": [
+      "Reinforced Corpus Storage Container",
+      "强化 Corpus 存储容器",
+      "Corpus 強化儲存容器",
+      "Game/UltraRareCorpusLootCrate"
+    ],
+    "强化 Grineer 存储容器": [
+      "Reinforced Grineer Storage Container",
+      "强化 Grineer 存储容器",
+      "Grineer 強化儲存容器",
+      "Game/UltraRareGrineerLootCrate"
+    ],
+    "强化奥罗金存储容器": [
+      "Reinforced Orokin Storage Container",
+      "强化奥罗金存储容器",
+      "Orokin 強化儲存容器",
+      "Game/UltraRareOrokinLootCrate"
+    ],
+    "强化奥罗金存储容器 (Level 0 - 50)": [
+      "Reinforced Orokin Storage Container (Level 0 - 50)",
+      "强化奥罗金存储容器 · 0–50 级",
+      "Orokin 強化儲存容器 · 0–50 級",
+      "Game/UltraRareOrokinLootCrate"
+    ],
+    "强化奥罗金存储容器 (Level 51 - 75)": [
+      "Reinforced Orokin Storage Container (Level 51 - 75)",
+      "强化奥罗金存储容器 · 51–75 级",
+      "Orokin 強化儲存容器 · 51–75 級",
+      "Game/UltraRareOrokinLootCrate"
+    ],
+    "强化奥罗金存储容器 (Level 76 - 100)": [
+      "Reinforced Orokin Storage Container (Level 76 - 100)",
+      "强化奥罗金存储容器 · 76–100 级",
+      "Orokin 強化儲存容器 · 76–100 級",
+      "Game/UltraRareOrokinLootCrate"
+    ],
+    "彗星粉碎者舰长": [
+      "Comet Shredder Captain",
+      "彗星粉碎者舰长",
+      "彗星碎裂者艦長",
+      "JadeShadowsPart2Mission/JS2MCorpusShredderCommander"
+    ],
+    "微型恐鸟": [
+      "Minima Moa",
+      "微型恐鸟",
+      "迷你恐鳥",
+      "Enemies/MiniMoaName"
+    ],
+    "微螨蛛形机": [
+      "Mite Raknoid",
+      "微螨蛛形机",
+      "微蟎蛛形機",
+      "SolarisVenus/MicroSpiderName"
+    ],
+    "德特昂船员": [
+      "Detron Crewman",
+      "德特昂船员",
+      "德特昂船員",
+      "Game/ShotgunSpaceMan"
+    ],
+    "忍力": [
+      "Ryoku",
+      "忍力",
+      "菱空",
+      "JadeShadowsPart2Constellations/RyokuName"
+    ],
+    "忍力影分身大师": [
+      "Ryoku Shadow Clone Master",
+      "忍力影分身大师",
+      "菱空影子主分身",
+      "JadeShadowsPart2Mission/JS2MAshSummoner"
+    ],
+    "怨恨": [
+      "Malice",
+      "怨恨",
+      "怨恨",
+      "Game/HeavyAcolyte"
+    ],
+    "怨恨 (Level 0 - 100)": [
+      "Malice (Level 0 - 100)",
+      "怨恨 · 0–100 级",
+      "怨恨 · 0–100 級",
+      "Game/HeavyAcolyte"
+    ],
+    "恐鸟": [
+      "Moa",
+      "恐鸟",
+      "恐鳥",
+      "Game/LaserCannonBiped"
+    ],
+    "恶徒": [
+      "Hellion",
+      "恶徒",
+      "惡徒",
+      "Game/GrineerJetpackName"
+    ],
+    "恶徒轻型艇": [
+      "Hellion Dargyn",
+      "恶徒轻型艇",
+      "惡徒輕型艇",
+      "Game/GrineerMissileSkiffName"
+    ],
+    "惊惧不死飞行者": [
+      "Deimos Undying Flyer",
+      "惊惧不死飞行者",
+      "火衛二不死飛行者",
+      "InfestedMicroplanet/InfestedJetpackMicroPlanetName"
+    ],
+    "惊惧卷须无人机": [
+      "Deimos Tendril Drone",
+      "惊惧卷须无人机",
+      "火衛二卷鬚無人機",
+      "InfestedMicroplanet/InfestedTendrilDroneName"
+    ],
+    "惊惧古壳蛛": [
+      "Deimos Therid",
+      "惊惧古壳蛛",
+      "火衛二球蛛",
+      "InfestedMicroplanet/AncientShellName"
+    ],
+    "惊惧喉骨刃者": [
+      "Deimos Jugulus",
+      "惊惧喉骨刃者",
+      "火衛二血喉獸",
+      "InfestedMicroplanet/BoneBladeAgentName"
+    ],
+    "惊惧奔跑者": [
+      "Deimos Runner",
+      "惊惧奔跑者",
+      "火衛二奔跑者",
+      "InfestedMicroplanet/MeleeMicroPlanetRunnerName"
+    ],
+    "惊惧奔跳者": [
+      "Deimos Leaper",
+      "惊惧奔跳者",
+      "火衛二奔跳者",
+      "InfestedMicroplanet/LeapingSuicideRunnerName"
+    ],
+    "惊惧巨兽": [
+      "Deimos Juggernaut",
+      "惊惧巨兽",
+      "火衛二巨獸",
+      "InfestedMicroplanet/JuggernautMicroPlanetName"
+    ],
+    "惊惧异融胞群恐鸟": [
+      "Deimos Swarm Mutalist Moa",
+      "惊惧异融胞群恐鸟",
+      "火衛二異融胞群恐鳥",
+      "InfestedMicroplanet/NaniteCloudBipedMicroPlanetName"
+    ],
+    "惊惧异融运输者鱼鹰": [
+      "Deimos Mutalist Osprey Carrier",
+      "惊惧异融运输者鱼鹰",
+      "火衛二異融運輸者魚鷹",
+      "InfestedMicroplanet/CellCarrierDroneMicroPlanetName"
+    ],
+    "惊惧疾冲者": [
+      "Deimos Charger",
+      "惊惧疾冲者",
+      "火衛二疾衝者",
+      "InfestedMicroplanet/QuadrupedMicroPlanetName"
+    ],
+    "惊惧病变虫母": [
+      "Deimos Brood Mother",
+      "惊惧病变虫母",
+      "火衛二病變蟲母",
+      "InfestedMicroplanet/DiseasedAncientMicroPlanetName"
+    ],
+    "惊惧肉碾王虫": [
+      "Deimos Carnis Rex",
+      "惊惧肉碾王虫",
+      "火衛二帝王嗜肉者",
+      "InfestedMicroplanet/AshenBigAgentName"
+    ],
+    "惊惧肉碾虫": [
+      "Deimos Carnis",
+      "惊惧肉碾虫",
+      "火衛二嗜肉者",
+      "InfestedMicroplanet/AshenAgentName"
+    ],
+    "惊惧蛇毒异融体": [
+      "Deimos Venin Mutalist",
+      "惊惧蛇毒异融体",
+      "火衛二蛇毒異融體",
+      "InfestedMicroplanet/InfestedAttackDroneMicroPlanetName"
+    ],
+    "惊惧远古治愈者": [
+      "Deimos Ancient Healer",
+      "惊惧远古治愈者",
+      "火衛二遠古治癒者",
+      "InfestedMicroplanet/HealingAncientMicroPlanetName"
+    ],
+    "惊惧重岩王者": [
+      "Deimos Saxum Rex",
+      "惊惧重岩王者",
+      "火衛二帝王岩者",
+      "InfestedMicroplanet/DeimosAssassinationTargetFemurName"
+    ],
+    "惊惧重岩者": [
+      "Deimos Saxum",
+      "惊惧重岩者",
+      "火衛二岩者",
+      "InfestedMicroplanet/InfestedFemurAgentName"
+    ],
+    "惊惧鞭击奔跳者": [
+      "Deimos Leaping Thrasher",
+      "惊惧鞭击奔跳者",
+      "火衛二撐跳鞭打者",
+      "InfestedMicroplanet/AncientTankMicroPlanetName"
+    ],
+    "感应调整者": [
+      "Sensor Regulator",
+      "感应调整者",
+      "感應調整者",
+      "Game/SensorRegulatorName"
+    ],
+    "感染恶鬼": [
+      "Infested Oni",
+      "感染恶鬼",
+      "感染厲鬼",
+      "FiveFates/InfestedOniAgentName"
+    ],
+    "感染者冲锋艇": [
+      "Infested Ramsled",
+      "感染者冲锋艇",
+      "Infested 攻船橇",
+      "JadeShadowsPart2Mission/JS2MInfestedRamsled"
+    ],
+    "成年囊": [
+      "Mature Membroid",
+      "成年囊",
+      "成年膜囊",
+      "SentientDevourer/SentientLootCrateRare"
+    ],
+    "成年囊 (Level 0 - 50)": [
+      "Mature Membroid (Level 0 - 50)",
+      "成年囊 · 0–50 级",
+      "成年膜囊 · 0–50 級",
+      "SentientDevourer/SentientLootCrateRare"
+    ],
+    "成年囊 (Level 51 - 75)": [
+      "Mature Membroid (Level 51 - 75)",
+      "成年囊 · 51–75 级",
+      "成年膜囊 · 51–75 級",
+      "SentientDevourer/SentientLootCrateRare"
+    ],
+    "成年囊 (Level 76 - 100)": [
+      "Mature Membroid (Level 76 - 100)",
+      "成年囊 · 76–100 级",
+      "成年膜囊 · 76–100 級",
+      "SentientDevourer/SentientLootCrateRare"
+    ],
+    "打磨过的储存箱": [
+      "Polished Storage Crate",
+      "打磨过的储存箱",
+      "拋光的儲存箱",
+      "Scans/FortressLootCrateUncommon"
+    ],
+    "打磨过的存储容器": [
+      "Polished Storage Container",
+      "打磨过的存储容器",
+      "拋光的儲存容器",
+      "Scans/FortressLootCrateCommon"
+    ],
+    "执法员": [
+      "Bailiff",
+      "执法员",
+      "執法員",
+      "Game/GrineerChargerName"
+    ],
+    "技工": [
+      "Artificer",
+      "技工",
+      "技工",
+      "Game/GrineerArtificer"
+    ],
+    "投石断肢": [
+      "Hurling Fragment",
+      "投石断肢",
+      "碎役投手",
+      "EntratiLab/EntratiGeneral/ThrowingArmCrawlerName"
+    ],
+    "折磨": [
+      "Torment",
+      "折磨",
+      "折磨",
+      "Game/ControlAcolyte"
+    ],
+    "折磨 (Level 0 - 100)": [
+      "Torment (Level 0 - 100)",
+      "折磨 · 0–100 级",
+      "折磨 · 0–100 級",
+      "Game/ControlAcolyte"
+    ],
+    "护盾恶徒轻型艇": [
+      "Shield-Hellion Dargyn",
+      "护盾恶徒轻型艇",
+      "護盾惡徒輕型艇",
+      "Game/GrineerMissileShieldSkiffName"
+    ],
+    "护盾无人机": [
+      "Shield Drone",
+      "护盾无人机",
+      "護盾無人機",
+      "NewWar/VesoOspreyShield"
+    ],
+    "护盾轻型艇": [
+      "Shield Dargyn",
+      "护盾轻型艇",
+      "護盾輕型艇",
+      "Game/GrineerShieldSkiffName"
+    ],
+    "护盾鱼鹰": [
+      "Shield Osprey",
+      "护盾鱼鹰",
+      "護盾魚鷹",
+      "Game/ShieldDrone"
+    ],
+    "拉托罗·恩": [
+      "Latrox Une",
+      "拉托罗·恩",
+      "Latrox Une",
+      "Bosses/LatroxUne"
+    ],
+    "接肢宗主": [
+      "The Fragmented Suzerain",
+      "接肢宗主",
+      "碎語霸主",
+      "EntratiLab/EntratiGeneral/OctopedeVariantA"
+    ],
+    "支援无人机": [
+      "Support Drone",
+      "支援无人机",
+      "支援無人機",
+      "TauHighMoon/SupportDroneName"
+    ],
+    "攻击型异融体": [
+      "Attack Mutalist",
+      "攻击型异融体",
+      "攻擊型異融體",
+      "Game/InfestedSpaceAttackDrone"
+    ],
+    "断肢看守": [
+      "The Severed Warden",
+      "断肢看守",
+      "分截監守者",
+      "EntratiLab/EntratiGeneral/SupportTriangleName"
+    ],
+    "断肢空脉": [
+      "The Hollow Vein",
+      "断肢空脉",
+      "空虛經絡",
+      "EntratiLab/EntratiGeneral/SlinkyName"
+    ],
+    "断肢解构者": [
+      "The Anatomizer",
+      "断肢解构者",
+      "剖解者",
+      "EntratiLab/EntratiGeneral/HandBomberName"
+    ],
+    "斯普拉": [
+      "Sprag",
+      "斯普拉",
+      "Sprag",
+      "Bosses/Sprag"
+    ],
+    "无人机枪兵": [
+      "Lancer Dreg",
+      "无人机枪兵",
+      "無人機槍兵",
+      "Game/GrineerLaserDroneName"
+    ],
+    "无赖魅影": [
+      "Knave Specter",
+      "无赖魅影",
+      "無賴魅影",
+      "Enemies/FairyQuestLoki"
+    ],
+    "暴力": [
+      "Violence",
+      "暴力",
+      "暴力",
+      "Game/DuellistAcolyte"
+    ],
+    "暴力 (Level 0 - 100)": [
+      "Violence (Level 0 - 100)",
+      "暴力 · 0–100 级",
+      "暴力 · 0–100 級",
+      "Game/DuellistAcolyte"
+    ],
+    "暴戾弧犬": [
+      "Rogue Arcocanid",
+      "暴戾弧犬",
+      "叛變尖銳犬",
+      "EntratiLab/EntratiGeneral/NecramechMeleeName"
+    ],
+    "暴戾虚空锐将": [
+      "Rogue Voidrig",
+      "暴戾虚空锐将",
+      "叛變虛空魂",
+      "EntratiLab/EntratiGeneral/NecramechVoidRigName"
+    ],
+    "暴戾重型炮兵": [
+      "Rogue Culverin",
+      "暴戾重型炮兵",
+      "叛變蛇銃兵",
+      "EntratiLab/EntratiGeneral/NecramechRangedName"
+    ],
+    "暴戾骨骸寡妇": [
+      "Rogue Bonewidow",
+      "暴戾骨骸寡妇",
+      "叛變骨寡婦",
+      "EntratiLab/EntratiGeneral/NecramechBonewidowName"
+    ],
+    "朔望守护金流恐鸟": [
+      "Syzygy Denial Bursa",
+      "朔望守护金流恐鸟",
+      "蕈菌守護金流恐鳥",
+      "NokkoColony/NokkoInfRiotBipedControlAgent"
+    ],
+    "朔望微螨蛛形机": [
+      "Syzygy Mite Raknoid",
+      "朔望微螨蛛形机",
+      "蕈菌微蟎蛛形機",
+      "NokkoColony/NokkoInfMiniAgent"
+    ],
+    "朔望攻击型无人机": [
+      "Syzygy Attack Drone",
+      "朔望攻击型无人机",
+      "蕈菌攻擊型無人機",
+      "NokkoColony/NokkoInfFlyingAttackAgent"
+    ],
+    "朔望狙击手突击队员": [
+      "Syzygy Sniper Ranger",
+      "朔望狙击手突击队员",
+      "蕈菌狙擊手突擊隊員",
+      "NokkoColony/NokkoInfSniperAgent"
+    ],
+    "朔望监工船员": [
+      "Syzygy Prod Crewman",
+      "朔望监工船员",
+      "蕈菌監工船員",
+      "NokkoColony/NokkoInfSpacemanAgent"
+    ],
+    "朔望轻型掘沟者": [
+      "Syzygy Light Trencher",
+      "朔望轻型掘沟者",
+      "蕈菌輕型掘溝者",
+      "NokkoColony/NokkoInfMeleeHeavyAgent"
+    ],
+    "朔望震荡恐鸟": [
+      "Syzygy Shockwave Moa",
+      "朔望震荡恐鸟",
+      "蕈菌震蕩恐鳥",
+      "NokkoColony/NokkoInfRangedLightAgent"
+    ],
+    "朱诺 锤骨机械师": [
+      "Juno Malleus Machinist",
+      "朱诺 锤骨机械师",
+      "朱諾錘骨機械師",
+      "Enemies/ShipMachinistHammerName"
+    ],
+    "朱诺冷冻光束步枪恐鸟": [
+      "Juno Glaxion Moa",
+      "朱诺冷冻光束步枪恐鸟",
+      "朱諾冷凍光束步槍恐鳥",
+      "Enemies/ShipMoaGlaxionName"
+    ],
+    "朱诺双子炮恐鸟": [
+      "Juno Geminex Moa",
+      "朱诺双子炮恐鸟",
+      "朱諾雙管恐鳥",
+      "Enemies/ShipMoaDualCannonName"
+    ],
+    "朱诺圆盘恐鸟": [
+      "Juno Disc Moa",
+      "朱诺圆盘恐鸟",
+      "朱諾圓盤恐鳥",
+      "Enemies/ShipMoaDiscName"
+    ],
+    "朱诺奥席金属鱼鹰": [
+      "Juno Oxium Osprey",
+      "朱诺奥席金属鱼鹰",
+      "朱諾奧席金屬魚鷹",
+      "Enemies/ShipOspreyOxiumName"
+    ],
+    "朱诺工兵恐鸟": [
+      "Juno Sapper Moa",
+      "朱诺工兵恐鸟",
+      "朱諾工兵恐鳥",
+      "Enemies/AscenionCannonMoaName"
+    ],
+    "朱诺延爆鱼鹰": [
+      "Juno Jactus Osprey",
+      "朱诺延爆鱼鹰",
+      "朱諾擲雷魚鷹",
+      "Enemies/ShipOspreyMineName"
+    ],
+    "朱诺德拉恐鸟": [
+      "Juno Dera Moa",
+      "朱诺德拉恐鸟",
+      "朱諾德拉恐鳥",
+      "Enemies/ShipMoaDeraName"
+    ],
+    "朱诺技工": [
+      "Juno Tech",
+      "朱诺技工",
+      "朱諾技師",
+      "Enemies/ShipCrewmanTechName"
+    ],
+    "朱诺护盾鱼鹰": [
+      "Juno Shield Osprey",
+      "朱诺护盾鱼鹰",
+      "朱諾護盾魚鷹",
+      "Enemies/ShipOspreyShieldName"
+    ],
+    "朱诺滞缓驱逐员": [
+      "Juno Slo Comba",
+      "朱诺滞缓驱逐员",
+      "朱諾滯緩驅逐員",
+      "Enemies/ShipCombaTeslaName"
+    ],
+    "朱诺狙击手船员": [
+      "Juno Sniper Crewman",
+      "朱诺狙击手船员",
+      "朱諾狙擊手船員",
+      "Enemies/ShipCrewmanSniperName"
+    ],
+    "朱诺精英船员": [
+      "Juno Elite Crewman",
+      "朱诺精英船员",
+      "朱諾精英船員",
+      "Enemies/ShipCrewmanEliteName"
+    ],
+    "朱诺船员": [
+      "Juno Crewman",
+      "朱诺船员",
+      "朱諾船員",
+      "Enemies/ShipCrewmanName"
+    ],
+    "朱诺虚无驱逐员": [
+      "Juno Nul Comba",
+      "朱诺虚无驱逐员",
+      "朱諾虛無驅逐員",
+      "Enemies/ShipCombaShieldName"
+    ],
+    "朱诺虚能船员": [
+      "Juno Nullifier Crewman",
+      "朱诺虚能船员",
+      "朱諾虛能船員",
+      "Enemies/ShipCrewmanNullifierName"
+    ],
+    "朱诺衰竭驱逐员": [
+      "Juno Sap Comba",
+      "朱诺衰竭驱逐员",
+      "朱諾衰竭驅逐員",
+      "Enemies/ShipCombaLaserName"
+    ],
+    "朱诺迷雾驱逐员": [
+      "Juno Fog Comba",
+      "朱诺迷雾驱逐员",
+      "朱諾迷霧驅逐員",
+      "Enemies/ShipCombaDetectorName"
+    ],
+    "林地秋沙鸟": [
+      "Woodland Mergoo",
+      "林地秋沙鸟",
+      "林地秋沙鳥",
+      "EidolonPlains/OstronSeaBirdUncommonName"
+    ],
+    "枪兵": [
+      "Lancer",
+      "枪兵",
+      "槍兵",
+      "Game/GrineerLancerRifle"
+    ],
+    "枪兵幸存者": [
+      "Lancer Survivor",
+      "枪兵幸存者",
+      "槍兵倖存者",
+      "InfestedMicroplanet/GrineerRifleSurvivor"
+    ],
+    "核心搬运恶徒": [
+      "Hellion Power Carrier",
+      "核心搬运恶徒",
+      "核心搬運惡徒",
+      "Game/GrineerJetpackCarrierName"
+    ],
+    "格拉努硬币储藏箱": [
+      "Granum Crown Cache",
+      "格拉努硬币储藏箱",
+      "Granum 冠幣儲藏箱",
+      "Equipment/GreedTokenBlueContainer"
+    ],
+    "桑明英择谛宝匣": [
+      "Thalmin Entrati Coffer",
+      "桑明英择谛宝匣",
+      "多明源拓氏秘匣",
+      "Entrati/EntratiLabLootCrateUltraRare"
+    ],
+    "欧格玛": [
+      "Ogma",
+      "欧格玛",
+      "歐格瑪",
+      "Game/GrineerCombatPodName"
+    ],
+    "武装使": [
+      "Battalyst",
+      "武装使",
+      "武裝使",
+      "Game/SentientTrooperName"
+    ],
+    "死亡角斗场直播者": [
+      "Rathuum Broadcaster",
+      "死亡角斗场直播者",
+      "Rathuum 直播者",
+      "Game/VideoDroneName"
+    ],
+    "毒化者": [
+      "Nox",
+      "毒化者",
+      "毒命者",
+      "Game/ChemStrikeNox"
+    ],
+    "气雾 生物工程师": [
+      "Vapos Bioengineer",
+      "气雾 生物工程师",
+      "氣霧生物工程師",
+      "CorpusGasCity/GasScientistName"
+    ],
+    "气雾基蚀鱼鹰": [
+      "Vapos Sapping Osprey",
+      "气雾基蚀鱼鹰",
+      "氣霧基蝕魚鷹",
+      "CorpusGasCity/GasDiscDroneName"
+    ],
+    "气雾天鹰": [
+      "Vapos Aquila",
+      "气雾天鹰",
+      "氣霧天鷹",
+      "CorpusGasCity/SpaceFighterLaserHunterShipAvatar"
+    ],
+    "气雾奥席金属鱼鹰": [
+      "Vapos Oxium Osprey",
+      "气雾奥席金属鱼鹰",
+      "氣霧奧席金屬魚鷹",
+      "CorpusGasCity/GasSuicideDroneName"
+    ],
+    "气雾德特昂突击队员": [
+      "Vapos Detron Ranger",
+      "气雾德特昂突击队员",
+      "氣霧德特昂突擊隊員",
+      "CorpusGasCity/GasFlyingShotgunSpacemanName"
+    ],
+    "气雾德特昂船员": [
+      "Vapos Detron Crewman",
+      "气雾德特昂船员",
+      "氣霧德特昂船員",
+      "CorpusGasCity/GasShotgunName"
+    ],
+    "气雾恐鸟": [
+      "Vapos Moa",
+      "气雾恐鸟",
+      "氣霧恐鳥",
+      "CorpusGasCity/GasLaserBipedName"
+    ],
+    "气雾技师": [
+      "Vapos Tech",
+      "气雾技师",
+      "氣霧技師",
+      "CorpusGasCity/GasDeployableName"
+    ],
+    "气雾技师突击队员": [
+      "Vapos Tech Ranger",
+      "气雾技师突击队员",
+      "氣霧技師突擊隊員",
+      "CorpusGasCity/GasFlyingDeployableSpacemanName"
+    ],
+    "气雾护盾鱼鹰": [
+      "Vapos Shield Osprey",
+      "气雾护盾鱼鹰",
+      "氣霧護盾魚鷹",
+      "CorpusGasCity/GasShieldDroneName"
+    ],
+    "气雾狙击手突击队员": [
+      "Vapos Sniper Ranger",
+      "气雾狙击手突击队员",
+      "氣霧狙擊手突擊隊員",
+      "CorpusGasCity/GasFlyingSniperSpacemanName"
+    ],
+    "气雾狙击手船员": [
+      "Vapos Sniper Crewman",
+      "气雾狙击手船员",
+      "氣霧狙擊手船員",
+      "CorpusGasCity/GasSniperName"
+    ],
+    "气雾监工船员": [
+      "Vapos Prod Crewman",
+      "气雾监工船员",
+      "氣霧監工船員",
+      "CorpusGasCity/GasMeleeName"
+    ],
+    "气雾磁轨炮恐鸟": [
+      "Vapos Railgun Moa",
+      "气雾磁轨炮恐鸟",
+      "氣霧磁軌炮恐鳥",
+      "CorpusGasCity/GasRailgunMoaName"
+    ],
+    "气雾精英突击队员": [
+      "Vapos Elite Ranger",
+      "气雾精英突击队员",
+      "氣霧精英突擊隊員",
+      "CorpusGasCity/GasFlyingEliteSpacemanName"
+    ],
+    "气雾精英船员": [
+      "Vapos Elite Crewman",
+      "气雾精英船员",
+      "氣霧精英船員",
+      "CorpusGasCity/GasEliteName"
+    ],
+    "气雾船员": [
+      "Vapos Crewman",
+      "气雾船员",
+      "氣霧船員",
+      "CorpusGasCity/GasRifleName"
+    ],
+    "气雾虚能突击队员": [
+      "Vapos Nullifier Ranger",
+      "气雾虚能突击队员",
+      "氣霧虛能突擊隊員",
+      "CorpusGasCity/GasFlyingNullifySpacemanName"
+    ],
+    "气雾虚能船员": [
+      "Vapos Nullifier",
+      "气雾虚能船员",
+      "氣霧虛能船員",
+      "CorpusGasCity/GasNullifyName"
+    ],
+    "气雾融合恐鸟": [
+      "Vapos Fusion Moa",
+      "气雾融合恐鸟",
+      "氣霧融合恐鳥",
+      "CorpusGasCity/GasSuperMoaName"
+    ],
+    "气雾逆进恐鸟": [
+      "Vapos Anti Moa",
+      "气雾逆进恐鸟",
+      "氣霧逆進恐鳥",
+      "CorpusGasCity/GasLaserDiscMoaName"
+    ],
+    "气雾震荡恐鸟": [
+      "Vapos Shockwave Moa",
+      "气雾震荡恐鸟",
+      "氣霧震蕩恐鳥",
+      "CorpusGasCity/GasShockwaveBipedName"
+    ],
+    "水雷无人机": [
+      "Sikula",
+      "水雷无人机",
+      "水雷無人機",
+      "Game/WaterMineDroneName"
+    ],
+    "永冻副官": [
+      "Optio",
+      "永冻副官",
+      "強凍副長",
+      "CorpusRailjack/CrpAdmiralOneAvatarName"
+    ],
+    "污沼派医疗兵": [
+      "Sump Feldsher",
+      "污沼派医疗兵",
+      "合污流戰地醫護兵",
+      "TauHighMoon/MedicName"
+    ],
+    "污沼派弓箭手": [
+      "Sump Arcus",
+      "污沼派弓箭手",
+      "合污流箭手",
+      "TauHighMoon/LustratusName"
+    ],
+    "污沼派掠夺者": [
+      "Sump Marauder",
+      "污沼派掠夺者",
+      "合污流掠奪者",
+      "TauHighMoon/HammerLeapName"
+    ],
+    "污沼派掷弹兵": [
+      "Sump Grenadier",
+      "污沼派掷弹兵",
+      "合污流擲彈兵",
+      "TauHighMoon/MountedBomberName"
+    ],
+    "污沼派枪手": [
+      "Sump Breachgunner",
+      "污沼派枪手",
+      "合污流重槍兵",
+      "TauHighMoon/HeavyArchName"
+    ],
+    "污沼派武士": [
+      "Sump Bushi",
+      "污沼派武士",
+      "合污流武士",
+      "TauHighMoon/SwordsmanFName"
+    ],
+    "污沼派沙潜兵": [
+      "Sump Sandstalker",
+      "污沼派沙潜兵",
+      "合污流沙行者",
+      "TauHighMoon/NinjaName"
+    ],
+    "污沼派流镝骑兵": [
+      "Sump Yabusame",
+      "污沼派流镝骑兵",
+      "合污流流鏑馬",
+      "TauHighMoon/RangedMountedName"
+    ],
+    "污沼派燧发枪兵": [
+      "Sump Fusilier",
+      "污沼派燧发枪兵",
+      "合污流燧槍兵",
+      "TauHighMoon/ArcherName"
+    ],
+    "污沼派绑架者": [
+      "Sump Captor",
+      "污沼派绑架者",
+      "合污流俘獲者",
+      "TauHighMoon/AbductorName"
+    ],
+    "污沼派血眼兵": [
+      "Sump Bloodeye",
+      "污沼派血眼兵",
+      "合污流血瞳",
+      "TauHighMoon/SniperName"
+    ],
+    "污沼派重骑兵": [
+      "Sump Cataphract",
+      "污沼派重骑兵",
+      "合污流重騎兵",
+      "TauHighMoon/MountedKnockbackName"
+    ],
+    "沃尔上尉": [
+      "Captain Vor",
+      "沃尔上尉",
+      "Vor 上尉",
+      "Bosses/BossCaptainVor"
+    ],
+    "沃拉圆盘恐鸟": [
+      "Vorac Disc Moa",
+      "沃拉圆盘恐鸟",
+      "沃瓦圓盤恐鳥",
+      "CorpusRailjack/PlutoCrpCrewDiscBiped"
+    ],
+    "沃拉威击者": [
+      "Vorac Vambac",
+      "沃拉威击者",
+      "沃瓦範爆士",
+      "CorpusRailjack/PlutoBoardingRifleSpaceman"
+    ],
+    "沃拉工程师": [
+      "Vorac Engineer",
+      "沃拉工程师",
+      "沃瓦工程師",
+      "CorpusRailjack/PlutoCrpTechEngineer"
+    ],
+    "沃拉德特昂船员": [
+      "Vorac Detron Crewman",
+      "沃拉德特昂船员",
+      "沃瓦德特昂船員",
+      "CorpusRailjack/PlutoCrpCrewShotgun"
+    ],
+    "沃拉恐鸟": [
+      "Vorac Moa",
+      "沃拉恐鸟",
+      "沃瓦恐鳥",
+      "CorpusRailjack/PlutoCrpCrewCannonBiped"
+    ],
+    "沃拉战舰": [
+      "Vorac Crewship",
+      "沃拉战舰",
+      "沃瓦戰艦",
+      "Railjack/CorpusCrewshipNameVariantC"
+    ],
+    "沃拉战舰 (Level 0 - 70)": [
+      "Vorac Crewship (Level 0 - 70)",
+      "沃拉战舰 · 0–70 级",
+      "沃瓦戰艦 · 0–70 級",
+      "Railjack/CorpusCrewshipNameVariantC"
+    ],
+    "沃拉战舰 (Level 71 - 100)": [
+      "Vorac Crewship (Level 71 - 100)",
+      "沃拉战舰 · 71–100 级",
+      "沃瓦戰艦 · 71–100 級",
+      "Railjack/CorpusCrewshipNameVariantC"
+    ],
+    "沃拉技工": [
+      "Vorac Tech",
+      "沃拉技工",
+      "沃瓦技師",
+      "CorpusRailjack/PlutoCrpTechDeployable"
+    ],
+    "沃拉护盾鱼鹰": [
+      "Vorac Shield Osprey",
+      "沃拉护盾鱼鹰",
+      "沃瓦護盾魚鷹",
+      "CorpusRailjack/PlutoCrpCrewShieldDrone"
+    ],
+    "沃拉撕裂者": [
+      "Vorac Numon",
+      "沃拉撕裂者",
+      "沃瓦怒猛士",
+      "CorpusRailjack/PlutoBoardingShotgunSpaceman"
+    ],
+    "沃拉旋织战机": [
+      "Vorac Weaver",
+      "沃拉旋织战机",
+      "沃瓦穿插號",
+      "Railjack/CorpusFighterPlutoPlasmaName"
+    ],
+    "沃拉狂暴者": [
+      "Vorac Zerca",
+      "沃拉狂暴者",
+      "沃瓦砸砍士",
+      "CorpusRailjack/PlutoBoardingMeleeSpaceman"
+    ],
+    "沃拉磁轨炮恐鸟": [
+      "Vorac Railgun Moa",
+      "沃拉磁轨炮恐鸟",
+      "沃瓦磁軌炮恐鳥",
+      "CorpusRailjack/PlutoCrpRJRailgunBiped"
+    ],
+    "沃拉神锋战机": [
+      "Vorac Gox",
+      "沃拉神锋战机",
+      "沃瓦高克司號",
+      "Railjack/CorpusFighterPlutoGoxName"
+    ],
+    "沃拉突击船员": [
+      "Vorac Ranger Crewman",
+      "沃拉突击船员",
+      "沃瓦突擊船員",
+      "CorpusRailjack/PlutoCorpusRailjackFlyingSpaceman"
+    ],
+    "沃拉精英船员": [
+      "Vorac Elite Crewman",
+      "沃拉精英船员",
+      "沃瓦精英船員",
+      "CorpusRailjack/PlutoCrpCrewElite"
+    ],
+    "沃拉船员": [
+      "Vorac Crewman",
+      "沃拉船员",
+      "沃瓦船員",
+      "CorpusRailjack/PlutoCrpCrewRifle"
+    ],
+    "沃拉虚能船员": [
+      "Vorac Nullifier Crewman",
+      "沃拉虚能船员",
+      "沃瓦虛能船員",
+      "CorpusRailjack/CrpCrewNullifierAgentPlutoName"
+    ],
+    "沃拉蛇妖战机": [
+      "Vorac Basilisk",
+      "沃拉蛇妖战机",
+      "沃瓦蛇蜥號",
+      "Railjack/CorpusFighterPlutoChargeName"
+    ],
+    "沃拉诡计之刃船员": [
+      "Vorac Stropha Crewman",
+      "沃拉诡计之刃船员",
+      "沃瓦詭詐鋒刃船員",
+      "CorpusRailjack/PlutoCrpCrewMelee"
+    ],
+    "沃拉震荡恐鸟": [
+      "Vorac Shockwave Moa",
+      "沃拉震荡恐鸟",
+      "沃瓦震蕩恐鳥",
+      "CorpusRailjack/PlutoCrpRailjackShockwaveBiped"
+    ],
+    "沃拉飞行员": [
+      "Vorac Pilot",
+      "沃拉飞行员",
+      "沃瓦駕駛員",
+      "CorpusRailjack/PlutoCrpCrewshipCaptain"
+    ],
+    "沃拉鹰掠战机": [
+      "Vorac Harpi",
+      "沃拉鹰掠战机",
+      "沃瓦潑鷹號",
+      "Railjack/CorpusFighterPlutoLaserName"
+    ],
+    "沙暴指挥官": [
+      "Sandstorm Commander",
+      "沙暴指挥官",
+      "沙暴指揮官",
+      "TauHighMoon/CommanderName"
+    ],
+    "沙漠屠夫": [
+      "Arid Butcher",
+      "沙漠屠夫",
+      "沙漠屠夫",
+      "Game/GrineerBladeSawmanDesert"
+    ],
+    "沙漠开膛者": [
+      "Arid Eviscerator",
+      "沙漠开膛者",
+      "沙漠開膛者",
+      "Game/GrineerEvisceratorLancerDesert"
+    ],
+    "沙漠恶徒": [
+      "Arid Hellion",
+      "沙漠恶徒",
+      "沙漠惡徒",
+      "Game/GrineerJetpackMarineDesert"
+    ],
+    "沙漠枪兵": [
+      "Arid Lancer",
+      "沙漠枪兵",
+      "沙漠槍兵",
+      "Game/GrineerRifleLancerDesert"
+    ],
+    "沙漠追踪者": [
+      "Arid Seeker",
+      "沙漠追踪者",
+      "沙漠追蹤者",
+      "Game/GrineerMarinePistolDesert"
+    ],
+    "沙漠重型机枪手": [
+      "Arid Heavy Gunner",
+      "沙漠重型机枪手",
+      "沙漠重型機槍兵",
+      "Game/GrineerBombardMinigunDesert"
+    ],
+    "沙漠骑兵": [
+      "Arid Trooper",
+      "沙漠骑兵",
+      "沙漠騎兵",
+      "Game/GrineerShotgunLancerDesert"
+    ],
+    "沿海秋沙鸟": [
+      "Coastal Mergoo",
+      "沿海秋沙鸟",
+      "沿海秋沙鳥",
+      "EidolonPlains/OstronSeaBirdCommonName"
+    ],
+    "泰尔·雷工": [
+      "Tyl Regor",
+      "泰尔·雷工",
+      "Tyl Regor",
+      "Bosses/BossTylRegor"
+    ],
+    "泰洛保障鱼鹰": [
+      "Taro Secura Osprey",
+      "泰洛保障鱼鹰",
+      "塔諾保障魚鷹",
+      "CorpusRailjack/JammingDroneName"
+    ],
+    "泰洛圆盘恐鸟": [
+      "Taro Disc Moa",
+      "泰洛圆盘恐鸟",
+      "塔諾圓盤恐鳥",
+      "CorpusRailjack/CrpCrewDiscBipedAgentName"
+    ],
+    "泰洛威击者": [
+      "Taro Vambac",
+      "泰洛威击者",
+      "塔諾範爆士",
+      "CorpusRailjack/CrpBoardingRifleSpacemanAgentName"
+    ],
+    "泰洛工程师": [
+      "Taro Engineer",
+      "泰洛工程师",
+      "塔諾工程師",
+      "CorpusRailjack/CrpTechEngineerName"
+    ],
+    "泰洛德特昂船员": [
+      "Taro Detron Crewman",
+      "泰洛德特昂船员",
+      "塔諾德特昂船員",
+      "CorpusRailjack/CrpCrewShotgunAgentName"
+    ],
+    "泰洛恐鸟": [
+      "Taro Moa",
+      "泰洛恐鸟",
+      "塔諾恐鳥",
+      "CorpusRailjack/CrpCrewCannonBipedAgentName"
+    ],
+    "泰洛战舰": [
+      "Taro Crewship",
+      "泰洛战舰",
+      "塔諾戰艦",
+      "Railjack/CorpusCrewshipNameVariantA"
+    ],
+    "泰洛战舰 (Level 0 - 50)": [
+      "Taro Crewship (Level 0 - 50)",
+      "泰洛战舰 · 0–50 级",
+      "塔諾戰艦 · 0–50 級",
+      "Railjack/CorpusCrewshipNameVariantA"
+    ],
+    "泰洛战舰 (Level 51 - 100)": [
+      "Taro Crewship (Level 51 - 100)",
+      "泰洛战舰 · 51–100 级",
+      "塔諾戰艦 · 51–100 級",
+      "Railjack/CorpusCrewshipNameVariantA"
+    ],
+    "泰洛技师": [
+      "Taro Tech",
+      "泰洛技师",
+      "塔諾技師",
+      "CorpusRailjack/CrpRailjackTechName"
+    ],
+    "泰洛护盾鱼鹰": [
+      "Taro Shield Osprey",
+      "泰洛护盾鱼鹰",
+      "塔諾護盾魚鷹",
+      "CorpusRailjack/CrpCrewShieldDroneName"
+    ],
+    "泰洛撕裂者": [
+      "Taro Numon",
+      "泰洛撕裂者",
+      "塔諾怒猛士",
+      "CorpusRailjack/CrpBoardingShotgunSpacemanAgentName"
+    ],
+    "泰洛旋织战机": [
+      "Taro Weaver",
+      "泰洛旋织战机",
+      "塔諾穿插號",
+      "Railjack/CorpusFighterPlasmaName"
+    ],
+    "泰洛狂暴者": [
+      "Taro Zerca",
+      "泰洛狂暴者",
+      "塔諾砸砍士",
+      "CorpusRailjack/CrpBoardingMeleeSpacemanAgentName"
+    ],
+    "泰洛磁轨炮恐鸟": [
+      "Taro Railgun Moa",
+      "泰洛磁轨炮恐鸟",
+      "塔諾磁軌炮恐鳥",
+      "CorpusRailjack/CrpCrewRailgunBipedAgentName"
+    ],
+    "泰洛神锋战机": [
+      "Taro Gox",
+      "泰洛神锋战机",
+      "塔諾高克司號",
+      "Railjack/CorpusFighterGoxName"
+    ],
+    "泰洛突击船员": [
+      "Taro Ranger Crewman",
+      "泰洛突击船员",
+      "塔諾突擊船員",
+      "CorpusRailjack/CorpusRailjackFlyingSpacemanName"
+    ],
+    "泰洛精英船员": [
+      "Taro Elite Crewman",
+      "泰洛精英船员",
+      "塔諾精英船員",
+      "CorpusRailjack/CrpCrewEliteAgentName"
+    ],
+    "泰洛船员": [
+      "Taro Crewman",
+      "泰洛船员",
+      "塔諾船員",
+      "CorpusRailjack/CrpCrewRifleAgentName"
+    ],
+    "泰洛虚能船员": [
+      "Taro Nullifier Crewman",
+      "泰洛虚能船员",
+      "塔諾虛能船員",
+      "CorpusRailjack/CrpCrewNullifierAgentName"
+    ],
+    "泰洛蛇妖战机": [
+      "Taro Basilisk",
+      "泰洛蛇妖战机",
+      "塔諾蛇蜥號",
+      "Railjack/CorpusFighterChargeName"
+    ],
+    "泰洛诡计之刃船员": [
+      "Taro Stropha Crewman",
+      "泰洛诡计之刃船员",
+      "塔諾詭詐鋒刃船員",
+      "CorpusRailjack/CrpCrewMeleeAgentName"
+    ],
+    "泰洛震荡恐鸟": [
+      "Taro Shockwave Moa",
+      "泰洛震荡恐鸟",
+      "塔諾震蕩恐鳥",
+      "CorpusRailjack/CrpCrewShockwaveBipedAgentName"
+    ],
+    "泰洛飞行员": [
+      "Taro Pilot",
+      "泰洛飞行员",
+      "塔諾駕駛員",
+      "CorpusRailjack/CrpCrewshipCaptainName"
+    ],
+    "泰洛鹰掠战机": [
+      "Taro Harpi",
+      "泰洛鹰掠战机",
+      "塔諾潑鷹號",
+      "Railjack/CorpusFighterLaserName"
+    ],
+    "活体解剖主管": [
+      "Vivisect Director",
+      "活体解剖主管",
+      "活體解剖總監",
+      "SolarisVenus/VenusCommanderGreenName"
+    ],
+    "测试恐鸟": [
+      "Test Moa",
+      "测试恐鸟",
+      "測試恐鳥",
+      "Enemies/TargetTestMoaName"
+    ],
+    "海军陆战队中士": [
+      "The Sergeant",
+      "海军陆战队中士",
+      "海軍陸戰隊中士",
+      "Bosses/BossSeargentNefAnyo"
+    ],
+    "深空先驱战机": [
+      "Kosma Outrider",
+      "深空先驱战机",
+      "寰宇先驅偵查機",
+      "Railjack/GrineerFighterOutriderName"
+    ],
+    "深空冲锋艇": [
+      "Kosma Ramsled",
+      "深空冲锋艇",
+      "寰宇攻船橇",
+      "Railjack/GrineerRamsledName"
+    ],
+    "深空切割战机": [
+      "Kosma Cutter",
+      "深空切割战机",
+      "寰宇截擊號",
+      "Railjack/GrineerFighterRagerName"
+    ],
+    "深空屠夫": [
+      "Kosma Butcher",
+      "深空屠夫",
+      "寰宇屠夫",
+      "Railjack/GrineerCrewButcherName"
+    ],
+    "深空开膛者": [
+      "Kosma Eviscerator",
+      "深空开膛者",
+      "寰宇開膛者",
+      "Railjack/GrineerCrewEvisceratorName"
+    ],
+    "深空强袭切割者": [
+      "Kosma Raider Carver",
+      "深空强袭切割者",
+      "寰宇突襲斬肉者",
+      "Railjack/GrineerBoardingMeleeName"
+    ],
+    "深空强袭开膛者": [
+      "Kosma Raider Eviscerator",
+      "深空强袭开膛者",
+      "寰宇突襲開膛者",
+      "Railjack/GrineerBoardingShotgunName"
+    ],
+    "深空强袭者": [
+      "Kosma Raider",
+      "深空强袭者",
+      "寰宇突擊者",
+      "Railjack/GrineerBoardingDemoName"
+    ],
+    "深空怒焚镇压者": [
+      "Kosma Supressor",
+      "深空怒焚镇压者",
+      "寰宇鎮壓者",
+      "Railjack/GrineerCrewScorchName"
+    ],
+    "深空战术战机": [
+      "Kosma Taktis",
+      "深空战术战机",
+      "寰宇戰略號",
+      "Railjack/GrineerFighterDredgerName"
+    ],
+    "深空滚子哨兵": [
+      "Kosma Roller Sentry",
+      "深空滚子哨兵",
+      "寰宇滾子哨兵",
+      "Railjack/GrnSentryName"
+    ],
+    "深空精英枪兵": [
+      "Kosma Elite Lancer",
+      "深空精英枪兵",
+      "寰宇菁英槍兵",
+      "Railjack/GrineerCrewEliteLancerName"
+    ],
+    "深空高克斯塔军官": [
+      "Kosma Gokstad Officer",
+      "深空高克斯塔军官",
+      "寰宇高克斯塔軍官",
+      "Railjack/GrineerCaptainName"
+    ],
+    "深空高克斯塔战舰 (Level 0 - 50)": [
+      "Kosma Gokstad Crewship (Level 0 - 50)",
+      "深空高克斯塔战舰 · 0–50 级",
+      "寰宇高克斯塔戰艦 · 0–50 級",
+      "Railjack/GrineerCrewshipName"
+    ],
+    "深空高克斯塔战舰 (Level 51 - 100)": [
+      "Kosma Gokstad Crewship (Level 51 - 100)",
+      "深空高克斯塔战舰 · 51–100 级",
+      "寰宇高克斯塔戰艦 · 51–100 級",
+      "Railjack/GrineerCrewshipName"
+    ],
+    "深空高克斯塔飞行员": [
+      "Kosma Gokstad Pilot",
+      "深空高克斯塔飞行员",
+      "寰宇高克斯塔駕駛員",
+      "Railjack/GrineerPilotName"
+    ],
+    "深空高炮战机": [
+      "Kosma Flak",
+      "深空高炮战机",
+      "寰宇轟擊號",
+      "Railjack/GrineerFighterBrutalistName"
+    ],
+    "清道夫无人机": [
+      "Scavenger Drone",
+      "清道夫无人机",
+      "清道夫無人機",
+      "Game/ScavengerDroneName"
+    ],
+    "游荡秃鹰": [
+      "Rogue Condroc",
+      "游荡秃鹰",
+      "遊蕩禿鷹",
+      "EidolonPlains/CondrocUncommonName"
+    ],
+    "溺亡党打手": [
+      "Drowner Soldato",
+      "溺亡帮打手",
+      "沉溺幫圍事",
+      "TauMafia/TscSoldatoName"
+    ],
+    "溺亡党搬投使": [
+      "Drowner Stevidact",
+      "溺亡帮搬投使",
+      "沉溺幫裝卸使",
+      "TauMafia/TscLobalystName"
+    ],
+    "溺亡党狂战使": [
+      "Drowner Brachiolyst",
+      "溺亡帮狂战使",
+      "沉溺幫臂力使",
+      "TauMafia/TscBrachiolystName"
+    ],
+    "溺亡党空飞旋": [
+      "Drowner Aerospira",
+      "溺亡帮空飞旋",
+      "沉溺幫翱空旋",
+      "TauMafia/TscAerolystCName"
+    ],
+    "溺亡党空飞球": [
+      "Drowner Aeroglabe",
+      "溺亡帮空飞球",
+      "沉溺幫翱空球",
+      "TauMafia/TscAerolystBName"
+    ],
+    "溺亡党空飞翼": [
+      "Drowner Aerofolis",
+      "溺亡帮空飞翼",
+      "沉溺幫翱空翼",
+      "TauMafia/TscAerolystAName"
+    ],
+    "溺亡党线轴使": [
+      "Drowner Clotholyst",
+      "溺亡帮线轴使",
+      "沉溺幫線軸使",
+      "TauMafia/TscClotholystName"
+    ],
+    "溺亡党翠莺": [
+      "Drowner Alkonost",
+      "溺亡帮翠莺",
+      "沉溺幫翠鳶",
+      "TauMafia/TscAlkonostName"
+    ],
+    "溺亡党蛛行使": [
+      "Drowner Raknolyst",
+      "溺亡帮蛛行使",
+      "沉溺幫蛛形使",
+      "TauMafia/TscRaknolystName"
+    ],
+    "滚子": [
+      "Roller",
+      "滚子",
+      "滾子",
+      "Game/GrineerRollingDrone"
+    ],
+    "滚子哨兵": [
+      "Roller Sentry",
+      "滚子哨兵",
+      "滾子哨兵",
+      "Game/GrineerRollingTurret"
+    ],
+    "滞缓扰敌员": [
+      "Slo Scrambus",
+      "滞缓扰敌员",
+      "滯緩擾敵員",
+      "Game/ModCorpMobilitySkate"
+    ],
+    "滞缓无人机": [
+      "Temporal Dreg",
+      "滞缓无人机",
+      "滯緩無人機",
+      "Game/GrineerStasisDroneName"
+    ],
+    "滞缓驱逐员": [
+      "Slo Comba",
+      "滞缓驱逐员",
+      "滯緩驅逐員",
+      "Game/ModCorpMobility"
+    ],
+    "满是沙尘的储存箱": [
+      "Dusty Storage Crate",
+      "满是沙尘的储存箱",
+      "滿是沙塵的儲存箱",
+      "Game/MediumLootCrateCmpB"
+    ],
+    "满是沙尘的存储容器": [
+      "Dusty Storage Container",
+      "满是沙尘的存储容器",
+      "滿是沙塵的儲存容器",
+      "Game/MediumLootCrateCmpA"
+    ],
+    "潘塔突击队员": [
+      "Penta Ranger",
+      "潘塔突击队员",
+      "潘塔突擊隊員",
+      "Game/CorpusJetSpaceManTwoName"
+    ],
+    "火焰轰击者": [
+      "Napalm",
+      "火焰轰击者",
+      "火焰轟擊者",
+      "Game/GrineerBombardIncendiary"
+    ],
+    "灰白库阿卡": [
+      "Ashen Kuaka",
+      "灰白库阿卡",
+      "灰白庫阿卡",
+      "EidolonPlains/ForestRodentUncommonName"
+    ],
+    "炉渣翻打鬣狗": [
+      "Cinderthresh Hyena",
+      "炉渣翻打鬣狗",
+      "爐渣翻打鬣狗",
+      "SolarisVenus/VenusHyenaPacer"
+    ],
+    "炮台": [
+      "Turret",
+      "炮台",
+      "炮塔",
+      "Game/PursuitTurretName"
+    ],
+    "炽蛇军剥皮者": [
+      "Scaldra Flayer",
+      "炽蛇军剥皮者",
+      "清剿隊剝皮者",
+      "1999Demo/LasrianButcherName"
+    ],
+    "炽蛇军守卫者": [
+      "Scaldra Barbican",
+      "炽蛇军守卫者",
+      "清剿隊捍禦者",
+      "1999Demo/LasrianShieldLancerName"
+    ],
+    "炽蛇军尖啸者": [
+      "Scaldra Screamer",
+      "炽蛇军尖啸者",
+      "清剿隊嘶吼者",
+      "1999/LasrianChemStrikeNoxDisruptionName"
+    ],
+    "炽蛇军根除者": [
+      "Scaldra Eradicator",
+      "炽蛇军根除者",
+      "清剿隊滅絕者",
+      "1999Demo/LasrianGoonadierName"
+    ],
+    "炽蛇军汽油搬运气球": [
+      "Scaldra Harbinger Gas Carrier",
+      "炽蛇军汽油搬运气球",
+      "清剿隊汽油搬運通報者",
+      "1999PvPvE/PvPvE99AeriaExcavationCarrier"
+    ],
+    "炽蛇军汽油搬运者": [
+      "Scaldra Jaegar Gas Carrier",
+      "炽蛇军汽油搬运者",
+      "清剿隊汽油搬運狩獵者",
+      "1999PvPvE/PvPvE99ExcavationCarrier"
+    ],
+    "炽蛇军献身者": [
+      "Scaldra Dedicant",
+      "炽蛇军献身者",
+      "清剿隊致力者",
+      "1999Demo/LasrianChemStrikeNoxName"
+    ],
+    "炽蛇军神枪手": [
+      "Scaldra Jaeger",
+      "炽蛇军神枪手",
+      "清剿隊狩獵者",
+      "1999Demo/LasrianRifleLancerName"
+    ],
+    "烈焰刀客": [
+      "Flameblade",
+      "烈焰刀客",
+      "烈焰刀客",
+      "Game/GrineerSawmanBlowtorch"
+    ],
+    "烈背鬣狗": [
+      "Rabbleback Hyena",
+      "烈背鬣狗",
+      "烈背鬣狗",
+      "SolarisVenus/VenusHyenaBurner"
+    ],
+    "热力蛛形机": [
+      "Thermic Raknoid",
+      "热力蛛形机",
+      "熱力蛛形機",
+      "SolarisVenus/MicroMoltenSpiderName"
+    ],
+    "热能软泥罐": [
+      "Thermal Sludge Cannister",
+      "热能软泥罐",
+      "熱能軟泥罐",
+      "SolarisVenus/CoolantContainer"
+    ],
+    "焦虑": [
+      "Angst",
+      "焦虑",
+      "焦慮",
+      "Game/BurstCasterAcolyte"
+    ],
+    "焦虑 (Level 0 - 100)": [
+      "Angst (Level 0 - 100)",
+      "焦虑 · 0–100 级",
+      "焦慮 · 0–100 級",
+      "Game/BurstCasterAcolyte"
+    ],
+    "熔岩恐鸟": [
+      "Fusion Moa",
+      "熔岩恐鸟",
+      "熔合恐鳥",
+      "Game/FusionBiped"
+    ],
+    "爆炸奔跑者": [
+      "Volatile Runner",
+      "爆炸奔跑者",
+      "爆炸奔跑者",
+      "Game/InfestedSuicideRunner"
+    ],
+    "爆破使半羊兽": [
+      "Demolyst Satyr",
+      "爆破使半羊兽",
+      "爆破使半羊獸",
+      "CorpusGasCity/AmalgamSatyrBoss"
+    ],
+    "爆破使恐鸟": [
+      "Demolyst Moa",
+      "爆破使恐鸟",
+      "爆破使恐鳥",
+      "CorpusGasCity/AmalgamMoaBoss"
+    ],
+    "爆破使机械师": [
+      "Demolyst Machinist",
+      "爆破使机械师",
+      "爆破使機械師",
+      "CorpusGasCity/AmalgamCarrusPilotBoss"
+    ],
+    "爆破使灵蛙": [
+      "Demolyst Heqet",
+      "爆破使灵蛙",
+      "爆破使靈蛙",
+      "CorpusGasCity/AmalgamCorpusSniperBoss"
+    ],
+    "爆破使鱼鹰": [
+      "Demolyst Osprey",
+      "爆破使鱼鹰",
+      "爆破使魚鷹",
+      "CorpusGasCity/AmalgamOspreyBoss"
+    ],
+    "爆破型吞噬者": [
+      "Demolisher Devourer",
+      "爆破型吞噬者",
+      "爆破型吞噬者",
+      "Enemies/DemoDevourerName"
+    ],
+    "爆破型奔跳者": [
+      "Demolisher Thrasher",
+      "爆破型奔跳者",
+      "爆破型鞭打者",
+      "Enemies/DisruptionInfestedTankName"
+    ],
+    "爆破型巨兽": [
+      "Demolisher Juggernaut",
+      "爆破型巨兽",
+      "爆破型巨獸",
+      "Enemies/DisruptionJuggernautName"
+    ],
+    "爆破型执法员": [
+      "Demolisher Bailiff",
+      "爆破型执法员",
+      "爆破型執法員",
+      "Enemies/DisruptionChargerName"
+    ],
+    "爆破型机械师": [
+      "Demolisher Machinist",
+      "爆破型机械师",
+      "爆破型機械師",
+      "Enemies/DisruptionCarrusPilotName"
+    ],
+    "爆破型毒化者": [
+      "Demolisher Nox",
+      "爆破型毒化者",
+      "爆破型毒命者",
+      "Enemies/DisruptionNoxName"
+    ],
+    "爆破型疾冲者": [
+      "Demolisher Charger",
+      "爆破型疾冲者",
+      "爆破型疾衝者",
+      "Enemies/DisruptionQuadrupedName"
+    ],
+    "爆破型痈裂者": [
+      "Demolisher Boiler",
+      "爆破型痈裂者",
+      "爆破型癰裂者",
+      "Enemies/DisruptionBoilerName"
+    ],
+    "爆破型虚空锐将": [
+      "Demolisher Voidrig",
+      "爆破型虚空锐将",
+      "爆破型虛空魂",
+      "DisruptionMission/VoidRigDemolisher"
+    ],
+    "爆破型赤毒守卫者": [
+      "Demolisher Kuva Guardian",
+      "爆破型赤毒守卫者",
+      "爆破型赤毒守衛者",
+      "Enemies/DisruptionRoyalGuardName"
+    ],
+    "爆破型逆进恐鸟": [
+      "Demolisher Anti Moa",
+      "爆破型逆进恐鸟",
+      "爆破型逆進恐鳥",
+      "Enemies/DisruptionLaserDiscName"
+    ],
+    "爆破型重型机枪手": [
+      "Demolisher Heavy Gunner",
+      "爆破型重型机枪手",
+      "爆破型重型機槍兵",
+      "Enemies/DisruptionMinigunBombardName"
+    ],
+    "爆破型金流恐鸟": [
+      "Demolisher Bursa",
+      "爆破型金流恐鸟",
+      "爆破型金流恐鳥",
+      "Enemies/DisruptionRiotMoaName"
+    ],
+    "爆破型除役者": [
+      "Demolisher Expired",
+      "爆破型除役者",
+      "爆破型除役者",
+      "Enemies/DemoExpiredName"
+    ],
+    "爆破型骨骸寡妇": [
+      "Demolisher Bonewidow",
+      "爆破型骨骸寡妇",
+      "爆破型骨寡婦",
+      "DisruptionMission/BonewidowDemolisher"
+    ],
+    "爆破型鬣狗": [
+      "Demolisher Hyena",
+      "爆破型鬣狗",
+      "爆破型鬣狗",
+      "Enemies/DisruptionHyenaName"
+    ],
+    "爆裂断肢": [
+      "Rupturing Fragment",
+      "爆裂断肢",
+      "碎役爆肢",
+      "EntratiLab/EntratiGeneral/ExplosiveArmCrawlerName"
+    ],
+    "爪喀": [
+      "Drahk",
+      "爪喀",
+      "爪喀",
+      "Game/GrineerKubrowName"
+    ],
+    "爪喀驯兽师": [
+      "Drahk Master",
+      "爪喀驯兽师",
+      "爪喀馴獸師",
+      "Game/GrineerBeastMasterName"
+    ],
+    "爬行者": [
+      "Crawler",
+      "爬行者",
+      "爬行者",
+      "Game/InfestedMeleeCrawler"
+    ],
+    "特殊型线圈滚轮": [
+      "Special Duty Coildrive",
+      "特殊型线圈滚轮",
+      "特殊型線圈滾輪",
+      "SolarisVenus/LoboWheelCarDropshipName"
+    ],
+    "狂战使": [
+      "Brachiolyst",
+      "狂战使",
+      "臂力使",
+      "Enemies/SentientBrachiolystName"
+    ],
+    "狂战使扩散者": [
+      "Brachiolyst Disperser",
+      "狂战使扩散者",
+      "臂力使擴投機",
+      "Enemies/BrachCarrierName"
+    ],
+    "狂热主教": [
+      "Zealoid Prelate",
+      "狂热主教",
+      "狂熱主教",
+      "Enemies/WeaveMutalistName"
+    ],
+    "狂热传令者": [
+      "Zealot Herald",
+      "狂热传令者",
+      "狂熱傳令者",
+      "Enemies/ArloZealotGunName"
+    ],
+    "狂热劝导者": [
+      "Zealot Proselytizer",
+      "狂热劝导者",
+      "狂熱勸導者",
+      "Enemies/ArloZealotDualSwordGunName"
+    ],
+    "狂热施洗者": [
+      "Zealot Baptizer",
+      "狂热施洗者",
+      "狂熱施洗者",
+      "Enemies/ArloZealotSwordName"
+    ],
+    "狂躁 Grineer": [
+      "Grineer Manic",
+      "狂躁 Grineer",
+      "狂躁 Grineer",
+      "Game/ManicGrineerName"
+    ],
+    "狂躁轰击者": [
+      "Manic Bombard",
+      "狂躁轰击者",
+      "狂躁轟擊者",
+      "Game/GrineerManicBombard"
+    ],
+    "狙击手船员": [
+      "Sniper Crewman",
+      "狙击手船员",
+      "狙擊手船員",
+      "Game/SniperSpaceMan"
+    ],
+    "猛禽": [
+      "Raptor",
+      "猛禽",
+      "猛禽",
+      "Game/Raptor"
+    ],
+    "猛禽 Mt": [
+      "Raptor Mt",
+      "猛禽 Mt",
+      "猛禽 Mt",
+      "Game/RaptorCarrier"
+    ],
+    "猛禽 Ns": [
+      "Raptor Ns",
+      "猛禽 Ns",
+      "猛禽 Ns",
+      "Game/RaptorMortar"
+    ],
+    "猛禽 Rv": [
+      "Raptor Rv",
+      "猛禽 Rv",
+      "猛禽 Rv",
+      "Game/RaptorLaser"
+    ],
+    "玛丽·勒鲁": [
+      "Marie Leroux",
+      "玛丽·勒鲁",
+      "瑪麗・勒魯",
+      "1999/MessengerMarieName"
+    ],
+    "璀璨秋沙鸟": [
+      "Splendid Mergoo",
+      "璀璨秋沙鸟",
+      "璀璨秋沙鳥",
+      "EidolonPlains/OstronSeaBirdRareName"
+    ],
+    "生存任务存储容器": [
+      "Survival Storage Container",
+      "生存任务存储容器",
+      "生存任務的儲存容器",
+      "Game/MediumLootCrateSurvival"
+    ],
+    "电击爬行者": [
+      "Electric Crawler",
+      "电击爬行者",
+      "電擊爬行者",
+      "Game/InfestedLightningCrawler"
+    ],
+    "电击疏浚兵": [
+      "Shock Draga",
+      "电击疏浚兵",
+      "電擊疏浚兵",
+      "Game/ShockFrogLancerName"
+    ],
+    "疏浚兵": [
+      "Draga",
+      "疏浚兵",
+      "疏浚兵",
+      "Game/FrogLancerName"
+    ],
+    "疏浚兵长": [
+      "Darek Draga",
+      "疏浚兵长",
+      "疏浚兵長",
+      "Game/InkFrogLancerName"
+    ],
+    "病变虫母": [
+      "Brood Mother",
+      "病变虫母",
+      "病變蟲母",
+      "Game/InfestedAncientDiseased"
+    ],
+    "痈裂者": [
+      "Boiler",
+      "痈裂者",
+      "癰裂者",
+      "Game/InfestedAncientPuss"
+    ],
+    "监工船员": [
+      "Prod Crewman",
+      "监工船员",
+      "監工船員",
+      "Game/MeleeSpaceMan"
+    ],
+    "盲视使者": [
+      "The Unseeing Herald",
+      "盲视使者",
+      "漠視之使",
+      "Isleweaver/DuviriMurmurName"
+    ],
+    "直垂使": [
+      "Ortholyst",
+      "直垂使",
+      "懲戒使",
+      "Enemies/SentientOrtholystName"
+    ],
+    "盾枪兵": [
+      "Shield Lancer",
+      "盾枪兵",
+      "盾槍兵",
+      "Game/GrineerLancerShield"
+    ],
+    "破坏巨人舰队": [
+      "Fomorian Sabotage",
+      "破坏巨人舰队",
+      "破壞巨人艦隊",
+      "Menu/Profile_SabotageEvent"
+    ],
+    "磁轨炮恐鸟": [
+      "Railgun Moa",
+      "磁轨炮恐鸟",
+      "磁軌炮恐鳥",
+      "Game/RailgunBiped"
+    ],
+    "神锋战机": [
+      "Gox",
+      "神锋战机",
+      "高克司號",
+      "Game/CorpusPodName"
+    ],
+    "神锋清道夫": [
+      "Gox Scavenger",
+      "神锋清道夫",
+      "高克司號拾荒機",
+      "CorpusRailjack/SpaceFighterScannerName"
+    ],
+    "禁卫使徒": [
+      "Dax Herald",
+      "禁卫使徒",
+      "禁衛武卒",
+      "Duviri/DaxAshigaruName"
+    ],
+    "禁卫军": [
+      "Guardsman",
+      "禁卫军",
+      "禁衛軍",
+      "EnemyLeaders/ProsecutorGenericName"
+    ],
+    "禁卫剑士": [
+      "Dax Gladius",
+      "禁卫剑士",
+      "禁衛劍客",
+      "Duviri/DuviriDaxMeleeName"
+    ],
+    "禁卫弓箭手": [
+      "Dax Arcus",
+      "禁卫弓箭手",
+      "禁衛箭手",
+      "Duviri/DuviriDaxRangedName"
+    ],
+    "禁卫重锤者": [
+      "Dax Malleus",
+      "禁卫重锤者",
+      "禁衛僭霸",
+      "Duviri/DaxHeavyName"
+    ],
+    "禁卫随从": [
+      "Dax Equitem",
+      "禁卫随从",
+      "禁衛騎手",
+      "Duviri/DuviriDaxSquireName"
+    ],
+    "离子战机": [
+      "Ionyx",
+      "离子战机",
+      "離子戰機",
+      "Railjack/SentientFighterAssaultName"
+    ],
+    "科腐不洁者": [
+      "Techrot Skuzzi",
+      "科腐不洁者",
+      "科腐伺器",
+      "1999/ProtoInfestedMoaName"
+    ],
+    "科腐弃绝者": [
+      "Techrot Obsolyte",
+      "科腐弃绝者",
+      "科腐汰役",
+      "1999/ProtoInfestedAncientName"
+    ],
+    "科腐怒袭者": [
+      "Techrot Galliflex",
+      "科腐怒袭者",
+      "科腐狂者",
+      "1999/ProtoInfestedRunnerName"
+    ],
+    "科腐爆炸怒袭者": [
+      "Techrot Volatile Galliflex",
+      "科腐爆炸怒袭者",
+      "科腐易爆狂者",
+      "1999/ProtoInfestedVolatileRunnerName"
+    ],
+    "科腐者主板堆": [
+      "Techrot Motherboard Cluster",
+      "科腐者主板堆",
+      "科腐主機板集群",
+      "1999/1999ResourceRareAContainer"
+    ],
+    "科腐者恐形兽": [
+      "Techrot Scaart",
+      "科腐者恐形兽",
+      "科腐禍端",
+      "1999/TechrotJugulusName"
+    ],
+    "科腐者疫胞": [
+      "Techrot Babau",
+      "科腐者疫胞",
+      "科腐疤疱",
+      "1999/ProtoInfestedBabauName"
+    ],
+    "科腐者跛骸": [
+      "Techrot Matmas",
+      "科腐者跛骸",
+      "科腐蹣㾺",
+      "1999/ProtoInfestedZongroName"
+    ],
+    "秘奥痈裂者": [
+      "Arcane Boiler",
+      "秘奥痈裂者",
+      "秘奧癰裂者",
+      "G1Quests/SpyQuestBoilerMiniboss"
+    ],
+    "稀有 Corpus 存储容器": [
+      "Rare Corpus Storage Container",
+      "稀有 Corpus 存储容器",
+      "Corpus 稀有儲存容器",
+      "Game/RareCorpusLootCrate"
+    ],
+    "稀有 Grineer 存储容器": [
+      "Rare Grineer Storage Container",
+      "稀有 Grineer 存储容器",
+      "Grineer 稀有儲存容器",
+      "Game/RareGrineerLootCrate"
+    ],
+    "稀有奥罗金存储容器": [
+      "Rare Orokin Storage Container",
+      "稀有奥罗金存储容器",
+      "Orokin 稀有儲存容器",
+      "Game/RareOrokinLootCrate"
+    ],
+    "稀有奥罗金存储容器 (Level 0 - 50)": [
+      "Rare Orokin Storage Container (Level 0 - 50)",
+      "稀有奥罗金存储容器 · 0–50 级",
+      "Orokin 稀有儲存容器 · 0–50 級",
+      "Game/RareOrokinLootCrate"
+    ],
+    "稀有奥罗金存储容器 (Level 51 - 75)": [
+      "Rare Orokin Storage Container (Level 51 - 75)",
+      "稀有奥罗金存储容器 · 51–75 级",
+      "Orokin 稀有儲存容器 · 51–75 級",
+      "Game/RareOrokinLootCrate"
+    ],
+    "稀有奥罗金存储容器 (Level 76 - 100)": [
+      "Rare Orokin Storage Container (Level 76 - 100)",
+      "稀有奥罗金存储容器 · 76–100 级",
+      "Orokin 稀有儲存容器 · 76–100 級",
+      "Game/RareOrokinLootCrate"
+    ],
+    "穆兹瑞英择谛宝匣": [
+      "Muzureh Entrati Coffer",
+      "穆兹瑞英择谛宝匣",
+      "慕茲雷源拓氏秘匣",
+      "Entrati/EntratiLabLootCrateRare"
+    ],
+    "穷凶金流恐鸟": [
+      "Tarask Bursa",
+      "穷凶金流恐鸟",
+      "塔拉斯克金流恐鳥",
+      "CorpusRailjack/CrpBomberBursaName"
+    ],
+    "空中指挥官": [
+      "Aerial Commander",
+      "空中指挥官",
+      "空中指揮官",
+      "Enemies/EidolonVipPilotName"
+    ],
+    "空飞使": [
+      "Aerolyst",
+      "空飞使",
+      "翱空使",
+      "Enemies/SentientAerolystName"
+    ],
+    "突击恐鸟": [
+      "Striker Moa",
+      "突击恐鸟",
+      "先鋒恐鳥",
+      "NewWar/AttackMoa"
+    ],
+    "粘子": [
+      "Latcher",
+      "粘子",
+      "黏子",
+      "Game/StickyRollingDrone"
+    ],
+    "精灵之王魅影": [
+      "Feyarch Specter",
+      "精灵之王魅影",
+      "精靈之王魅影",
+      "Enemies/FairyQuestOberon"
+    ],
+    "精美宝藏": [
+      "Equisitus Hoard",
+      "精美宝藏",
+      "非凡囤藏",
+      "TauPrequel/TauPrequelFinal/CoHLootCrateUncommon"
+    ],
+    "精英前线枪兵": [
+      "Elite Frontier Lancer",
+      "精英前线枪兵",
+      "精英前線槍兵",
+      "Game/GrineerEliteRifleLancerForest"
+    ],
+    "精英回旋先驱战机": [
+      "Elite Gyre Outrider",
+      "精英回旋先驱战机",
+      "精英鎮星先驅偵查機",
+      "Railjack/GrineerFighterSaturnOutriderEliteName"
+    ],
+    "精英回旋先驱战机 (Level 0 - 50)": [
+      "Elite Gyre Outrider (Level 0 - 50)",
+      "精英回旋先驱战机 · 0–50 级",
+      "精英鎮星先驅偵查機 · 0–50 級",
+      "Railjack/GrineerFighterSaturnOutriderEliteName"
+    ],
+    "精英回旋先驱战机 (Level 51 - 100)": [
+      "Elite Gyre Outrider (Level 51 - 100)",
+      "精英回旋先驱战机 · 51–100 级",
+      "精英鎮星先驅偵查機 · 51–100 級",
+      "Railjack/GrineerFighterSaturnOutriderEliteName"
+    ],
+    "精英回旋切割战机": [
+      "Elite Gyre Cutter",
+      "精英回旋切割战机",
+      "精英鎮星截擊號",
+      "Railjack/GrineerFighterSaturnRagerEliteName"
+    ],
+    "精英回旋战术战机": [
+      "Elite Gyre Taktis",
+      "精英回旋战术战机",
+      "精英鎮星戰略號",
+      "Railjack/GrineerFighterSaturnDredgerEliteName"
+    ],
+    "精英回旋高炮战机": [
+      "Elite Gyre Flak",
+      "精英回旋高炮战机",
+      "精英鎮星轟擊號",
+      "Railjack/GrineerFighterSaturnBrutalistEliteName"
+    ],
+    "精英奥穆旋织战机": [
+      "Elite Orm Weaver",
+      "精英奥穆旋织战机",
+      "精英奧姆穿插號",
+      "Railjack/CorpusFighterDSPlasmaEliteName"
+    ],
+    "精英奥穆旋织战机 (Level 0 - 70)": [
+      "Elite Orm Weaver (Level 0 - 70)",
+      "精英奥穆旋织战机 · 0–70 级",
+      "精英奧姆穿插號 · 0–70 級",
+      "Railjack/CorpusFighterDSPlasmaEliteName"
+    ],
+    "精英奥穆旋织战机 (Level 71 - 100)": [
+      "Elite Orm Weaver (Level 71 - 100)",
+      "精英奥穆旋织战机 · 71–100 级",
+      "精英奧姆穿插號 · 71–100 級",
+      "Railjack/CorpusFighterDSPlasmaEliteName"
+    ],
+    "精英奥穆蛇妖战机": [
+      "Elite Orm Basilisk",
+      "精英奥穆蛇妖战机",
+      "精英奧姆蛇蜥號",
+      "Railjack/CorpusFighterDSChargeEliteName"
+    ],
+    "精英奥穆鹰掠战机": [
+      "Elite Orm Harpi",
+      "精英奥穆鹰掠战机",
+      "精英奧姆潑鷹號",
+      "Railjack/CorpusFighterDSLaserEliteName"
+    ],
+    "精英枪兵": [
+      "Elite Lancer",
+      "精英枪兵",
+      "精英槍兵",
+      "Game/EliteGrineerLancerRifle"
+    ],
+    "精英沃拉旋织战机": [
+      "Elite Vorac Weaver",
+      "精英沃拉旋织战机",
+      "精英沃瓦穿插號",
+      "Railjack/CorpusFighterPlutoPlasmaEliteName"
+    ],
+    "精英沃拉旋织战机 (Level 0 - 70)": [
+      "Elite Vorac Weaver (Level 0 - 70)",
+      "精英沃拉旋织战机 · 0–70 级",
+      "精英沃瓦穿插號 · 0–70 級",
+      "Railjack/CorpusFighterPlutoPlasmaEliteName"
+    ],
+    "精英沃拉旋织战机 (Level 71 - 100)": [
+      "Elite Vorac Weaver (Level 71 - 100)",
+      "精英沃拉旋织战机 · 71–100 级",
+      "精英沃瓦穿插號 · 71–100 級",
+      "Railjack/CorpusFighterPlutoPlasmaEliteName"
+    ],
+    "精英沃拉蛇妖战机": [
+      "Elite Vorac Basilisk",
+      "精英沃拉蛇妖战机",
+      "精英沃瓦蛇蜥號",
+      "Railjack/CorpusFighterPlutoChargeEliteName"
+    ],
+    "精英沃拉鹰掠战机": [
+      "Elite Vorac Harpi",
+      "精英沃拉鹰掠战机",
+      "精英沃瓦潑鷹號",
+      "Railjack/CorpusFighterPlutoLaserEliteName"
+    ],
+    "精英沙漠枪兵": [
+      "Elite Arid Lancer",
+      "精英沙漠枪兵",
+      "精英沙漠槍兵",
+      "Game/GrineerEliteRifleLancerDesert"
+    ],
+    "精英泰洛旋织战机": [
+      "Elite Taro Weaver",
+      "精英泰洛旋织战机",
+      "精英塔諾穿插號",
+      "Railjack/CorpusFighterPlasmaEliteName"
+    ],
+    "精英泰洛旋织战机 (Level 0 - 50)": [
+      "Elite Taro Weaver (Level 0 - 50)",
+      "精英泰洛旋织战机 · 0–50 级",
+      "精英塔諾穿插號 · 0–50 級",
+      "Railjack/CorpusFighterPlasmaEliteName"
+    ],
+    "精英泰洛旋织战机 (Level 51 - 100)": [
+      "Elite Taro Weaver (Level 51 - 100)",
+      "精英泰洛旋织战机 · 51–100 级",
+      "精英塔諾穿插號 · 51–100 級",
+      "Railjack/CorpusFighterPlasmaEliteName"
+    ],
+    "精英泰洛蛇妖战机": [
+      "Elite Taro Basilisk",
+      "精英泰洛蛇妖战机",
+      "精英塔諾蛇蜥號",
+      "Railjack/CorpusFighterChargeEliteName"
+    ],
+    "精英泰洛鹰掠战机": [
+      "Elite Taro Harpi",
+      "精英泰洛鹰掠战机",
+      "精英塔諾潑鷹號",
+      "Railjack/CorpusFighterLaserEliteName"
+    ],
+    "精英深空先驱战机": [
+      "Elite Kosma Outrider",
+      "精英深空先驱战机",
+      "精英寰宇先驅偵查機",
+      "Railjack/GrineerFighterOutriderEliteName"
+    ],
+    "精英深空先驱战机 (Level 0 - 50)": [
+      "Elite Kosma Outrider (Level 0 - 50)",
+      "精英深空先驱战机 · 0–50 级",
+      "精英寰宇先驅偵查機 · 0–50 級",
+      "Railjack/GrineerFighterOutriderEliteName"
+    ],
+    "精英深空先驱战机 (Level 51 - 100)": [
+      "Elite Kosma Outrider (Level 51 - 100)",
+      "精英深空先驱战机 · 51–100 级",
+      "精英寰宇先驅偵查機 · 51–100 級",
+      "Railjack/GrineerFighterOutriderEliteName"
+    ],
+    "精英深空切割战机": [
+      "Elite Kosma Cutter",
+      "精英深空切割战机",
+      "精英寰宇截擊號",
+      "Railjack/GrineerFighterRagerEliteName"
+    ],
+    "精英深空战术战机": [
+      "Elite Kosma Taktis",
+      "精英深空战术战机",
+      "精英寰宇戰略號",
+      "Railjack/GrineerFighterDredgerEliteName"
+    ],
+    "精英深空高炮战机": [
+      "Elite Kosma Flak",
+      "精英深空高炮战机",
+      "精英寰宇轟擊號",
+      "Railjack/GrineerFighterBrutalistEliteName"
+    ],
+    "精英盾枪兵": [
+      "Elite Shield Lancer",
+      "精英盾枪兵",
+      "精英盾槍兵",
+      "Enemies/EliteShieldLancerName"
+    ],
+    "精英船员": [
+      "Elite Crewman",
+      "精英船员",
+      "精英船員",
+      "Game/EliteSpaceMan"
+    ],
+    "精英艾汐旋织战机": [
+      "Elite Axio Weaver",
+      "精英艾汐旋织战机",
+      "精英砹矽穿插號",
+      "Railjack/CorpusFighterNeptunePlasmaEliteName"
+    ],
+    "精英艾汐旋织战机 (Level 0 - 70)": [
+      "Elite Axio Weaver (Level 0 - 70)",
+      "精英艾汐旋织战机 · 0–70 级",
+      "精英砹矽穿插號 · 0–70 級",
+      "Railjack/CorpusFighterNeptunePlasmaEliteName"
+    ],
+    "精英艾汐旋织战机 (Level 71 - 100)": [
+      "Elite Axio Weaver (Level 71 - 100)",
+      "精英艾汐旋织战机 · 71–100 级",
+      "精英砹矽穿插號 · 71–100 級",
+      "Railjack/CorpusFighterNeptunePlasmaEliteName"
+    ],
+    "精英艾汐蛇妖战机": [
+      "Elite Axio Basilisk",
+      "精英艾汐蛇妖战机",
+      "精英砹矽蛇蜥號",
+      "Railjack/CorpusFighterNeptuneChargeEliteName"
+    ],
+    "精英艾汐鹰掠战机": [
+      "Elite Axio Harpi",
+      "精英艾汐鹰掠战机",
+      "精英砹矽潑鷹號",
+      "Railjack/CorpusFighterNeptuneLaserEliteName"
+    ],
+    "精英邃域先驱战机": [
+      "Elite Exo Outrider",
+      "精英邃域先驱战机",
+      "精英深空先驅偵查機",
+      "Railjack/GrineerFighterDSOutriderEliteName"
+    ],
+    "精英邃域先驱战机 (Level 0 - 50)": [
+      "Elite Exo Outrider (Level 0 - 50)",
+      "精英邃域先驱战机 · 0–50 级",
+      "精英深空先驅偵查機 · 0–50 級",
+      "Railjack/GrineerFighterDSOutriderEliteName"
+    ],
+    "精英邃域先驱战机 (Level 51 - 100)": [
+      "Elite Exo Outrider (Level 51 - 100)",
+      "精英邃域先驱战机 · 51–100 级",
+      "精英深空先驅偵查機 · 51–100 級",
+      "Railjack/GrineerFighterDSOutriderEliteName"
+    ],
+    "精英邃域切割战机": [
+      "Elite Exo Cutter",
+      "精英邃域切割战机",
+      "精英深空截擊號",
+      "Railjack/GrineerFighterDSRagerEliteName"
+    ],
+    "精英邃域战术战机": [
+      "Elite Exo Taktis",
+      "精英邃域战术战机",
+      "精英深空戰略號",
+      "Railjack/GrineerFighterDSDredgerEliteName"
+    ],
+    "精英邃域高克斯塔战舰 (Level 0 - 50)": [
+      "Elite Exo Gokstad Crewship (Level 0 - 50)",
+      "精英邃域高克斯塔战舰 · 0–50 级",
+      "精英深空高克斯塔戰艦 · 0–50 級",
+      "Railjack/GrineerCrewshipDSEliteName"
+    ],
+    "精英邃域高克斯塔战舰 (Level 51 - 100)": [
+      "Elite Exo Gokstad Crewship (Level 51 - 100)",
+      "精英邃域高克斯塔战舰 · 51–100 级",
+      "精英深空高克斯塔戰艦 · 51–100 級",
+      "Railjack/GrineerCrewshipDSEliteName"
+    ],
+    "精英邃域高炮战机": [
+      "Elite Exo Flak",
+      "精英邃域高炮战机",
+      "精英深空轟擊號",
+      "Railjack/GrineerFighterDSBrutalistEliteName"
+    ],
+    "精英金流恐鸟": [
+      "Elite Bursa",
+      "精英金流恐鸟",
+      "精英金流恐鳥",
+      "JadeShadowsPart2Mission/JS2MCorpusDroneSaboteur"
+    ],
+    "精英锋阵旋织战机": [
+      "Elite Bladeswarm Weaver",
+      "精英锋阵旋织战机",
+      "精英刃湧穿插號",
+      "JadeShadowsPart2Mission/JS2MAshTwinOffensive"
+    ],
+    "精英锋阵蛇妖": [
+      "Elite Bladeswarm Basilisk",
+      "精英锋阵蛇妖",
+      "精英刃湧蛇蜥號",
+      "JadeShadowsPart2Mission/JS2MAshAggressor"
+    ],
+    "线圈滚轮": [
+      "Coildrive",
+      "线圈滚轮",
+      "線圈滾輪",
+      "SolarisVenus/WheelCarDropshipName"
+    ],
+    "维纳": [
+      "Vena",
+      "维纳",
+      "薇娜",
+      "JadeShadowsPart2Constellations/VenaName"
+    ],
+    "缓行断肢": [
+      "Lumbering Fragment",
+      "缓行断肢",
+      "碎役亂腳",
+      "EntratiLab/EntratiGeneral/DoubleLegCrawlerName"
+    ],
+    "罕见 Corpus 存储容器": [
+      "Uncommon Corpus Storage Container",
+      "罕见 Corpus 存储容器",
+      "Corpus 不凡儲存容器",
+      "Game/CorpusLootCrateUncommon"
+    ],
+    "罕见 Grineer 存储容器": [
+      "Uncommon Grineer Storage Container",
+      "罕见 Grineer 存储容器",
+      "Grineer 不凡儲存容器",
+      "Game/GrineerLootCrateUncommon"
+    ],
+    "罗格-417": [
+      "Rogg-417",
+      "罗格-417",
+      "Rogg-417",
+      "Npcs/Rogg"
+    ],
+    "老年囊": [
+      "Apex Membroid",
+      "老年囊",
+      "巔峰膜囊",
+      "SentientDevourer/SentientLootCrateUltraRare"
+    ],
+    "老年囊 (Level 0 - 50)": [
+      "Apex Membroid (Level 0 - 50)",
+      "老年囊 · 0–50 级",
+      "巔峰膜囊 · 0–50 級",
+      "SentientDevourer/SentientLootCrateUltraRare"
+    ],
+    "老年囊 (Level 51 - 75)": [
+      "Apex Membroid (Level 51 - 75)",
+      "老年囊 · 51–75 级",
+      "巔峰膜囊 · 51–75 級",
+      "SentientDevourer/SentientLootCrateUltraRare"
+    ],
+    "老年囊 (Level 76 - 100)": [
+      "Apex Membroid (Level 76 - 100)",
+      "老年囊 · 76–100 级",
+      "巔峰膜囊 · 76–100 級",
+      "SentientDevourer/SentientLootCrateUltraRare"
+    ],
+    "联盟线轴使": [
+      "Alliance Clotholyst",
+      "联盟线轴使",
+      "聯盟線軸使",
+      "TauMafia/TscClotholystAllyName"
+    ],
+    "腐朽武装使": [
+      "Decaying Battalyst",
+      "腐朽武装使",
+      "腐朽武裝使",
+      "Game/SentientVoidTrooperName"
+    ],
+    "腐朽震荡使": [
+      "Decaying Conculyst",
+      "腐朽震荡使",
+      "腐朽震盪使",
+      "Game/SentientVoidMeleeName"
+    ],
+    "腐肉疾冲者": [
+      "Carrion Charger",
+      "腐肉疾冲者",
+      "腐肉疾衝者",
+      "Enemies/ColonistChargerName"
+    ],
+    "自爆机": [
+      "Nemes",
+      "自爆机",
+      "自爆機",
+      "Game/CorpusArtificerSentinel"
+    ],
+    "自爆虫": [
+      "Carabus",
+      "自爆虫",
+      "自爆蟲",
+      "Game/GrineerArtificerSentinel"
+    ],
+    "自由派 Grineer 捕猎者": [
+      "Anarch Grineer Trapper",
+      "自由派 Grineer 捕猎者",
+      "反制者 Grineer 陷阱兵",
+      "TauPrequel/TauPrequelFinal/TauAnarchGrineerTrapperName"
+    ],
+    "自由派 Grineer 枪兵": [
+      "Anarch Grineer Lancer",
+      "自由派 Grineer 枪兵",
+      "反制者 Grineer 槍兵",
+      "TauPrequel/TauPrequelFinal/AnarchGrineerLancerName"
+    ],
+    "自由派剑士": [
+      "Anarch Gladius",
+      "自由派剑士",
+      "反制者劍客",
+      "TauPrequel/TauPrequelFinal/TauDaxSwordsmanName"
+    ],
+    "自由派医疗兵": [
+      "Anarch Capsarii",
+      "自由派医疗兵",
+      "反制者輔師",
+      "TauPrequel/TauPrequelFinal/TauDaxMedicName"
+    ],
+    "自由派弓箭光肃官": [
+      "Anarch Arcus Lustratus",
+      "自由派弓箭光肃官",
+      "反制者祓禊箭手",
+      "TauPrequel/TauPrequelFinal/TauDaxArcherLustratusName"
+    ],
+    "自由派弓箭士": [
+      "Anarch Arcus",
+      "自由派弓箭士",
+      "反制者箭手",
+      "TauPrequel/TauPrequelFinal/TauDaxArcherName"
+    ],
+    "自由派暗杀兵": [
+      "Anarch Tenebra",
+      "自由派暗杀兵",
+      "反制者刺客",
+      "TauPrequel/TauPrequelFinal/TauDaxNinjaName"
+    ],
+    "自由派解放者": [
+      "Anarch Libritor",
+      "自由派解放者",
+      "反制者重霸",
+      "TauPrequel/TauPrequelFinal/TauDaxHeavyArchgunName"
+    ],
+    "船员": [
+      "Crewman",
+      "船员",
+      "船員",
+      "Game/RifleSpaceMan"
+    ],
+    "艾汐圆盘恐鸟": [
+      "Axio Disc Moa",
+      "艾汐圆盘恐鸟",
+      "砹矽圓盤恐鳥",
+      "CorpusRailjack/NeptuneCrpCrewDiscBiped"
+    ],
+    "艾汐威击者": [
+      "Axio Vambac",
+      "艾汐威击者",
+      "砹矽範爆士",
+      "CorpusRailjack/NeptuneBoardingRifleSpaceman"
+    ],
+    "艾汐工程师": [
+      "Axio Engineer",
+      "艾汐工程师",
+      "砹矽工程師",
+      "CorpusRailjack/NeptuneCrpTechEngineer"
+    ],
+    "艾汐德特昂船员": [
+      "Axio Detron Crewman",
+      "艾汐德特昂船员",
+      "砹矽德特昂船員",
+      "CorpusRailjack/NeptuneCrpCrewShotgun"
+    ],
+    "艾汐恐鸟": [
+      "Axio Moa",
+      "艾汐恐鸟",
+      "砹矽恐鳥",
+      "CorpusRailjack/NeptuneCrpCrewCannonBiped"
+    ],
+    "艾汐战舰": [
+      "Axio Crewship",
+      "艾汐战舰",
+      "砹矽戰艦",
+      "Railjack/CorpusCrewshipNameVariantB"
+    ],
+    "艾汐战舰 (Level 0 - 70)": [
+      "Axio Crewship (Level 0 - 70)",
+      "艾汐战舰 · 0–70 级",
+      "砹矽戰艦 · 0–70 級",
+      "Railjack/CorpusCrewshipNameVariantB"
+    ],
+    "艾汐战舰 (Level 71 - 100)": [
+      "Axio Crewship (Level 71 - 100)",
+      "艾汐战舰 · 71–100 级",
+      "砹矽戰艦 · 71–100 級",
+      "Railjack/CorpusCrewshipNameVariantB"
+    ],
+    "艾汐技工": [
+      "Axio Tech",
+      "艾汐技工",
+      "砹矽技師",
+      "CorpusRailjack/NeptuneCrpTechDeployable"
+    ],
+    "艾汐护盾鱼鹰": [
+      "Axio Shield Osprey",
+      "艾汐护盾鱼鹰",
+      "砹矽護盾魚鷹",
+      "CorpusRailjack/NeptuneCrpCrewShieldDrone"
+    ],
+    "艾汐撕裂者": [
+      "Axio Numon",
+      "艾汐撕裂者",
+      "砹矽怒猛士",
+      "CorpusRailjack/NeptuneBoardingShotgunSpaceman"
+    ],
+    "艾汐旋织战机": [
+      "Axio Weaver",
+      "艾汐旋织战机",
+      "砹矽穿插號",
+      "Railjack/CorpusFighterNeptunePlasmaName"
+    ],
+    "艾汐狂暴者": [
+      "Axio Zerca",
+      "艾汐狂暴者",
+      "砹矽砸砍士",
+      "CorpusRailjack/NeptuneBoardingMeleeSpaceman"
+    ],
+    "艾汐磁轨炮恐鸟": [
+      "Axio Railgun Moa",
+      "艾汐磁轨炮恐鸟",
+      "砹矽磁軌炮恐鳥",
+      "CorpusRailjack/NeptuneCrpRJRailgunBiped"
+    ],
+    "艾汐神锋战机": [
+      "Axio Gox",
+      "艾汐神锋战机",
+      "砹矽高克司號",
+      "Railjack/CorpusFighterNeptuneGoxName"
+    ],
+    "艾汐神锋战机 (Level 0 - 70)": [
+      "Axio Gox (Level 0 - 70)",
+      "艾汐神锋战机 · 0–70 级",
+      "砹矽高克司號 · 0–70 級",
+      "Railjack/CorpusFighterNeptuneGoxName"
+    ],
+    "艾汐神锋战机 (Level 71 - 100)": [
+      "Axio Gox (Level 71 - 100)",
+      "艾汐神锋战机 · 71–100 级",
+      "砹矽高克司號 · 71–100 級",
+      "Railjack/CorpusFighterNeptuneGoxName"
+    ],
+    "艾汐突击船员": [
+      "Axio Ranger Crewman",
+      "艾汐突击船员",
+      "砹矽突擊船員",
+      "CorpusRailjack/NeptuneCorpusRailjackFlyingSpaceman"
+    ],
+    "艾汐精英船员": [
+      "Axio Elite Crewman",
+      "艾汐精英船员",
+      "砹矽精英船員",
+      "CorpusRailjack/NeptuneCrpCrewElite"
+    ],
+    "艾汐船员": [
+      "Axio Crewman",
+      "艾汐船员",
+      "砹矽船員",
+      "CorpusRailjack/NeptuneCrpCrewRifle"
+    ],
+    "艾汐虚能船员": [
+      "Axio Nullifier Crewman",
+      "艾汐虚能船员",
+      "砹矽虛能船員",
+      "CorpusRailjack/CrpCrewNullifierAgentNeptuneName"
+    ],
+    "艾汐蛇妖战机": [
+      "Axio Basilisk",
+      "艾汐蛇妖战机",
+      "砹矽蛇蜥號",
+      "Railjack/CorpusFighterNeptuneChargeName"
+    ],
+    "艾汐诡计之刃船员": [
+      "Axio Stropha Crewman",
+      "艾汐诡计之刃船员",
+      "砹矽詭詐鋒刃船員",
+      "CorpusRailjack/NeptuneCrpCrewMelee"
+    ],
+    "艾汐震荡恐鸟": [
+      "Axio Shockwave Moa",
+      "艾汐震荡恐鸟",
+      "砹矽震蕩恐鳥",
+      "CorpusRailjack/NeptuneCrpRailjackShockwaveBiped"
+    ],
+    "艾汐飞行员": [
+      "Axio Pilot",
+      "艾汐飞行员",
+      "砹矽駕駛員",
+      "CorpusRailjack/NeptuneCrpCrewshipCaptain"
+    ],
+    "艾汐鹰掠战机": [
+      "Axio Harpi",
+      "艾汐鹰掠战机",
+      "砹矽潑鷹號",
+      "Railjack/CorpusFighterNeptuneLaserName"
+    ],
+    "芒刺冲锋艇": [
+      "Splintrix",
+      "芒刺冲锋艇",
+      "鋒屑攻船橇",
+      "Railjack/SentientRamSledName"
+    ],
+    "苦难": [
+      "Misery",
+      "苦难",
+      "苦難",
+      "Game/AreaCasterAcolyte"
+    ],
+    "苦难 (Level 0 - 100)": [
+      "Misery (Level 0 - 100)",
+      "苦难 · 0–100 级",
+      "苦難 · 0–100 級",
+      "Game/AreaCasterAcolyte"
+    ],
+    "英择谛衰退室宝匣": [
+      "Entrati Netracell Coffer",
+      "英择谛衰退室宝匣",
+      "源拓氏衰變庫秘匣",
+      "Entrati/EntratiLabLootCrateVault"
+    ],
+    "英择谛衰退室宝匣 (Level 0 - 100)": [
+      "Entrati Netracell Coffer (Level 0 - 100)",
+      "英择谛衰退室宝匣 · 0–100 级",
+      "源拓氏衰變庫秘匣 · 0–100 級",
+      "Entrati/EntratiLabLootCrateVault"
+    ],
+    "范本格拉努硬币储藏箱": [
+      "Exemplar Granum Crown Cache",
+      "范本格拉努硬币储藏箱",
+      "典範 Granum 冠幣儲藏箱",
+      "Equipment/GreedTokenGoldContainer"
+    ],
+    "葛克度桶": [
+      "Grokdrul Drum",
+      "葛克度桶",
+      "葛克度桶",
+      "EidolonPlains/GrokdrulContainer"
+    ],
+    "虚无扰敌员": [
+      "Nul Scrambus",
+      "虚无扰敌员",
+      "虛無擾敵員",
+      "Game/ModCorpBuffSkate"
+    ],
+    "虚无驱逐员": [
+      "Nul Comba",
+      "虚无驱逐员",
+      "虛無驅逐員",
+      "Game/ModCorpBuff"
+    ],
+    "虚空之影": [
+      "Void Shade",
+      "虚空之影",
+      "虛空之影",
+      "Game/AcolyteMeleeCrawler"
+    ],
+    "虚空余货": [
+      "Void Surplus",
+      "虚空余货",
+      "虛空剩餘品",
+      "BaroTreasureBox/BaroTreasureBoxName"
+    ],
+    "虚空天使": [
+      "Void Angel",
+      "虚空天使",
+      "虛空天使",
+      "Enemies/ZarVoidAngel"
+    ],
+    "虚能船员": [
+      "Nullifier Crewman",
+      "虚能船员",
+      "虛能船員",
+      "Game/NullifySpaceMan"
+    ],
+    "虚蜕木桶": [
+      "Molted Cask",
+      "虚蜕木桶",
+      "蛻化桶",
+      "Zariman/ZarimanRareLootCrate"
+    ],
+    "蛇毒异融体": [
+      "Venin Mutalist",
+      "蛇毒异融体",
+      "蛇毒異融體",
+      "Game/InfestedAttackDroneBName"
+    ],
+    "蜜獾": [
+      "Ratel",
+      "蜜獾",
+      "蜜獾",
+      "Enemies/MicroHyenaName"
+    ],
+    "蝗虫无人机": [
+      "Locust Drone",
+      "蝗虫无人机",
+      "蝗蟲無人機",
+      "Game/CorpusSwarmDroneName"
+    ],
+    "螺旋战机": [
+      "Gyrix",
+      "螺旋战机",
+      "迴旋戰機",
+      "Railjack/SentientFighterCoilName"
+    ],
+    "行刑者 Dhurnam": [
+      "Executioner Dhurnam",
+      "行刑者 Dhurnam",
+      "行刑者 Dhurnam",
+      "Champions/GrineerHeavyName"
+    ],
+    "行刑者 Vay Molta": [
+      "Executioner Vay Molta",
+      "行刑者 Vay Molta",
+      "行刑者 Vay Molta",
+      "Champions/GrineerHellionName"
+    ],
+    "行刑者 Zura": [
+      "Executioner Zura",
+      "行刑者 Zura",
+      "行刑者 Zura",
+      "Champions/ChampionsGrineerBeastMasterName"
+    ],
+    "行刑者加雷什": [
+      "Executioner Garesh",
+      "行刑者加雷什",
+      "行刑者 Garesh",
+      "Champions/ChampionsGrineerChargerName"
+    ],
+    "行刑者哈库那": [
+      "Executioner Harkonar",
+      "行刑者哈库那",
+      "行刑者 Harkonar",
+      "Champions/ChampionsGrineerSniperName"
+    ],
+    "行刑者多克·图尔": [
+      "Executioner Dok Thul",
+      "行刑者多克·图尔",
+      "行刑者 Dok Thul",
+      "Champions/GrineerMedicName"
+    ],
+    "行刑者莱斯": [
+      "Executioner Reth",
+      "行刑者莱斯",
+      "行刑者 Reth",
+      "Champions/GrineerEngineerName"
+    ],
+    "行刑者诺克": [
+      "Executioner Nok",
+      "行刑者诺克",
+      "行刑者 Nok",
+      "Champions/GrineerSoldierName"
+    ],
+    "行刑者高斯": [
+      "Executioner Gorth",
+      "行刑者高斯",
+      "行刑者 Gorth",
+      "Champions/NightwatchLeaderGorthName"
+    ],
+    "补给箱": [
+      "Omnipak",
+      "补给箱",
+      "萬用包",
+      "Zariman/ZarimanCommonLootCrateA"
+    ],
+    "衰竭扰敌员": [
+      "Sap Scrambus",
+      "衰竭扰敌员",
+      "衰竭擾敵員",
+      "Game/ModCorpDamageSkate"
+    ],
+    "衰竭驱逐员": [
+      "Sap Comba",
+      "衰竭驱逐员",
+      "衰竭驅逐員",
+      "Game/ModCorpDamage"
+    ],
+    "被控制的 Ash Prime": [
+      "Commandeered Ash Prime",
+      "被控制的 Ash Prime",
+      "徵用的 Ash Prime",
+      "TauPrequel/TauPrequelFinal/AshPrimeBossName"
+    ],
+    "被控制的 Caliban Prime": [
+      "Commandeered Caliban Prime",
+      "被控制的 Caliban Prime",
+      "徵用的 Caliban Prime",
+      "TauPrequel/TauPrequelFinal/CalibanPrimeBossName"
+    ],
+    "被控制的 Ember Prime": [
+      "Commandeered Ember Prime",
+      "被控制的 Ember Prime",
+      "徵用的 Ember Prime",
+      "TauPrequel/TauPrequelFinal/EmberPrimeBossName"
+    ],
+    "被控制的 Mesa Prime": [
+      "Commandeered Mesa Prime",
+      "被控制的 Mesa Prime",
+      "徵用的 Mesa Prime",
+      "TauPrequel/TauPrequelFinal/MesaPrimeBossName"
+    ],
+    "被控制的 Protea Prime": [
+      "Commandeered Protea Prime",
+      "被控制的 Protea Prime",
+      "徵用的 Protea Prime",
+      "TauPrequel/TauPrequelFinal/ProteaPrimeBossName"
+    ],
+    "被控制的 Trinity Prime": [
+      "Commandeered Trinity Prime",
+      "被控制的 Trinity Prime",
+      "徵用的 Trinity Prime",
+      "TauPrequel/TauPrequelFinal/TrinityPrimeBossName"
+    ],
+    "被控制的 Volt Prime": [
+      "Commandeered Volt Prime",
+      "被控制的 Volt Prime",
+      "徵用的 Volt Prime",
+      "TauPrequel/TauPrequelFinal/VoltPrimeBossName"
+    ],
+    "裂嘴尸鬼": [
+      "Ghoul Rictus",
+      "裂嘴尸鬼",
+      "裂嘴屍鬼",
+      "Game/GhoulSawman"
+    ],
+    "裂嘴尸鬼头领": [
+      "Ghoul Rictus Alpha",
+      "裂嘴尸鬼头领",
+      "裂嘴屍鬼頭領",
+      "Game/GhoulSawmanVip"
+    ],
+    "装甲滚子": [
+      "Armored Roller",
+      "装甲滚子",
+      "裝甲滾子",
+      "Game/KelaGrineerRollingTurret"
+    ],
+    "观察无人机": [
+      "Observation Drone",
+      "观察无人机",
+      "觀察無人機",
+      "SolarisVenus/CameraDroneName"
+    ],
+    "豺狼": [
+      "Jackal",
+      "豺狼",
+      "豺狼",
+      "Game/QuadRobot"
+    ],
+    "贪婪的黄金喉兽": [
+      "Ravenous Golden Maw",
+      "贪婪的黄金喉兽",
+      "饑餓黃金喉獸",
+      "JadeShadowsPart2Mission/JS2MBigMawBoss"
+    ],
+    "贪婪虚空天使": [
+      "Ravenous Void Angel",
+      "贪婪虚空天使",
+      "貪婪虛空天使",
+      "Enemies/ZarVoidAngelEndless"
+    ],
+    "资料师": [
+      "Datalyst",
+      "资料师",
+      "資料師",
+      "Game/CorpusArtificer"
+    ],
+    "赛托蛛形机": [
+      "Scyto Raknoid",
+      "赛托蛛形机",
+      "塞托蛛形機",
+      "SolarisVenus/HungerSpiderName"
+    ],
+    "赤毒天蝎": [
+      "Kuva Scorpion",
+      "赤毒天蝎",
+      "赤毒天蠍",
+      "Game/FortressMacheteWoman"
+    ],
+    "赤毒守卫者": [
+      "Kuva Guardian",
+      "赤毒守卫者",
+      "赤毒守衛者",
+      "Game/GrineerRoyalGuard"
+    ],
+    "赤毒小丑": [
+      "Kuva Jester",
+      "赤毒小丑",
+      "赤毒小丑",
+      "Game/RoyalJesterName"
+    ],
+    "赤毒屠夫": [
+      "Kuva Butcher",
+      "赤毒屠夫",
+      "赤毒屠夫",
+      "Game/FortressGrineerSawmanMelee"
+    ],
+    "赤毒幼体": [
+      "Kuva Larvling",
+      "赤毒幼体",
+      "赤毒幼體",
+      "Enemies/KuvaLarvlingName"
+    ],
+    "赤毒开膛者": [
+      "Kuva Eviscerator",
+      "赤毒开膛者",
+      "赤毒開膛者",
+      "Game/FortressEliteGrineerLancerShotgun"
+    ],
+    "赤毒弩炮": [
+      "Kuva Ballista",
+      "赤毒弩炮",
+      "赤毒弩炮",
+      "Game/FortressGrineerSniper"
+    ],
+    "赤毒怒焚者": [
+      "Kuva Scorch",
+      "赤毒怒焚者",
+      "赤毒怒焚者",
+      "Game/FortressGrineerFlamer"
+    ],
+    "赤毒恶徒": [
+      "Kuva Hellion",
+      "赤毒恶徒",
+      "赤毒惡徒",
+      "Game/FortressGrineerJetpackName"
+    ],
+    "赤毒恶徒轻型艇": [
+      "Kuva Dargyn",
+      "赤毒恶徒轻型艇",
+      "赤毒惡徒輕型艇",
+      "Game/GrineerFortressSkiffName"
+    ],
+    "赤毒恶徒运输者": [
+      "Kuva Hellion Carrier",
+      "赤毒恶徒运输者",
+      "赤毒惡徒運輸者",
+      "Game/FortressGrineerJetpackCarrierName"
+    ],
+    "赤毒执法员": [
+      "Kuva Bailiff",
+      "赤毒执法员",
+      "赤毒執法員",
+      "Enemies/KuvaBailiff"
+    ],
+    "赤毒枪兵": [
+      "Kuva Lancer",
+      "赤毒枪兵",
+      "赤毒槍兵",
+      "Game/FortressGrineerLancerRifle"
+    ],
+    "赤毒洪潮": [
+      "Kuva Flood",
+      "赤毒洪潮",
+      "赤毒洪潮",
+      "Menu/GhostTowerHardMissionName"
+    ],
+    "赤毒滚子": [
+      "Kuva Roller",
+      "赤毒滚子",
+      "赤毒滾子",
+      "Game/FortressGrineerRollingDrone"
+    ],
+    "赤毒火焰轰击者": [
+      "Kuva Napalm",
+      "赤毒火焰轰击者",
+      "赤毒火焰轟擊者",
+      "Game/FortressGrineerBombardIncendiary"
+    ],
+    "赤毒烈焰刀客": [
+      "Kuva Flameblade",
+      "赤毒烈焰刀客",
+      "赤毒烈焰刀客",
+      "Game/FortressGrineerSawmanBlowtorch"
+    ],
+    "赤毒爪喀": [
+      "Kuva Drahk",
+      "赤毒爪喀",
+      "赤毒爪喀",
+      "Game/FortressGrineerKubrowName"
+    ],
+    "赤毒爪喀驯兽师": [
+      "Kuva Drahk Master",
+      "赤毒爪喀驯兽师",
+      "赤毒爪喀馴獸師",
+      "Game/FortressGrineerBeastMasterName"
+    ],
+    "赤毒猛力爪兵": [
+      "Kuva Powerclaw",
+      "赤毒猛力爪兵",
+      "赤毒猛力爪兵",
+      "Game/FortressGrineerSawmanPiston"
+    ],
+    "赤毒盾枪兵": [
+      "Kuva Shield Lancer",
+      "赤毒盾枪兵",
+      "赤毒盾槍兵",
+      "Game/FortressGrineerLancerShield"
+    ],
+    "赤毒精英枪兵": [
+      "Kuva Elite Lancer",
+      "赤毒精英枪兵",
+      "赤毒菁英槍兵",
+      "Game/FortressEliteGrineerLancerRifle"
+    ],
+    "赤毒能量运送者": [
+      "Kuva Power Carrier",
+      "赤毒能量运送者",
+      "赤毒能量運送者",
+      "Game/FortressGrnExcavationCarrier"
+    ],
+    "赤毒虹吸器": [
+      "Kuva Siphon",
+      "赤毒虹吸器",
+      "赤毒虹吸器",
+      "Game/VoidNegationTower"
+    ],
+    "赤毒轰击者": [
+      "Kuva Bombard",
+      "赤毒轰击者",
+      "赤毒轟擊者",
+      "Game/FortressGrineerBombardRocket"
+    ],
+    "赤毒追踪者": [
+      "Kuva Seeker",
+      "赤毒追踪者",
+      "赤毒追蹤者",
+      "Game/FortressGrineerPistol"
+    ],
+    "赤毒重型机枪手": [
+      "Kuva Heavy Gunner",
+      "赤毒重型机枪手",
+      "赤毒重型機槍兵",
+      "Game/FortressGrineerBombardMinigun"
+    ],
+    "赤毒锐兵": [
+      "Kuva Trokarian",
+      "赤毒锐兵",
+      "赤毒戳兵",
+      "Enemies/GrnAntiWarframeName"
+    ],
+    "赤毒骑兵": [
+      "Kuva Trooper",
+      "赤毒骑兵",
+      "赤毒騎兵",
+      "Game/FortressGrineerLancerShotgun"
+    ],
+    "赤毒鬣猫": [
+      "Kuva Hyekka",
+      "赤毒鬣猫",
+      "赤毒鬣貓",
+      "Enemies/FortressCombatCatbrow"
+    ],
+    "赤毒鬣猫驯兽师": [
+      "Kuva Hyekka Master",
+      "赤毒鬣猫驯兽师",
+      "赤毒鬣貓馴獸師",
+      "Game/FortressGrineerCatMasterName"
+    ],
+    "蹒跚断肢": [
+      "Shuffling Fragment",
+      "蹒跚断肢",
+      "碎役爬手",
+      "EntratiLab/EntratiGeneral/CrawlerName"
+    ],
+    "躁狂": [
+      "Mania",
+      "躁狂",
+      "躁狂",
+      "Game/RogueAcolyte"
+    ],
+    "躁狂 (Level 0 - 100)": [
+      "Mania (Level 0 - 100)",
+      "躁狂 · 0–100 级",
+      "躁狂 · 0–100 級",
+      "Game/RogueAcolyte"
+    ],
+    "轰击使": [
+      "Vomvalyst",
+      "轰击使",
+      "轟擊使",
+      "Enemies/VomvalystFragmentName"
+    ],
+    "轰击者": [
+      "Bombard",
+      "轰击者",
+      "轟擊者",
+      "Game/GrineerBombardRocket"
+    ],
+    "轻型艇": [
+      "Dargyn",
+      "轻型艇",
+      "輕型艇",
+      "Game/GrineerSkiffName"
+    ],
+    "轻型艇飞行员": [
+      "Dargyn Pilot",
+      "轻型艇飞行员",
+      "輕型艇飛行員",
+      "Enemies/EidolonSkiffPilotName"
+    ],
+    "远古不死飞行者": [
+      "Ancient Undying Flyer",
+      "远古不死飞行者",
+      "遠古不死飛行者",
+      "JadeShadowsPart2Mission/JS2MInfestedHeavyRanged"
+    ],
+    "远古剧毒者": [
+      "Toxic Ancient",
+      "远古剧毒者",
+      "遠古劇毒者",
+      "Game/InfestedToxicAncient"
+    ],
+    "远古堕落者": [
+      "Corrupted Ancient",
+      "远古堕落者",
+      "遠古墮落者",
+      "Game/CorruptedAncient"
+    ],
+    "远古守护者": [
+      "Ancient Protector",
+      "远古守护者",
+      "遠古保護者",
+      "Enemies/InfectedProtectorAncientName"
+    ],
+    "远古干扰者": [
+      "Ancient Disruptor",
+      "远古干扰者",
+      "遠古干擾者",
+      "Game/InfestedAncientDisrupter"
+    ],
+    "远古异融者": [
+      "Ancient Mutalist",
+      "远古异融者",
+      "遠古異融者",
+      "JadeShadowsPart2Mission/JS2MInfestedSpaceBomber"
+    ],
+    "远古感染者": [
+      "Ancient Infested",
+      "远古感染者",
+      "遠古感染者",
+      "Game/GolemBossGunHead"
+    ],
+    "远古治愈者": [
+      "Ancient Healer",
+      "远古治愈者",
+      "遠古治癒者",
+      "Game/InfestedAncientHealer"
+    ],
+    "远古虚蜕木桶": [
+      "Ancient Molted Cask",
+      "远古虚蜕木桶",
+      "遠古蛻化桶",
+      "Zariman/ZarimanUltraRareLootCrate"
+    ],
+    "远古蛆虫": [
+      "Ancient Maggot",
+      "远古蛆虫",
+      "遠古蛆蟲",
+      "JadeShadowsPart2Mission/JS2MInfestedReinforcementSpreader"
+    ],
+    "远古重击者": [
+      "Ancient Thumper",
+      "远古重击者",
+      "遠古重擊者",
+      "TauHighMoon/BossThumperName"
+    ],
+    "迷雾扰敌员": [
+      "Fog Scrambus",
+      "迷雾扰敌员",
+      "迷霧擾敵員",
+      "Game/ModCorpPerceptionSkate"
+    ],
+    "迷雾驱逐员": [
+      "Fog Comba",
+      "迷雾驱逐员",
+      "迷霧驅逐員",
+      "Game/ModCorpPerception"
+    ],
+    "追猎者": [
+      "Stalker",
+      "追猎者",
+      "Stalker",
+      "Bosses/Stalker"
+    ],
+    "逆进恐鸟": [
+      "Anti Moa",
+      "逆进恐鸟",
+      "逆進恐鳥",
+      "Game/LaserDiscBiped"
+    ],
+    "遗落的 Grineer 存储容器": [
+      "Forgotten Grineer Storage Container",
+      "遗落的 Grineer 存储容器",
+      "遺落的 Grineer 儲存容器",
+      "Game/RareGrineerForestLootCrate"
+    ],
+    "遗落的 Grineer 存储容器 (Level 0 - 100)": [
+      "Forgotten Grineer Storage Container (Level 0 - 100)",
+      "遗落的 Grineer 存储容器 · 0–100 级",
+      "遺落的 Grineer 儲存容器 · 0–100 級",
+      "Game/RareGrineerForestLootCrate"
+    ],
+    "邃域先驱战机": [
+      "Exo Outrider",
+      "邃域先驱战机",
+      "深空先驅偵查機",
+      "Railjack/GrineerFighterDSOutriderName"
+    ],
+    "邃域切割战机": [
+      "Exo Cutter",
+      "邃域切割战机",
+      "深空截擊號",
+      "Railjack/GrineerFighterDSRagerName"
+    ],
+    "邃域屠夫": [
+      "Exo Butcher",
+      "邃域屠夫",
+      "深空屠夫",
+      "Railjack/GrineerCrewDSButcherName"
+    ],
+    "邃域开膛者": [
+      "Exo Eviscerator",
+      "邃域开膛者",
+      "深空開膛者",
+      "Railjack/GrineerCrewDSEvisceratorName"
+    ],
+    "邃域强袭切割者": [
+      "Exo Raider Carver",
+      "邃域强袭切割者",
+      "深空突襲斬肉者",
+      "Railjack/GrineerBoardingDSMeleeName"
+    ],
+    "邃域强袭开膛者": [
+      "Exo Raider Eviscerator",
+      "邃域强袭开膛者",
+      "深空突襲開膛者",
+      "Railjack/GrineerBoardingDSShotgunName"
+    ],
+    "邃域强袭者": [
+      "Exo Raider",
+      "邃域强袭者",
+      "深空突襲者",
+      "Railjack/GrineerBoardingDSDemoName"
+    ],
+    "邃域怒焚镇压者": [
+      "Exo Supressor",
+      "邃域怒焚镇压者",
+      "深空鎮壓者",
+      "Railjack/GrineerCrewDSScorchName"
+    ],
+    "邃域战术战机": [
+      "Exo Taktis",
+      "邃域战术战机",
+      "深空戰略號",
+      "Railjack/GrineerFighterDSDredgerName"
+    ],
+    "邃域斯考尔德战舰 (Level 0 - 50)": [
+      "Exo Skold Crewship (Level 0 - 50)",
+      "邃域斯考尔德战舰 · 0–50 级",
+      "深空史寇德戰艦 · 0–50 級",
+      "Railjack/GrineerDSCrewshipShieldName"
+    ],
+    "邃域斯考尔德战舰 (Level 51 - 100)": [
+      "Exo Skold Crewship (Level 51 - 100)",
+      "邃域斯考尔德战舰 · 51–100 级",
+      "深空史寇德戰艦 · 51–100 級",
+      "Railjack/GrineerDSCrewshipShieldName"
+    ],
+    "邃域滚子哨兵": [
+      "Exo Roller Sentry",
+      "邃域滚子哨兵",
+      "深空滾子哨兵",
+      "Railjack/GrnDSSentryName"
+    ],
+    "邃域精英枪兵": [
+      "Exo Elite Lancer",
+      "邃域精英枪兵",
+      "深空精英槍兵",
+      "Railjack/GrineerCrewDSEliteLancerName"
+    ],
+    "邃域自爆虫": [
+      "Exo Carabus",
+      "邃域自爆虫",
+      "深空自爆蟲",
+      "JadeShadowsPart2Mission/JS2MCorpusSpaceDroneMiner"
+    ],
+    "邃域高克斯塔军官": [
+      "Exo Gokstad Officer",
+      "邃域高克斯塔军官",
+      "深空高克斯塔軍官",
+      "Railjack/GrineerCaptainDSName"
+    ],
+    "邃域高克斯塔战舰 (Level 0 - 50)": [
+      "Exo Gokstad Crewship (Level 0 - 50)",
+      "邃域高克斯塔战舰 · 0–50 级",
+      "深空高克斯塔戰艦 · 0–50 級",
+      "Railjack/GrineerCrewshipDSName"
+    ],
+    "邃域高克斯塔战舰 (Level 51 - 100)": [
+      "Exo Gokstad Crewship (Level 51 - 100)",
+      "邃域高克斯塔战舰 · 51–100 级",
+      "深空高克斯塔戰艦 · 51–100 級",
+      "Railjack/GrineerCrewshipDSName"
+    ],
+    "邃域高克斯塔飞行员": [
+      "Exo Gokstad Pilot",
+      "邃域高克斯塔飞行员",
+      "深空高克斯塔駕駛員",
+      "Railjack/GrineerPilotDSName"
+    ],
+    "邃域高炮战机": [
+      "Exo Flak",
+      "邃域高炮战机",
+      "深空轟擊號",
+      "Railjack/GrineerFighterDSBrutalistName"
+    ],
+    "里昂·阿拉德": [
+      "Lyon Allard",
+      "里昂·阿拉德",
+      "里昂・阿拉德",
+      "1999/MessengerLyonName"
+    ],
+    "重击手": [
+      "Powerfist",
+      "重击手",
+      "重擊手",
+      "Game/GrineerSawmanPiston"
+    ],
+    "重型机枪手": [
+      "Heavy Gunner",
+      "重型机枪手",
+      "重型機槍兵",
+      "Game/GrineerBombardMinigun"
+    ],
+    "重装巨兽": [
+      "Juggernaut Behemoth",
+      "重装巨兽",
+      "重裝巨獸",
+      "Game/JuggernautBossName"
+    ],
+    "量子切割器突击队员": [
+      "Quanta Ranger",
+      "量子切割器突击队员",
+      "量子切割器突擊隊員",
+      "Game/CorpusJetSpaceManThreeName"
+    ],
+    "钻孔尸鬼": [
+      "Ghoul Auger",
+      "钻孔尸鬼",
+      "鑽孔屍鬼",
+      "Game/GhoulDrill"
+    ],
+    "钻孔尸鬼头领": [
+      "Ghoul Auger Alpha",
+      "钻孔尸鬼头领",
+      "鑽孔屍鬼頭領",
+      "Game/GhoulDrillVip"
+    ],
+    "锋阵侦查员": [
+      "Bladeswarm Outrider",
+      "锋阵侦查员",
+      "刃湧先驅偵查機",
+      "JadeShadowsPart2Mission/JS2MAshGunner"
+    ],
+    "锋阵冲锋艇": [
+      "Bladeswarm Ramsled",
+      "锋阵冲锋艇",
+      "刃湧攻船橇",
+      "JadeShadowsPart2Mission/JS2MAshRamsled"
+    ],
+    "锋阵加农炮台": [
+      "Bladeswarm Cannon Battery",
+      "锋阵加农炮台",
+      "刃湧加農砲台",
+      "JadeShadowsPart2Mission/JS2MAshHeavyTurret"
+    ],
+    "锋阵开膛者": [
+      "Bladeswarm Eviscerator",
+      "锋阵开膛者",
+      "刃湧開膛者",
+      "JadeShadowsPart2Mission/JS2MAshLightRanged"
+    ],
+    "锋阵引能员": [
+      "Bladeswarm Derivator",
+      "锋阵引能员",
+      "刃湧衍生者",
+      "JadeShadowsPart2Mission/JS2MAshSaboteur"
+    ],
+    "锋阵战舰": [
+      "Bladeswarm Crewship",
+      "锋阵战舰",
+      "刃湧戰艦",
+      "JadeShadowsPart2Mission/JS2MAshCrewship"
+    ],
+    "锋阵执法员": [
+      "Bladeswarm Bailiff",
+      "锋阵执法员",
+      "刃湧執法員",
+      "JadeShadowsPart2Mission/JS2MAshGroundHeavyRanged"
+    ],
+    "锋阵扰敌员": [
+      "Bladeswarm Scrambus",
+      "锋阵扰敌员",
+      "刃湧擾敵員",
+      "JadeShadowsPart2Mission/JS2MAshGroundGapCloser"
+    ],
+    "锋阵护盾鱼鹰": [
+      "Bladeswarm Shield Osprey",
+      "锋阵护盾鱼鹰",
+      "刃湧護盾魚鷹",
+      "JadeShadowsPart2Mission/JS2MAshSupportDrone"
+    ],
+    "锋阵旋织战机": [
+      "Bladeswarm Weaver",
+      "锋阵旋织战机",
+      "刃湧穿插號",
+      "JadeShadowsPart2Mission/JS2MAshTwinShield"
+    ],
+    "锋阵无人机": [
+      "Bladeswarm Dreg",
+      "锋阵无人机",
+      "刃湧無人機",
+      "JadeShadowsPart2Mission/JS2MAshSpaceDisabler"
+    ],
+    "锋阵滚子": [
+      "Bladeswarm Roller",
+      "锋阵滚子",
+      "刃湧滾子",
+      "JadeShadowsPart2Mission/JS2MAshBossRollerball"
+    ],
+    "锋阵滚子哨兵": [
+      "Bladeswarm Roller Sentry",
+      "锋阵滚子哨兵",
+      "刃湧滾子哨兵",
+      "JadeShadowsPart2Mission/JS2MAshShredderDrone"
+    ],
+    "锋阵狙击手船员": [
+      "Bladeswarm Sniper Crewman",
+      "锋阵狙击手船员",
+      "刃湧狙擊手船員",
+      "JadeShadowsPart2Mission/JS2MAshSniper"
+    ],
+    "锋阵神锋战机": [
+      "Bladeswarm Gox",
+      "锋阵神锋战机",
+      "刃湧高克司號",
+      "JadeShadowsPart2Mission/JS2MAshSpaceBuffer"
+    ],
+    "锋阵能量运送者": [
+      "Bladeswarm Power Carrier",
+      "锋阵能量运送者",
+      "刃湧能量運送者",
+      "JadeShadowsPart2Mission/JS2MAshGrenadeCarrier"
+    ],
+    "锋阵虚能船员": [
+      "Bladeswarm Nullifier Crewman",
+      "锋阵虚能船员",
+      "刃湧虛能船員",
+      "JadeShadowsPart2Mission/JS2MAshNullifier"
+    ],
+    "锋阵蛇妖": [
+      "Bladeswarm Basilisk",
+      "锋阵蛇妖",
+      "刃湧蛇蜥號",
+      "JadeShadowsPart2Mission/JS2MAshRangedLaser"
+    ],
+    "锋阵震荡恐鸟": [
+      "Bladeswarm Shockwave Moa",
+      "锋阵震荡恐鸟",
+      "刃湧震蕩恐鳥",
+      "JadeShadowsPart2Mission/JS2MAshBossBiped"
+    ],
+    "阿拉德 V": [
+      "Alad V",
+      "阿拉德 V",
+      "Alad V",
+      "Bosses/BossAladV"
+    ],
+    "除役尸鬼": [
+      "Ghoul Expired",
+      "除役尸鬼",
+      "除役屍鬼",
+      "Game/GhoulExpired"
+    ],
+    "除障恐鸟": [
+      "Breacher Moa",
+      "除障恐鸟",
+      "破陷恐鳥",
+      "NewWar/DummyMoa"
+    ],
+    "随身舱": [
+      "Carrypod",
+      "随身舱",
+      "攜帶箱",
+      "Zariman/ZarimanCommonLootCrateB"
+    ],
+    "隔离金流恐鸟": [
+      "Isolator Bursa",
+      "隔离金流恐鸟",
+      "隔離金流恐鳥",
+      "Game/DispersionRiotMoaName"
+    ],
+    "雅努斯沃尔上尉": [
+      "Janus Captain Vor",
+      "雅努斯沃尔上尉",
+      "雅努斯 Vor 上尉",
+      "Isleweaver/VorHardModeName"
+    ],
+    "雷凡魔像": [
+      "Lephantis",
+      "雷凡魔像",
+      "Lephantis",
+      "Bosses/BossLephantis"
+    ],
+    "震荡使": [
+      "Conculyst",
+      "震荡使",
+      "震盪使",
+      "Game/SentientMeleeTrooperName"
+    ],
+    "震荡恐鸟": [
+      "Shockwave Moa",
+      "震荡恐鸟",
+      "震蕩恐鳥",
+      "Game/ShockwaveBiped"
+    ],
+    "霍克拉-斯滕": [
+      "Hokra-Sten",
+      "霍克拉-斯滕",
+      "霍克拉・斯登",
+      "TauMafia/TscEsoptrolystTurretName"
+    ],
+    "霍克拉-斯滕 (Level 0 - 100)": [
+      "Hokra-Sten (Level 0 - 100)",
+      "霍克拉-斯滕 · 0–100 级",
+      "霍克拉・斯登 · 0–100 級",
+      "TauMafia/TscEsoptrolystTurretName"
+    ],
+    "霍克拉-斯科斯": [
+      "Hokra-Skoth",
+      "霍克拉-斯科斯",
+      "霍克拉・斯克特",
+      "TauMafia/TscEsoptrolystMeleeName"
+    ],
+    "霍克拉-斯科斯 (Level 0 - 100)": [
+      "Hokra-Skoth (Level 0 - 100)",
+      "霍克拉-斯科斯 · 0–100 级",
+      "霍克拉・斯克特 · 0–100 級",
+      "TauMafia/TscEsoptrolystMeleeName"
+    ],
+    "霍克拉-泽夫": [
+      "Hokra-Zef",
+      "霍克拉-泽夫",
+      "霍克拉・澤夫",
+      "TauMafia/TscEsoptrolystDroneName"
+    ],
+    "霍克拉-泽夫 (Level 0 - 100)": [
+      "Hokra-Zef (Level 0 - 100)",
+      "霍克拉-泽夫 · 0–100 级",
+      "霍克拉・澤夫 · 0–100 級",
+      "TauMafia/TscEsoptrolystDroneName"
+    ],
+    "霍克拉-维克": [
+      "Hokra-Vekk",
+      "霍克拉-维克",
+      "霍克拉・維克",
+      "TauMafia/TscEsoptrolystMageName"
+    ],
+    "霍克拉-维克 (Level 0 - 100)": [
+      "Hokra-Vekk (Level 0 - 100)",
+      "霍克拉-维克 · 0–100 级",
+      "霍克拉・維克 · 0–100 級",
+      "TauMafia/TscEsoptrolystMageName"
+    ],
+    "霍克拉-鲁弗": [
+      "Hokra-Ruuv",
+      "霍克拉-鲁弗",
+      "霍克拉・魯弗",
+      "TauMafia/TscEsoptrolystSupportName"
+    ],
+    "霍克拉-鲁弗 (Level 0 - 100)": [
+      "Hokra-Ruuv (Level 0 - 100)",
+      "霍克拉-鲁弗 · 0–100 级",
+      "霍克拉・魯弗 · 0–100 級",
+      "TauMafia/TscEsoptrolystSupportName"
+    ],
+    "鞭击奔跳者": [
+      "Leaping Thrasher",
+      "鞭击奔跳者",
+      "撐跳鞭打者",
+      "Enemies/AncientTankName"
+    ],
+    "韦·海克地球外装战甲": [
+      "Vay Hek Terra Frame",
+      "韦·海克地球外装战甲",
+      "Vay Hek 地球外裝戰甲",
+      "Game/VayHekFrameName"
+    ],
+    "顶级格拉努硬币储藏箱": [
+      "Zenith Granum Crown Cache",
+      "顶级格拉努硬币储藏箱",
+      "頂尖 Granum 冠幣儲藏箱",
+      "Equipment/GreedTokenBlackContainer"
+    ],
+    "驱引金流恐鸟": [
+      "Drover Bursa",
+      "驱引金流恐鸟",
+      "驅引金流恐鳥",
+      "Game/ControlRiotMoaName"
+    ],
+    "骑兵": [
+      "Trooper",
+      "骑兵",
+      "騎兵",
+      "Game/GrineerLancerShotgun"
+    ],
+    "骑兵幸存者": [
+      "Trooper Survivor",
+      "骑兵幸存者",
+      "騎兵倖存者",
+      "InfestedMicroplanet/GrineerShotgunSurvivor"
+    ],
+    "鬣狗 钍": [
+      "Hyena Th",
+      "鬣狗 钍",
+      "鬣狗 釷",
+      "Bosses/BossHyenaElectric"
+    ],
+    "鬣狗 铅": [
+      "Hyena Pb",
+      "鬣狗 铅",
+      "鬣狗 鉛",
+      "Bosses/BossHyenaGun"
+    ],
+    "鬣猪乔罗蛛形机": [
+      "Scrofa Joro Raknoid",
+      "鬣猪乔罗蛛形机",
+      "豬玀絹網蛛形機",
+      "NokkoColony/NokkoBaseRaknoidVIPAgent"
+    ],
+    "鬣猪军备主管": [
+      "Scrofa Armaments Director",
+      "鬣猪军备主管",
+      "豬玀軍備總監",
+      "NokkoColony/NokkoBaseCorpusVIPAgent"
+    ],
+    "鬣猪化险者": [
+      "Scrofa Obviator",
+      "鬣猪化险者",
+      "豬玀排除者",
+      "NokkoColony/NokkoFlyingNullifyAgent"
+    ],
+    "鬣猪地雷鱼鹰": [
+      "Scrofa Mine Osprey",
+      "鬣猪地雷鱼鹰",
+      "豬玀地雷魚鷹",
+      "NokkoColony/NokkoMineDroneAgent"
+    ],
+    "鬣猪微螨蛛形机": [
+      "Scrofa Mite Raknoid",
+      "鬣猪微螨蛛形机",
+      "豬玀微蟎蛛形機",
+      "NokkoColony/NokkoMiniArachnoidAgent"
+    ],
+    "鬣猪护盾鱼鹰": [
+      "Scrofa Shield Osprey",
+      "鬣猪护盾鱼鹰",
+      "豬玀護盾魚鷹",
+      "NokkoColony/NokkoFlyingSupportAgent"
+    ],
+    "鬣猪拆除总监": [
+      "Scrofa Demolition Director",
+      "鬣猪拆除总监",
+      "豬玀爆破總監",
+      "NokkoColony/NokkoColonyVIPAgentA"
+    ],
+    "鬣猪掠夺蛛形机": [
+      "Scrofa Latro Raknoid",
+      "鬣猪掠夺蛛形机",
+      "豬玀盜竊蛛形機",
+      "NokkoColony/NokkoPlantRaknoidVIPAgent"
+    ],
+    "鬣猪掷弹船员": [
+      "Scrofa Grenadier Crewman",
+      "鬣猪掷弹船员",
+      "豬玀砲彈船員",
+      "NokkoColony/NokkoRangedHeavyAgent"
+    ],
+    "鬣猪攻击型无人机": [
+      "Scrofa Attack Drone",
+      "鬣猪攻击型无人机",
+      "豬玀攻擊型無人機",
+      "NokkoColony/NokkoFlyingAttackAgent"
+    ],
+    "鬣猪无人机": [
+      "Scrofa Drone",
+      "鬣猪无人机",
+      "豬玀無人機",
+      "NokkoColony/NokkoDroneDefenseTargetAgent"
+    ],
+    "鬣猪激光恐鸟": [
+      "Scrofa Laser Moa",
+      "鬣猪激光恐鸟",
+      "豬玀雷射恐鳥",
+      "NokkoColony/NokkoLaserCannonBipedAgent"
+    ],
+    "鬣猪狙击手突击队员": [
+      "Scrofa Sniper Ranger",
+      "鬣猪狙击手突击队员",
+      "豬玀狙擊手突擊隊員",
+      "NokkoColony/NokkoSniperAgent"
+    ],
+    "鬣猪研究主管": [
+      "Scrofa Research Chief",
+      "鬣猪研究主管",
+      "豬玀研發主管",
+      "NokkoColony/NokkoLabVIPAgent"
+    ],
+    "鬣猪磁轨炮恐鸟": [
+      "Scrofa Railgun Moa",
+      "鬣猪磁轨炮恐鸟",
+      "豬玀磁軌炮恐鳥",
+      "NokkoColony/NokkoRailgunBipedAgent"
+    ],
+    "鬣猪离子枪船员": [
+      "Scrofa Plasmor Crewman",
+      "鬣猪离子枪船员",
+      "豬玀弧電離子槍船員",
+      "NokkoColony/NokkoShotgunSpacemanAgent"
+    ],
+    "鬣猪突击主管": [
+      "Scrofa Strike Director",
+      "鬣猪突击主管",
+      "豬玀轟擊總監",
+      "NokkoColony/NokkoColonyVIPAgentB"
+    ],
+    "鬣猪精英船员": [
+      "Scrofa Elite Crewman",
+      "鬣猪精英船员",
+      "豬玀菁英船員",
+      "NokkoColony/NokkoHeavyEliteSpacemanAgent"
+    ],
+    "鬣猪能源主管": [
+      "Scrofa Energy Chief",
+      "鬣猪能源主管",
+      "豬玀能源主管",
+      "NokkoColony/NokkoTrappedChestVIPAgent"
+    ],
+    "鬣猪船员": [
+      "Scrofa Crewman",
+      "鬣猪船员",
+      "豬玀船員",
+      "NokkoColony/NokkoEliteSpacemanAgent"
+    ],
+    "鬣猪血花蛛形机": [
+      "Scrofa Lythrum Raknoid",
+      "鬣猪血花蛛形机",
+      "豬玀千屈蛛形機",
+      "NokkoColony/NokkoPlantMeleeHeavyAgent"
+    ],
+    "鬣猪诱饵恐鸟": [
+      "Scrofa Decoy Moa",
+      "鬣猪诱饵恐鸟",
+      "豬玀誘餌恐鳥",
+      "NokkoColony/NokkoSuicideBipedAvatar"
+    ],
+    "鬣猪轻型掘沟者": [
+      "Scrofa Light Trencher",
+      "鬣猪轻型掘沟者",
+      "豬玀輕型掘溝者",
+      "NokkoColony/NokkoMeleeLightAgent"
+    ],
+    "鬣猪采办者": [
+      "Scrofa Provisor",
+      "鬣猪采办者",
+      "豬玀偵察翔行員",
+      "NokkoColony/NokkoFlyingSpacemanAgent"
+    ],
+    "鬣猪重兵": [
+      "Scrofa Legionary",
+      "鬣猪重兵",
+      "豬玀重兵",
+      "NokkoColony/NokkoLabMeleeHeavyAgent"
+    ],
+    "鬣猪重型掘沟者": [
+      "Scrofa Heavy Trencher",
+      "鬣猪重型掘沟者",
+      "豬玀重型掘溝者",
+      "NokkoColony/NokkoMeleeHeavyAgent"
+    ],
+    "鬣猪震荡恐鸟": [
+      "Scrofa Shockwave Moa",
+      "鬣猪震荡恐鸟",
+      "豬玀震蕩恐鳥",
+      "NokkoColony/NokkoShockwaveBipedAgent"
+    ],
+    "鬣猪驱引金流恐鸟": [
+      "Scrofa Drover Bursa",
+      "鬣猪驱引金流恐鸟",
+      "豬玀金流恐鳥",
+      "NokkoColony/NokkoBaseHeavyBipedAgent"
+    ],
+    "鬣猫": [
+      "Hyekka",
+      "鬣猫",
+      "鬣貓",
+      "Game/GrineerCombatCatName"
+    ],
+    "鬣猫驯兽师": [
+      "Hyekka Master",
+      "鬣猫驯兽师",
+      "鬣貓馴獸師",
+      "Game/GrineerCatMasterName"
+    ],
+    "魅影粒子": [
+      "Specter Particles",
+      "魅影粒子",
+      "魅影幻粒",
+      "Enemies/PurgatoryGhostName"
+    ],
+    "黑影追猎者": [
+      "Shadow Stalker",
+      "黑影追猎者",
+      "暗影 Stalker",
+      "Game/StalkerTwo"
+    ],
+    "齐普林飞船": [
+      "Zeplen",
+      "齐普林飞船",
+      "齊柏林飛艇",
+      "Game/GrineerMissilePlatformName"
+    ],
+    "龙舰天蝎": [
+      "Drekar Scorpion",
+      "龙舰天蝎",
+      "龍艦天蠍",
+      "Game/SeaLabFemaleGrineerMachete"
+    ],
+    "龙舰屠夫": [
+      "Drekar Butcher",
+      "龙舰屠夫",
+      "龍艦屠夫",
+      "Game/SeaLabBladeSawman"
+    ],
+    "龙舰开膛者": [
+      "Drekar Eviscerator",
+      "龙舰开膛者",
+      "龍艦開膛者",
+      "Game/SeaLabEviscerator"
+    ],
+    "龙舰弩炮": [
+      "Drekar Ballista",
+      "龙舰弩炮",
+      "龍艦弩炮",
+      "Game/SeaLabFemaleGrineerSniper"
+    ],
+    "龙舰恶徒": [
+      "Drekar Hellion",
+      "龙舰恶徒",
+      "龍艦惡徒",
+      "Game/SeaLabJetpackMarine"
+    ],
+    "龙舰枪兵": [
+      "Drekar Lancer",
+      "龙舰枪兵",
+      "龍艦槍兵",
+      "Game/SeaLabRifleLancer"
+    ],
+    "龙舰狂躁者": [
+      "Drekar Manic",
+      "龙舰狂躁者",
+      "龍艦狂躁者",
+      "Game/SeaLabManic"
+    ],
+    "龙舰精英枪兵": [
+      "Drekar Elite Lancer",
+      "龙舰精英枪兵",
+      "龍艦精英槍兵",
+      "Game/SeaLabEliteRifleLancer"
+    ],
+    "龙舰轰击狂躁者": [
+      "Drekar Manic Bombard",
+      "龙舰轰击狂躁者",
+      "龍艦轟擊狂躁者",
+      "Game/SeaLabManicBombard"
+    ],
+    "龙舰追踪者": [
+      "Drekar Seeker",
+      "龙舰追踪者",
+      "龍艦追蹤者",
+      "Game/SeaLabGrineerMarinePistol"
+    ],
+    "龙舰重型机枪手": [
+      "Drekar Heavy Gunner",
+      "龙舰重型机枪手",
+      "龍艦重型機槍兵",
+      "Game/SeaLabFemaleGrineerHeavy"
+    ],
+    "龙舰骑兵": [
+      "Drekar Trooper",
+      "龙舰骑兵",
+      "龍艦騎兵",
+      "Game/SeaLabShotgunLancer"
+    ],
+    "Sentient Eidolons (Steel Path)": [
+      "Sentient Eidolons (Steel Path)",
+      "Sentient · 夜灵 · 钢铁之路",
+      "Sentient · 夜靈 · 鋼韌之道",
+      "Stats/ResistKey_RK_SENTIENT_FACTION+Labels/HardMode"
+    ],
+    "Duviri Circuit": [
+      "Duviri Circuit",
+      "双衍王境 · 无尽回廊",
+      "渡域 · 無盡巡迴",
+      "Locations/Duviri+Duviri/MapNodeEndless"
+    ],
+    "Duviri Full Experience": [
+      "Duviri Full Experience",
+      "双衍历程",
+      "渡域體驗",
+      "Duviri/MapNodeFull"
+    ],
+    "Phorid Assassination": [
+      "Phorid Assassination",
+      "Phorid · 刺杀",
+      "Phorid · 刺殺",
+      "Bosses/BossPhorid+Missions/MissionName_Assassination"
+    ],
+    "Duviri Static Undercroft Portal": [
+      "Duviri Static Undercroft Portal",
+      "双衍王境 · 地穴 · 固定传送门",
+      "渡域 · 地窟 · 固定傳送門",
+      "Locations/Duviri+Labels/MapLegend_Undercroft"
+    ],
+    "Faceoff: Squad VS Squad (Winner)": [
+      "Faceoff: Squad VS Squad (Winner)",
+      "对战：小队 VS 小队 · 胜利",
+      "對峙：小隊對戰 · 勝利",
+      "1999PvPvE/PvPvEMatchmaking_ModeName+Menu/Completed"
+    ],
+    "Sister Of Parvos (Ascension Mode)": [
+      "Sister Of Parvos (Ascension Mode)",
+      "帕尔沃斯的姐妹 · 扬升",
+      "PARVOS 的姊妹 · 爬升",
+      "Kingpins/NemesisViewerCorpus_Title+Missions/MissionName_Ascension"
+    ],
+    "沉沦之地: Infernum 20 Triple Arcane Rewards": [
+      "The Descendia: Infernum 20 Triple Arcane Rewards",
+      "沉沦之地 · 炼狱 20 · 赋能 ×3",
+      "墮落淵獄 · 獄層 20 · 賦能 ×3",
+      "Missions/MissionName_Descent+CircleOfHell/CohFloorPopupTitle+Items/CosmeticEnhancerName"
+    ],
+    "Duviri Static Undercroft Portal (Steel Path)": [
+      "Duviri Static Undercroft Portal (Steel Path)",
+      "双衍王境 · 地穴 · 固定传送门 · 钢铁之路",
+      "渡域 · 地窟 · 固定傳送門 · 鋼韌之道",
+      "Locations/Duviri+Labels/MapLegend_Undercroft+Labels/HardMode"
+    ],
+    "Faceoff: Squad VS Squad (Steel Path Winner)": [
+      "Faceoff: Squad VS Squad (Steel Path Winner)",
+      "对战：小队 VS 小队 · 钢铁之路 · 胜利",
+      "對峙：小隊對戰 · 鋼韌之道 · 勝利",
+      "1999PvPvE/PvPvEMatchmaking_ModeName+Labels/HardMode+Menu/Completed"
+    ],
+    "Sister Of Parvos (Ascension Mode Steel Path)": [
+      "Sister Of Parvos (Ascension Mode Steel Path)",
+      "帕尔沃斯的姐妹 · 扬升 · 钢铁之路",
+      "PARVOS 的姊妹 · 爬升 · 鋼韌之道",
+      "Kingpins/NemesisViewerCorpus_Title+Missions/MissionName_Ascension+Labels/HardMode"
+    ],
+    "沉沦之地: Infernum 20 Triple Arcane Rewards (Steel Path)": [
+      "The Descendia: Infernum 20 Triple Arcane Rewards (Steel Path)",
+      "沉沦之地 · 炼狱 20 · 赋能 ×3 · 钢铁之路",
+      "墮落淵獄 · 獄層 20 · 賦能 ×3 · 鋼韌之道",
+      "Missions/MissionName_Descent+CircleOfHell/CohFloorPopupTitle+Items/CosmeticEnhancerName+Labels/HardMode"
+    ],
+    "Necramech (Tier 1)": [
+      "Necramech (Tier 1)",
+      "殁世机甲 · 第1阶",
+      "亡骸機甲 · 第1階",
+      "Necromech/MechCategoryName"
+    ],
+    "Necramech (Tier 2)": [
+      "Necramech (Tier 2)",
+      "殁世机甲 · 第2阶",
+      "亡骸機甲 · 第2階",
+      "Necromech/MechCategoryName"
+    ],
+    "Necramech (Tier 3)": [
+      "Necramech (Tier 3)",
+      "殁世机甲 · 第3阶",
+      "亡骸機甲 · 第3階",
+      "Necromech/MechCategoryName"
+    ],
+    "Deep Archimedea Silver Rewards": [
+      "Deep Archimedea Silver Rewards",
+      "深层科研 · 银级",
+      "深度探研 · 銀級",
+      "Entrati/ConquestSetup_Title"
+    ],
+    "Deep Archimedea Gold Rewards": [
+      "Deep Archimedea Gold Rewards",
+      "深层科研 · 金级",
+      "深度探研 · 金級",
+      "Entrati/ConquestSetup_Title"
+    ],
+    "Deep Archimedea Legendary Rewards": [
+      "Deep Archimedea Legendary Rewards",
+      "深层科研 · 传说",
+      "深度探研 · 傳說",
+      "Entrati/ConquestSetup_Title+Labels/LEGENDARY"
+    ],
+    "Temporal Archimedea Silver Rewards": [
+      "Temporal Archimedea Silver Rewards",
+      "时光科研 · 银级",
+      "時空探研 · 銀級",
+      "1999/ConquestSetup_Title"
+    ],
+    "Temporal Archimedea Gold Rewards": [
+      "Temporal Archimedea Gold Rewards",
+      "时光科研 · 金级",
+      "時空探研 · 金級",
+      "1999/ConquestSetup_Title"
+    ],
+    "Temporal Archimedea Legendary Rewards": [
+      "Temporal Archimedea Legendary Rewards",
+      "时光科研 · 传说",
+      "時空探研 · 傳說",
+      "1999/ConquestSetup_Title+Labels/LEGENDARY"
+    ],
+    "Recall: Ten-Zero Week 1": [
+      "Recall: Ten-Zero Week 1",
+      "追忆：10-0 · 第1周",
+      "召回：10-0 · 第1週",
+      "Events/TenYearAnnniversaryEventTitleA"
+    ],
+    "Recall: Ten-Zero Week 2": [
+      "Recall: Ten-Zero Week 2",
+      "追忆：10-0 · 第2周",
+      "召回：10-0 · 第2週",
+      "Events/TenYearAnnniversaryEventTitleA"
+    ],
+    "Recall: Ten-Zero Week 3": [
+      "Recall: Ten-Zero Week 3",
+      "追忆：10-0 · 第3周",
+      "召回：10-0 · 第3週",
+      "Events/TenYearAnnniversaryEventTitleA"
+    ],
+    "Recall: Ten-Zero Week 4": [
+      "Recall: Ten-Zero Week 4",
+      "追忆：10-0 · 第4周",
+      "召回：10-0 · 第4週",
+      "Events/TenYearAnnniversaryEventTitleA"
+    ],
+    "Recall: Ten-Zero Week 5": [
+      "Recall: Ten-Zero Week 5",
+      "追忆：10-0 · 第5周",
+      "召回：10-0 · 第5週",
+      "Events/TenYearAnnniversaryEventTitleA"
+    ],
+    "Orb Vallis - Temple of Profit Enemies": [
+      "Orb Vallis - Temple of Profit Enemies",
+      "奥布山谷 · 润盈殿 · 敌人",
+      "奧布山谷 · 潤盈寺 · 敵人",
+      "Locations/VenusLandscape+SolarisVenus/MapLabel_NefShrine+Menu/ItemInventory_EnemyTitle"
+    ],
+    "Orb Vallis - Spaceport Enemies": [
+      "Orb Vallis - Spaceport Enemies",
+      "奥布山谷 · 航天站 · 敌人",
+      "奧布山谷 · 太空站 · 敵人",
+      "Locations/VenusLandscape+SolarisVenus/MapLabel_Spaceport+Menu/ItemInventory_EnemyTitle"
+    ],
+    "Orb Vallis - Enrichment Labs Enemies": [
+      "Orb Vallis - Enrichment Labs Enemies",
+      "奥布山谷 · 升华实验室 · 敌人",
+      "奧布山谷 · 昇華實驗室 · 敵人",
+      "Locations/VenusLandscape+SolarisVenus/MapLabel_Research+Menu/ItemInventory_EnemyTitle"
+    ],
+    "Eidolon Teralyst (Capture)": [
+      "Eidolon Teralyst (Capture)",
+      "夜灵兆力使 · 捕获",
+      "夜靈兆力使 · 捕獲",
+      "Enemies/TeralystName+Actions/Captured"
+    ],
+    "Eidolon Gantulyst (Capture)": [
+      "Eidolon Gantulyst (Capture)",
+      "夜灵巨力使 · 捕获",
+      "夜靈巨力使 · 捕獲",
+      "Enemies/TeralystBigName+Actions/Captured"
+    ],
+    "Eidolon Hydrolyst (Capture)": [
+      "Eidolon Hydrolyst (Capture)",
+      "夜灵水力使 · 捕获",
+      "夜靈水力使 · 捕獲",
+      "Enemies/TeralystRainName+Actions/Captured"
+    ],
+    "Void Storm (Earth)": [
+      "Void Storm (Earth)",
+      "虚空风暴 · 地球",
+      "虛空風暴 · 地球",
+      "Labels/VoidStormMission+Locations/Earth"
+    ],
+    "Void Storm (Neptune)": [
+      "Void Storm (Neptune)",
+      "虚空风暴 · 海王星",
+      "虛空風暴 · 海王星",
+      "Labels/VoidStormMission+Locations/Neptune"
+    ],
+    "Void Storm (Pluto)": [
+      "Void Storm (Pluto)",
+      "虚空风暴 · 冥王星",
+      "虛空風暴 · 冥王星",
+      "Labels/VoidStormMission+Locations/Pluto"
+    ],
+    "Void Storm (Saturn)": [
+      "Void Storm (Saturn)",
+      "虚空风暴 · 土星",
+      "虛空風暴 · 土星",
+      "Labels/VoidStormMission+Locations/Saturn"
+    ],
+    "Void Storm (Veil Proxima)": [
+      "Void Storm (Veil Proxima)",
+      "虚空风暴 · 面纱比邻星域",
+      "虛空風暴 · 面紗毗鄰星",
+      "Labels/VoidStormMission+Locations/DeepSpace"
+    ],
+    "Void Storm (Venus)": [
+      "Void Storm (Venus)",
+      "虚空风暴 · 金星",
+      "虛空風暴 · 金星",
+      "Labels/VoidStormMission+Locations/Venus"
+    ],
+    "Level 55 - 60 Tau Fornax Casino Bounty": [
+      "Level 55 - 60 Tau Fornax Casino Bounty",
+      "熔城 · 终绽休息室 · 赏金 · 55–60 级",
+      "焚市 · 末花貴賓室 · 賞金 · 55–60 級",
+      "TauMafia/FornaxTitle+TauMafia/HubCasinoName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 65 - 70 Tau Fornax Casino Bounty": [
+      "Level 65 - 70 Tau Fornax Casino Bounty",
+      "熔城 · 终绽休息室 · 赏金 · 65–70 级",
+      "焚市 · 末花貴賓室 · 賞金 · 65–70 級",
+      "TauMafia/FornaxTitle+TauMafia/HubCasinoName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 75 - 80 Tau Fornax Casino Bounty": [
+      "Level 75 - 80 Tau Fornax Casino Bounty",
+      "熔城 · 终绽休息室 · 赏金 · 75–80 级",
+      "焚市 · 末花貴賓室 · 賞金 · 75–80 級",
+      "TauMafia/FornaxTitle+TauMafia/HubCasinoName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 85 - 90 Tau Fornax Casino Bounty": [
+      "Level 85 - 90 Tau Fornax Casino Bounty",
+      "熔城 · 终绽休息室 · 赏金 · 85–90 级",
+      "焚市 · 末花貴賓室 · 賞金 · 85–90 級",
+      "TauMafia/FornaxTitle+TauMafia/HubCasinoName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 55 - 60 Tau Fornax Docks Bounty": [
+      "Level 55 - 60 Tau Fornax Docks Bounty",
+      "熔城 · 万生巢 90-BF · 赏金 · 55–60 级",
+      "焚市 · 生成場 90-BF · 賞金 · 55–60 級",
+      "TauMafia/FornaxTitle+TauMafia/HubDocksName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 65 - 70 Tau Fornax Docks Bounty": [
+      "Level 65 - 70 Tau Fornax Docks Bounty",
+      "熔城 · 万生巢 90-BF · 赏金 · 65–70 级",
+      "焚市 · 生成場 90-BF · 賞金 · 65–70 級",
+      "TauMafia/FornaxTitle+TauMafia/HubDocksName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 75 - 80 Tau Fornax Docks Bounty": [
+      "Level 75 - 80 Tau Fornax Docks Bounty",
+      "熔城 · 万生巢 90-BF · 赏金 · 75–80 级",
+      "焚市 · 生成場 90-BF · 賞金 · 75–80 級",
+      "TauMafia/FornaxTitle+TauMafia/HubDocksName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 85 - 90 Tau Fornax Docks Bounty": [
+      "Level 85 - 90 Tau Fornax Docks Bounty",
+      "熔城 · 万生巢 90-BF · 赏金 · 85–90 级",
+      "焚市 · 生成場 90-BF · 賞金 · 85–90 級",
+      "TauMafia/FornaxTitle+TauMafia/HubDocksName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 55 - 60 Tau Fornax Junkyard Bounty": [
+      "Level 55 - 60 Tau Fornax Junkyard Bounty",
+      "熔城 · 长者锈园 · 赏金 · 55–60 级",
+      "焚市 · 長老鏽苑 · 賞金 · 55–60 級",
+      "TauMafia/FornaxTitle+TauMafia/HubJunkyardName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 65 - 70 Tau Fornax Junkyard Bounty": [
+      "Level 65 - 70 Tau Fornax Junkyard Bounty",
+      "熔城 · 长者锈园 · 赏金 · 65–70 级",
+      "焚市 · 長老鏽苑 · 賞金 · 65–70 級",
+      "TauMafia/FornaxTitle+TauMafia/HubJunkyardName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 75 - 80 Tau Fornax Junkyard Bounty": [
+      "Level 75 - 80 Tau Fornax Junkyard Bounty",
+      "熔城 · 长者锈园 · 赏金 · 75–80 级",
+      "焚市 · 長老鏽苑 · 賞金 · 75–80 級",
+      "TauMafia/FornaxTitle+TauMafia/HubJunkyardName+OstronCrafting/JobBoard_Title"
+    ],
+    "Level 85 - 90 Tau Fornax Junkyard Bounty": [
+      "Level 85 - 90 Tau Fornax Junkyard Bounty",
+      "熔城 · 长者锈园 · 赏金 · 85–90 级",
+      "焚市 · 長老鏽苑 · 賞金 · 85–90 級",
+      "TauMafia/FornaxTitle+TauMafia/HubJunkyardName+OstronCrafting/JobBoard_Title"
+    ],
+    "沉沦之地: Roathe": [
+      "The Descendia: Roathe",
+      "沉沦之地 · 罗瑟",
+      "墮落淵獄 · 羅瑟",
+      "Missions/MissionName_Descent+CircleOfHell/RoatheName"
+    ],
+    "沉沦之地: Common Rewards (Steel Path)": [
+      "The Descendia: Common Rewards (Steel Path)",
+      "沉沦之地 · 常见 · 钢铁之路",
+      "墮落淵獄 · 常見 · 鋼韌之道",
+      "Missions/MissionName_Descent+Labels/COMMON+Labels/HardMode"
+    ],
+    "沉沦之地: Uncommon Rewards (Steel Path)": [
+      "The Descendia: Uncommon Rewards (Steel Path)",
+      "沉沦之地 · 罕见 · 钢铁之路",
+      "墮落淵獄 · 罕見 · 鋼韌之道",
+      "Missions/MissionName_Descent+Labels/UNCOMMON+Labels/HardMode"
+    ],
+    "沉沦之地: Rare Rewards (Steel Path)": [
+      "The Descendia: Rare Rewards (Steel Path)",
+      "沉沦之地 · 稀有 · 钢铁之路",
+      "墮落淵獄 · 稀有 · 鋼韌之道",
+      "Missions/MissionName_Descent+Labels/RARE+Labels/HardMode"
+    ],
+    "沉沦之地: Steel Essence Rewards (Steel Path)": [
+      "The Descendia: Steel Essence Rewards (Steel Path)",
+      "沉沦之地 · 钢铁精华 · 钢铁之路",
+      "墮落淵獄 · 鋼韌精華 · 鋼韌之道",
+      "Missions/MissionName_Descent+Resources/SteelEssence+Labels/HardMode"
+    ],
+    "沉沦之地: Infernum 6 and 13 Arcane Rewards (Steel Path)": [
+      "The Descendia: Infernum 6 and 13 Arcane Rewards (Steel Path)",
+      "沉沦之地 · 炼狱 6、13 · 赋能 · 钢铁之路",
+      "墮落淵獄 · 獄層 6、13 · 賦能 · 鋼韌之道",
+      "Missions/MissionName_Descent+CircleOfHell/CohFloorPopupTitle+Items/CosmeticEnhancerName+Labels/HardMode"
+    ]
+  },
+  "rotations": {
+    "Abyssal Beacon": [
+      "Abyssal Beacon",
+      "深渊信标",
+      "深淵信標",
+      "GameModes/CacheHuntKeyItemName"
+    ],
+    "Acquire The Incubator Segment": [
+      "Acquire The Incubator Segment",
+      "取得孵化器模块",
+      "取得孵化器模組",
+      "G1Quests/KubrowQuest1"
+    ],
+    "Another Betrayer": [
+      "Another Betrayer",
+      "反戈一击",
+      "〈另一叛徒〉",
+      "NewWar/NewWarP3M5"
+    ],
+    "Baro Void-Signal": [
+      "Baro Void-Signal",
+      "Baro 虚空信号",
+      "Baro 虛空訊號",
+      "Alerts/BaroWeeklyObjective"
+    ],
+    "Enter Nihil's Oubliette": [
+      "Enter Nihil's Oubliette",
+      "进入无刹的密牢",
+      "進入 Nihil 的遺忘瓶",
+      "Locations/GlassmakerBossFight"
+    ],
+    "Family Reunion": [
+      "Family Reunion",
+      "久别重逢",
+      "〈家族聚會〉",
+      "NewWar/NewWarP3M6"
+    ],
+    "Galleon Of Ghouls": [
+      "Galleon Of Ghouls",
+      "尸鬼的帆船战舰",
+      "屍鬼帆船",
+      "Events/GalleonRobberyEventMissionTitle"
+    ],
+    "Help Clem Retrieve The Relic": [
+      "Help Clem Retrieve The Relic",
+      "帮助 Clem 取回古物",
+      "幫助 Clem 取回古物",
+      "G1Quests/GetClemWeeklyObjective"
+    ],
+    "Hot Mess": [
+      "Hot Mess",
+      "烈日灾变",
+      "〈灼熱狼藉〉",
+      "NewWar/NewWarP3M4"
+    ],
+    "Jordas Golem Assassinate": [
+      "Jordas Golem Assassinate",
+      "Jordas 魔像 刺杀",
+      "Jordas 魔像刺殺",
+      "Items/GolemAssassinateKey"
+    ],
+    "Kullervo's Hold": [
+      "Kullervo's Hold",
+      "Kullervo 的牢房",
+      "Kullervo 的拘禁處",
+      "Duviri/MapLabelKullervosHold"
+    ],
+    "Mutalist Alad V Assassinate": [
+      "Mutalist Alad V Assassinate",
+      "异融阿拉德 V 刺杀",
+      "異融者 Alad V 刺殺",
+      "Items/InfestedAladAssassinateKey"
+    ],
+    "Operation: Orphix Venom": [
+      "Operation: Orphix Venom",
+      "行动代号：奥影之毒",
+      "行動代號：奧菲斯劇毒",
+      "Events/MechSurvivalName"
+    ],
+    "Orokin Derelict Assassinate": [
+      "Orokin Derelict Assassinate",
+      "奥罗金遗迹 刺杀",
+      "Orokin 遺跡刺殺",
+      "Items/OrokinDerelictBossKey"
+    ],
+    "Recover The Orokin Archive": [
+      "Recover The Orokin Archive",
+      "回收奥罗金文件",
+      "回收 Orokin 文件",
+      "G1Quests/AWQMissionObjA"
+    ],
+    "Sunkiller": [
+      "Sunkiller",
+      "弑日者",
+      "〈艷陽殺手〉",
+      "NewWar/NewWarP3M3"
+    ],
+    "Table For Two": [
+      "Table For Two",
+      "同桌共饮",
+      "〈兩人一桌〉",
+      "NewWar/NewWarP3M1"
+    ],
+    "The Aftermath": [
+      "The Aftermath",
+      "劫后余生",
+      "〈餘波盪漾〉",
+      "NewWar/NewWarP2M9"
+    ],
+    "The Xoris": [
+      "The Xoris",
+      "驱魔之刃",
+      "索瑞絲",
+      "DeadlockProtocol/ProteaQuestMission4Title"
+    ],
+    "Time's Up": [
+      "Time's Up",
+      "时不我待",
+      "〈時間到了〉",
+      "NewWar/NewWarP2M11"
+    ],
+    "Vay Hek Frequency Triangulator": [
+      "Vay Hek Frequency Triangulator",
+      "韦·海克坐标频率三角仪",
+      "Vay Hek 座標頻率三角儀",
+      "Items/HekNavCodeKeyName"
+    ],
+    "The Icebind: Crested Frozen Chests": [
+      "The Icebind: Crested Frozen Chests",
+      "冰封羁绊 · 冰冠宝箱",
+      "冰縛 · 冰峰寶箱",
+      "Iceblade/SetupTitle+Iceblade/OpenMainChest"
+    ],
+    "The Icebind: Frozen Chests": [
+      "The Icebind: Frozen Chests",
+      "冰封羁绊 · 冰封宝箱",
+      "冰縛 · 冰封寶箱",
+      "Iceblade/SetupTitle+Iceblade/OpenSmallChest"
+    ],
+    "Hallowed Flame Endurance Caches": [
+      "Hallowed Flame Endurance Caches",
+      "万圣之焰 - 挑战 · 储藏库",
+      "萬聖之燄－挑戰 · 儲藏庫",
+      "Events/TacAlertHalloweenLanternEndless"
+    ],
+    "Hallowed Flame Mission Caches": [
+      "Hallowed Flame Mission Caches",
+      "万圣之焰 · 储藏库",
+      "萬聖之燄 · 儲藏庫",
+      "Events/TacAlertHalloweenLantern"
+    ],
+    "Faceoff: Single Squad": [
+      "Faceoff: Single Squad",
+      "对战：小队独战",
+      "對峙：小隊獨戰",
+      "1999/1999NodeH"
+    ],
+    "Faceoff: Squad VS Squad": [
+      "Faceoff: Squad VS Squad",
+      "对战：小队 VS 小队",
+      "對峙：小隊對戰",
+      "1999PvPvE/PvPvEMatchmaking_ModeName"
+    ],
+    "Duviri Murmur Invasion Rewards": [
+      "Duviri Murmur Invasion Rewards",
+      "双衍王境 · 低语者 · 入侵",
+      "渡域 · 喃喃者 · 入侵",
+      "Locations/Duviri+Entrati/MurmurFactionName+GameModes/Invasion"
+    ],
+    "Nokko: Critter Liberation Rewards": [
+      "Nokko: Critter Liberation Rewards",
+      "Nokko · 解放小动物",
+      "Nokko · 動物解放",
+      "NokkoColony/Nokko+NokkoColony/Job1Name"
+    ],
+    "Nokko: Corporate Restructuring Rewards": [
+      "Nokko: Corporate Restructuring Rewards",
+      "Nokko · 企业重组",
+      "Nokko · 企業重組",
+      "NokkoColony/Nokko+NokkoColony/Job2Name"
+    ],
+    "Nokko: Weed The Gardens Rewards": [
+      "Nokko: Weed The Gardens Rewards",
+      "Nokko · 花园除草",
+      "Nokko · 除草業務",
+      "NokkoColony/Nokko+NokkoColony/Job3Name"
+    ],
+    "Faceoff: Single Squad (Steel Path)": [
+      "Faceoff: Single Squad (Steel Path)",
+      "对战：小队独战 · 钢铁之路",
+      "對峙：小隊獨戰 · 鋼韌之道",
+      "1999/1999NodeH+Labels/HardMode"
+    ],
+    "Faceoff: Squad VS Squad (Steel Path)": [
+      "Faceoff: Squad VS Squad (Steel Path)",
+      "对战：小队 VS 小队 · 钢铁之路",
+      "對峙：小隊對戰 · 鋼韌之道",
+      "1999PvPvE/PvPvEMatchmaking_ModeName+Labels/HardMode"
+    ],
+    "Duviri Murmur Invasion Rewards (Steel Path)": [
+      "Duviri Murmur Invasion Rewards (Steel Path)",
+      "双衍王境 · 低语者 · 入侵 · 钢铁之路",
+      "渡域 · 喃喃者 · 入侵 · 鋼韌之道",
+      "Locations/Duviri+Entrati/MurmurFactionName+GameModes/Invasion+Labels/HardMode"
+    ],
+    "Nokko: Critter Liberation Rewards (Steel Path)": [
+      "Nokko: Critter Liberation Rewards (Steel Path)",
+      "Nokko · 解放小动物 · 钢铁之路",
+      "Nokko · 動物解放 · 鋼韌之道",
+      "NokkoColony/Nokko+NokkoColony/Job1Name+Labels/HardMode"
+    ],
+    "Nokko: Corporate Restructuring (Steel Path)": [
+      "Nokko: Corporate Restructuring (Steel Path)",
+      "Nokko · 企业重组 · 钢铁之路",
+      "Nokko · 企業重組 · 鋼韌之道",
+      "NokkoColony/Nokko+NokkoColony/Job2Name+Labels/HardMode"
+    ],
+    "Nokko: Weed The Gardens Rewards (Steel Path)": [
+      "Nokko: Weed The Gardens Rewards (Steel Path)",
+      "Nokko · 花园除草 · 钢铁之路",
+      "Nokko · 除草業務 · 鋼韌之道",
+      "NokkoColony/Nokko+NokkoColony/Job3Name+Labels/HardMode"
+    ]
+  }
+}

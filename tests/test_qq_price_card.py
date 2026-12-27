@@ -259,7 +259,7 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         seq=10001,
         msg=MSG,
         title="示例枪管 在售单（第1/1页，共1条）",
-        desc="PC · 最低价：12p｜在线中位 12p｜在线合计 1 单（共 1 单） · 只列 3 级的单",
+        desc="PC · 游戏在线最低价：12p｜中位 12p｜游戏内 1/1 单 · 只列 3 级的单",
     ):
         return {
             "msg_id": msg,
@@ -333,7 +333,7 @@ class Contract(unittest.IsolatedAsyncioTestCase):
                 "buy",
                 'wm 私览 "收购" 收购',
                 "示例枪管 收购单（第1/1页，共1条）",
-                "PC · 最高价：30p｜在线中位 30p｜在线合计 1 单（共 1 单）",
+                "PC · 游戏在线最高价：30p｜中位 30p｜游戏内 1/1 单",
             ),
             (
                 "empty",

@@ -1,0 +1,227 @@
+{
+  "/lotus/powersuits/brysko/bryskorevolver": [
+    "Corecracker",
+    "破核",
+    "破核者"
+  ],
+  "/lotus/powersuits/temple/exaltedguitar": [
+    "Lizzie",
+    "丽兹",
+    "莉慈"
+  ],
+  "/lotus/types/enemies/corpus/railjack/avatars/crpadmiralbaseavatar": [
+    "Corpus Tech",
+    "Corpus 技师",
+    "Corpus 技師"
+  ],
+  "/lotus/upgrades/cosmeticenhancers/offensive/consumeogtoincreasedamage": [
+    "Secondary Dauntless",
+    "次要·英勇",
+    "次要無畏"
+  ],
+  "/lotus/upgrades/cosmeticenhancers/offensive/damageogwhileinvisincreasecrit": [
+    "Primary Darkshot",
+    "主要·影击",
+    "主要暗射"
+  ],
+  "/lotus/upgrades/cosmeticenhancers/offensive/randomprocsoncombo": [
+    "Melee Scourge",
+    "近战·灾祸",
+    "近戰天譴"
+  ],
+  "/lotus/upgrades/mods/pistol/weaponpistolweakpointdamagemod": [
+    "Crack Shot",
+    "精准射手",
+    "神準射擊"
+  ],
+  "/lotus/upgrades/mods/pistol/weaponweakpointmercykillpistolmod": [
+    "Final Mercy",
+    "最终怜悯",
+    "最終慈悲"
+  ],
+  "/lotus/upgrades/mods/rifle/weaponrifleweakpointdamagemod": [
+    "Focus Fire",
+    "集中火力",
+    "集中火力"
+  ],
+  "/lotus/upgrades/mods/rifle/weaponweakpointmercykillriflemod": [
+    "Exploitation",
+    "乘虚而入",
+    "趁虛而入"
+  ],
+  "/lotus/upgrades/mods/sentinel/gremlincoldmod": [
+    "Chill Reactor",
+    "低温反应堆",
+    "急凍反應爐"
+  ],
+  "/lotus/upgrades/mods/sets/alliance/pistolalliancemoda": [
+    "Kinbound Hornet Strike",
+    "胞绊 黄蜂螫刺",
+    "胞絆 黃蜂螫刺"
+  ],
+  "/lotus/upgrades/mods/sets/alliance/pistolalliancemodb": [
+    "Kinbound Gunslinger",
+    "胞绊 神枪手",
+    "胞絆 神槍手"
+  ],
+  "/lotus/upgrades/mods/shotgun/weaponshotgunweakpointdamagemod": [
+    "Overkill",
+    "致死剂量",
+    "過度殺戮"
+  ],
+  "/lotus/upgrades/mods/shotgun/weaponweakpointmercykillshotgunmod": [
+    "Death Sender",
+    "死亡使者",
+    "死亡使者"
+  ],
+  "/lotus/upgrades/mods/shotgun/weaponweakpointvoidstatusshotgunmod": [
+    "Point Attraction",
+    "弱点吸引",
+    "定點吸引"
+  ],
+  "/lotus/weapons/corpus/longguns/crpbfg/conclavebfg": [
+    "Opticor Variant",
+    "奥堤克光子枪 变体",
+    "奧提克光子槍 變體"
+  ],
+  "/lotus/weapons/grineer/longguns/grnchemstrikenox/grnchemstrikenoxrifleplayer": [
+    "Grakata",
+    "葛拉卡达",
+    "葛拉卡達"
+  ],
+  "/lotus/weapons/orokin/ballassword/tnwquestballasswordweapon": [
+    "Paracesis",
+    "心智之殁",
+    "心智之歿"
+  ],
+  "/lotus/weapons/ostron/melee/lotusmodularweapon": [
+    "Zaw",
+    "Zaw",
+    "Zaw"
+  ],
+  "/lotus/weapons/ostron/melee/lotusmodularweaponvariant": [
+    "Zaw",
+    "Zaw",
+    "Zaw"
+  ],
+  "/lotus/weapons/sentients/sentbryskoshotgun/sentbryskoshotgunplayer": [
+    "Vondar",
+    "万噩",
+    "萬達"
+  ],
+  "/lotus/weapons/sentients/sententbryskofists/sententbryskofistweaponplayer": [
+    "Rain & Shine",
+    "阴晴",
+    "雨晴"
+  ],
+  "/lotus/weapons/sentients/sententtonfa/sententtonfaweapon": [
+    "Dabormu",
+    "达博姆",
+    "達伯穆"
+  ],
+  "/lotus/weapons/solarisunited/primary/lotusmodularprimary": [
+    "Kitgun",
+    "组合枪",
+    "組合槍"
+  ],
+  "/lotus/weapons/solarisunited/primary/lotusmodularprimarybeam": [
+    "Kitgun",
+    "组合枪",
+    "組合槍"
+  ],
+  "/lotus/weapons/solarisunited/primary/lotusmodularprimarylauncher": [
+    "Kitgun",
+    "组合枪",
+    "組合槍"
+  ],
+  "/lotus/weapons/solarisunited/primary/lotusmodularprimarysniper": [
+    "Kitgun",
+    "组合枪",
+    "組合槍"
+  ],
+  "/lotus/weapons/tenno/bows/valentinesconclavevariantbow": [
+    "Paris",
+    "帕里斯",
+    "帕里斯"
+  ],
+  "/lotus/weapons/tenno/gear/mininglaserbweapon": [
+    "Focused Nosam Cutter",
+    "聚焦诺萨姆切割器",
+    "聚焦諾薩姆切割器"
+  ],
+  "/lotus/weapons/tenno/gear/mininglasercweapon": [
+    "Advanced Nosam Cutter",
+    "高级诺萨姆切割器",
+    "高級諾薩姆切割器"
+  ],
+  "/lotus/weapons/tenno/gear/mininglasersolarisweapona": [
+    "Sunpoint Plasma Drill",
+    "阳点等离子钻头",
+    "索拉里斯採礦雷射"
+  ],
+  "/lotus/weapons/tenno/gear/mininglaserweapon": [
+    "Nosam Cutter",
+    "诺萨姆切割器",
+    "諾薩姆切割器"
+  ],
+  "/lotus/weapons/tenno/longguns/primerauta/primerauta": [
+    "Rauta Prime",
+    "锐铁 Prime",
+    "牢銕 Prime"
+  ],
+  "/lotus/weapons/tenno/melee/glaives/lightglaive/lightglaiveweaponvariant": [
+    "Glaive Variant",
+    "战刃 变体",
+    "戰刃 變體"
+  ],
+  "/lotus/weapons/tenno/melee/scythe/parisscythe/variantxmasscythe": [
+    "Solstice Scythe",
+    "冬至镰刀",
+    "冬至鐮刀"
+  ],
+  "/lotus/weapons/tenno/melee/swords/katanaandwakizashi/variantkatana": [
+    "Nikana Variant",
+    "侍刃 变体",
+    "侍刃 變體"
+  ],
+  "/lotus/weapons/tenno/melee/swords/primevitrica/primevitrica": [
+    "Vitrica Prime",
+    "金璃剑 Prime",
+    "碎璃之劍 Prime"
+  ],
+  "/lotus/weapons/tenno/pistol/autopistolvariant": [
+    "Furis Variant",
+    "盗贼 变体",
+    "盜賊 變體"
+  ],
+  "/lotus/weapons/tenno/pistol/cohloanerpistol": [
+    "Lato",
+    "拉托",
+    "拉托"
+  ],
+  "/lotus/weapons/tenno/pistol/handshotgunvariant": [
+    "Bronco Variant",
+    "野马 变体",
+    "野馬 變體"
+  ],
+  "/lotus/weapons/tenno/pistol/heavypistolvariant": [
+    "Lex Variant",
+    "雷克斯 变体",
+    "雷克斯 變體"
+  ],
+  "/lotus/weapons/tenno/pistol/pistolvariant": [
+    "Lato Variant",
+    "拉托 变体",
+    "拉托 變體"
+  ],
+  "/lotus/weapons/tenno/throwingweapons/variantsnowballs": [
+    "Solstice Spheres",
+    "冬至球",
+    "冬至球"
+  ],
+  "/lotus/weapons/tenno/throwingweapons/varianttennostars": [
+    "Hikou Variant",
+    "飞扬 变体",
+    "飛揚 變體"
+  ]
+}

@@ -211,7 +211,7 @@ disabled_commands display_timezone default_platform render_mode page_size digest
 push_interval http_timeout proxy super_admins qq_markdown_cards qq_merge_image_actions
 qq_price_detail_url qq_price_cover_url text_chunk_limit vision_provider_id riven_single_ocr riven_local_cloud_fallback vision_provider_id_riven
 vision_provider_id_line vision_provider_id_line_recheck vision_provider_id_scan
-vision_provider_id_scan_equipment allow_private_urls scan_debug_save flaresolverr_enabled
+vision_provider_id_scan_equipment allow_private_urls builtin_proxy_dns riven_market_enabled scan_debug_save flaresolverr_enabled
 flaresolverr_urls community_data_url asset_auto_download asset_mirror_base_url
 wfhelper_valence wiki_intro wiki_link_source damage_engine_mode damage_engine_url
 damage_engine_portable_port damage_engine_portable_bundle_sha256 damage_engine_token damage_engine_network_policy
@@ -2361,8 +2361,8 @@ asyncio.run(_font_import_close_during_validation())
 # ---- 10. 设置 / 订阅操作（2026-10-16 维护者定：面板要能调整，不能比配置页还少）----
 _schema = W.load_schema()
 check(
-    "50 个 schema 字段登记完整",
-    len(WEB_SCHEMA_FIELDS) == 50 and set(_schema) == WEB_SCHEMA_FIELDS,
+    "52 个 schema 字段登记完整",
+    len(WEB_SCHEMA_FIELDS) == 52 and set(_schema) == WEB_SCHEMA_FIELDS,
     f"缺少={sorted(WEB_SCHEMA_FIELDS - _schema.keys())} 新增={sorted(_schema.keys() - WEB_SCHEMA_FIELDS)}",
 )
 check("schema 读得到 17 项以上", len(_schema) >= 17, str(len(_schema)))
@@ -4357,8 +4357,9 @@ try:
     _c14._fetch_json = _ff14
     rep0 = {r["name"]: r for r in _c14.community_report()}
     check(
-        "没检查过的快照显示 unchecked，四份齐全",
-        len(rep0) == 4 and all(r["result"] == "unchecked" for r in rep0.values()),
+        "没检查过的快照显示 unchecked，五份齐全",
+        len(rep0) == len(_AC14.COMMUNITY_FILES)
+        and all(r["result"] == "unchecked" for r in rep0.values()),
     )
     _now14 = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     _newer = dict(_seed14, _updated=_now14)
@@ -4425,7 +4426,7 @@ try:
     check(
         "面板概览带社区快照记录与地址",
         isinstance(ov14.get("community"), list)
-        and len(ov14["community"]) == 4
+        and len(ov14["community"]) == len(_AC14.COMMUNITY_FILES)
         and "community_base" in ov14,
         str(ov14.get("community"))[:200],
     )

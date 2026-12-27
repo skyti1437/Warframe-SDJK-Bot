@@ -221,11 +221,11 @@ def verify_pillow_help():
         assert all(example in drawn_body for example in note_examples)
         examples = [part for _, label, _ in pairs for part in label.split(" / ")]
         covered = {parse(example).command for example in [*examples, *note_examples]}
-        assert len(COMMAND_ALIASES) == 59 and covered == COMMAND_ALIASES.keys(), (
+        assert len(COMMAND_ALIASES) == 66 and covered == COMMAND_ALIASES.keys(), (
             sorted(COMMAND_ALIASES.keys() - covered),
             examples,
         )
-        return f"8 组 / 59 路由，四色像素 {page['help_color_pixels']}"
+        return f"8 组 / 66 路由，四色像素 {page['help_color_pixels']}"
 
 
 if not render.Image:

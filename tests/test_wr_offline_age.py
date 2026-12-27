@@ -52,8 +52,8 @@ body = "\n".join(lines)
 _rows = [x[2:].split("　") for x in lines if x.startswith("· ")]
 check("离线挂单也出现在列表里（不再被藏起来）", any("离线" in r for r in _rows), body[:300])
 check(
-    "状态按游戏在线、网页在线、离线排序，在线合计包括前两档",
-    [r[1] for r in _rows] == ["游戏在线", "网页在线", "离线"] and "在线合计 2 条" in body,
+    "状态按游戏在线、网页在线、离线排序，卡首按游戏内档位统计",
+    [r[1] for r in _rows] == ["游戏在线", "网页在线", "离线"] and "游戏内 1/3 条" in body,
     str(_rows),
 )
 check("行内含上架时长（s/m/h 口径，放行尾）", ("上架30h" in body) or ("上架5h" in body), body[:300])
@@ -89,8 +89,8 @@ def _auc2(status: str, buyout, start):
 _t2, _l2, _ = F.fmt_wr_auctions("盗贼", [_auc2("offline", None, 1800), _auc2("ingame", 2200, 2200)])
 _b2 = "\n".join(_l2)
 check(
-    "竞价型挂单也列出：一口价显示 ∞（渲染层会剥掉 ♾ 且子集字体无其字形，故改 ∞）+ 起拍价",
-    "∞（起拍价 1800p）" in _b2 and "\u267e" not in _b2 and "\ufe0f" not in _b2,
+    "纯竞价型（无一口价）挂单被过滤，仅保留可直接买断的一口价挂单",
+    "1800p" not in _b2 and "起拍价" not in _b2 and "2200p" in _b2,
     _b2[:320],
 )
 check(

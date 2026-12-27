@@ -5174,6 +5174,34 @@ async def t_httpx_request_log_isolation():
 
 
 if __name__ == "__main__":
+    from core import api_client, source_network, tau_terms
+
+    check(
+        "Fake-IP 198.18.0.0/15 仅在全为合成地址时判定为 synthetic_only",
+        source_network.synthetic_only(["198.18.0.42", "198.19.1.5"])
+        and not source_network.synthetic_only(["198.18.0.42", "127.0.0.1"])
+        and not source_network.synthetic_only([]),
+    )
+    check(
+        "内建源固定清单包含 natahgasa_week.json 且拒绝自定义源",
+        source_network.fixed_source(
+            httpx.Request(
+                "GET",
+                f"https://raw.githubusercontent.com/{api_client._REPO_SLUG}/bot-data/natahgasa_week.json",
+            )
+        )
+        and not source_network.fixed_source(
+            httpx.Request("GET", "https://example.invalid/natahgasa_week.json")
+        ),
+    )
+    check(
+        "tau_terms 45.0.3+ 官方译名与 45.0.4 霰弹翻转口径准确",
+        tau_terms.resolve_identity("Caustic Reach").zh == "腐蚀剑风"
+        and tau_terms.resolve_identity("主要·衰弱").zh == "主要·衰变"
+        and tau_terms.mission_name("Convoy Defense", "zh") == "车队"
+        and "+150%" in tau_terms.model_hint("shotguncrossbuff", "en")
+        and "+200%" not in tau_terms.model_hint("shotguncrossbuff", "en"),
+    )
     for old, new in [
         ("Alator (Mars)", "暗猎区"),
         ("Odin（水星）", "奥丁号"),

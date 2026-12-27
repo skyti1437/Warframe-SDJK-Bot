@@ -269,7 +269,12 @@ async def main(clock):
         )
         ranked = await call("wm 测试配件 -2 -r")
         legacy = await call("wm 测试配件 -2 -r", buttons=False)
-        check("-r仍给原全池前5名", len(ranked.whisper) == 5 and ranked.whisper == legacy.whisper)
+        check(
+            "-r与当前展示页卖家对齐（最多5条）",
+            len(ranked.whisper) == 2
+            and "/w Web10 " in ranked.whisper[0]
+            and ranked.whisper == legacy.whisper,
+        )
         check("-r开启仍不改变正文", _body(ranked) == _body(legacy))
         buying = await call("wm 测试配件 收购")
         check(
@@ -302,10 +307,14 @@ async def main(clock):
                 command + "：无按钮行为不变", _body(result) == _body(before) and not before.actions
             )
         loose = await call("wr 绝路 多重")
-        check("放宽档保留命中率排序不重排一口价", _copy_names(loose)[0] == "Bid1")
+        check(
+            "放宽档过滤纯竞价并保持游戏在线优先",
+            "Bid1" not in _copy_names(loose) and _copy_names(loose)[0] == "Super100",
+        )
         second = await call("wr 绝路 暴击 -2 -r")
         check(
-            "WR-r仍指全池首名", len(second.whisper) == 1 and "/w Exact150_*# " in second.whisper[0]
+            "WR-r与当前展示页首名对齐",
+            len(second.whisper) == 1 and "/w Exact200 " in second.whisper[0],
         )
         check("WR第二页复制指本页首名", _copy_names(second)[0] == "Exact200")
         check(
@@ -332,6 +341,7 @@ async def main(clock):
 
         auctions_before = http.auctions
         http.auctions = [_auction(f"Nine{i}", 100 + i) for i in range(9)]
+        client.cache.drop_prefix("")
         host.page_size = 13
         wide = await call("wr 绝路 暴击 -r")
         original = copy.deepcopy(wide)

@@ -109,6 +109,7 @@ COMMAND_ALIASES: dict[str, set[str]] = {
     "tenet": {"信条"},
     "coda": {"终幕"},
     "acrichis": {"言录使"},
+    "natahgasa": {"娜塔喀萨", "娜塔喀薩"},
     "descendia": {"沉沦之地", "炼狱塔", "炼狱", "沉沦"},
     "incursions": {"侵袭", "钢路侵袭", "钢铁侵袭"},
     # ---- 资料与计算器 ----
@@ -136,6 +137,13 @@ COMMAND_ALIASES: dict[str, set[str]] = {
     "farm": {"刷", "刷取"},
     "disposition": {"倾向", "紫卡倾向"},
     "ducats": {"金垃圾", "银垃圾", "铜垃圾"},
+    # ---- 玩家工具与清单 ----
+    "drops": {"掉落", "掉落表", "mod", "mods"},
+    "wfplan": {"远征", "遠征"},
+    "checklist": {"清单", "清單"},
+    "today": {"今日"},
+    "foundry": {"缺件", "铸造", "鑄造"},
+    "mastery": {"精通"},
     # ---- 后台推送 ----
     "dun": {"蹲"},
 }
@@ -322,6 +330,7 @@ COMMAND_ALIASES_EN: dict[str, set[str]] = {
     "tenet": {"tenet"},
     "coda": {"coda"},
     "acrichis": {"acrithis"},
+    "natahgasa": {"natahgasa"},
     "descendia": {"descendia"},
     "incursions": {"incursions"},
     "valence": {"valence"},
@@ -341,6 +350,12 @@ COMMAND_ALIASES_EN: dict[str, set[str]] = {
     "farm": {"farm"},
     "disposition": {"dispo", "disposition"},
     "ducats": {"ducats", "ducat", "primejunk", "junk"},
+    "drops": {"drops", "drop"},
+    "wfplan": {"wfplan"},
+    "checklist": {"checklist", "tasks"},
+    "today": {"today"},
+    "foundry": {"foundry"},
+    "mastery": {"mastery"},
     "dun": {"subscribe", "sub"},
 }
 

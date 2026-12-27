@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import de_worldstate, drops, i18n, riven_analysis
+from . import de_worldstate, drops, i18n, riven_analysis, riven_quotes
 from . import tents as _tents
 from .de_worldstate import (
     DESCENT_GOAL_CAVEAT as _DESCENT_GOAL_CAVEAT,
@@ -34,7 +34,14 @@ from .de_worldstate import (
 from .display_time import format_time, local_datetime
 from .game_terms import game_label, language_term, tc_name_matches, term
 from .logging_compat import logger
-from .render import MAX_BODY_LINES, CardPage
+from .market_contacts import (
+    ListingContact,
+    auction_contact,
+    item_text,
+    public_name,
+    whisper_target,
+)
+from .render import MAX_BODY_LINES, CardPage, chart_volume
 from .ui_messages import ui
 from .parser import MISSION_CN, PLATFORM_DISPLAY, TIER_CN
 
@@ -4407,6 +4414,115 @@ def fmt_acrichis(
     )
 
 
+def _natahgasa_vendor_name() -> str:
+    if i18n.uses_tc_pack():
+        return official_item_display("娜塔喀萨", official_en="Natahgasa")
+    return ui("natahgasa.vendor")
+
+
+def fmt_natahgasa_week(
+    data: dict, *, stale: bool = False, next_reset: str = ""
+) -> tuple[str, list[str]]:
+    """娜塔喀萨（Natahgasa）周常商店货单（当周或明确标明的上期过期缓存）。
+
+    输出商品、每包数量、各项材料及消耗、更新时间、下次刷新；
+    角标份数（badge_count）、周限购（weekly_limit）与个人剩余（personal_remaining）分开，未知留空。
+    """
+    S = "　"
+    items = data.get("items") or []
+    rows: list[str] = []
+    for it in items:
+        en = str(it.get("en") or "")
+        zh = str(it.get("name") or en or "?")
+        if i18n.uses_tc_pack():
+            nm = official_item_display(zh, official_en=en)
+        elif i18n.is_en():
+            nm = en or zh
+        else:
+            nm = zh
+        pack_qty = it.get("pack_qty")
+        qty_s = (
+            f" ×{pack_qty:,}"
+            if isinstance(pack_qty, int) and not isinstance(pack_qty, bool) and pack_qty > 0
+            else ""
+        )
+        badge = it.get("badge_count")
+        badge_s = (
+            f" [{badge}]"
+            if isinstance(badge, int) and not isinstance(badge, bool) and badge > 0
+            else ""
+        )
+        limit = it.get("weekly_limit")
+        limit_s = (
+            ui("natahgasa.weekly_limit", limit=limit)
+            if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
+            else ""
+        )
+        rem = it.get("personal_remaining")
+        rem_s = (
+            ui("natahgasa.personal_remaining", remaining=rem)
+            if isinstance(rem, int) and not isinstance(rem, bool) and rem >= 0
+            else ""
+        )
+        cost_parts: list[str] = []
+        for c in it.get("costs") or []:
+            c_en = str(c.get("en") or "")
+            c_zh = str(c.get("name") or c_en or "?")
+            if i18n.uses_tc_pack():
+                c_nm = official_item_display(c_zh, official_en=c_en)
+            elif i18n.is_en():
+                c_nm = c_en or c_zh
+            else:
+                c_nm = c_zh
+            c_qty = c.get("qty")
+            q_txt = (
+                f"{c_qty:,}"
+                if isinstance(c_qty, int) and not isinstance(c_qty, bool)
+                else str(c_qty)
+            )
+            cost_parts.append(f"{c_nm} ×{q_txt}")
+        rows.append(f"· {nm}{qty_s}{badge_s}{limit_s}{rem_s}{S}{' + '.join(cost_parts)}")
+
+    head = ui("natahgasa.stale_count" if stale else "natahgasa.count", v1=len(items))
+    obs = str(data.get("observed") or "").strip()
+    if obs:
+        head += ui("natahgasa.updated", when=obs)
+    nxt = next_reset or ("" if stale else (data.get("next_reset") or data.get("expiry") or ""))
+    if nxt:
+        head += ui("natahgasa.refresh", remaining=_left(countdown(nxt)))
+        when = format_time(nxt)
+        if when:
+            head += ui("natahgasa.when_parens", when=when)
+    lines = [head]
+    if rows:
+        lines += [
+            ui("natahgasa.stale_inventory" if stale else "natahgasa.inventory"),
+            ui("natahgasa.columns"),
+            *rows,
+        ]
+    lines.append(ui("natahgasa.stale_note" if stale else "natahgasa.snapshot_note"))
+    vendor = _natahgasa_vendor_name()
+    title = ui("natahgasa.week_title", vendor=vendor) + (
+        ui("natahgasa.stale_suffix") if stale else ""
+    )
+    return (title, lines)
+
+
+def fmt_natahgasa_pending(next_reset: str = "") -> tuple[str, list[str]]:
+    """娜塔喀萨周商店等待更新（尚无本地缓存或未获取到本周有效快照）。"""
+    head = ui("natahgasa.pending_status")
+    if next_reset:
+        head += ui("natahgasa.refresh", remaining=_left(countdown(next_reset)))
+        when = format_time(next_reset)
+        if when:
+            head += ui("natahgasa.when_parens", when=when)
+    vendor = _natahgasa_vendor_name()
+    return (
+        ui("natahgasa.week_title", vendor=vendor) + ui("natahgasa.pending_suffix"),
+        [head, ui("natahgasa.pending_note")],
+    )
+
+
 def fmt_incursions(data: Optional[dict]) -> tuple[str, list[str]]:
     """钢铁之路侵袭（每日 6 个钢路节点，重置后换一批）。
 
@@ -5036,6 +5152,75 @@ def market_auctions(rows, *, riven: bool) -> list[dict]:
     return result
 
 
+def active_auctions(rows: list[dict]) -> list[dict]:
+    """仅保留可见、未关闭且可直接买断的一口价挂单（排除纯竞价与起拍单）。"""
+    return [
+        r
+        for r in rows
+        if r.get("visible") is not False
+        and r.get("closed") is not True
+        and market_int(r.get("buyout_price"))
+    ]
+
+
+def _listing_summary(pool, kind, *, total=None):
+    """以最立即可交易档位作主答案；网页在线或离线档位标明仅参考。"""
+    auction = kind == "auction"
+    participant = "owner" if auction else "user"
+    prices = {status: [] for status in _ONLINE_RANK}
+    counts = dict.fromkeys(_ONLINE_RANK, 0)
+    for row in pool:
+        status = (row.get(participant) or {}).get("status")
+        if status not in counts:
+            status = "offline"
+        counts[status] += 1
+        value = market_int(row.get("buyout_price") if auction else row.get("platinum"))
+        if value:
+            prices[status].append(value)
+    tier = next((s for s in _ONLINE_RANK if counts[s]), "offline")
+    quotes = sorted(prices[tier])
+    status = _status_names()[tier]
+    lang = i18n.current_lang()
+    label, median, reference = {
+        "zh": (
+            {"buy": "最高价", "sell": "最低价", "auction": "最低一口价"},
+            "中位",
+            "仅参考",
+        ),
+        "tc": (
+            {"buy": "最高價", "sell": "最低價", "auction": "最低直購價"},
+            "中位",
+            "僅供參考",
+        ),
+    }.get(
+        lang,
+        (
+            {"buy": "Highest price", "sell": "Lowest price", "auction": "Lowest buyout"},
+            "Median",
+            "reference only",
+        ),
+    )
+    title = status
+    if quotes:
+        title = f"{label[kind]} ({status})" if lang == "en" else status + label[kind]
+        value = f"{quotes[-1] if kind == 'buy' else quotes[0]}p"
+    else:
+        value = "—"
+    if tier != "ingame":
+        value += f" ({reference})" if lang == "en" else f"（{reference}）"
+    if quotes and not auction and tier != "offline":
+        mid = (quotes[(len(quotes) - 1) // 2] + quotes[len(quotes) // 2]) / 2
+        value += f"｜{median} {mid:g}p"
+    n, size = counts["ingame"], total if total is not None else len(pool)
+    if lang == "en":
+        count = f"{n} in game ({size} total)"
+    elif lang == "tc":
+        count = f"遊戲內 {n}／{size} 筆"
+    else:
+        count = f"游戏内 {n}/{size} {'条' if auction else '单'}"
+    return f"◆ {title}" + ui("common.label_separator") + f"{value}｜{count}"
+
+
 def _rep_txt(rep) -> str:
     """WM 信誉值展示：``信46``。"""
     try:
@@ -5185,6 +5370,7 @@ def fmt_wm_orders(
     refinement: Optional[str] = None,
     moran: bool = False,
     notes: Optional[list] = None,
+    whisper_item: str = "",
     semantic: CardPage | None = None,
 ) -> tuple[str, list[str], Optional[dict], list[dict]]:
     """整理 WM 订单：在线优先、价格其次，并标注卖家信誉与在线状态。
@@ -5237,17 +5423,9 @@ def fmt_wm_orders(
         lines.append(ui("market.orders.adjust_filters"))
         return (title, lines, None, pool)
 
-    # —— 卡首答案：最低（收购为最高）价 ｜ 在线中位 ｜ 在线单数 ——
-    online = [o for o in pool if (o.get("user") or {}).get("status") in _ONLINE_STATUSES]
-    val = f"{pool[0]['platinum']}p" + ("" if online else ui("market.orders.offline_suffix"))
-    if online:
-        ps = sorted(o["platinum"] for o in online)
-        mid = ps[len(ps) // 2] if len(ps) % 2 else (ps[len(ps) // 2 - 1] + ps[len(ps) // 2]) / 2
-        val += ui("market.orders.online_median", median=f"{mid:g}")
-    val += "｜" + ui("market.orders.online_count", online=len(online), total=total)
     lines = []
     card = semantic or CardPage("wm", "market", "WARFRAME.MARKET")
-    card.summary(lines, ui("market.orders.best." + kind, value=val))
+    card.summary(lines, _listing_summary(pool, kind))
 
     # —— 明细表：整页全相同的列不写（相同的值并进区块标题）——
     def _tags(o: dict) -> tuple:
@@ -5290,21 +5468,22 @@ def fmt_wm_orders(
     detail = "".join(f" · {value}" for value in shared)
     if i18n.uses_tc_pack():
         sec = ui("market.orders.section." + kind, state=state, detail=detail)
-        sec += ui(
-            "market.orders.details.price" if state else "market.orders.details.online",
-            direction=direction,
+        sec += (
+            ui("market.orders.details.price", direction=direction)
+            if state
+            else f"（遊戲中優先，價格{direction}）"
         )
     elif i18n.is_en():
         sec = f"◆ {state + ' ' if state else ''}{'Buy Orders' if buy else 'Sell Orders'}"
         sec += detail
         _dir = direction
-        sec += f" (price {_dir})" if state else f" (online first, price {_dir})"
+        sec += f" (price {_dir})" if state else f" (in-game first, price {_dir})"
     else:
         sec = f"◆ {state}{'收购单' if buy else '卖单'}" + detail
         sec += (
             f"（{'价格降序' if buy else '价格升序'}）"
             if state
-            else (f"（在线优先，价格{'降序' if buy else '升序'}）")
+            else (f"（游戏在线优先，价格{'降序' if buy else '升序'}）")
         )
     card.heading(lines, sec)
     names = {
@@ -5321,8 +5500,13 @@ def fmt_wm_orders(
     )
     for o, r in zip(chunk, rows_t):
         user = o.get("user", {}) or {}
-        cells = [f"{o['platinum']}p", *[r[c] for c in cols], str(user.get("ingame_name", "?"))]
+        cells = [f"{o['platinum']}p", *[r[c] for c in cols], public_name(user) or "—"]
         cells.append(_rep_txt(user.get("reputation")))
+        card.listings[len(lines)] = ListingContact(
+            user.get("status") == "ingame",
+            build_whisper(o, whisper_item or item_name, sell=buy),
+            buyer=buy,
+        )
         lines.append("· " + "　".join(cells).rstrip("　"))
     card.table_from_lines(
         lines, ("value", *("value" for _ in cols), "name", "value"), header, len(lines)
@@ -5344,10 +5528,14 @@ def build_whisper(order: dict, item_name: str, *, sell: bool = False) -> str:
     尾部括号标注**数据来源站**：这些价格/在线状态来自 warframe.market，
     不是 warframe.com 官网（旧模板错写成 warframe.com，会被卖家当成骗子）。
     """
+    name = public_name(order.get("user"))
+    item = item_text(item_name)
+    if not name or not item:
+        return ""
     tmpl = WM_WHISPER_SELL if sell else WM_WHISPER_BUY
     return tmpl.format(
-        name=order.get("user", {}).get("ingame_name", "?"),
-        item=item_name,
+        name=whisper_target(name),
+        item=item,
         plat=order.get("platinum", "?"),
     )
 
@@ -5572,16 +5760,16 @@ def _riven_rolls(a: dict) -> Optional[int]:
 def wr_sorted_auctions(
     auctions: list[dict], *, presorted: bool = False, exact_ids: Optional[set] = None
 ) -> list[dict]:
-    """拍卖卡与卖家按钮共用排序：一口价、在线档、恰好命中、价格。"""
+    """挂单和密语共用排序：仅保留可直接买断的一口价，按游戏在线、恰好命中、价格升序。"""
+    auctions = active_auctions(auctions)
     if presorted:
-        return list(auctions)
+        return auctions
     return sorted(
         auctions,
         key=lambda a: (
-            0 if a.get("buyout_price") else 1,
             _ONLINE_RANK.get((a.get("owner") or {}).get("status") or "offline", 3),
             0 if (exact_ids and a.get("id") in exact_ids) else 1,
-            a.get("buyout_price") or a.get("starting_price") or 0,
+            int(a["buyout_price"]),
         ),
     )
 
@@ -5596,26 +5784,12 @@ def fmt_wr_auctions(
     *,
     presorted: bool = False,
     exact_ids: Optional[set] = None,
+    approximate: bool = False,
+    dual: bool = False,
+    whisper_item: str = "",
     semantic: CardPage | None = None,
 ) -> tuple[str, list[str], Optional[dict]]:
-    """紫卡拍卖列表。
-
-    展示与排序都按「先看能不能立刻交易、再看价格」：
-      · 每行给出 卖家在线状态 / 信誉 / 紫卡等级 / 洗数
-      · 词条用 ▲（正面，青绿）/ ▼（负面，红）区分，正面同一色、负面另一色
-      · 排序：在线优先（游戏在线 > 网页在线 > 离线），同档按买断价升序
-
-    ``riven_type`` / ``group`` 用于词条消歧（近战的合并 slug 显示「攻速」）。
-    ``presorted=True``：调用方已按**词条命中率**排好序（wr 的「无完全匹配，
-    给最接近选项」分支），此时不再按「在线+价格」重排 —— 否则前排会变成
-    便宜但词条不匹配的挂单（2026-09-24 玩家报障「前排出现不匹配的项目」）。
-    ``exact_ids``（2026-10-01 B 口径）：**完全命中词条**的挂单 id 集合——
-    只影响默认分支的排序键（在线档 → 档内恰好优先 → 价格升序），**不是硬过滤**
-    （超集仍在结果里可翻页）；`None`（未指定词条）退化为现行为。
-    """
-
-    def status_of(a: dict) -> str:
-        return (a.get("owner") or {}).get("status") or "offline"
+    """紫卡一口价挂单列表。"""
 
     def age_of(a: dict) -> str:
         """挂单上架时长（WM `created`）→ 分/时/天；解析失败返回空串。"""
@@ -5623,8 +5797,6 @@ def fmt_wr_auctions(
         if t is None:
             return ""
         secs = max(0.0, (datetime.now(timezone.utc) - t).total_seconds())
-        # ★ 2026-10-08（用户口径）：用 s/m/h 分档、放行尾、可被渲染层右对齐；
-        #   超过 100 小时不再往上加单位（显示 >100h，避免「3天12时」这种长串撑行）。
         if secs < 60:
             return f"{int(secs)}s"
         if secs < 3600:
@@ -5639,14 +5811,7 @@ def fmt_wr_auctions(
     if semantic:
         semantic.page_position = (page, pages)
     chunk = pool[(page - 1) * page_size : page * page_size]
-    title = ui(
-        "riven.auctions_title",
-        weapon=f"{weapon}",
-        page=f"{page}",
-        pages=f"{pages}",
-        total=f"{total}",
-    )
-    # ★ 2026-10-08：空池必须明说「没有挂单」；2026-10-11 卡片化为「原因 + 怎么改」。
+    title = riven_quotes.title(weapon, page, pages, total)
     if not pool:
         return (
             title,
@@ -5657,24 +5822,9 @@ def fmt_wr_auctions(
             None,
         )
     status_name = _status_names()
-    online = [a for a in pool if status_of(a) in _ONLINE_STATUSES]
-    _bos = [a for a in online if a.get("buyout_price")]
-    _lab = ui("riven.lowest_online")
-    if not _bos:
-        _bos = [a for a in pool if a.get("buyout_price")]
-        _lab = ui("riven.lowest_offline")
-    _kv = []
-    if _bos:
-        _kv.append(f"{int(min(a['buyout_price'] for a in _bos))}p")
-    _kv.append(ui("riven.auctions_online_count", count=f"{len(online)}", total=f"{total}"))
-    card = semantic or CardPage("wr", "auctions", "RIVEN AUCTIONS")
+    card = semantic or CardPage("wr", "auctions", "RIVEN LISTINGS")
     lines = []
-    card.summary(
-        lines,
-        f"◆ {_lab if _bos else ui('riven.online_listings')}"
-        + ui("common.label_separator")
-        + "｜".join(_kv),
-    )
+    card.summary(lines, _listing_summary(pool, "auction"))
 
     # —— 明细行：整页全相同的列不写（相同的值并进区块标题）——
     recs = []
@@ -5685,13 +5835,10 @@ def fmt_wr_auctions(
         for at in item.get("attributes") or []:
             mark = "▲" if at.get("positive") else "▼"
             if i18n.is_en():
-                # 英文卡面写法：▲Critical Chance +120.5%（带符号与单位）
                 from . import riven_analysis as _RA
 
                 _sid = _riven_stat_sid(at.get("url_name", ""), riven_type, group)
                 _val = at.get("value", 0) or 0
-                # 符号按正负面标记定，不看 WM 数值本身的正负（负面词条的数值可能存成正数）；
-                # 反转词条（如后坐力）正面是减少，所以写 "-"
                 _plus = bool(at.get("positive")) != bool(_RA.is_inverted(_sid))
                 attrs.append(
                     f"{mark}{_riven_stat_cn(at.get('url_name', ''), riven_type, group)} "
@@ -5705,18 +5852,12 @@ def fmt_wr_auctions(
             )
         rank = item.get("mod_rank")
         rolls = _riven_rolls(a)
-        # ★ 价格列统一写「Np」；竞价型（无买断价）写「∞（起拍价 Np）」。
-        # ⚠ 不能用「♾」(U+267E)：渲染层 `_EMOJI_RE` 会把它当 emoji 剥掉，且随包子集字体
-        #   没有这个字形（实测画出来是 .notdef 方框）—— 2026-10-08「无限图标没显示」的真因；
-        #   「∞」(U+221E) 两边都没问题（2026-10-11 出图实测）。
-        _bo, _st = a.get("buyout_price"), a.get("starting_price") or 0
         recs.append(
             {
-                "price": f"{int(_bo)}p"
-                if _bo
-                else (ui("riven.starting_bid", value_1=f"{int(_st)}") if _st else "∞"),
+                "price": f"{int(a['buyout_price'])}p",
                 "state": status_name.get(owner.get("status"), ui("market.offline")),
-                "who": str(owner.get("ingame_name", "?")),
+                "source": "RM" if dual and a.get("_source") == "rm" else "WM",
+                "who": public_name(owner) or "—",
                 "roll": ui(
                     "riven.roll_count",
                     count=rolls,
@@ -5727,7 +5868,9 @@ def fmt_wr_auctions(
                 "lv": ui("riven.rank_ratio", rank=f"{rank}", rank_max=f"{rank_max}")
                 if rank is not None
                 else "",
-                "rep": _rep_txt(owner.get("reputation")),
+                "rep": "—"
+                if dual and a.get("_source") == "rm"
+                else _rep_txt(owner.get("reputation")),
                 "age": age_of(a),
                 "attrs": attrs,
             }
@@ -5744,9 +5887,12 @@ def fmt_wr_auctions(
     state_label = f"{state} " if state and i18n.current_lang() == "en" else state
     sec = ui("riven.listings", state=state_label, shared="".join(f" · {x}" for x in shared))
     exact = ui("riven.sort_exact") if exact_ids else ""
-    sec += ui("riven.sort_by_price" if state else "riven.sort_by_status", exact=exact)
+    sec += riven_quotes.order_note(exact, approximate=approximate, same_status=bool(state))
     card.heading(lines, sec)
+    if dual:
+        cols.insert(0, "source")
     hdr = {
+        "source": riven_quotes.source_column(),
         "state": ui("market.status"),
         "roll": ui("riven.rerolls"),
         "lv": ui("market.rank"),
@@ -5761,7 +5907,17 @@ def fmt_wr_auctions(
         ("value", *("value" for _ in cols), "name", "value", "timer"),
         headers.lstrip("　").split("　"),
     )
-    for r in recs:
+    for a, r in zip(chunk, recs, strict=True):
+        name = (a.get("item") or {}).get("name") or whisper_item or weapon
+        if (
+            whisper_item
+            and isinstance(name, str)
+            and name
+            and a.get("_source") != "rm"
+            and not name.casefold().startswith(whisper_item.casefold())
+        ):
+            name = f"{whisper_item} {name}"
+        card.listings[len(lines)] = auction_contact(a, name, dual=dual)
         cells = [r["price"], *[r[c] for c in cols], r["who"], r["rep"]]
         row = "· " + "　".join(cells).rstrip("　")
         age = ui("riven.listed_age", value_1=r["age"]) if r["age"] else ""
@@ -6506,19 +6662,47 @@ def _short_t(t: str, hourly: bool) -> str:
 # 图表行协议（见 core/render.py「图表行（§CHART）」一节）：格式层只产出**机器行**，
 # 画图模式画真实折线图、文本模式展开回方块字 + 「最高/最低/最新」一行。
 # JSON 一律 ASCII（ensure_ascii）—— 机器行不参与折行与列宽判定，含全角字符会撑爆卡宽。
-def _chart_line(title: str, rows: list[dict], *, hourly: bool, unit: str = "p") -> str:
-    """把统计行（``t`` / ``median``）编成一条 §CHART 机器行。
+def _timeline(rows: list[dict], *, hourly: bool) -> list[dict]:
+    """仅在观测起止点之间补齐缺省时段，绝不凭空构造价格。"""
+    if len(rows) < 2:
+        return rows
+    unit = timedelta(hours=1) if hourly else timedelta(days=1)
+    max_steps = 48 if hourly else 90
+    positions = []
+    for row in rows:
+        dt = parse_iso(row.get("t"))
+        if dt is None:
+            return rows
+        try:
+            pos = dt.astimezone(timezone.utc) if hourly else dt.date()
+        except (ValueError, OverflowError):
+            return rows
+        if positions and (pos <= positions[-1] or (pos - positions[-1]) % unit):
+            return rows
+        positions.append(pos)
+    if positions[-1] - positions[0] > unit * max_steps:
+        return rows
+    indexed = dict(zip(positions, rows, strict=True))
+    timeline = []
+    for index in range((positions[-1] - positions[0]) // unit + 1):
+        slot = positions[0] + index * unit
+        timeline.append(indexed.get(slot) or {"t": slot.isoformat(), "median": None})
+    return timeline
 
-    ``median`` 为 0（该小时 / 该日无成交）记 ``null`` —— 渲染层据此**断开折线**，
-    不把无成交时段连成一条假直线。
+
+def _chart_line(title: str, rows: list[dict], *, hourly: bool, unit: str = "p") -> str:
+    """把统计行（``t`` / ``median`` / ``volume``）编成一条 §CHART 机器行。
+
+    缺失或无效的中位价记作 ``null``，渲染时断开实线并以虚线提示中间无报价。
     """
+    rows = _timeline(rows, hourly=hourly)
     labels = [_short_t(r.get("t") or "", hourly) for r in rows]
     values = [(r.get("median") or None) for r in rows]
-    return "§CHART" + json.dumps(
-        {"title": title, "unit": unit, "labels": labels, "values": values},
-        ensure_ascii=True,
-        separators=(",", ":"),
-    )
+    volumes = [chart_volume(r.get("volume")) for r in rows]
+    data = {"title": title, "unit": unit, "labels": labels, "values": values}
+    if any(v is not None for v in volumes):
+        data["volumes"] = volumes
+    return "§CHART" + json.dumps(data, ensure_ascii=True, separators=(",", ":"))
 
 
 def _fmt_p(v) -> str:
@@ -7976,7 +8160,7 @@ def normalize_trend_stats(stats: dict) -> dict:
         period: [
             {
                 **row,
-                "volume": market_int(row.get("volume")) or 0,
+                "volume": chart_volume(row.get("volume")),
                 **{field: price(row.get(field)) for field in ("median", "avg", "min", "max")},
             }
             for row in stats.get(period) or ()
@@ -8000,9 +8184,17 @@ def fmt_trend(name: str, stats: dict, summary: dict) -> tuple[str, list[str]]:
         )
     lines = []
     s = summary
+    count = s["vol48"] if not h48 or any(r.get("volume") is not None for r in h48) else "—"
+    if s["median48"]:
+        headline = ui("trend.trades_48h", value_1=f"{count}", value_2=f"{s['median48']}")
+    elif i18n.uses_tc_pack():
+        headline = f"◆ 近 48 小時：{count} 筆成交｜暫無有效中位價"
+    elif i18n.is_en():
+        headline = f"◆ Last 48h: {count} trades｜No valid median"
+    else:
+        headline = f"◆ 近 48 小时：{count} 笔成交｜暂无有效中位价"
     lines.append(
-        ui("trend.trades_48h", value_1=f"{s['vol48']}", value_2=f"{s['median48']}")
-        + (ui("trend.average_90d", value_1=f"{s['avg90']}") if s.get("avg90") else "")
+        headline + (ui("trend.average_90d", value_1=f"{s['avg90']}") if s.get("avg90") else "")
     )
     if s.get("change"):
         arrow = "▲" if s["change"] > 0 else "▼"
@@ -8015,9 +8207,6 @@ def fmt_trend(name: str, stats: dict, summary: dict) -> tuple[str, list[str]]:
             lines.append(ui("trend.change_base", **values, period=span, base=s["base"]))
         else:
             lines.append(ui("trend.change_first", **values, base=s["first"]))
-    # 走势图：交给渲染层画真实折线图（§CHART 机器行）；文本模式自动回退方块字 +
-    # 「最高/最低/最新」一行。有效点 < 2 的序列不出图 —— 出一个点的「图」没有意义，
-    # 而且会让「◆ 走势图」分区标题下面空着。
     charts = []
     if sum(1 for r in h48 if r["median"]) >= 2:
         charts.append(_chart_line(ui("trend.chart_48h"), h48, hourly=True))
@@ -8035,7 +8224,7 @@ def fmt_trend(name: str, stats: dict, summary: dict) -> tuple[str, list[str]]:
                 "trend.peak",
                 value_1=f"{_short_t(peak['t'], not d90)}",
                 value_2=f"{peak['volume']}",
-                value_3=f"{peak['median']}",
+                value_3=f"{peak['median']}" if peak["median"] else "—",
             )
         )
     lo = min((r for r in h48 if r["min"]), key=lambda r: r["min"], default=None)
@@ -8046,7 +8235,21 @@ def fmt_trend(name: str, stats: dict, summary: dict) -> tuple[str, list[str]]:
     if rows:
         lines.append(ui("trend.highlights"))
         lines += rows
-    lines.append(ui("trend.source"))
+    if not (s.get("median48") or s.get("avg90")):
+        lines.append(ui("trend.source"))
+    elif i18n.uses_tc_pack():
+        lines.append(
+            "※ warframe.market 成交統計｜48 小時取每小時中位價的平均值，90 天取每日均價的平均值。缺值不計。"
+        )
+    elif i18n.is_en():
+        lines.append(
+            "※ warframe.market trades · 48h averages hourly medians. "
+            "90d averages daily means. Missing prices are excluded."
+        )
+    else:
+        lines.append(
+            "※ warframe.market 成交统计｜48 小时取每小时中位价的平均值，90 天取每日均价的平均值。缺值不计。"
+        )
     return (title, lines)
 
 
@@ -8606,25 +8809,27 @@ def fmt_lich_row(i: int, auction: dict) -> str:
     return "· " + "　".join(c for c in fmt_lich_cells(auction) if c)
 
 
-def fmt_lich_table(pool: list[dict], *, total: Optional[int] = None) -> list[str]:
-    """玄骸拍卖卡正文：卡首答案 + 明细表（整页全相同的列不写）+ 注脚。
-
-    列：价格｜元素｜伤害｜状态｜信用｜幻纹；状态整页同值时并进区块标题（「游戏在线挂单」）。
-    """
-    rows = [fmt_lich_cells(a) for a in pool]
-    online = [
-        row
-        for a, row in zip(pool, rows)
-        if (a.get("owner") or {}).get("status") in _ONLINE_STATUSES
-    ]
-    prices = [int(c[0][:-1]) for c in online if c[0][:-1].isdigit()]
-    if not prices:
-        prices = [int(c[0][:-1]) for c in rows if c[0][:-1].isdigit()]
-    kv = [
-        f"{min(prices)}p" if prices else "—",
-        ui("lich.online_count", count=f"{len(online)}", value_2=f"{total or len(rows)}"),
-    ]
-    lines = [ui("lich.lowest") + "｜".join(kv)]
+def fmt_lich_table(
+    pool: list[dict],
+    *,
+    total: Optional[int] = None,
+    page: int = 1,
+    page_size: int = 12,
+    whisper_item: str = "",
+    semantic: CardPage | None = None,
+) -> list[str]:
+    """玄骸挂单卡正文：卡首答案 + 明细表（整页全相同的列不写，含卖家列）+ 注脚。"""
+    card = semantic or CardPage("xh", "auctions", "LICH LISTINGS")
+    pool = active_auctions(pool)
+    if not pool:
+        card.page_position = (1, 1)
+        return [ui("lich.no_listings"), ui("lich.no_listings_fix")]
+    page, pages = page_window(page, len(pool), page_size)
+    card.page_position = (page, pages)
+    lines = []
+    card.summary(lines, _listing_summary(pool, "auction", total=total))
+    chunk = pool[(page - 1) * page_size : page * page_size]
+    rows = [fmt_lich_cells(a) for a in chunk]
     names = [
         ui("lich.price"),
         ui("lich.element"),
@@ -8644,18 +8849,42 @@ def fmt_lich_table(pool: list[dict], *, total: Optional[int] = None) -> list[str
         keep.append(4)
     if any(c[5] for c in rows):
         keep.append(5)
-    lines.append(
-        ui(
-            "lich.listings",
-            state=f"{(state + ' ' if state else '')}"
-            if i18n.current_lang() == "en"
-            else f"{state}",
+    if i18n.uses_tc_pack():
+        order = "（傷害遞減 → 價格遞增）" if state else "（遊戲中優先 → 傷害遞減 → 價格遞增）"
+    elif i18n.is_en():
+        order = (
+            " (damage descending, price ascending)"
+            if state
+            else " (in-game first, damage descending, price ascending)"
         )
+        if state:
+            state += " "
+    else:
+        order = "（伤害降序 → 价格升序）" if state else "（游戏在线优先 → 伤害降序 → 价格升序）"
+    card.heading(lines, ui("riven.listings", state=state, shared="") + order)
+    table = card.table(
+        lines,
+        [*("value" for _ in keep), "name"],
+        [*(names[k] for k in keep), ui("market.orders.seller")],
     )
-    lines.append("　" + "　".join(names[k] for k in keep))
-    for c in rows:
-        lines.append("· " + "　".join(c[k] for k in keep).rstrip("　"))
-    lines.append(ui("lich.legend"))
+    for a, row in zip(chunk, rows, strict=True):
+        item = a.get("item") or {}
+        parts = [whisper_item]
+        if item.get("damage"):
+            parts.append(f"{item['damage']}%")
+        parts.append(_LICH_ELEM_DISP_EN.get(item.get("element"), ""))
+        if item.get("having_ephemera"):
+            parts.append("with Ephemera")
+        title = " ".join(filter(None, parts)) if whisper_item else ""
+        card.listings[len(lines)] = auction_contact(a, title)
+        table.append(lines, [*(row[k] for k in keep), public_name(a.get("owner")) or "—"])
+    if i18n.uses_tc_pack():
+        note = "信譽為賣家的交易信譽值。★ 代表附有幻紋。只列可直接購買的掛單。"
+    elif i18n.is_en():
+        note = "Rep is seller reputation. ★ indicates an ephemera. Only buyout listings are shown."
+    else:
+        note = "信用为卖家的交易信誉值。★ 表示带幻纹。只列可直接买断的挂单。"
+    lines.append("※ " + note)
     return lines
 
 

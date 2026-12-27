@@ -183,7 +183,7 @@ _auc = [
 ]
 _title, _lines, _best = F.fmt_wr_auctions("天薙刀", _auc)
 _body = "\n".join(_lines)
-check("拍卖卡标题正常", _title.startswith("天薙刀 紫卡拍卖"), _title)
+check("拍卖卡标题正常", _title.startswith("天薙刀 紫卡挂单"), _title)
 check("拍卖卡不含英文词条", "critical chance" not in _body and "channeling" not in _body, _body)
 check("拍卖卡显示中文滑暴", "▲滑暴9.2" in _body, _body)
 check("拍卖卡显示中文初始连击", "▲初始连击19.7" in _body, _body)

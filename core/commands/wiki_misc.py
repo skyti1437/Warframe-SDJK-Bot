@@ -17,7 +17,7 @@ from urllib.parse import quote as _quote
 from .. import calculators as calc
 from .. import damage_calc as dc
 from .. import damage_engine as de
-from .. import de_worldstate, drops, i18n, matching, wiki_intro
+from .. import de_worldstate, drops, i18n, matching, progenitor_replay, wiki_intro
 from .. import loadout_compare
 from .. import formatters as fmt
 from .. import search as search_engine
@@ -1249,7 +1249,9 @@ class WikiMiscCommands:
 
     def _damage_reply(self, parsed, *, can_actions: bool = False) -> Reply | tuple[dict, dict]:
         """在线程解析；独立模拟回到调用者的事件循环提交。"""
-        spec, name_tokens = dc.parse_args(parsed.content, validate_mods=False)
+        spec, name_tokens = dc.parse_args(
+            progenitor_replay.bonus_words(parsed.content), validate_mods=False
+        )
         if spec["errors"]:
             return err_card(
                 ui("damage.damage_reply.value").join(spec["errors"]),
