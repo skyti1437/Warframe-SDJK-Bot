@@ -359,6 +359,7 @@ async def attach_compare_view(
         "fixed": fixed,
         "unconfirmedSlots": command == "scandamage" and "loadout_slots" not in spec,
         "scope": _scope(event, token),
+        "lang": i18n.current_lang(),
         "command": command,
         "revision": 1,
         "engine": replay.identity.fields(),

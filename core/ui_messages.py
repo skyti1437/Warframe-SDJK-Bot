@@ -1453,42 +1453,6 @@ _MESSAGES = {
     "acrichis.item": ("· {name}　{price} {currency}", "· {name}　{price} {currency}"),
     "acrichis.refresh": ("｜距下次刷新 {remaining}", " ｜ Refresh: {remaining}"),
     "acrichis.columns": ("　商品　价格", "　Item　Price"),
-    "natahgasa.vendor": ("娜塔喀萨（Natahgasa）", "Natahgasa"),
-    "natahgasa.week_title": ("{vendor}周商店", "{vendor} Weekly Shop"),
-    "natahgasa.stale_suffix": ("（上期 · 等待本周更新）", " (Previous Week · Awaiting Update)"),
-    "natahgasa.pending_suffix": ("（等待本周更新）", " (Awaiting Update)"),
-    "natahgasa.count": ("◆ 本周货单：{v1} 件", "◆ This week's wares: {v1} items"),
-    "natahgasa.stale_count": (
-        "◆ 上期货单：{v1} 件（已过期，等待本周更新）",
-        "◆ Previous week's wares: {v1} items (expired, awaiting update)",
-    ),
-    "natahgasa.updated": ("｜更新时间 {when}", " ｜ Updated {when}"),
-    "natahgasa.refresh": ("｜下次刷新 {remaining}", " ｜ Next reset {remaining}"),
-    "natahgasa.when_parens": ("（{when}）", " ({when})"),
-    "natahgasa.inventory": ("◆ 货单", "◆ Wares"),
-    "natahgasa.stale_inventory": (
-        "◆ 上期货单（仅供参考，未自动顺延）",
-        "◆ Previous Week's Wares (expired; not carried over)",
-    ),
-    "natahgasa.columns": ("　商品　材料消耗", "　Item　Resource Cost"),
-    "natahgasa.weekly_limit": (" 周限{limit}", " limit {limit}/wk"),
-    "natahgasa.personal_remaining": (" 余{remaining}", " {remaining} left"),
-    "natahgasa.snapshot_note": (
-        "※ 每周一 00:00 UTC 轮换（熔城联盟 5 级解锁）；商品与材料消耗随机刷新，角标 [N] 为标注份数，发「娜塔喀萨 刷新」立即重抓",
-        '※ Rotates every Monday 00:00 UTC (Fornax Alliance Rank 5); wares and costs rotate weekly; [N] marks stack/badge count; send "natahgasa refresh" to re-fetch',
-    ),
-    "natahgasa.stale_note": (
-        "※ ⚠ 当前展示为上期过期缓存（按周一 00:00 UTC 划周，不自动顺延）；待社区快照或英文 Wiki 更新后发「娜塔喀萨 刷新」获取本周货单",
-        '※ ⚠ Showing previous week\'s expired cache (weekly reset Monday 00:00 UTC; never carried over); send "natahgasa refresh" once updated',
-    ),
-    "natahgasa.pending_status": (
-        "◆ 状态：本周货单等待更新，暂未获取到有效快照",
-        "◆ Status: This week's wares are awaiting update; no valid snapshot yet",
-    ),
-    "natahgasa.pending_note": (
-        "※ 每周一 00:00 UTC 轮换（熔城联盟 5 级解锁）；货单以英文 Wiki《Natahgasa》Wares 更新日期为准，可发「娜塔喀萨 刷新」重试",
-        '※ Rotates every Monday 00:00 UTC (Fornax Alliance Rank 5); verified by the update date on the English Wiki Natahgasa Wares section; send "natahgasa refresh" to retry',
-    ),
     "rotation.pending": ("待获取", "Pending"),
     "incarnon.stock": ("◆ 本周灵化武器（{v1} 件）", "◆ This week's Incarnon weapons ({v1})"),
     "incarnon.variants": ("（{v1}）", " ({v1})"),
@@ -1978,34 +1942,6 @@ _MESSAGES = {
     ),
     "subscription.arbi_no_filter": ("没有识别到仲裁筛选条件", "No arbitration filters recognized"),
     "subscription.arbi_no_filter_fix": ("请检查任务类型或评级", "Check the mission type or rating"),
-    "subscription.duration_zero": (
-        "订阅时长须大于 0，不能为 0",
-        "Subscription duration must be greater than 0",
-    ),
-    "subscription.duration_zero_fix": (
-        "请填写正时长（如 2小时 / 3天），或省略时长表示单次命中后取消",
-        "Use a positive duration (e.g. 2h / 3d), or omit it for a one-shot alert",
-    ),
-    "subscription.receipt_cancel": (
-        "· 仅取消这条　{command} #{sid}",
-        "· Cancel this watch　{command} #{sid}",
-    ),
-    "subscription.help_cancel_id": (
-        "· 按编号取消　{command} #编号（只取消对应的一条）",
-        "· Cancel one　{command} #ID (use the 8 chars on the receipt)",
-    ),
-    "subscription.cancel_id_invalid": (
-        "订阅编号格式不正确，未取消任何订阅",
-        "Invalid watch ID. Nothing was cancelled.",
-    ),
-    "subscription.cancel_id_not_found": (
-        "未找到可取消的唯一订阅，请核对当前会话和回执编号。",
-        "No single watch you can cancel here. Check the conversation and receipt.",
-    ),
-    "subscription.cancel_id_done": (
-        "◆ 已取消订阅　{sid}",
-        "◆ Watch cancelled　{sid}",
-    ),
     "subscription.limit_reached": (
         "本群蹲订阅已达上限（全群共享 {limit} 条）",
         "This group has reached its shared limit of {limit} watch subscriptions",
@@ -6357,6 +6293,99 @@ _BUILTIN_MESSAGES = {
         "The sender could not be identified. No subscription was created.",
         "無法確認發送者，未建立訂閱。",
     ),
+    "subscription.duration_zero": (
+        "订阅时长须大于 0，不能为 0",
+        "Subscription duration must be greater than 0",
+        "訂閱時長須大於 0，不能為 0",
+    ),
+    "subscription.duration_zero_fix": (
+        "请填写正时长（如 2小时 / 3天），或省略时长表示单次命中后取消",
+        "Use a positive duration (e.g. 2h / 3d), or omit it for a one-shot alert",
+        "請填寫正時長（如 2小時 / 3天），或省略時長表示單次命中後取消",
+    ),
+    "subscription.receipt_cancel": (
+        "· 仅取消这条　{command} #{sid}",
+        "· Cancel this watch　{command} #{sid}",
+        "· 僅取消這條　{command} #{sid}",
+    ),
+    "subscription.help_cancel_id": (
+        "· 按编号取消　{command} #编号（只取消对应的一条）",
+        "· Cancel one　{command} #ID (use the 8 chars on the receipt)",
+        "· 依編號取消　{command} #編號（只取消對應的一條）",
+    ),
+    "subscription.cancel_id_invalid": (
+        "订阅编号格式不正确，未取消任何订阅",
+        "Invalid watch ID. Nothing was cancelled.",
+        "訂閱編號格式不正確，未取消任何訂閱",
+    ),
+    "subscription.cancel_id_not_found": (
+        "未找到可取消的唯一订阅，请核对当前会话和回执编号。",
+        "No single watch you can cancel here. Check the conversation and receipt.",
+        "找不到可取消的唯一訂閱，請核對目前會話與回執編號。",
+    ),
+    "subscription.cancel_id_done": (
+        "◆ 已取消订阅　{sid}",
+        "◆ Watch cancelled　{sid}",
+        "◆ 已取消訂閱　{sid}",
+    ),
+    "natahgasa.vendor": ("娜塔喀萨（Natahgasa）", "Natahgasa", "娜塔咖薩（Natahgasa）"),
+    "natahgasa.week_title": ("{vendor}周商店", "{vendor} Weekly Shop", "{vendor}週商店"),
+    "natahgasa.stale_suffix": (
+        "（上期 · 等待本周更新）",
+        " (Previous Week · Awaiting Update)",
+        "（上期 · 等待本週更新）",
+    ),
+    "natahgasa.pending_suffix": (
+        "（等待本周更新）",
+        " (Awaiting Update)",
+        "（等待本週更新）",
+    ),
+    "natahgasa.count": (
+        "◆ 本周货单：{v1} 件",
+        "◆ This week's wares: {v1} items",
+        "◆ 本週貨單：{v1} 件",
+    ),
+    "natahgasa.stale_count": (
+        "◆ 上期货单：{v1} 件（已过期，等待本周更新）",
+        "◆ Previous week's wares: {v1} items (expired, awaiting update)",
+        "◆ 上期貨單：{v1} 件（已過期，等待本週更新）",
+    ),
+    "natahgasa.updated": ("｜更新时间 {when}", " ｜ Updated {when}", "｜更新時間 {when}"),
+    "natahgasa.refresh": (
+        "｜下次刷新 {remaining}",
+        " ｜ Next reset {remaining}",
+        "｜下次刷新 {remaining}",
+    ),
+    "natahgasa.when_parens": ("（{when}）", " ({when})", "（{when}）"),
+    "natahgasa.inventory": ("◆ 货单", "◆ Wares", "◆ 貨單"),
+    "natahgasa.stale_inventory": (
+        "◆ 上期货单（仅供参考，未自动顺延）",
+        "◆ Previous Week's Wares (expired; not carried over)",
+        "◆ 上期貨單（僅供參考，未自動順延）",
+    ),
+    "natahgasa.columns": ("　商品　材料消耗", "　Item　Resource Cost", "　商品　材料消耗"),
+    "natahgasa.weekly_limit": (" 周限{limit}", " limit {limit}/wk", " 週限{limit}"),
+    "natahgasa.personal_remaining": (" 余{remaining}", " {remaining} left", " 餘{remaining}"),
+    "natahgasa.snapshot_note": (
+        "※ 每周一 00:00 UTC 轮换（熔城联盟 5 级解锁）；商品与材料消耗随机刷新，角标 [N] 为标注份数，发「娜塔喀萨 刷新」立即重抓",
+        '※ Rotates every Monday 00:00 UTC (Fornax Alliance Rank 5); wares and costs rotate weekly; [N] marks stack/badge count; send "natahgasa refresh" to re-fetch',
+        "※ 每週一 00:00 UTC 輪換（焚市聯盟 5 級解鎖）；商品與材料消耗隨機刷新，角標 [N] 為標註份數，傳「娜塔咖薩 刷新」立即重抓",
+    ),
+    "natahgasa.stale_note": (
+        "※ ⚠ 当前展示为上期过期缓存（按周一 00:00 UTC 划周，不自动顺延）；待社区快照或英文 Wiki 更新后发「娜塔喀萨 刷新」获取本周货单",
+        '※ ⚠ Showing previous week\'s expired cache (weekly reset Monday 00:00 UTC; never carried over); send "natahgasa refresh" once updated',
+        "※ ⚠ 目前顯示為上期過期快取（按週一 00:00 UTC 劃週，不自動順延）；待社群快照或英文 Wiki 更新後傳「娜塔咖薩 刷新」取得本週貨單",
+    ),
+    "natahgasa.pending_status": (
+        "◆ 状态：本周货单等待更新，暂未获取到有效快照",
+        "◆ Status: This week's wares are awaiting update; no valid snapshot yet",
+        "◆ 狀態：本週貨單等待更新，暫未取得有效快照",
+    ),
+    "natahgasa.pending_note": (
+        "※ 每周一 00:00 UTC 轮换（熔城联盟 5 级解锁）；货单以英文 Wiki《Natahgasa》Wares 更新日期为准，可发「娜塔喀萨 刷新」重试",
+        '※ Rotates every Monday 00:00 UTC (Fornax Alliance Rank 5); verified by the update date on the English Wiki Natahgasa Wares section; send "natahgasa refresh" to retry',
+        "※ 每週一 00:00 UTC 輪換（焚市聯盟 5 級解鎖）；貨單以英文 Wiki《Natahgasa》Wares 更新日期為準，可傳「娜塔咖薩 刷新」重試",
+    ),
     "subscription.group_limit_fix": (
         "请用「蹲 {event} 取消」清理自己的订阅，或请管理员清理已无用的订阅。",
         'Use "subscribe {event} cancel" to remove your own watch, or ask an admin to remove unused watches.',
@@ -6698,6 +6727,21 @@ _BUILTIN_MESSAGES = {
         "rank [category]　WM price rankings",
         "排行 [類別]　WM 成交價排行：戰甲／MOD／賦能／遺物等",
     ),
+    "help.row.natahgasa_shop": (
+        "娜塔喀萨 / 言录使　Tau 周商店｜苦栓周常（加 刷新 立即重抓）",
+        "natahgasa / acrichis　Tau weekly shop | Acrithis wares (+ refresh)",
+        "娜塔咖薩 / 渡域商店　Tau 週商店｜渡域每週貨單（加 刷新 立即重抓）",
+    ),
+    "help.row.drops_wfplan": (
+        "掉落 词 / MOD 词 / 远征 物品　双向掉落表｜MOD 检索｜遗物路线概率规划",
+        "drops / mod / wfplan　Drop lookup | Mod search | Relic route planner",
+        "掉落 詞 / MOD 詞 / 遠征 物品　雙向掉落表｜MOD 檢索｜遺物路線機率規劃",
+    ),
+    "help.row.player_daily": (
+        "今日 / 清单 / 缺件 / 精通　今日轮换｜日常周常打卡｜Prime 缺件｜装备精通",
+        "today / checklist / foundry / mastery　Daily digest | Checklist | Foundry | Mastery",
+        "今日 / 清單 / 缺件 / 精通　今日輪換｜日常週常打卡｜Prime 缺件｜裝備精通",
+    ),
     "timers.name_coda": ("终幕武器", "Coda Weapons", "勾瘩體武器"),
     "timers.name_baro": ("虚空商人", "Void Trader", "虛空商人"),
     "steel_shop.teacher_track": ("《{name}》曲目", "{name}", "《{name}》曲目"),
@@ -6741,13 +6785,21 @@ _TC_HELP_ROWS = {
         "splice",
     ),
     "daily": ("cetus", "sortie", "arbitration", "alerts", "nightwave"),
-    "weekly": ("archimedea", "descendia", "incursions", "rotations", "construction"),
+    "weekly": (
+        "archimedea",
+        "descendia",
+        "incursions",
+        "rotations",
+        "natahgasa_shop",
+        "construction",
+    ),
     "shops": ("voidtrader", "dailydeals", "weekly_shops", "primevault"),
     "market": ("trend", "rank", "wr", "unrolled", "disposition"),
-    "relics": ("relic", "parts", "farm", "ducats"),
+    "relics": ("relic", "parts", "farm", "drops_wfplan", "ducats"),
     "damage": ("scan", "scandamage", "loadoutrecommend", "valence"),
-    "info": ("news", "wiki", "subscribe", "subscribe_help"),
+    "info": ("news", "player_daily", "wiki", "subscribe", "subscribe_help"),
 }
+_TC_BUILTIN_HELP_ROWS = frozenset({"natahgasa_shop", "drops_wfplan", "player_daily"})
 _TC_HELP_NOTE_IDS = {
     "damage": ("damage_modifiers", "damage_modes"),
     "info": ("status", "admin", "policy", "digest", "hours", "platform", "cancel"),
@@ -6768,7 +6820,12 @@ TC_ADMIN_WORDS = ADMIN_WORDS
 
 _TC_ONLY_MESSAGES = {
     *("help.topic." + topic for topic in _TC_HELP_ROWS),
-    *("help.row." + row for rows in _TC_HELP_ROWS.values() for row in rows),
+    *(
+        "help.row." + row
+        for rows in _TC_HELP_ROWS.values()
+        for row in rows
+        if row not in _TC_BUILTIN_HELP_ROWS
+    ),
     *("help.note." + note for notes in _TC_HELP_NOTE_IDS.values() for note in notes),
     *("admin.tc_word." + word for word in ADMIN_WORDS),
 }
@@ -6838,9 +6895,15 @@ def ui(message_id: str, locale=None, **args) -> str:
 def tc_help_topics():
     """读取繁中帮助卡的分组、两列指令行和注脚。"""
     titles = {topic: ui(f"help.topic.{topic}") for topic in _TC_HELP_ROWS}
+
+    def _row_pair(row: str) -> tuple[str, str]:
+        left, right = ui(f"help.row.{row}").split("　", 1)
+        if row == "weekly_shops" and "娜塔咖薩" not in left and "娜塔喀萨" not in left:
+            left = left + " / 娜塔咖薩"
+        return left, right
+
     topics = {
-        titles[topic]: [tuple(ui(f"help.row.{row}").split("　", 1)) for row in rows]
-        for topic, rows in _TC_HELP_ROWS.items()
+        titles[topic]: [_row_pair(row) for row in rows] for topic, rows in _TC_HELP_ROWS.items()
     }
     notes = {
         "": [ui("help.tc_note")],

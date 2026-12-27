@@ -6,7 +6,7 @@
 ----
 遗物奖励里的新物品（新 Prime 部件/全套蓝图）在四个数据包快照里没有
 官方简中名，KB 与插件卡面会回落成英文。本脚本用**本机游戏缓存**提取的
-官方简中语言表（lang_zh_44.json，见 warframe-kb-build §④/§⑤ 的导出链）
+官方简中语言表（lang_zh_44.json）
 为这些物品生成覆盖层，供 kb_lib.Sources 的 ov_name 最高优先级使用。
 
 用法
@@ -351,7 +351,7 @@ def main() -> int:
             "purpose": "从本机游戏缓存语言表（lang_zh_44.json）摘录的遗物奖励物品官方简中名，"
             "自动生成物——重跑 extract_relic_overrides.py 可整体重生成",
             "source": "玩家客户端 Cache.Windows → Languages.bin（简中）",
-            "toolchain": "见 warframe-kb-build/references/01-data-sources.md §⑤",
+            "toolchain": "Languages.bin → lang_zh_44.json → extract_relic_overrides.py",
             "generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "count": len(filled),
             "rule_stats": dict(how_cnt),

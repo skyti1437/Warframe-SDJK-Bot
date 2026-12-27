@@ -9,6 +9,7 @@ from collections import Counter
 from . import de_worldstate, display_time
 from .api_client import WarframeAPIError, _CommunitySnapshotTimeError
 from .commands import directory
+from .drop_terms import pool_name
 from .formatters import _cycle_display_state
 from .player_cards import ToolReply, localized
 from .render import CardPage, CardSemantics
@@ -133,7 +134,11 @@ def summarize(bundle, blocked, now, lang):
             if command == "archon":
                 code = data.get("bossCode")
                 if code in ("Amar", "Boreal", "Nira"):
-                    detail = code
+                    detail = (
+                        pool_name(f"Archon {code}", "", lang).removeprefix(t(*labels))
+                        if lang == "tc"
+                        else code
+                    )
             if command == "sortie" and isinstance(data.get("variants"), list) and data["variants"]:
                 n = len(data["variants"])
                 detail = t(f"{n} 阶段", f"{n} stages", f"{n} 階段")

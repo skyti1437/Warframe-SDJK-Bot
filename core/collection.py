@@ -91,7 +91,11 @@ class Collection:
         edit = detail = None
         if act == EDIT:
             field = args["field"]
-            if field not in ("stage", "stock", "track") or type(args["before"]) is not int:
+            if (
+                type(field) is not str
+                or field not in ("stage", "stock", "track")
+                or type(args["before"]) is not int
+            ):
                 raise ValueError("Invalid edit")
             need = "mastery" if field == "stage" else "foundry"
             edit = Edit(field, args["item"], args["value"], args["before"])

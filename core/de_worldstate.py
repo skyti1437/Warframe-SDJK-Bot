@@ -2900,22 +2900,16 @@ def _job_names() -> dict:
 #   · oracle `VenusJobManifest.json` ✗ 无 130 档
 #   · DE 公开导出 `ExportBounties.json` / `ExportSyndicates.json` ✗ 无 Deepmine/Enterprise/130
 #     （`ExportSyndicates` 里的 Nokko 命中是「夜帽追思」阵营，不是深矿 job）
-# 所以按维护者要求**硬编登记**：口径与其余 7 档完全一致（等级区间 / 奖励池 / 任务名），
-# 奖励取 **DE 公开导出的钢铁版表** `NokkoColonyRewardsSteel{,B,C}`
-# （`bounty_pools.json` 的「深矿·企业重组·钢铁」，构建脚本
-#  `scripts/build_nokko_sp_pool.py`；普通版 `NokkoColonyRewards*` 是另一套更低的数值，
-#  两套的差别实测：现金匣 ×1/5,000×3 vs **×2/×3**、内融核心 1000/2000 vs **3500/4000**
-#  —— 与用户提供的沃沃截图逐项一致的是**钢铁版**，2026-09-26 据此更正）。
+# 补充档位的奖励取自 DE 钢铁版表 NokkoColonyRewardsSteel{,B,C}，
+# 对应 bounty_pools.json 的「深矿·企业重组·钢铁」。普通版的奖励数量不同。
 # 中文名取自**官方简中表**（`/Lotus/Language/NokkoColony/LocationName`=深矿、`Job2Name`=企业重组）。
 # ⚠️ 来源=社区观测，**不是 DE 下发的数据**：`source` 字段随卡面注明，便于区分与复核。
-# ★ 2026-09-26 二次更正（用户实测 + 沃沃对拍）：**任务名是轮换的** —— 沃沃 10:51 显示
-# 「深矿 解放小动物（钢铁之路）」，而用户 10:5x 的截图是「企业重组」；官方导出里
-# `NokkoColonyRewards{A,B,C}` 三张表**就是三个任务**（实测部件对与资源一一对应）：
+# 任务名随轮换变化，三张奖励表与任务的对应关系如下。
 #   A = 解放小动物（FungusHeart 心肌菌孢子 + 机体/枪机）
 #   B = 企业重组  （CoolantItem 热能软泥 + 系统/枪管）← 旧池取自这张
 #   C = 花园除草  （VenusCoconut 葛嘉里菌孢子 + 头部神经光元/枪托）
 # DE 不下发「当前是哪一档」⇒ 卡面**不写死任务名**（改「深矿（钢铁之路）」），
-# 并在注脚说明轮换；奖励仍列钢铁版三表合并（对未知轮换是超集，见 build_nokko_sp_pool.py）。
+# 并在注脚说明轮换；奖励仍列钢铁版三表合并（覆盖所有可能轮换）。
 def _solaris_supplement_job(entry: dict) -> dict:
     """社区观测补档：英文与繁中模式换成官方地名与钢铁之路名称（NokkoColony/LocationName）。"""
     job = dict(

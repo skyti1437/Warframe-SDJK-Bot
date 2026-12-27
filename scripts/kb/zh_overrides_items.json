@@ -2,7 +2,7 @@
  "_meta": {
   "purpose": "从本机游戏缓存语言表（lang_zh_44.json）摘录的遗物奖励物品官方简中名，自动生成物——重跑 extract_relic_overrides.py 可整体重生成",
   "source": "玩家客户端 Cache.Windows → Languages.bin（简中）",
-  "toolchain": "见 warframe-kb-build/references/01-data-sources.md §⑤",
+  "toolchain": "Languages.bin → lang_zh_44.json → extract_relic_overrides.py",
   "generated": "2026-09-30 22:35",
   "count": 842,
   "rule_stats": {

@@ -507,8 +507,7 @@ def wiki_page_name(hit: dict, base: bool = False) -> str:
 
     Args:
         base: 查询**没有**指明变体（p/prime/亡魂…）时置 True —— 页面名落到
-            基体（``nekros_prime_set`` → ``Nekros``），变体由调用方另列
-            （2026-09-24 用户口径：没指明就只介绍基础的）。
+            基体（``nekros_prime_set`` → ``Nekros``），变体由调用方另列。
     """
     name = (hit or {}).get("name") or ""
     if not name:

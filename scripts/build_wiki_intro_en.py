@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """离线接入经核对的英文简介。使用相同语言键、资产和材料数量校验来源。
 
-原文核对表由本批交接提供。另需对应的 DE ExportUpgrades_en.json、固定提交的
+输入包括原文核对表、对应的 DE ExportUpgrades_en.json、固定提交的
 WFCD all.slim.json 和 PEP ExportRecipes.json。生成时打印输入校验值与覆盖数量。
 """
 

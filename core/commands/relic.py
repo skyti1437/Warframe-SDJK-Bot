@@ -178,8 +178,7 @@ class RelicCommands:
     def _norm_relic(q: str) -> str:
         """ "后纪A2 / 先锋C1 / 安魂 I / Axi A2" -> "后纪 Axi A2" 简化归一。
 
-        ★ 档位表一律取 core/parser.TIER_CN（含 Omnia/Vanguard）——曾本地硬编 5 档，
-        2026-09 新增「先锋」档后「遗物 先锋 C1」直接「未找到」（资料会话交接）；
+        档位统一取自 core/parser.TIER_CN，包含先锋和全能。
         代号支持 字母+数字（A2/A 2）、罗马数字（I..IV）、词式（Eterna，安魂档）。
         """
         zh2en = {k: v for k, v in TIER_CN.items() if not k.isascii()}

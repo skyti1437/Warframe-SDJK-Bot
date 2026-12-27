@@ -49,6 +49,7 @@ from core import (
     asset_packs,
     damage_calc,
     damage_engine,
+    display_time,
     drops,
     wiki_intro,
     de_worldstate,
@@ -325,7 +326,7 @@ BASELINE_EXPECTATIONS = {
     "farm": ("image", "前纪 D10", "Meso D10"),
     "ducats": ("image", "100杜　8p　12.5", "100 Ducats　8p　12.5"),
     "drops": ("image", "重锤射击", "Hammer Shot"),
-    "wfplan": ("image", "推荐路线", "Recommended Route"),
+    "wfplan": ("image", "未命中续刷路线", "If-Missed Route"),
     "checklist": ("image", "每日突击", "Sortie"),
     "today": ("image", "日常", "Daily"),
     "foundry": ("image", "0 / 1", "0 / 1"),
@@ -1522,7 +1523,7 @@ def verify_rendered_baseline(row, fact=None):
 
 # 68103892，固定 DE 夹具和 NOW。依次为行数、章节、摘要、列表行、注释。
 ZH_PLAYER_STRUCTURE = {
-    "help": (62, 8, 0, 41, 13),
+    "help": (64, 8, 0, 43, 13),
     "status": (7, 2, 0, 5, 0),
     "cetus": (9, 1, 1, 6, 0),
     "timers": (19, 4, 0, 13, 1),
@@ -1589,10 +1590,9 @@ ZH_PLAYER_STRUCTURE = {
     "mastery": (7, 1, 0, 4, 1),
     "dun": (9, 1, 2, 5, 1),
 }
-# 默认内建巡检直接调 handler，帮助和状态保留该入口的独立基线。
+# 默认内建巡检直接调 handler，状态卡保留该入口的独立基线。
 ZH_BUILTIN_STRUCTURE = {
     **ZH_PLAYER_STRUCTURE,
-    "help": (64, 8, 0, 43, 13),
     "status": (9, 3, 0, 6, 0),
 }
 
@@ -3030,8 +3030,13 @@ async def player_replay(host, route, command, locale, output, *, label="main", q
     handler = host._routes[route]
     captured = []
     terms = []
+    zone_label = None
 
     async def observe(parsed, event, platform):
+        nonlocal zone_label
+        # 取指令执行时的时区，离开 _dispatch 后上下文会恢复。
+        if route in {"checklist", "today"}:
+            zone_label = display_time.current_zone_label()
         try:
             with observe_terms(terms) if locale == "tc" else nullcontext():
                 if locale == "tc":
@@ -3090,6 +3095,7 @@ async def player_replay(host, route, command, locale, output, *, label="main", q
         "case": label,
         "input": command,
         "platform": platform,
+        "zone_label": zone_label,
         "preset_id": parsed.preset_id,
         "content": parsed.content,
         "title": reply.title,
@@ -3152,6 +3158,18 @@ _TC_LITERAL_IDENTIFIERS = re.compile(
 )
 
 
+# 限定使用品牌、游戏名和可复制查询名的路由。
+_TC_ROUTE_IDENTIFIERS = {
+    "help": r"\b(?:Tau|Prime)\b",
+    "wr": r"\bWarframe\.Market\b",
+    "rm": r"\bWarframe\.Market\b",
+    "drops": r"\bWFCD\b",
+    "wfplan": r"\bWFCD\b",
+    "foundry": r"\bVolt Prime(?: Blueprint)?\b|\bPrime (?=缺件)",
+    "mastery": r"\bVolt Prime\b|\bPrime(?= 分開計算)",
+}
+
+
 def tc_field_findings(row, frozen_terms, shared_terms, *, reviewed=None):
     """按可见字段核对字面值，源文豁免只覆盖已解析值所占的字符范围。"""
     pep, tc, en = frozen_terms
@@ -3200,6 +3218,13 @@ def tc_field_findings(row, frozen_terms, shared_terms, *, reviewed=None):
                 )
         # 对照剥掉图标后的词源，排版还可能去掉字段首尾空白。
         official.add(exact.strip())
+    zone_footer = None
+    zone = row.get("zone_label") or ""
+    if row["route"] in {"checklist", "today"}:
+        zone_footer = zone if row["route"] == "checklist" else f"{row['platform'].upper()} · {zone}"
+        if not zone or row["footer"] != zone_footer:
+            findings.append({"kind": "timezone_mismatch", "field": "footer", "text": row["footer"]})
+
     fields = [
         ("title", row["title"]),
         ("footer", row["footer"]),
@@ -3228,6 +3253,18 @@ def tc_field_findings(row, frozen_terms, shared_terms, *, reviewed=None):
         if value.startswith(("§CHART", "§RANGES", "⟦tents⟧")):
             continue  # 绘制和纯文字字段单独检查展开的内容。
         excluded = [(m.start(), m.end()) for m in _TC_LITERAL_IDENTIFIERS.finditer(value)]
+        # 仅豁免精确匹配的时区后缀，正文和其余英文仍按原规则检查。
+        if (
+            zone_footer
+            and value == zone_footer
+            and (field == "footer" or field.startswith("draw["))
+        ):
+            excluded.append((len(value) - len(zone), len(value)))
+        elif zone_footer and field.startswith("plain["):
+            for match in re.finditer(rf"^—— {re.escape(zone_footer)}$", value, re.M):
+                excluded.append((match.end() - len(zone), match.end()))
+        if pattern := _TC_ROUTE_IDENTIFIERS.get(row["route"]):
+            excluded.extend((m.start(), m.end()) for m in re.finditer(pattern, value))
         if row["route"] == "dun":
             excluded.extend(
                 (m.start(), m.end())
@@ -3531,6 +3568,12 @@ def verify_player_tc(row, *, absent):
         assert not re.search(r"\|[A-Z][A-Z0-9_]*\|", value), ("unused DE variable", value)
         assert not _UNREVIEWED_TC_LABEL.search(value), ("unreviewed TC UI", row["route"], value)
         assert missing_label not in value, ("missing official TC term", row["route"], value)
+    if row["route"] == "natahgasa":
+        assert "娜塔咖薩" in row["title"]
+        for label in ("嵌合蒸餾物", "末花飾章", "赤毒", "液壓流體", "巢溺核心"):
+            assert any(label in line for line in row["lines"]), label
+    if row["route"] == "wfplan":
+        assert any("佩麗塔 · 矽石 · 移動防禦" in line for line in row["lines"])
     if row["route"] == "translate":
         assert row["lines"] or row["text"], ("empty TC body", row["route"])
     else:
@@ -4083,8 +4126,20 @@ async def baseline_relic_coverage(host):
     relics = {
         key: sources for key in identities if (sources := drops.relic_source_lines(f"{key} relic"))
     }
+    # 佩里塔节点未绑定旧星图 ID。用冻结词表的英文原名独立反查繁中名称，
+    # 同一星区中的不同节点不能只靠区域名通过比对。
+    view = i18n.locale_view()
+    region_key = "/Lotus/Language/TauHighMoon/"
+    perita = view.term_values[region_key + "TauHighMoonName"][0].strip()
+    node_names = {
+        row[2].strip(): row[0].strip()
+        for path, row in view.term_values.items()
+        if path.startswith(region_key + "Node") and row[0] and row[2]
+    }
     missing_sources = []
     slot_count = 0
+    perita_count = 0
+    omitted_nodes = []
     for key, sources in sorted(relics.items()):
         reply = await baseline_reply(host, "relic", f"relic {key}")
         page = reply.semantic.pages[0]
@@ -4096,15 +4151,28 @@ async def baseline_relic_coverage(host):
         if not lines:
             missing_sources.append((key, ""))
         names = source_names(sources)
+        expected_nodes = {
+            node_names[place.node]: place.mission
+            for place in drops.relic_source_places(f"{key} relic")
+            if place.region == "Perita"
+        }
+        perita_count += len(expected_nodes)
         for line in lines:
             slots = line.split(" · ")
-            if not all(map(named, slots)) or names.isdisjoint(map(place_name, slots)):
+            if slots[0] == perita:
+                expected = expected_nodes.pop(slots[1], None) if len(slots) == 3 else None
+                matches = expected is not None and (
+                    expected != "Convoy" or place_name(slots[2]) == "車隊護送"
+                )
+            else:
+                matches = not names.isdisjoint(map(place_name, slots))
+            if not all(map(named, slots)) or not matches:
                 missing_sources.append((key, line))
+        omitted_nodes.extend((key, node) for node in expected_nodes)
     missing_rewards = [
         key for key, identity in sorted(rewards.items()) if not reward_named(key, identity)
     ]
     node_tables = [de_worldstate._load_file(f"nodes_{lang}.json") for lang in ("en", "zh")]
-    view = i18n.locale_view()
 
     def planet_labels(planet):
         labels = {planet, de_worldstate.PLANET_CN.get(planet, planet)}
@@ -4165,6 +4233,9 @@ async def baseline_relic_coverage(host):
     observed = {
         "relics_with_sources": len(relics),
         "source_slots": slot_count,
+        "perita_sources": perita_count,
+        "unmatched_perita_nodes": len(omitted_nodes),
+        "unmatched_perita_examples": omitted_nodes[:3],
         "missing_source_slots": len(missing_sources),
         "missing_source_examples": missing_sources[:3],
         "reward_identities": len(rewards),
@@ -4175,7 +4246,9 @@ async def baseline_relic_coverage(host):
         "missing_node_examples": missing_nodes[:3],
     }
     covered = len(relics) >= 40 and slot_count >= 275 and len(rewards) >= 608 and len(nodes) >= 357
-    return covered and not (missing_sources or missing_rewards or missing_nodes), observed
+    return covered and not (
+        missing_sources or omitted_nodes or missing_rewards or missing_nodes
+    ), observed
 
 
 async def baseline_reply(host, route, command):
@@ -4671,6 +4744,52 @@ async def probe_mesa(host, args):
     return reject_probe(AssertionError, lambda: check(mutant, mutant_id), "wm title identity")
 
 
+async def probe_timezone_labels():
+    """同一套校验兼容地区时区与固定偏移，拒绝错配和正文中的英文串。"""
+
+    def check(row):
+        return tc_field_findings(row, ({}, {}, {}), [])
+
+    for zone in ("Etc/UTC", "Asia/Shanghai", "America/Argentina/Buenos_Aires", "UTC+05:30"):
+        for route, prefix in (("checklist", ""), ("today", "PC · ")):
+            footer = prefix + zone
+            row = {
+                "route": route,
+                "zone_label": zone,
+                "platform": "pc",
+                "footer": footer,
+                "title": "",
+                "lines": [],
+                "text": [f"任務清單\n\n—— {footer}\n\n文字顯示"],
+                "actions": [],
+                "terms": [],
+                "pages": [{"texts": [{"value": footer}]}],
+            }
+            assert not check(row), (route, zone)
+            wrong = check({**row, "footer": prefix + "UTC"})
+            assert any(x["kind"] == "timezone_mismatch" for x in wrong), wrong
+            extra = check({**row, "pages": [{"texts": [{"value": footer + " leaked"}]}]})
+            assert any(x["kind"] == "english_ui" for x in extra), extra
+            plain = check({**row, "text": [f"—— {footer} leaked"]})
+            assert any(x["kind"] == "english_ui" for x in plain), plain
+            if "/" in zone:
+                body = check({**row, "lines": [zone]})
+                assert any(x["kind"] == "english_ui" for x in body), body
+    return "wrong timezone, unrelated English and misplaced zone rejected"
+
+
+async def probe_perita_node(host):
+    # 改成另一个真实节点，词条仍然可读，只有逐项核对来源才能识别错误。
+    ok, control = await baseline_relic_coverage(host)
+    assert ok and control["perita_sources"], control
+    with patch.dict(drops._PERITA_NODE_KEYS, Ooid="NodeMobileDefenseName"):
+        ok, observed = await baseline_relic_coverage(host)
+    assert not ok and observed["missing_source_slots"] == observed["unmatched_perita_nodes"] > 0, (
+        observed
+    )
+    return observed["missing_source_examples"]
+
+
 async def probe_quote(host, args):
     key = "/Lotus/Language/Primes/CraftingComponent_AkjagaraPrimeBarrel"
     command = i18n.tc_commands()["relic"].examples[0] + " -tc -t"
@@ -4736,6 +4855,8 @@ async def audit_negative_probes(args, root):
                 ("mesa_blueprint", lambda: probe_mesa(host, args)),
                 ("bold_face", lambda: probe_font_decode(host, args, root)),
                 ("zero_quote", lambda: probe_quote(host, args)),
+                ("perita_node", lambda: probe_perita_node(host)),
+                ("timezone_labels", probe_timezone_labels),
             ):
                 try:
                     report[name] = {"pass": True, "rejection": await probe()}
@@ -6427,6 +6548,7 @@ def inventory_callsites(path, *, scope=None):
                     "community_static_ok",
                     "community_acrithis_ok",
                     "community_natahgasa_ok",
+                    "natahgasa_items_ok",
                     "parse_natahgasa_wares",
                     "probe_data_source",
                     "_adopt_acrichis_source",

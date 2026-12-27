@@ -33,8 +33,8 @@ _WORKER = {
         "The formation worker failed its startup check.",
     ),
     "worker_version": (
-        "群体组件版本不匹配，请使用同一实验包。",
-        "群體元件版本不符，請使用同一實驗包。",
+        "群体组件版本不匹配，请使用同一伤害引擎包。",
+        "群體元件版本不符，請使用同一傷害引擎包。",
         "Use the formation worker from the same engine package.",
     ),
     "worker_protocol": (
@@ -59,8 +59,8 @@ _WORKER = {
     ),
 }
 _REASONS = {
-    "群体试算组件不可用，请核对同版实验包": (
-        "群體試算元件無法使用，請核對實驗包版本。",
+    "群体试算组件不可用，请核对伤害引擎包版本": (
+        "群體試算元件無法使用，請核對傷害引擎包版本。",
         "Formation worker unavailable. Check the engine package version.",
     ),
     "群体试算超时，建议减少模拟次数或靶数": _WORKER["worker_timeout"][1:],

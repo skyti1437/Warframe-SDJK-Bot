@@ -72,7 +72,8 @@ def _activity(entry):
 def trend_reply(name, stats, summarize, requested, footer):
     groups = _group_trades(stats)
     if requested is not None and requested not in groups:
-        available = " / ".join(_label(r) for r in groups)
+        ordered = sorted(groups, key=lambda r: (r is not None, r or 0))
+        available = " / ".join(_label(r) for r in ordered)
         return Reply(
             raw_text=_text(
                 f"没有该等级的成交统计。当前可查 {available}。",

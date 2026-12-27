@@ -15,6 +15,10 @@ on:
         type: choice
         default: regression
         options: [regression, health, all]
+      upload_diagnostics:
+        description: "上传诊断附件并保留 1 天（常规运行只保留 Actions 日志）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,12 +54,12 @@ jobs:
           SDJK_AUDIT_PACKS="$RUNNER_TEMP/asset-packs" python tests/test_translation_locale.py
           SDJK_AUDIT_PACKS="$RUNNER_TEMP/asset-packs" python tests/test_tc_locale.py
       - name: 上传日志
-        if: always()
+        if: "!cancelled() && github.event_name == 'workflow_dispatch' && inputs.upload_diagnostics"
         uses: actions/upload-artifact@v4
         with:
           name: checks-regression-py${{ matrix.python }}
           path: ${{ runner.temp }}/checks
-          retention-days: 7
+          retention-days: 1
 
   health:
     if: github.event_name == 'workflow_dispatch' && inputs.mode != 'regression'
@@ -116,12 +120,12 @@ jobs:
             SDJK_ENFORCE_WEB_STAGE=S4 python tests/test_webpanel.py
           } 2>&1 | tee "$RUNNER_TEMP/cards/gate.log"
       - name: 上传三语卡片和回执
-        if: always()
+        if: "!cancelled() && github.event_name == 'workflow_dispatch' && inputs.upload_diagnostics"
         uses: actions/upload-artifact@v4
         with:
           name: checks-trilingual-cards
           path: ${{ runner.temp }}/cards
-          retention-days: 7
+          retention-days: 1
 
   # 私有树验证生成的开源包与提交一致。公开树直接从固定提交验证市场归档。
   oss-stage:
@@ -174,9 +178,9 @@ jobs:
           python scripts/make_market_zip.py --github-archive --public-checkout --budget-bytes 9500000 --enforce-budget "$RUNNER_TEMP/market.zip" | tee "$RUNNER_TEMP/checks/market.log"
         shell: bash
       - name: 上传日志
-        if: always()
+        if: "!cancelled() && github.event_name == 'workflow_dispatch' && inputs.upload_diagnostics"
         uses: actions/upload-artifact@v4
         with:
           name: checks-oss-stage
           path: ${{ runner.temp }}/checks
-          retention-days: 7
+          retention-days: 1

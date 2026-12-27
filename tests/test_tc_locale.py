@@ -480,7 +480,7 @@ vm.runInNewContext(runtime + business + `
   };
   matches(copy.words, expected.words);
   matches(copy.formats.map(([id]) => [id, catalog.get(id).zh, catalog.get(id).en]), expected.formats);
-  assert.equal(Object.keys(copy.fields).length, 46);
+  assert.equal(Object.keys(copy.fields).length, 48);
   const fields = Object.entries(copy.fields).flatMap(([key, [label, hint]]) => [
     ["field." + key + ".label", label],
     ...(hint ? [["field." + key + ".hint", hint]] : []),
@@ -880,7 +880,9 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                     aliases[word] = route
                     self.assertEqual(builtin.get(word, route), route, alias)
                     self.assertEqual(parse(alias).command, route, alias)
-            self.assertEqual(len(aliases), 113)
+            self.assertEqual(len(aliases), 123)
+            for query in ("娜塔喀薩", "娜塔咖薩"):
+                self.assertEqual(parse(query).command, "natahgasa")
             self.assertEqual(parse("幫助").command, "help")
             self.assertEqual(parse("-tc 遺物 前紀 A1").content, ["前紀", "A1"])
             self.assertEqual(parse("遺物列表").preset_id, "list")
@@ -896,9 +898,20 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
             quoted = parse('wm "藍圖" -tc')
             self.assertEqual(parse_wm(quoted.content, quoted=quoted.quoted_content).item, "藍圖")
         self.assertIsNone(parse("幫助").command)
+        from core.parser import LEGACY_TC_OPTIONAL_ROUTES
+
+        routes = document["routes"]
+        self.assertEqual(set(routes), COMMAND_ALIASES.keys() - LEGACY_TC_OPTIONAL_ROUTES)
+        for route in routes:
+            broken = {**document, "routes": {k: v for k, v in routes.items() if k != route}}
+            with self.subTest(route=route), self.assertRaisesRegex(ValueError, "missing"):
+                validate_command_catalog(broken, allow_missing_routes=LEGACY_TC_OPTIONAL_ROUTES)
+        unknown = {**document, "routes": {**routes, "unknown_route": routes["wm"]}}
+        with self.assertRaisesRegex(ValueError, "unknown_route"):
+            validate_command_catalog(unknown, allow_missing_routes=LEGACY_TC_OPTIONAL_ROUTES)
         document["routes"]["wm"]["aliases"].append("幫助")
         with self.assertRaisesRegex(ValueError, "conflicting alias"):
-            validate_command_catalog(document)
+            validate_command_catalog(document, allow_missing_routes=LEGACY_TC_OPTIONAL_ROUTES)
 
     async def test_help_structure_coverage_and_admin_commands(self):
         from test_card_locale_audit import AuditHost, AuditRenderer, prepare_player_host
@@ -979,7 +992,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(locale=locale), i18n.use_lang(locale):
                     labels = [*extra, *(label for rows in topics for label, _ in rows)]
                     reached = set().union(*(routes(label) for label in labels))
-                    self.assertEqual(len(reached), 59)
+                    self.assertEqual(len(reached), 66)
                     for chat, temporal in ((event, True), (other, False)):
                         help_card = await host._h_help(parse("wfhelp"), chat, "pc")
                         listed = set().union(
@@ -2368,6 +2381,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         client.wm_lich_auctions = AsyncMock(
             return_value=[
                 {
+                    "buyout_price": price,
                     "starting_price": price,
                     "item": {"damage": damage, "element": element, "having_ephemera": eph},
                     "owner": {"ingame_name": name, "reputation": float("inf")},
@@ -2591,6 +2605,17 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         with ZipFile(old_path) as archive:
             members = {name: archive.read(name) for name in descriptor.files}
         self.assertEqual(json.loads(members["locale.json"])["protocol"], 2)
+        import io
+
+        snapshot = asset_packs.PackSnapshot(
+            descriptor.version, {name: io.BytesIO(raw) for name, raw in members.items()}
+        )
+        old_locale = i18n._decode_locale(descriptor.pack_id, snapshot, descriptor)
+        self.assertEqual(set(old_locale.commands), set(COMMAND_ALIASES))
+        self.assertEqual(
+            old_locale.panel["command.wfplan.summary"],
+            self.panel_dictionary()["command.wfplan.summary"],
+        )
         commands = json.loads(members["commands.json"])
         self.assertEqual(commands["routes"]["voidtrader"]["filters"], [])
 
@@ -2883,9 +2908,9 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 for name, count in (
                     ("words", 1349),
                     ("formats", 316),
-                    ("fields", 88),
-                    ("manual", 730),
-                    ("dynamic", 52),
+                    ("fields", 92),
+                    ("manual", 746),
+                    ("dynamic", 53),
                 )
             },
         )
@@ -2901,12 +2926,17 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         self.run_panel_node(rows)
         self.run_panel_node(rows, "settings_validation")
 
-    @staticmethod
-    def panel_dictionary():
+    def panel_dictionary(self):
+        import io
         from zipfile import ZipFile
 
-        with ZipFile(Path(ASSETS) / TC_ARCHIVE) as archive:
-            return json.loads(archive.read("panel.json"), object_pairs_hook=i18n._unique_object)
+        desc = self.manager._descriptor("locale-tc", "1.1.1")
+        path = Path(ASSETS) / TC_ARCHIVE
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), desc.archive_sha256)
+        with ZipFile(path) as archive:
+            members = {name: io.BytesIO(archive.read(name)) for name in desc.files}
+        snapshot = asset_packs.PackSnapshot(desc.version, members)
+        return dict(i18n._decode_locale(desc.pack_id, snapshot, desc).panel)
 
     def run_panel_node(self, rows, scenario=None, fixture=None):
         if not (node := shutil.which("node")):

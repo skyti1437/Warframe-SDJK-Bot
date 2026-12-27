@@ -6,6 +6,20 @@ This file records major version updates for the AstrBot plugin **Warframe SDJKBO
 
 > Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
 
+## v1.5.0
+
+**Natahgasa Weekly Shop, 6 New Player Tools, Dual-Source Market & Loadout Upgrades (66 Main Commands)**
+
+- **Natahgasa Weekly Shop**: Added `natahgasa` / `natahgasa refresh` to view weekly wares, pack quantities, material costs, observed update dates, and Monday 00:00 UTC reset countdowns (stale snapshots are clearly labeled without auto-shifting), integrated into the weekly checklist and help index.
+- **6 New Player Utility Commands (Original Orokin Card Style)**:
+  - `drops` / `mod`: Search item, relic, and mod drop sources and shop locations against the 45.0.4 drop tables.
+  - `wfplan`: Plan relic farming routes by target gear, squad size, rounds, and Void Traces with optional live fissure and price lookups.
+  - `checklist` & `today`: Per-player daily/weekly tracker (16 tasks total: 5 daily + 11 weekly, including Natahgasa) and aggregated daily digest.
+  - `foundry` & `mastery`: Track Prime/equipment part inventory, missing parts, and personal mastery completion.
+- **Market, Riven Dual-Source & Trend Charts**: `wm` prioritizes buyout listings and in-game online sellers with page-aligned IGNs and `/w` whispers; `wr` adds an opt-in Riven.Market dual-source toggle (`riven_market_enabled`, off by default); `xh` adds `-r` filtering and pagination; `trend` adds per-rank price curves with Orokin-style volume bars; added Sagek Prime riven evidence and Traditional Chinese multi-form riven mode resolution.
+- **Progenitor Bonus Replay & Loadout Compare Upgrades**: Manual `damage` commands now normalize and replay Kuva/Tenet/Coda progenitor bonuses against the standalone engine catalog; `loadout-compare` enforces MOD family mutual-exclusion locks in both UI and backend with dark-mode support, verified v3/v31 engine scope checks, and Atlas/Gara base cast notices.
+- **Performance, Subscriptions & Network**: Faster lossless PNG card encoding, precise `#<8-hex>` single-subscription cancellation for `subscribe`, and an opt-in Fake-IP / system proxy compatibility toggle (`builtin_proxy_dns`, off by default).
+
 ## v1.4.9
 
 **WebPanel Warmup Auto-Recovery, Command & Button Fixes, and Push/Chart Stability**

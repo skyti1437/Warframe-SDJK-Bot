@@ -279,7 +279,7 @@ REGISTRY: dict[str, dict] = {
         "DE ExportRewards（钢铁补池）+ DE 45.0.1 官方掉落表 tauRewards（熔城三据点 12 档）",
         readers=["core/formatters.py", "core/de_worldstate.py"],
         risk="high",
-        note="补池生成器为私有 skill 脚本（.zcode/…/build_nokko_sp_pool.py），熔城三据点 12 档取自 DE 45.0.1 tauRewards。",
+        note="熔城三据点 12 档取自 DE 45.0.1 tauRewards。",
     ),
     "de/sortie_rewards.json": _e(
         "drops_relics",
@@ -717,7 +717,7 @@ REGISTRY: dict[str, dict] = {
     ),
     "de/venus_job_manifest.json": _e(
         "world",
-        ".zcode/skills/astrbot-warframe-plugin-dev/scripts/build_venus_points.py",
+        "manual",
         "oracle VenusJobManifest（senpai 分支）",
         readers=["core/tents.py"],
         risk="medium",

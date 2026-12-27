@@ -72,7 +72,7 @@ BASELINE_MAX_AGE = 30 * 60
 PENDING_MAX_TRIES = 3
 PENDING_TTL = 15 * 60
 FAIL_PURGE_THRESHOLD = 5
-# ★ 2026-10-17 用户口径：连续失败达阈值不再直接清理订阅，改为「暂停」该会话推送 ——
+# ★ 连续失败达阈值不再直接清理订阅，改为「暂停」该会话推送 ——
 #   暂停期间不发送；每 PAUSE_RETRY_SECS 到点试发一次，成功即恢复；
 #   自暂停起满 PAUSE_PURGE_SECS 仍失败才清理订阅。
 PAUSE_RETRY_SECS = 6 * 3600
@@ -527,7 +527,7 @@ PUSH_EVENTS: dict[str, tuple[str, bool]] = {
 
 PUSH_ALIAS = {
     "钢精": "钢精兑换",
-    "裂缝": "裂隙",  # 2026-10-16 用户口径：裂缝 = 裂隙
+    "裂缝": "裂隙",  # 裂缝 = 裂隙
     "钢铁裂隙": "裂隙",
     "虚空裂隙": "裂隙",
     "九重天裂隙": "裂隙",

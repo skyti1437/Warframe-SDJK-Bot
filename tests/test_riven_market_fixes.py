@@ -894,19 +894,16 @@ _WM_TABLE = load_aliases().get("wm_items", {})
 for _k, _want in _FRAME_KEYS.items():
     check(f"词库单字键 {_k} → {_want}", _WM_TABLE.get(_k) == _want, str(_WM_TABLE.get(_k)))
 check(
-    "★ 用户点名的四个单字都在（猫/电/沙/鸟）",
+    "★ 四个单字别名都在（猫/电/沙/鸟）",
     all(_WM_TABLE.get(k) for k in ("猫", "电", "沙", "鸟")),
 )
-# 2026-09-25 互联网核实（百度「相关搜索」= 社区真实输入）：
-#   证实 电男p/冰男p/冰p/毒妈p/血妈/磁妹/沙甲/花甲p/跑男甲/鬼甲 在用；
-#   百度侧「胖」多指宠物（莲花大胖/胖狗），但用户清单（战甲黑话.md）明确
-#   肥/胖 → Grendel（胖P），且单字键有「本字/+p/+prime」守卫，故按清单收 胖。
+# 仅在单字独立出现或与 P、Prime 后缀连用时匹配战甲，避免影响宠物查询。
 check(
-    "★ 「胖」按清单口径 → Grendel（胖P），非宠物",
+    "★ 「胖」 → Grendel Prime",
     _WM_TABLE.get("胖") == "grendel_prime_set",
     str(_WM_TABLE.get("胖")),
 )
-# 用户清单核出的错位映射：奶妈=Trinity、奶爸=Oberon（外部核实：百度页 Oberon+奶爸配卡）
+# 战甲别名：奶妈=Trinity、奶爸=Oberon（外部核实：百度页 Oberon+奶爸配卡）
 check(
     "★ 奶妈 → Trinity（原错指 Wisp，清单+外部核实）",
     _WM_TABLE.get("奶妈") == "trinity_prime_set",
@@ -950,7 +947,7 @@ for _q, _want in (
     ("沙p", "inaros_prime_set"),
     ("鸟p", "zephyr_prime_set"),
     ("猫p".replace("p", " prime"), "khora_prime_set"),
-    # 2026-09-25 用户口径：玻璃p（Gara Prime）、蜘蛛p（Khora Prime）
+    # 玻璃p（Gara Prime）、蜘蛛p（Khora Prime）
     ("玻璃p", "gara_prime_set"),
     ("蜘蛛p", "khora_prime_set"),
     ("蜘蛛甲", "khora_prime_set"),

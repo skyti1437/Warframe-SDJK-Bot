@@ -2805,7 +2805,7 @@ _SPECIAL_POOL_KEY = {
     "Solaris United": {
         "Narmer": "合一众",
         # 深矿钢铁档 → 钢铁版奖励池（`NokkoColonyRewardsSteel*` 三张表合并，
-        # 构建见 `scripts/build_nokko_sp_pool.py`；普通版另有「深矿·企业重组」池）
+        # 普通版另有「深矿·企业重组」池）
         "NokkoColonyRewardsSteel": "深矿·企业重组·钢铁",
     },
     # 隔离库三档在 DE 侧各有独立奖励表：VaultBountyTierA/B/C
@@ -3781,7 +3781,7 @@ def _tent_lines(
 
     2026-09-24 双向对拍一致后才上卡：地球 W4 与沃沃截图 9/9 格、W5 与
     oracle.browse.wf 独立实现 15/15 点位（含金星 7 / 火卫二 5）。**当前只出地球**：
-    金星 2026-09-26 按用户口径撤下（卡面改列深矿钢铁档奖励）、火卫二缺官方译名。
+    金星点位不展示（卡面改列深矿钢铁档奖励）、火卫二缺官方译名。
     种子缺失时使用 Oracle 当前轮次的数据。
 
     ★ 地区由调用方传 **syndicate 键**（`tents.REGIONS` 的键），凡在 REGIONS 里登记
@@ -4414,9 +4414,24 @@ def fmt_acrichis(
     )
 
 
+# 渡域材料有语言键，但部分没有物品资产绑定。
+_NATAHGASA_RESOURCE_KEYS = {
+    "Chips": "TauFornaxResourceChipsName",
+    "Hive-Drowned Core": "TauFornaxResourceHiveDrownedCoreName",
+    "Sentient Vitalizer": "TauFornaxResourceSentientVitalizerName",
+    "Distilled Lashali": "TauPeritaResourceUncommonName",
+    "Hydraulystic Fluid": "TauFornaxResourceHydraulysticFluidName",
+    "Lastbloom Signet": "TauFornaxResourceLastbloomSignetName",
+    "Universal Amniotika": "TauFornaxResourceUniversalAmniotikaName",
+    "Chimeric Distillate": "TauFornaxResourceChimericDistillateName",
+}
+
+
 def _natahgasa_vendor_name() -> str:
     if i18n.uses_tc_pack():
-        return official_item_display("娜塔喀萨", official_en="Natahgasa")
+        name = language_term("/Lotus/Language/TauMafia/NatahgasaName")
+        if name.resolved_locale == "tc":
+            return name.display()
     return ui("natahgasa.vendor")
 
 
@@ -4428,14 +4443,20 @@ def fmt_natahgasa_week(
     输出商品、每包数量、各项材料及消耗、更新时间、下次刷新；
     角标份数（badge_count）、周限购（weekly_limit）与个人剩余（personal_remaining）分开，未知留空。
     """
+    from .api_client import natahgasa_items_ok
+
     S = "　"
-    items = data.get("items") or []
+    items = data.get("items")
+    if not isinstance(items, list):
+        return fmt_natahgasa_pending(next_reset=next_reset)
     rows: list[str] = []
     for it in items:
+        if not natahgasa_items_ok([it])[0]:
+            continue
         en = str(it.get("en") or "")
         zh = str(it.get("name") or en or "?")
         if i18n.uses_tc_pack():
-            nm = official_item_display(zh, official_en=en)
+            nm = official_item_display(en, official_en=en or zh)
         elif i18n.is_en():
             nm = en or zh
         else:
@@ -4465,11 +4486,16 @@ def fmt_natahgasa_week(
             else ""
         )
         cost_parts: list[str] = []
-        for c in it.get("costs") or []:
+        for c in it["costs"]:
             c_en = str(c.get("en") or "")
             c_zh = str(c.get("name") or c_en or "?")
             if i18n.uses_tc_pack():
-                c_nm = official_item_display(c_zh, official_en=c_en)
+                key = _NATAHGASA_RESOURCE_KEYS.get(c_en)
+                c_nm = (
+                    language_term(f"/Lotus/Language/TauMafia/{key}", official_en=c_en).display()
+                    if key
+                    else official_item_display(c_en, official_en=c_en or c_zh)
+                )
             elif i18n.is_en():
                 c_nm = c_en or c_zh
             else:
@@ -4482,8 +4508,10 @@ def fmt_natahgasa_week(
             )
             cost_parts.append(f"{c_nm} ×{q_txt}")
         rows.append(f"· {nm}{qty_s}{badge_s}{limit_s}{rem_s}{S}{' + '.join(cost_parts)}")
+    if not rows:
+        return fmt_natahgasa_pending(next_reset=next_reset)
 
-    head = ui("natahgasa.stale_count" if stale else "natahgasa.count", v1=len(items))
+    head = ui("natahgasa.stale_count" if stale else "natahgasa.count", v1=len(rows))
     obs = str(data.get("observed") or "").strip()
     if obs:
         head += ui("natahgasa.updated", when=obs)
@@ -5007,7 +5035,7 @@ def _cal_objective(ev: dict) -> str:
 
 
 def fmt_calendar(data: Optional[dict]) -> tuple[str, list[str]]:
-    """1999 日历：整季日程按日期分块（沃沃式版式，2026-09-29 用户口径）。
+    """1999 日历：整季日程按日期分块。
 
     每块 = `◆ N　MM月DD日　段标签`（待办清单 / 选择奖励 / 增益覆写），
     内容行 `· 名　描述`（挑战带目标、覆写带效果、奖励列物品；渲染层按列对齐）。
@@ -5141,8 +5169,10 @@ def market_auctions(rows, *, riven: bool) -> list[dict]:
             ):
                 continue
         else:
+            raw_el = item.get("element")
             item = {
                 **item,
+                "element": raw_el if isinstance(raw_el, str) else "",
                 "damage": market_int(item.get("damage")),
                 "having_ephemera": item.get("having_ephemera") is True,
             }
@@ -7277,7 +7307,7 @@ def _range_txt(RA, sid: str, lo: float, hi: float) -> str:
 def _riven_range_text(RA, sid: str, lo: float, hi: float, *, negative: bool) -> str:
     """一条词条的卡面区间文本（符号 + 单位只写一次）。
 
-    · **派系伤害**（对 G/C/I/O/S/T）按**乘数**显示（基值 45% ⇒ ×1.45~1.56，用户口径）；
+    · **派系伤害**（对 G/C/I/O/S/T）按**乘数**显示（基值 45% ⇒ ×1.45~1.56）；
     · 反转词条（后坐力，`RA.INVERTED_STATS`）的卡面符号与收益方向相反 ——
       负面表里写「+」（+95% 后坐力才是负面）；
     · 其余按 `_range_txt` 的既有写法（单位只写在上限后面）。
@@ -7579,7 +7609,7 @@ def fmt_riven_analysis(
         )
         # ★ 2026-10-02：反转词条（后坐力）**保留卡面符号**显示 —— 卡面
         #   「-20% 后坐力」是正面效果，就写「-20% 后坐（卡面-号·正面）」；
-        #   其余正词条照旧 +（用户口径：显示符号必须与卡面一致，极性用标注传达）。
+        #   其余正词条照旧 +（显示符号必须与卡面一致，极性用标注传达）。
         _inv = RA.is_inverted(sid)
         _head = (
             f"▲{stat_name(sid)} -{RA.fmt_value(sid, v)}" + ui("riven.analysis.card_shows_positive")
@@ -8164,6 +8194,7 @@ def normalize_trend_stats(stats: dict) -> dict:
                 **{field: price(row.get(field)) for field in ("median", "avg", "min", "max")},
             }
             for row in stats.get(period) or ()
+            if isinstance(row, dict)
         ]
         for period in ("h48", "d90")
     }
@@ -8872,7 +8903,8 @@ def fmt_lich_table(
         parts = [whisper_item]
         if item.get("damage"):
             parts.append(f"{item['damage']}%")
-        parts.append(_LICH_ELEM_DISP_EN.get(item.get("element"), ""))
+        el_key = item.get("element")
+        parts.append(_LICH_ELEM_DISP_EN.get(el_key, "") if isinstance(el_key, str) else "")
         if item.get("having_ephemera"):
             parts.append("with Ephemera")
         title = " ".join(filter(None, parts)) if whisper_item else ""

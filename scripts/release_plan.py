@@ -53,9 +53,7 @@ try:  # 复用 sync_opensource 的落点 / 投影规则
 except Exception as e:  # noqa: BLE001
     raise SystemExit(f"✗ 无法导入 dist/sync_opensource.py：{e}")
 
-# 7 处版本落点 = sync_opensource.VERSION_SOURCES 的 5 处 + 两份门面模板首行
-# （后两份在 dist/ 里、不进 stage，但抬版本时必须同号：它们各自是公开仓 / 自用包的
-#  门面首行，见 .zcode/commands/wf/pack.md 的「版本联动真源」）
+# 两份门面模板与公开投影采用同一版本。
 FACADE_READMES = ("dist/OPENSOURCE_README.md", "dist/SDJKwfbot_README.md")
 VERSION_LANDINGS = tuple(S.VERSION_SOURCES) + FACADE_READMES
 # 6 处**可机械替换**的版本行（CHANGELOG 只提示「需新增小节」，不生成文案）
@@ -76,7 +74,7 @@ FACE_DOCS = "文档"
 FACE_OTHER = "其它"
 FACE_ORDER = (FACE_RUNTIME, FACE_TESTS, FACE_TOOLS, FACE_OPS, FACE_DOCS, FACE_OTHER)
 
-# ④ 的「内部」清单（按 AGENTS.md：只改这些的提交不进更新日志）
+# 只改测试、构建工具和维护文档的提交不进更新日志。
 INTERNAL_PREFIXES = ("tests/", "scripts/", "dist/", ".zcode/", "docs/")
 INTERNAL_FILES = {"AGENTS.md"}
 

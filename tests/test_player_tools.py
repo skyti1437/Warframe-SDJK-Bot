@@ -5,8 +5,10 @@ import asyncio
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -15,6 +17,7 @@ if str(ROOT) not in sys.path:
 from core import checklist, drop_results, i18n, render  # noqa: E402
 from core.commands.player import PlayerCommands  # noqa: E402
 from core.parser import COMMAND_ALIASES, COMMAND_ALIASES_EN, parse  # noqa: E402
+from core.store import GroupStore  # noqa: E402
 
 
 class _FakeEvent:
@@ -54,6 +57,7 @@ class _FakeHost(PlayerCommands):
                 {
                     "tier": "Lith",
                     "node": "Hepit (Void)",
+                    "expiry": "2099-01-01T00:00:00Z",
                     "missionType": "Capture",
                     "isHard": False,
                     "expired": False,
@@ -86,6 +90,12 @@ class PlayerToolsTests(unittest.TestCase):
             self.assertIn(cmd, COMMAND_ALIASES_EN)
         self.assertEqual(parse("掉落 重锤射击").command, "drops")
         self.assertEqual(parse("mod 技能强度").command, "drops")
+        for text, query in (("MOD膛线", "膛线"), ("mods重锤射击", "重锤射击")):
+            result = parse(text)
+            self.assertEqual((result.command, result.content), ("drops", [query]))
+        self.assertEqual(parse("MOD排行").command, "rank")
+        for text in ("I need a mod for Ignis", "Today I went fishing"):
+            self.assertIsNone(parse(text).command)
         self.assertEqual(parse("远征 伏特P 4人").command, "wfplan")
         self.assertEqual(parse("wfplan Volt Prime 4p").command, "wfplan")
         self.assertEqual(parse("清单 完成 突击").command, "checklist")
@@ -122,7 +132,7 @@ class PlayerToolsTests(unittest.TestCase):
                 # 2. 远征规划（含实时裂隙与查价扩展 + 奥罗金卡片渲染）
                 rep_wf = await host._h_wfplan(parse("远征 伏特P 4人 4轮 300光体"), ev1, "pc")
                 self.assertIn("远征规划", rep_wf.title)
-                self.assertIn("推荐路线", "\n".join(rep_wf.lines))
+                self.assertIn("未命中续刷路线", "\n".join(rep_wf.lines))
 
                 rep_wf_help = await host._h_wfplan(parse("远征"), ev1, "pc")
                 self.assertIn("用法", rep_wf_help.title)
@@ -158,6 +168,48 @@ class PlayerToolsTests(unittest.TestCase):
 
             asyncio.run(_run())
 
+    def test_live_fissure_time_and_group_settings(self):
+        with tempfile.TemporaryDirectory() as td:
+            host = _FakeHost(Path(td))
+            host.groups = GroupStore(Path(td) / "groups.json")
+            event = _FakeEvent()
+
+            async def run():
+                received = False
+
+                class Clock(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return datetime(2026, 12, 26, 12, 0, int(received), tzinfo=timezone.utc)
+
+                async def worldstate(*args):
+                    nonlocal received
+                    received = True
+                    return [
+                        {"tier": "Lith", "node": "Invalid", "expiry": expiry}
+                        for expiry in (None, "", "bad", "2026-12-26T12:00:01Z")
+                    ] + await host._worldstate(*args)
+
+                for disabled in ([], ["wm"], ["fissures"], ["wm", "fissures"]):
+                    received = False
+                    host.client.worldstate = AsyncMock(side_effect=worldstate)
+                    host.client.wm_orders = AsyncMock(side_effect=host._wm_orders)
+                    with (
+                        patch.object(host.groups, "get", return_value={"disabled": disabled}),
+                        patch("core.commands.player.datetime", Clock),
+                    ):
+                        reply = await host._h_wfplan(parse("远征 伏特P 裂隙 查价"), event, "pc")
+                    lines = "\n".join(reply.lines)
+                    self.assertNotIn("Invalid", lines)
+                    self.assertEqual("Hepit (Void)" in lines, "fissures" not in disabled)
+                    self.assertEqual("参考卖价" in lines, "wm" not in disabled)
+                    self.assertEqual(
+                        host.client.worldstate.await_count, int("fissures" not in disabled)
+                    )
+                    self.assertEqual(host.client.wm_orders.await_count, int("wm" not in disabled))
+
+            asyncio.run(run())
+
     def test_english_wfplan_and_drops(self):
         with tempfile.TemporaryDirectory() as td:
             host = _FakeHost(Path(td))
@@ -167,7 +219,13 @@ class PlayerToolsTests(unittest.TestCase):
                 with i18n.use_lang("en"):
                     rep = await host._h_wfplan(parse("wfplan Volt Prime 4p 2r 200t"), ev, "pc")
                     self.assertIn("Expedition Plan", rep.title)
-                    self.assertIn("Recommended Route", "\n".join(rep.lines))
+                    self.assertIn("If-Missed Route", "\n".join(rep.lines))
+
+                # 回归：裂隙与查价扩展不再因 tier 键或中英混拼报错，且过滤已过期裂隙
+                rep_live = await host._h_wfplan(parse("远征 伏特P 裂隙 查价"), ev, "pc")
+                joined = "\n".join(rep_live.lines)
+                self.assertIn("Hepit (Void)", joined)
+                self.assertIn("参考卖价", joined)
 
             asyncio.run(_run())
 

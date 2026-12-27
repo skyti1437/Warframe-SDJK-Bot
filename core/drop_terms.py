@@ -40,7 +40,7 @@ class LocalName:
 
 
 # PC 45.0.3. Mission, faction and difficulty combinations are display labels.
-# See docs/游戏译名核对.md for the language keys. Never rewrite the raw source IDs.
+# Translate only display labels. Keep the source IDs unchanged.
 REWARD_POOLS = {
     "Nightmare Mode Rewards": LocalName("噩梦模式", "噩夢模式", ("噩梦", "噩夢", "nightmare")),
     "Arbitrations": LocalName("仲裁", "仲裁", ("Arbitration",)),

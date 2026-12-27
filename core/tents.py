@@ -47,12 +47,8 @@ REGIONS: dict[str, dict] = {
         "labels": {"TentA": "小帐篷 A", "TentB": "小帐篷 B", "TentC": "小帐篷 C"},
         "labels_en": {"TentA": "Small Tent A", "TentB": "Small Tent B", "TentC": "Small Tent C"},
     },
-    # ★ 金星：推算能力与点位名**保留**（测试仍覆盖），2026-09-26 起**不上卡**
-    #   （用户口径：金星卡改列深矿钢铁档奖励）。`on_card=False` 只挡卡面出块，
-    #   不影响 `region_locations()` 取值 —— 要重新上卡把这里改回 True 即可。
-    #   点位与任务链取自 oracle 的 `data/VenusJobManifest.json`（构建期抽成随包文件
-    #   `venus_job_manifest.json`，见 `scripts/build_venus_points.py`），7 个点位与
-    #   种子推算口径已在 2026-09-24 与 oracle 独立实现对拍 **15/15 一致**；
+    # 金星卡展示深矿钢铁档奖励，on_card=False 不影响 region_locations() 取值。
+    # 点位与任务链取自 oracle 的 data/VenusJobManifest.json，随包文件为 venus_job_manifest.json。
     #   点位中文名取自**官方简中表** `/Lotus/Language/SolarisVenus/MapLabel_*`
     #   （7 个里 5 个有名字；Warehouse / DigSite 官方未译 → 显示「未定名」，**不硬编**）。
     #   链名走 `bounty_jobs_zh.json`（同表 27 条金星任务链，如 VenusArtifactJobAmbush=伏击信使）。
@@ -72,7 +68,7 @@ REGIONS: dict[str, dict] = {
         },
     },
     # 火卫二：官方简中表里 **0/5** 点位名（ChamberA/B/C、TentA/B 都无 MapLabel）→
-    # 按用户口径**暂不上卡**，等官方补译（补名后照上面加一项即可）。
+    # 暂不上卡，等官方补译（补名后照上面加一项即可）。
 }
 
 

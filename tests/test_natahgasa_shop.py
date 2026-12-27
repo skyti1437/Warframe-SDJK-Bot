@@ -18,9 +18,12 @@ import importlib.util
 import json
 import sys
 import tempfile
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+
+import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -327,9 +330,6 @@ async def _runtime_checks():
             # 4e. 社区快照优先：有效社区快照直接采用，无需直读 Wiki
             wiki_called = []
 
-            async def _good_comm(*_a, **_kw):
-                return _sample_payload(expiry="2027-01-04T00:00:00+00:00", observed="2026-12-28")
-
             async def _spy_wiki(*_a, **_kw):
                 wiki_called.append(True)
                 return raw_3
@@ -345,22 +345,9 @@ async def _runtime_checks():
 
             client._community_json = _good_comm_new
             client.fetch_wiki_source = _spy_wiki
-            with (
-                patch.object(client, "natahgasa_week_expired", return_value=True),
-                patch.object(
-                    AC,
-                    "community_natahgasa_ok",
-                    lambda p, now=None: (
-                        AC.community_natahgasa_ok.__wrapped__(p, now)
-                        if hasattr(AC.community_natahgasa_ok, "__wrapped__")
-                        else (True, "ok")
-                    ),
-                ),
-            ):
-                # 直接通过 _community_natahgasa_week(now=NOW_DEC29) 校验真实判据
-                st_comm = await client._community_natahgasa_week(
-                    client._natahgasa_snapshot(), expired=True, now=NOW_DEC29
-                )
+            st_comm = await client._community_natahgasa_week(
+                client._natahgasa_snapshot(), expired=True, now=NOW_DEC29
+            )
             check(
                 "有效社区快照直接采用且不触碰 Wiki",
                 st_comm == "refreshed" and not wiki_called,
@@ -371,7 +358,135 @@ async def _runtime_checks():
             PATHS.set_run_dir(old_run)
 
 
+def _broken_rows():
+    row = _sample_payload()["items"][0]
+    yield "空商品", [None]
+    for field, value in (
+        ("name", " "),
+        ("pack_qty", -1),
+        ("costs", 1),
+        ("costs", [None]),
+        ("personal_remaining", "?"),
+        ("personal_remaining", False),
+    ):
+        yield f"{field}={value!r}", [{**row, field: value}]
+    cost, *other = row["costs"]
+    for qty in (str(cost["qty"]), cost["qty"] + 0.75, float("inf"), True):
+        yield f"qty={qty!r}", [{**row, "costs": [{**cost, "qty": qty}, *other]}]
+
+
+async def _mirror_checks():
+    """只替换 HTTP 字节流，覆盖真实解析、缓存、换源、落盘和读取。"""
+    good = _sample_payload()
+    stale = _sample_payload("2026-12-21T00:00:00Z", "2026-12-14")
+    newer = _sample_payload(observed="2026-12-25")
+    latest = _sample_payload(observed="2026-12-26")
+    urls = list(AC.COMMUNITY_NATAHGASA_URLS)
+
+    async def attempt(label, first, fallback, local, status, expected, expired=True):
+        calls = []
+
+        @asynccontextmanager
+        async def stream(url, *_args, **_kwargs):
+            calls.append(url)
+            payload = first if len(calls) == 1 else fallback
+            yield httpx.Response(
+                200,
+                request=httpx.Request("GET", url),
+                stream=httpx.ByteStream(json.dumps(payload).encode()),
+            )
+
+        client = AC.WarframeClient()
+        try:
+            with patch.object(client, "_source_stream", stream):
+                actual = await client._community_natahgasa_week(local, expired, now=NOW_DEC26)
+                check(
+                    label,
+                    actual == status and calls == expected and not client._comm_cool,
+                    f"{actual=} {calls=} {client.community_log=}",
+                )
+                if status == "refreshed":
+                    saved = await client.natahgasa_week(now=NOW_DEC26)
+                    check(label + " 采用第二镜像", saved.get("observed") == fallback["observed"])
+                    cached = await client._community_natahgasa_week({}, True, now=NOW_DEC26)
+                    check(label + " 仅缓存合格响应", cached == status and calls == expected)
+                else:
+                    check(
+                        label + " 保留原因",
+                        client.community_log["natahgasa_week.json"]["result"]
+                        == ("stale" if status == "not-updated" else "fresh"),
+                    )
+        finally:
+            await client.close()
+
+    with tempfile.TemporaryDirectory() as td:
+        previous = PATHS.run_dir()
+        PATHS.set_run_dir(Path(td))
+        try:
+            await attempt("所有镜像过期", stale, stale, {}, "not-updated", urls)
+            await attempt("过期后切换", stale, good, {}, "refreshed", urls[:2])
+            await attempt("空商品后切换", {"items": [None]}, good, {}, "refreshed", urls[:2])
+            await attempt(
+                "坏成本后切换",
+                {**good, "items": [{"name": "X", "costs": 1}]},
+                good,
+                {},
+                "refreshed",
+                urls[:2],
+            )
+            await attempt("强刷跳过旧镜像", good, latest, newer, "refreshed", urls[:2], False)
+            await attempt("强刷拒绝全部旧镜像", good, newer, latest, "fresh", urls, False)
+            await attempt("跨周原样重复", good, good, stale, "not-updated", urls)
+            client = AC.WarframeClient()
+            try:
+                check(
+                    "Wiki 不倒退",
+                    client._adopt_natahgasa_source(latest, WIKI_DEC21_RAW, None, False, NOW_DEC26)
+                    == "fresh"
+                    and client._natahgasa_snapshot()["observed"] == latest["observed"],
+                )
+                check(
+                    "Wiki 跨周原样重复不顺延",
+                    client._adopt_natahgasa_source(stale, WIKI_DEC21_RAW, None, True, NOW_DEC26)
+                    == "not-updated",
+                )
+                for label, broken in _broken_rows():
+                    damaged = {**stale, "items": broken + stale["items"][1:]}
+                    PATHS.write_path(AC.NATAHGASA_WEEK_NAME).write_text(json.dumps(damaged))
+                    snap = client._natahgasa_snapshot()
+                    check(
+                        label + " 坏行不展示",
+                        FMT.fmt_natahgasa_week({"items": broken}) == FMT.fmt_natahgasa_pending(),
+                    )
+                    check(
+                        label + " 只统计有效条目",
+                        FMT.fmt_natahgasa_week(snap, stale=True)
+                        == FMT.fmt_natahgasa_week({**snap, "items": snap["items"][1:]}, stale=True),
+                    )
+                    check(
+                        label + " Wiki 自愈",
+                        client._adopt_natahgasa_source(snap, WIKI_DEC21_RAW, None, True, NOW_DEC26)
+                        == "refreshed",
+                    )
+                    repaired = _sample_payload()
+                    if broken[0] and broken[0].get("personal_remaining") is False:
+                        repaired["items"][0]["personal_remaining"] = 0
+                    with patch.object(client, "_community_json", return_value=repaired):
+                        result = await client._community_natahgasa_week(snap, True, now=NOW_DEC26)
+                    check(
+                        label + " 社区自愈",
+                        result == "refreshed"
+                        and (await client.natahgasa_week(now=NOW_DEC26)).get("items")
+                        == repaired["items"],
+                    )
+            finally:
+                await client.close()
+        finally:
+            PATHS.set_run_dir(previous)
+
+
 asyncio.run(_runtime_checks())
+asyncio.run(_mirror_checks())
 
 # ── 5. 指令解析、卡面输出（含上期/待更新/英文）、种子与面板登记 ───────────────
 for text, expect_refresh in (
@@ -472,6 +587,28 @@ if pub_path.exists() and ch_path.exists():
         check("过期娜塔喀萨快照应被发布端拒发", False)
     except ValueError:
         check("过期娜塔喀萨快照被发布端拒发", True)
+
+    for label, rows in _broken_rows():
+        bad = {**built, "items": rows}
+        remote_bad = {"natahgasa_week.json": json.dumps(bad).encode()}
+        try:
+            PUB.build_natahgasa(bad, "2026-12-21T00:00:00Z", NOW_DEC26)
+            refused = False
+        except ValueError:
+            refused = True
+        check(
+            label + " 发布、健康检查、消费一致拒绝",
+            refused
+            and CH.check_natahgasa_current(NOW_DEC26, remote_bad, "")["status"] == "fail"
+            and not AC.community_natahgasa_ok(bad, now=NOW_DEC26)[0],
+        )
+    for zone, status in (("Z", "ok"), ("", "fail")):
+        sample = {**built, "expiry": "2026-12-28T00:00:00" + zone}
+        remote = {"natahgasa_week.json": json.dumps(sample).encode()}
+        check(
+            f"健康检查 expiry 时区 {zone!r}",
+            CH.check_natahgasa_current(NOW_DEC26, remote, "")["status"] == status,
+        )
 
     remote_ok = {"natahgasa_week.json": json.dumps(built, ensure_ascii=False).encode("utf-8")}
     check(

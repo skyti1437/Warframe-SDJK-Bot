@@ -5,7 +5,6 @@
 本脚本产出的 zip **不再是发版的必经上传件**，保留用途改为：
 使用 --github-archive 按 GitHub 的 git archive 路径预检自动导入包。
 默认位置参数用法继续生成 flat ZIP，供市场绑定故障时兜底上传。
-发版链见 `.zcode/commands/wf/pack.md` 与 `09-open-market.md §18.0`。
 
 为什么要单独一个脚本：市场与「本地安装」要的 zip 结构**不一样**。
 
@@ -214,26 +213,12 @@ MARKET_SKIP_FILES = {
 # 移除三个标准靶档位的离线配装及词条表和旧紫卡对照，市场运行文件 175 → 168。
 # 运维视图统一使用 views/00-sdjk，市场运行文件数不变。
 EXPECTED_MARKET_ENTRIES = 228
-# 2026-10-23 紫卡词条池补抽样批：118 → 119（+core/data/de/riven_pools_survey.json；
-#   scripts/ 不进市场件）
-# 2026-10-23 紫卡词条范围批：116 → 118（+core/riven_pools.py、+core/data/de/riven_pools.json；
-#   scripts/ tests/ 不进市场件）
-
-# ★ 可复现打包（2026-09-26 用户侧建议）：统一 zip 条目时间戳 = 2026-01-01T00:00:00Z。
-#   之前取文件 mtime，导致「内容没变、重建却换 sha」（上传期两次被迫冻结重建：
-#   727ba7a7 → a5159a32 这类）。可用 SOURCE_DATE_EPOCH 覆盖。
+# 固定时间戳以便逐字节重建归档，可通过 SOURCE_DATE_EPOCH 覆盖。
 ZIP_EPOCH_DEFAULT = 1767225600  # 2026-01-01T00:00:00Z
 
 
 def _zip_datetime() -> tuple:
-    """zip 条目统一时间戳 ``(Y,M,D,h,m,s)`` —— 可复现打包（2026-09-26）。
-
-    背景：zip 条目时间戳默认取**文件 mtime**，所以只要文件被重写（哪怕内容一字
-    未变），重建出来的 sha 就不同 —— 我们已经两次因此在上传期被迫「冻结重建」
-    （`727ba7a7 → a5159a32` 这类换号）。这里把所有条目钉到**固定时刻**：
-    **同内容 ⇒ 同 sha**。可被 ``SOURCE_DATE_EPOCH`` 覆盖（reproducible-builds 惯例）；
-    超出 ZIP 时间范围的值取最近的可表示时刻。
-    """
+    """统一 ZIP 成员时间戳，超出格式范围时取最近的可表示时刻。"""
     raw = os.environ.get("SOURCE_DATE_EPOCH", "")
     try:
         epoch = int(raw) if raw.strip() else ZIP_EPOCH_DEFAULT
@@ -245,24 +230,8 @@ def _zip_datetime() -> tuple:
 
 # 开源 stage 的期望文件数（★ 必须与 dist/package_release.py::EXPECTED_OSS_STAGE_FILES **同步**；
 # 两处基线任一变动都要同笔改）。
-# 2026-10-08 审核实证：本脚本原先只查「stage 存在」+「种子新鲜」，**不查 stage 是否追平 HEAD**
-# ⇒ 若绕开重建直接打包，会把旧 stage（当时 239 文件、不含本批任何修复）打出去。这里加数量闸门兜住；
-# 数量相同但内容不同的情形，仍靠流程约束（打包前必重跑 dist/package_release.py --opensource）。
-# 四进：build_asset_packs.py、font_tier1_3500.txt、asset_pack_cases.py、wiki_pack_cases.json。
-# 四出：wiki_intro.json、wiki_intro_en.json、NotoSansCJKsc-Subset-Bold.otf、relic_inverse.json。
-# 新增 tests/test_damage_engine_receipts.py 与 tests/test_webpanel_registry.py，tests/ 不进市场件。
-# 随包数据 2 个，构建脚本 1 个。
+# 文件数用于初筛，GitHub 归档模式还要逐字节核对候选提交的开源投影。
 EXPECTED_STAGE_FILES = 444
-# 2026-10-23 紫卡词条池补抽样批：278 → 280（+scripts/survey_riven_pools.py、+core/data/de/riven_pools_survey.json）
-# 2026-10-23 紫卡词条范围批：274 → 278（+core/riven_pools.py、+core/data/de/riven_pools.json、
-#   +scripts/build_riven_pools.py、+tests/test_riven_ranges.py）
-# 2026-10-23 趋势折线图批：273 → 274（+tests/test_trend_chart.py；tests/ 不进市场件）
-# 2026-10-23 紫卡实时排行批：272 → 273（+tests/test_riven_realtime_rank.py；tests/ 不进市场件）
-# 2026-10-17 清理批：272 → 270（−fissureModifiers.json、−syndicatesData.json）
-# 2026-10-17 数据登记表批：267 → 269（+core/data_registry.py、+tests/test_data_registry.py）
-# 2026-10-17 部署计划批：269 → 270（+tests/test_deploy_plan.py；tests/ 不进市场件）
-# 2026-10-17 发版计划器批：270 → 272（+scripts/release_plan.py、+tests/test_release_plan.py；
-# 两者都不进市场件）
 
 
 def market_files(files: dict[str, bytes]) -> dict[str, bytes]:

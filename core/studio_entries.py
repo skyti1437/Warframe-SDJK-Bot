@@ -1,6 +1,6 @@
 """Descriptive picker labels for catalog records without an individual game name.
 
-These are presentation hints, never item identities. See docs/引擎译名核对.md.
+These are presentation hints, never item identities.
 """
 
 from __future__ import annotations

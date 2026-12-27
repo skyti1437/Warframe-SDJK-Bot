@@ -3,7 +3,7 @@
 import math
 
 RELEASE_FINGERPRINT = "e2aef55bf17e5ade"
-LAB_FINGERPRINT = "78a4cb24e40a5782"
+BASE_CAST_FINGERPRINT = "78a4cb24e40a5782"
 CALIBRATED_FINGERPRINT = "46ec1d5506a706ce"
 MEASURED_FINGERPRINT = "0515dc39b178ccfa"
 TICK_FINGERPRINT = "15c738d0605c149b"
@@ -88,7 +88,7 @@ def verified_model(engine):
         fingerprint = engine.get("engineFingerprint")
         if fingerprint in (
             RELEASE_FINGERPRINT,
-            LAB_FINGERPRINT,
+            BASE_CAST_FINGERPRINT,
             CALIBRATED_FINGERPRINT,
             *MEASURED_BUILDS,
         ):

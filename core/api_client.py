@@ -1071,7 +1071,11 @@ def community_natahgasa_ok(payload: dict, now=None) -> tuple[bool, str]:
     ok, why = _weekly_window_ok(payload, now=now, require_observed=True)
     if not ok:
         return False, why
-    items = payload.get("items")
+    return natahgasa_items_ok(payload.get("items"))
+
+
+def natahgasa_items_ok(items) -> tuple[bool, str]:
+    """货单的结构校验与周界分开，过期但完整的上期货单仍可用于比对。"""
     if not isinstance(items, list) or not items:
         return False, "无物品"
     for it in items:
@@ -2517,8 +2521,8 @@ class WarframeClient:
         # 社区快照地址：留空 = 本项目 bot-data（raw + 两个 jsDelivr 镜像）；填了就只用它
         #   （用户不想用我们的数据时自建，目录下放同名文件：valence.json / arb_ratings.json …）
         self.community_base = normalize_community_base(community_base)
-        self.allow_private_urls = bool(allow_private_urls)
-        self.builtin_proxy_dns = bool(builtin_proxy_dns)
+        self.allow_private_urls = allow_private_urls is True
+        self.builtin_proxy_dns = builtin_proxy_dns is True
         # 元素加成可选第三方通道 WFHelper（后台开关，默认关）：开了就排在社区快照前面
         self.wfhelper_valence = bool(wfhelper_valence)
         # 缓存上次成功的社区主机，并冷却失败主机，避免多个快照重复等待同一主机超时。
@@ -4540,9 +4544,11 @@ class WarframeClient:
         cached = self._load_json_file(paths.run_dir() / NATAHGASA_WEEK_NAME) or {}
         if not isinstance(cached, dict):
             cached = {}
-        data = dict(cached) if paths.run_dir() != paths.PKG_DATA else {}
+        data = dict(cached) if paths.run_dir().resolve() != paths.PKG_DATA.resolve() else {}
         for key, value in seed.items():
-            if key.startswith("_") and not data.get(key):
+            if key.startswith("_") and (
+                not data.get(key) or not isinstance(data[key], type(value))
+            ):
                 data[key] = value
         return data
 
@@ -4657,7 +4663,7 @@ class WarframeClient:
             costs: list[dict] = []
             for c_name, c_qty_raw in raw_costs:
                 c_clean = c_qty_raw.replace(",", "").strip()
-                if not c_name or not c_clean.isdigit():
+                if not c_name or not c_clean.isascii() or not c_clean.isdigit():
                     return {}
                 c_qty = int(c_clean)
                 if c_qty <= 0:
@@ -4692,30 +4698,38 @@ class WarframeClient:
     @staticmethod
     def _natahgasa_values(items) -> list:
         """娜塔喀萨货单业务指纹：用于识别跨周是否真有货单或材料变化。"""
-        out = []
-        for it in items if isinstance(items, list) else []:
-            if not isinstance(it, dict):
-                continue
-            key = str(it.get("en") or it.get("name") or "")
-            if not key:
-                continue
-            costs = tuple(
-                sorted(
-                    (str(c.get("en") or c.get("name") or ""), int(c.get("qty") or 0))
-                    for c in (it.get("costs") or [])
-                    if isinstance(c, dict)
-                )
+        if not natahgasa_items_ok(items)[0]:
+            return []
+
+        # 只比较已验证的整型数量。缺值用 -1 保持同名商品可排序。
+        def name(row):
+            return str(row.get("en") or row["name"])
+
+        fields = ("pack_qty", "badge_count", "weekly_limit", "personal_remaining")
+        return sorted(
+            (
+                name(item),
+                tuple(item[k] if item.get(k) is not None else -1 for k in fields),
+                tuple(sorted((name(c), c["qty"]) for c in item["costs"])),
             )
-            out.append(
-                (
-                    key,
-                    it.get("pack_qty"),
-                    it.get("badge_count"),
-                    it.get("weekly_limit"),
-                    costs,
-                )
-            )
-        return sorted(out)
+            for item in items
+        )
+
+    def _natahgasa_keep_local(self, snap, observed, items, *, expired, now):
+        """有效本周数据禁止倒退；只让完整的历史货单参与跨周去重。"""
+        local_obs = _parse_natahgasa_updated(snap.get("observed"), now=now)
+        if local_obs is None or not community_natahgasa_ok(snap, now=local_obs)[0]:
+            return None
+        local_ok = community_natahgasa_ok(snap, now=now)[0]
+        if local_ok and observed < local_obs:
+            return "fresh"
+        if self._natahgasa_values(snap["items"]) != self._natahgasa_values(items):
+            return None
+        if local_ok and observed == local_obs:
+            return "fresh"
+        if expired and local_obs.isocalendar()[:2] < observed.isocalendar()[:2]:
+            return "not-updated"
+        return None
 
     async def refresh_natahgasa_week(
         self, community_only: bool = False, force: bool = False
@@ -4819,12 +4833,9 @@ class WarframeClient:
                     "costs": costs,
                 }
             )
-        prev = self._natahgasa_values(snap.get("items"))
-        if prev and self._natahgasa_values(items) == prev:
-            if not expired:
-                return "fresh"
-            logger.info("[sdjk] 娜塔喀萨 Wiki 货单与上周完全相同（尚未更新），本轮不落盘")
-            return "not-updated"
+        keep = self._natahgasa_keep_local(snap, observed_dt, items, expired=expired, now=now)
+        if keep:
+            return keep
         out = {
             "expiry": self.natahgasa_next_reset(now=now),
             "observed": parsed["observed"],
@@ -4861,14 +4872,35 @@ class WarframeClient:
         if not self._natahgasa_runtime_ready():
             return "failed"
         generation = self._community_generation
-        payload = await self._community_json(COMMUNITY_NATAHGASA_URLS)
-        if generation != self._community_generation or payload is None:
+
+        def _validate_natahgasa_payload(payload):
+            ok, why = community_natahgasa_ok(payload, now=now)
+            stamp = str(payload.get("observed") or "")
+            if not ok:
+                raise _CommunitySnapshotRejected("stale", why, stamp)
+            observed = _parse_natahgasa_updated(stamp, now=now)
+            keep = self._natahgasa_keep_local(
+                snap, observed, payload["items"], expired=expired, now=now
+            )
+            if keep == "not-updated":
+                raise _CommunitySnapshotRejected("stale", "货单与上期相同", stamp)
+            if keep == "fresh":
+                raise _CommunitySnapshotRejected("fresh", "远端货单不比本地新", stamp)
+
+        payload = await self._community_json(
+            COMMUNITY_NATAHGASA_URLS, validator=_validate_natahgasa_payload
+        )
+        if generation != self._community_generation:
             return "failed"
-        ok, why = community_natahgasa_ok(payload, now=now)
-        if not ok:
-            logger.warning("[sdjk] 社区娜塔喀萨快照校验不过：%s", why)
-            self._note_comm("natahgasa_week.json", "invalid", why, payload.get("expiry"))
-            return "failed"
+        if payload is None:
+            result = self.community_log.get("natahgasa_week.json", {}).get("result")
+            return {"stale": "not-updated", "fresh": "fresh"}.get(result, "failed")
+        # 读取期间可能跨周，落盘前按当前时间再验证一次。
+        try:
+            _validate_natahgasa_payload(payload)
+        except _CommunitySnapshotRejected as exc:
+            self._note_comm("natahgasa_week.json", exc.result, str(exc), exc.stamp)
+            return "fresh" if exc.result == "fresh" else "not-updated"
         item_cat = snap.get("_en_catalog") or {}
         res_cat = snap.get("_resource_catalog") or {}
         items: list[dict] = []
@@ -4892,14 +4924,8 @@ class WarframeClient:
                     "costs": costs,
                 }
             )
-        prev = self._natahgasa_values(snap.get("items"))
-        if prev and self._natahgasa_values(items) == prev:
-            if not expired:
-                return "fresh"
-            logger.info("[sdjk] 社区娜塔喀萨快照与上周货单完全相同（尚未更新），不采用")
-            return "not-updated"
         out = {
-            **snap,
+            **{k: v for k, v in snap.items() if k != "updated_label"},
             "expiry": payload["expiry"],
             "observed": payload["observed"],
             **({"updated_label": payload["updated_label"]} if payload.get("updated_label") else {}),
@@ -5767,15 +5793,17 @@ class WarframeClient:
         def norm(rows: list[dict]) -> list[dict]:
             out = []
             for r in rows or []:
+                vol = r.get("volume")
+                rank = r.get("mod_rank")
                 out.append(
                     {
                         "t": r.get("datetime") or "",
-                        "volume": r.get("volume") or 0,
+                        "volume": vol if for_trend else (vol or 0),
                         "median": r.get("median") or 0,
                         "avg": r.get("avg_price") or 0,
                         "min": r.get("min_price") or 0,
                         "max": r.get("max_price") or 0,
-                        "rank": r.get("mod_rank") or 0,
+                        "rank": rank if for_trend else (rank or 0),
                     }
                 )
             return out
@@ -6139,7 +6167,7 @@ class WarframeClient:
         周报**每周一 00:00 UTC 才更新一次**，热修后那几周全是旧数；这里改用
         **WM 拍卖的实时挂单**做默认视图（周报保留作 `紫卡排行 周报` 子视图）。
 
-        续跑逻辑与 `crawl_wm_ranks` 同套（用户口径一致）：
+        续跑逻辑与 `crawl_wm_ranks` 同套：
         - 目标集 = `riven_realtime_targets()`（周报热度前 N + 原倾向 ≤0.7，去重、折母武器）；
         - 落盘记 ``cursor`` / ``rows``，每轮最多 ``limit`` 项，**每 20 项落一次盘**，中断可续；
         - 跑满一轮**且成功率 ≥ RANK_MIN_COVERAGE** 才更新 ``ts``；失败项进 ``retry`` 下次先补；
@@ -6698,9 +6726,7 @@ class WarframeClient:
             "type": "riven",
             "weapon_url_name": weapon_url_name,
             "platform": platform,
-            # ★ 2026-10-08（用户口径）：「也打开」——不再只收一口价直购，
-            #   竞价型（只有起拍价、无 buyout）挂单也列出来；卡片上这类价格前标「起」
-            #   以示区别（见 fmt_wr_auctions）。
+            # 上游查询不预筛价格类型，公开卡片在消费端筛选可直接购买的挂单。
         }
         pos = list(dict.fromkeys(positives))
         neg = list(dict.fromkeys(negatives))
@@ -6845,7 +6871,7 @@ class WarframeClient:
 
     def lich_unsupported(self, weapon_url_name: str) -> bool:
         """该武器是否已被确认「WM 没有挂单类目」（避免重复请求同一把）。"""
-        return weapon_url_name in self._lich_unsupported
+        return weapon_url_name in getattr(self, "_lich_unsupported", ())
 
     # ------------------------------------------------------------------
     # 名称解析（CN 别名 -> WM url_name / wiki 页面）
@@ -7276,7 +7302,7 @@ class WarframeClient:
             if base:
                 # 2026-09-23 去掉「回落 base」：倾向/紫卡按变体分别计算，
                 # 表中确无该变体条目时返回 None（未找到），绝不冒充本体值。
-                # ★ 市场路径（wr）按用户口径另行「剥到母武器」，见 market.py::_h_wr。
+                # ★ 市场路径（wr）另行「剥到母武器」，见 market.py::_h_wr。
                 # 母名本身已解析到 Prime 条目（只有 Prime 版的武器，如「悦音」→ 悦音 Prime）
                 # ⇒ 「悦音p」就是它，不再去找「Prime 的 Prime」
                 if matching.normalize(base.get("en") or "").endswith("prime"):
@@ -8714,6 +8740,18 @@ class WarframeClient:
                         or any(not isinstance(item, dict) or not item.get("name") for item in items)
                     ):
                         raise ValueError("物品列表缺失或条目缺 name")
+                elif name == "natahgasa_week.json":
+                    from datetime import datetime
+
+                    raw_expiry = str(payload.get("expiry") or "")
+                    if raw_expiry.endswith("Z"):
+                        raw_expiry = raw_expiry[:-1] + "+00:00"
+                    expiry = datetime.fromisoformat(raw_expiry)
+                    if expiry.tzinfo is None:
+                        raise ValueError("expiry 缺少时区")
+                    ok, why = natahgasa_items_ok(payload.get("items"))
+                    if not ok:
+                        raise ValueError(why)
             except (ValueError, TypeError, OverflowError) as exc:
                 raise _CommunityContentError(f"社区快照结构不合法（{name}）：{exc}") from exc
             if validator is not None:
@@ -9284,7 +9322,7 @@ class WarframeClient:
         ★ 2026-10 DE 取消倾向后只剩一个用途：卡面数值按 1.2 对不上时，看它是否吻合
         家族某成员的旧倾向 ⇒ 判「倾向取消前的旧截图」。wiki 表已冻结（不再重抓）。
 
-        ★ 2026-10-03 重写（用户口径：变体倾向只准取自本地 wiki 表）：
+        ★ 2026-10-03 重写（变体倾向只准取自本地 wiki 表）：
           · 家族关系 = DE 官方 parentName 表（core/data/de/riven_families.json）；
           · 倾向值   = 本地 wiki 快照（core/data/de/wiki_disp.json）；
           · 展示名   = 本地三表级联（拿不到就退回英文名，**绝不丢候选**）。
@@ -9363,7 +9401,7 @@ class WarframeClient:
         由来：战甲黑话清单里几组「问 A 答 B」高发区（花甲=Wisp 不是 Garuda、
         血妈=Garuda 不叫鸟妹、猫=Khora 而 Valkyr 是老猫甲、奶妈/奶爸、电=Volt
         与 高=Gauss 的「跑男」两代、明神=Limbo 的双关）——wiki 卡片与检索提示
-        把这句话带上（2026-09-25 用户口径）。
+        把这句话带上。
         """
         table = self._aliases.get("clarify") or {}
         q = (query or "").strip()

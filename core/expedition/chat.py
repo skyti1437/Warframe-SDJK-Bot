@@ -164,8 +164,22 @@ def percent(value: float) -> str:
     return f"{value:.2%}"
 
 
+_STATES_ZH = {
+    "disabled": "未开启",
+    "idle": "尚未查询",
+    "ok": "已读取",
+    "empty": "暂无符合条件的结果",
+    "limited": "服务限流，请稍后再试",
+    "busy": "查询繁忙",
+    "unavailable": "暂时无法使用",
+    "invalid": "来源数据异常",
+    "stale": "快照已过期",
+    "closed": "已停止",
+}
+
+
 def _lookups(catalog, extra, lang, part):
-    from .feeds import STATES
+    STATES = _STATES_ZH
 
     if world := extra.get("world"):
         title = lang("裂隙", "Fissure", "裂隙")

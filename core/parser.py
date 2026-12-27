@@ -78,7 +78,7 @@ COMMAND_ALIASES: dict[str, set[str]] = {
     # 「声望」：社区黑话 —— 团体声望只能靠刷该地区赏金攒，查声望=查赏金
     #   （2026-10-02 维护者要求；裸「声望」= 赏金一览，「金星声望」等见下方预设表）
     "bounty": {"赏金", "声望"},
-    "fissures": {"裂隙", "裂缝"},  # 裂缝：玩家常用写法（2026-10-16 用户口径，原属开核桃）
+    "fissures": {"裂隙", "裂缝"},  # 裂缝：玩家常用写法
     "sortie": {"突击"},
     "archon": {"执刑官", "执刑官猎杀", "大猎杀"},
     "voidtrader": {"奸商", "虚空商人", "巴罗"},
@@ -129,7 +129,7 @@ COMMAND_ALIASES: dict[str, set[str]] = {
     "ranges": {"词条范围", "紫卡范围", "紫卡词条范围"},
     # 2026-10-24：Riven Splicer 融合配方（紫卡融合 / 紫卡拼接视为一种）。「融合」单字仍归武器融合
     "splice": {"紫卡融合", "紫卡拼接", "融合词条", "拼接词条", "融合配方", "拼接配方", "词条融合"},
-    "trend": {"趋势", "wm趋势", "价格趋势", "紫卡趋势"},
+    "trend": {"趋势", "走势", "走勢", "wm趋势", "价格趋势", "紫卡趋势"},
     "openrelic": {"开核桃", "开裂缝"},
     "xh": {"xh", "玄骸"},
     "relic": {"遗物", "核桃"},
@@ -138,7 +138,7 @@ COMMAND_ALIASES: dict[str, set[str]] = {
     "disposition": {"倾向", "紫卡倾向"},
     "ducats": {"金垃圾", "银垃圾", "铜垃圾"},
     # ---- 玩家工具与清单 ----
-    "drops": {"掉落", "掉落表", "mod", "mods"},
+    "drops": {"掉落", "掉落表"},
     "wfplan": {"远征", "遠征"},
     "checklist": {"清单", "清單"},
     "today": {"今日"},
@@ -350,7 +350,7 @@ COMMAND_ALIASES_EN: dict[str, set[str]] = {
     "farm": {"farm"},
     "disposition": {"dispo", "disposition"},
     "ducats": {"ducats", "ducat", "primejunk", "junk"},
-    "drops": {"drops", "drop"},
+    "drops": {"drops", "drop", "mod", "mods"},
     "wfplan": {"wfplan"},
     "checklist": {"checklist", "tasks"},
     "today": {"today"},
@@ -377,19 +377,24 @@ SHORT_COMMAND_ALIASES_EN = {
 }
 # 这些查询不需要参数。缩写可带标准修饰符，后面接普通句子时继续按原规则解析。
 _STANDALONE_EN = frozenset(
-    SHORT_COMMAND_ALIASES_EN[key]
-    for key in (
-        "status",
-        "deeparchimedea",
-        "temporalarchimedea",
-        "steelpath",
-        "nightwave",
-        "synthtargets",
-        "construction",
-        "voidstorms",
-        "clanrewards",
-        "flashsales",
-    )
+    {
+        *(
+            SHORT_COMMAND_ALIASES_EN[key]
+            for key in (
+                "status",
+                "deeparchimedea",
+                "temporalarchimedea",
+                "steelpath",
+                "nightwave",
+                "synthtargets",
+                "construction",
+                "voidstorms",
+                "clanrewards",
+                "flashsales",
+            )
+        ),
+        "today",
+    }
 )
 
 for _cmd, _a in SHORT_COMMAND_ALIASES_EN.items():
@@ -437,15 +442,73 @@ HOST_COMMANDS = frozenset(
 )
 
 
-def validate_command_catalog(document, *, legacy=True):
+# 1.5.0 新增的 7 条路由：已发布的繁中语言包（<= 1.1.1）不含这些路由键，
+# 装载时允许缺这 7 条并用内建繁中命令条目补齐；其余 59 条仍严格校验。
+LEGACY_TC_OPTIONAL_ROUTES = frozenset(
+    {"checklist", "drops", "foundry", "mastery", "natahgasa", "today", "wfplan"}
+)
+_LEGACY_TC_FALLBACK_COMMANDS: dict[str, ReviewedCommand] = {
+    "natahgasa": ReviewedCommand(
+        "shops",
+        "娜塔咖薩週商店",
+        "每週 Tau 商店貨單與材料消耗",
+        ("娜塔喀薩", "娜塔咖薩"),
+        ("娜塔咖薩",),
+    ),
+    "drops": ReviewedCommand(
+        "relics",
+        "掉落與 MOD 檢索",
+        "雙向掉落表與 MOD 來源查詢",
+        ("掉落", "掉落表"),
+        ("掉落 重錘射擊",),
+    ),
+    "wfplan": ReviewedCommand(
+        "relics",
+        "遺物遠征規劃",
+        "按目標與光體預算規劃遺物刷取路線",
+        ("遠征",),
+        ("遠征 Volt Prime 4人 2輪 200光體",),
+    ),
+    "checklist": ReviewedCommand(
+        "general",
+        "日常與週常清單",
+        "個人日常與週常任務打卡進度",
+        ("清單",),
+        ("清單",),
+    ),
+    "today": ReviewedCommand(
+        "general",
+        "今日摘要",
+        "整合今日突擊、裂縫與個人待辦摘要",
+        ("今日",),
+        ("今日",),
+    ),
+    "foundry": ReviewedCommand(
+        "relics",
+        "缺件清單",
+        "記錄 Prime 與裝備部件庫存與缺件",
+        ("缺件", "鑄造"),
+        ("缺件 Volt Prime",),
+    ),
+    "mastery": ReviewedCommand(
+        "general",
+        "裝備精通",
+        "標記與篩選個人已練滿裝備",
+        ("精通",),
+        ("精通 Volt Prime",),
+    ),
+}
+
+
+def validate_command_catalog(document, *, legacy=True, allow_missing_routes=frozenset()):
     if set(document) != {"schema", "routes"} or type(document["schema"]) is not int:
         raise ValueError("commands.json: schema")
     routes = document["routes"]
     if document["schema"] != 1 or not isinstance(routes, dict):
         raise ValueError("commands.json: schema")
-    if routes.keys() != COMMAND_ALIASES.keys():
-        missing = sorted(COMMAND_ALIASES.keys() - routes.keys())
-        unknown = sorted(routes.keys() - COMMAND_ALIASES.keys())
+    missing = sorted((COMMAND_ALIASES.keys() - routes.keys()) - set(allow_missing_routes))
+    unknown = sorted(routes.keys() - COMMAND_ALIASES.keys())
+    if missing or unknown:
         raise ValueError(f"commands.json: missing {missing}, unknown {unknown}")
 
     def phrase(value):
@@ -533,6 +596,14 @@ def validate_command_catalog(document, *, legacy=True):
             tuple(row["aliases"]),
             tuple(row["examples"]),
         )
+    for route in sorted(set(allow_missing_routes) - checked.keys()):
+        fallback = _LEGACY_TC_FALLBACK_COMMANDS.get(route)
+        if fallback is not None:
+            for alias in fallback.aliases:
+                key = command_word(alias)
+                if key not in reserved and key not in aliases:
+                    aliases[key] = (route, None)
+            checked[route] = fallback
     for route, command in checked.items():
         for example in command.examples:
             _, word = _find_command(tokenize(example), ALIAS_TO_COMMAND, aliases)
@@ -847,6 +918,11 @@ def _find_command(
                 _is_command_modifier(t) for i, t in enumerate(tokens) if i != index
             ):
                 return index, tok
+        # 英文 MOD 仅在句首接受紧接中文的查询，避免截取普通英文聊天。
+        if first_word and index not in quoted:
+            for prefix in ("mods", "mod"):
+                if low.startswith(prefix) and re.match(r"[㐀-鿿]", tok[len(prefix) :]):
+                    return index, prefix
         for pre in _ASCII_CMD_ALIASES:
             if low.startswith(pre) and len(tok) > len(pre):
                 if not ("a" <= low[len(pre)] <= "z") or (

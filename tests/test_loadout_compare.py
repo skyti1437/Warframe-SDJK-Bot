@@ -239,6 +239,22 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "已关闭"):
             await self.action(lc.CALCULATE, state=data, slots=self.edited)
 
+    async def test_family_survives_engine_catalog_and_blocks_duplicate(self):
+        for row in self.catalog["manualMods"][:2]:
+            row["modFamily"] = "rifleDamage"
+        self.host.damage_engine.portable_catalog = de.TTLCache(maxsize=2)
+        reply = await self.host._h_damage(parse("伤害 布莱顿p 膛线"), self.event, "pc")
+        data = lc.compare_view_result(self.event, reply)["data"]
+        for path in (self.serration, "/Mod/B"):
+            self.assertEqual(data["catalog"][path]["family"], "rifleDamage")
+        self.sent.clear()
+        slots = [*data["request"]["mods"], {**self.edited[0], "slot": 1}]
+        rejected = await self.action(lc.CALCULATE, state=data, slots=slots)
+        self.assertIsNone(rejected["comparison"])
+        self.assertEqual(self.sent, [])
+        replaced = await self.action(lc.CALCULATE, state=rejected, slots=self.edited)
+        self.assertIsNotNone(replaced["comparison"])
+
     async def test_identical_and_one_slot_replacement(self):
         same = await self.action(lc.CALCULATE, slots=self.data["b"])
         self.assertEqual(same["comparison"]["slots"], [])
@@ -459,7 +475,7 @@ const pair = {metrics: Object.fromEntries(['windowDps','perShot','totalWindowDam
   key => [key, {a: 0, b: 10, delta: 10, relative: null}])), warningsB: []};
 const snap = (id, revision, changes = {}) => ({id, revision, data: {
   revision, weapon: id, mode: '射击', enemy: '靶', b: [a], catalog: {
-    '/A': {name: '甲', maxRank: 2}, '/B': {name: '乙', maxRank: 3}},
+    '/A': {name: '甲', family: 'Group', maxRank: 2}, '/B': {name: '乙', family: 'Group', maxRank: 3}},
   request: {mods: [a], level: 100, headshotChance: 0, windowSeconds: 5},
   pending: [], warningsA: [], explained: false, cancellable: false, initial: {windowDps: 0}, comparison: null, status: '', ...changes
 }});
@@ -483,7 +499,15 @@ const next = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 0);
   assert.equal(elements.rows.children.length, 8);
   assert.equal(elements.explain.disabled, true);
-  const [select, rank] = elements.rows.querySelectorAll();
+  const [select, rank, other] = elements.rows.querySelectorAll();
+  const sibling = box => box.children.find(v => v.value === '/B');
+  assert.equal(sibling(select).disabled, false);
+  assert.equal(sibling(other).disabled, true);
+  other.value = '/B'; other.onchange();
+  assert.equal(other.value, '');
+  assert.match(elements.status.textContent, /同系列/);
+  select.value = ''; select.onchange();
+  assert.equal(sibling(other).disabled, false);
   select.value = '/B'; select.onchange(); rank.value = '1'; rank.oninput();
   const old = elements.calculate.onclick();
   const waiting = pending;

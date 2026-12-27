@@ -526,8 +526,8 @@ def validate_panel(rows, page):
 
 
 def locale_members(source: Path, data: Path):
-    from core.i18n import _unique_object
-    from core.parser import validate_command_catalog
+    from core.i18n import _unique_object, tc_panel_messages
+    from core.parser import LEGACY_TC_OPTIONAL_ROUTES, validate_command_catalog
     from core.ui_messages import validate_messages
 
     terms, ledger = build_terms(source, data)
@@ -542,10 +542,14 @@ def locale_members(source: Path, data: Path):
                 raise ValueError(f"繁中 UI 缺少審校 ID：{sorted(missing)}")
         if name == "panel":
             ledger["panel_coverage"] = validate_panel(
-                rows, data.parents[1] / "pages/sdjk/index.html"
+                tc_panel_messages(rows), data.parents[1] / "pages/sdjk/index.html"
             )
         if name == "commands":
-            commands, _, _ = validate_command_catalog(rows)
-            ledger["reviewed_commands"] = len(commands)
+            commands, _, _ = validate_command_catalog(
+                rows, legacy=False, allow_missing_routes=LEGACY_TC_OPTIONAL_ROUTES
+            )
+            ledger["reviewed_commands"] = len(rows["routes"])
+            ledger["effective_commands"] = len(commands)
+        # 校验插件最终展示的内容，归档只编码冻结原料，保持已发行版本的字节不变。
         members[name + ".json"] = encode(rows)
     return members, ledger

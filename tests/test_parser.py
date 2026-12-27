@@ -137,7 +137,7 @@ check("夜灵声望连写仍->bounty+地球", p.command == "bounty" and p.preset
 # 黑话补充（2026-10-02）：沉沦=沉沦之地
 p = parse("沉沦")
 check("沉沦=沉沦之地", p.command == "descendia")
-# 2026-10-16 用户口径：「裂缝」改归裂隙（原 2026-10-02 归开核桃），开核桃改用「开裂缝」
+# 「裂缝」改归裂隙（原 2026-10-02 归开核桃），开核桃改用「开裂缝」
 p = parse("裂缝")
 check("裂缝=裂隙", p.command == "fissures")
 p = parse("裂缝 生存")

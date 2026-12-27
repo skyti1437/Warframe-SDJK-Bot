@@ -128,8 +128,7 @@ def display_table(table, *, show_unconfirmed=False):
         for row in rows:
             if isinstance(row, (list, tuple)) and len(row) == 3:
                 pending = pending_pool(key, places.get(str(row[0])))
-                # Only the bidirectional Lab view can explain why this
-                # historical source is absent from DE's 45.0.4 enemy list.
+                # Unconfirmed historical sources are omitted unless explicitly requested.
                 if pending == "unconfirmed" and not show_unconfirmed:
                     continue
                 if pending and row[2] is not None:

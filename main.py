@@ -678,7 +678,7 @@ HELP_NOTES_EN: dict[str, list[str]] = {
     "astrbot_plugin_warframe_sdjkbot",
     "skyti1437",
     f"{BRAND}：世界状态 / 市场查价 / 蹲点推送",
-    "1.4.9",
+    "1.5.0",
 )
 class WarframeSDJK(
     DailyCommands,
@@ -748,9 +748,9 @@ class WarframeSDJK(
             flare_enabled=bool(self.cfg.get("flaresolverr_enabled", True)),
             flare_urls=_flare_urls or None,
             community_base=str(self.cfg.get("community_data_url") or ""),
-            allow_private_urls=bool(self.cfg.get("allow_private_urls", False)),
-            builtin_proxy_dns=bool(self.cfg.get("builtin_proxy_dns", False)),
-            wfhelper_valence=bool(self.cfg.get("wfhelper_valence", False)),
+            allow_private_urls=self.cfg.get("allow_private_urls") is True,
+            builtin_proxy_dns=self.cfg.get("builtin_proxy_dns") is True,
+            wfhelper_valence=self.cfg.get("wfhelper_valence") is True,
         )
         self.groups = GroupStore(
             data_dir / "groups.json", default_platform=self.cfg.get("default_platform", "pc")

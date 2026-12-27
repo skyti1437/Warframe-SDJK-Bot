@@ -117,6 +117,9 @@ async def _market(index, part, client, platform):
     t = Language(index.lang)
     cmd = t("wm ", "wm ", "wm ") + part.english + " -" + platform
     result = {"command": cmd, "rows": [], "platform": platform}
+    if client is None:
+        result["unavailable"] = True
+        return result
     try:
         orders, info = await client.wm_orders(part.key, platform)
         result.update(

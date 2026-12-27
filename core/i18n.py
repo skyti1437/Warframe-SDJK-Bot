@@ -421,9 +421,39 @@ def _locale_spec(metadata, protocol):
         raise ValueError("locale.json") from exc
 
 
+# 已发行语言包不含新增功能的面板文案。只补缺项，保留语言包自己的翻译。
+TC_PANEL_ADDITIONS = {
+    "field.builtin_proxy_dns.label": "內建資料來源相容本機代理 Fake-IP（預設關閉）",
+    "field.builtin_proxy_dns.hint": "僅在本機代理使用 198.18.0.0/15 Fake-IP 且內建來源遭拒時開啟。僅允許內建匿名 HTTPS 來源透過本機迴路代理連線，不影響自訂網址或帶驗證資訊的請求。",
+    "field.riven_market_enabled.label": "wr / rm 同時查詢 Riven.Market 掛單（預設關閉）",
+    "field.riven_market_enabled.hint": "預設只查 Warframe.Market。開啟後同時查詢 Riven.Market 公開首頁直購掛單並合併排序。請求間隔至少 15 秒，快取 5 分鐘，儲存後立即生效。",
+    "freshness.item.natahgasa": "娜塔咖薩本週貨單",
+    "freshness.used.natahgasa": "「娜塔咖薩」卡的本週貨單。過期後標明上期或等待更新，不自動順延。",
+    "freshness.reason.natahgasa_current": "未到輪替時間",
+    "freshness.reason.natahgasa_expired": "已過期或待更新，卡面標明上期或等待更新",
+    "command.natahgasa.summary": "查看娜塔咖薩每週商店",
+    "command.drops.summary": "雙向查詢本機掉落表與 MOD 效果",
+    "command.wfplan.summary": "依人數、輪數及光體規劃 Prime 遺物路線",
+    "command.today.summary": "彙整目前輪替與個人待辦事項",
+    "command.checklist.summary": "管理個人每日與每週任務清單",
+    "command.foundry.summary": "記錄個人 Prime 部件庫存與缺件清單",
+    "command.mastery.summary": "手動記錄個人裝備練滿與精通進度",
+    "registry.reason.natahgasa_invalid": "本週貨單過期或未通過驗證",
+    "registry.reason.natahgasa_current": "尚未到期（expiry={expiry}）",
+    "registry.reason.natahgasa_seed": "套件僅含靜態譯名目錄，每週貨單於執行時自動取得",
+    "registry.reason.natahgasa_seed_invalid": "娜塔咖薩隨附的靜態譯名目錄無效",
+    "refresh.label.natahgasa": "娜塔咖薩貨單",
+    "community.label.natahgasa_week.json": "娜塔咖薩貨單",
+}
+
+
+def tc_panel_messages(rows):
+    return {**TC_PANEL_ADDITIONS, **rows}
+
+
 def _decode_locale(pack_id, snapshot, descriptor=None):
     from .game_terms import validate_indexed_terms, validate_terms
-    from .parser import validate_command_catalog
+    from .parser import LEGACY_TC_OPTIONAL_ROUTES, validate_command_catalog
     from .ui_messages import validate_messages
 
     members = set(snapshot.members)
@@ -468,8 +498,11 @@ def _decode_locale(pack_id, snapshot, descriptor=None):
         terms, values, sources, base_names, item_aliases = validate_indexed_terms(
             read("terms.json"), legacy=protocol == 2
         )
+        legacy_tc_compat = pack_id == "locale-tc" and protocol in (2, 3)
         commands, command_aliases, command_filters = validate_command_catalog(
-            read("commands.json"), legacy=protocol == 2
+            read("commands.json"),
+            legacy=protocol == 2,
+            allow_missing_routes=LEGACY_TC_OPTIONAL_ROUTES if legacy_tc_compat else frozenset(),
         )
         extensions = {
             "term_values": values,
@@ -487,6 +520,8 @@ def _decode_locale(pack_id, snapshot, descriptor=None):
     if protocol >= 2 and missing:
         raise ValueError(f"ui.json: missing {', '.join(sorted(missing))}")
     panel = read("panel.json")
+    if pack_id == "locale-tc" and spec.id == "tc":
+        panel = tc_panel_messages(panel)
     for key, value in panel.items():
         if not isinstance(value, str) or not value.strip() or not key:
             raise ValueError(key)

@@ -616,6 +616,14 @@ _SOURCE_NODE_EN = {
     "歼灭: Scaldra": "Exterminate: Scaldra",
     "歼灭: Techrot": "Exterminate: Techrot",
 }
+_PERITA_NODE_KEYS = {
+    "Ooid": "NodeSurvivalName",
+    "Olivine": "NodeExterminateName",
+    "Basalt": "NodeConvoyDefense",
+    "Coral": "NodeFloraDefense",
+    "Garnet": "NodeAssassinateName",
+    "Silica": "NodeMobileDefenseName",
+}
 _SOURCE_NODE_KEYS = {
     "Cambion Drift": "/Lotus/Language/InfestedMicroplanet/SolarMapDeimosLandscapeName",
     "The Circuit": "/Lotus/Language/Duviri/MapNodeEndless",
@@ -723,6 +731,7 @@ def _place_identity(place):
 def _localized_source(place: RelicPlace, *, tc=False) -> str:
     from .de_worldstate import mission_type_display, planet_name, source_node_key
     from .game_terms import language_term, term
+    from .tau_terms import mission_name as tau_mission_name
 
     parts = []
     if label := (_TC_SOURCE_LABEL if tc else _SOURCE_LABEL).get(place.kind):
@@ -733,13 +742,19 @@ def _localized_source(place: RelicPlace, *, tc=False) -> str:
         node = place.node
         region = planet_name(place.region) if tc else place.region
         if tc and node:
-            if key := source_node_key(node, place.region):
+            if place.region == "Perita" and node in _PERITA_NODE_KEYS:
+                node = language_term(
+                    f"/Lotus/Language/TauHighMoon/{_PERITA_NODE_KEYS[node]}", official_en=node
+                ).display()
+            elif key := source_node_key(node, place.region):
                 node = term(f"node:{key}", "name", official_en=node).display()
             elif key := _SOURCE_NODE_KEYS.get(node):
                 node = language_term(key, official_en=node).display()
-        mission = (
-            mission_type_display(place.mission, official_en=place.mission) if tc else place.mission
-        )
+        mission = place.mission
+        if tc:
+            mission = tau_mission_name(mission, "tc") or mission_type_display(
+                mission, official_en=mission
+            )
         parts.extend(filter(None, (region, node, mission)))
     else:
         activity, enemy = place.activity, place.enemy

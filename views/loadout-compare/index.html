@@ -230,7 +230,10 @@ button:disabled { opacity: .5; cursor: default }
     const epoch = generation;
     const payload = {revision};
     if (name === 'compare') {
-      if (draft.some(m => !Number.isInteger(m.rank) || m.rank < 0 || m.rank > data.catalog[m.path]?.maxRank)) {
+      if (draft.some(m => {
+        const max = data.catalog[m.path]?.maxRank;
+        return !Number.isInteger(m.rank) || m.rank < 0 || max == null || m.rank > max;
+      })) {
         el('status').textContent = '请填写目录范围内的整数等级。';
         return;
       }

@@ -111,7 +111,7 @@ def tier_source(key: str, tier_of: dict) -> str:
     return "arbi" if _ARBI_ONLY.get(key, "") not in ("", "未评级") else "measured"
 
 
-# ★ 2026-10-16 用户口径：出档门槛仍是 n≥3（scripts/build_arb_ratings.py::MIN_N），
+# ★ 出档门槛仍是 n≥3（scripts/build_arb_ratings.py::MIN_N），
 #   但 n<5 的**实测档**在卡片上标「＊」（全角，见 LOW_MARK）、推送标「（样本少）」—— 档位照常参与筛选与订阅匹配。
 #   只标实测补的档；arbi 官方 tierlist 的档不看样本数。
 LOW_N = 5

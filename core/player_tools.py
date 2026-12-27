@@ -266,6 +266,7 @@ class PlayerTools:
                         type(args["query"]) is not str
                         or not 0 < len(args["query"].strip())
                         or len(args["query"]) > drop_results.MAX_QUERY
+                        or type(args["mode"]) is not str
                         or args["mode"] not in ("auto", "item", "source", *MOD_MODES)
                     ):
                         raise ValueError("请检查搜索条件。")

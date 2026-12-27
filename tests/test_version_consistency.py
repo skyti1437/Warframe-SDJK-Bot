@@ -46,7 +46,7 @@ check(
     str(CORE_VERSION),
 )
 check(
-    "卡片水印版本由 core.__version__ 派生（完整三位，2026-10-02 用户口径）",
+    "卡片水印版本由 core.__version__ 派生（完整三位）",
     R.WATERMARK_VERSION == str(CORE_VERSION),
     f"{R.WATERMARK_VERSION} vs {CORE_VERSION}",
 )

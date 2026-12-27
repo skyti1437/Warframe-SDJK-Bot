@@ -306,7 +306,7 @@ check(
 )
 
 # ---------------------------------------------------------------------------
-# 9. 紫卡链（2026-10-05 用户口径）
+# 9. 紫卡链
 #    ① 紫卡**分析**：p/p版/Prime 落**变体条目**（原口径，本批未动）；
 #    ② 紫卡**市场**（wr）：按**母武器**认卡（「wr 绝路」→ 绝路家族全归它），
 #       不解析倾向 —— WM 拍卖端点只认自家 slug（`rubico_prime` 实测 HTTP 400）
@@ -461,7 +461,7 @@ _FAM_STUB = [
         "en": "Vinquibus (Primary)",
         "riven_type": "",
     },
-    # ★ 2026-10-10 二版（用户口径：wr 只查家族主武器）—— 特例族。
+    # ★ 2026-10-10 二版（wr 只查家族主武器）—— 特例族。
     #   WM 自家条目（game_ref = DE uniqueName，取自同日 /v2/riven/weapons 原文）：
     {
         "url_name": "afuris",
@@ -616,7 +616,7 @@ _FAM_CASES = (
     ("Dex侍刃", "nikana"),
     ("Dex 侍刃 暴伤", "nikana"),
     ("侍刃 Prime", "nikana"),  # WM 无 nikana_prime（实测 HTTP 400）
-    # 特例（11-riven.md §33）：Dex Furis 归 Afuris 族（中文像、英文不像，只认 parentName）
+    # 特例：Dex Furis 归 Afuris 族（中文像、英文不像，只认 parentName）
     ("Dex 盗贼双枪", "afuris"),
     ("Dex Furis", "afuris"),
     ("盗贼", "furis"),

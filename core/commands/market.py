@@ -92,7 +92,7 @@ _SET_BLUEPRINT_SKIP = (
 
 
 # 「头」部件黑话消歧（2026-10-02 二修）：「水晶头」「水晶p头」「水晶 头」…
-# = 头部部件。判据（用户口径）：**剥掉尾部「头」后的前缀必须精确存在于
+# = 头部部件。判据：**剥掉尾部「头」后的前缀必须精确存在于
 # 物品名/黑话里**（水晶 → Citrine ✓）——白霜弹头的前缀「白霜弹」不是黑话
 # → 不剥，整名按 MOD 解析。⚠️ 两个教训：
 #   ① 消歧必须在整名解析**之前** —— 首版放在「解析失败→给建议」之后，
@@ -116,7 +116,7 @@ async def _head_part_resolve(client, item: str):
 
 
 async def riven_market_weapon(client, query: str, weapon: dict) -> dict:
-    """紫卡**市场**（wr）按**家族主武器**认卡 —— 2026-10-05 / 2026-10-10 用户口径。
+    """紫卡**市场**（wr）按**家族主武器**认卡。
 
     紫卡在家族内通用，挂单按主武器挂 ⇒ 「wr Dex侍刃 / 侍刃p / 棱晶空刃」一律查
     家族主武器（nikana / skana）的挂单；市场路径**不解析倾向**，只要认出是哪把武器。
@@ -126,7 +126,7 @@ async def riven_market_weapon(client, query: str, weapon: dict) -> dict:
     解析顺序（家族判据只认 DE 官方 parentName 谱系 `riven_families.json`，经
     `matching.family_key`；名字不参与判族）：
       ① 家族主武器在自家列表 ⇒ 用它（`_riven_family_root`）——
-         Dex侍刃 → nikana（2026-10-10 用户口径：WM 虽另列 dex_nikana，也查主武器）；
+         Dex侍刃 → nikana（WM 虽另列 dex_nikana，也查主武器）；
       ② 武器本身就在自家列表 ⇒ 原样（Dex Dakra 自成一族、euphona_prime 等独立条目）；
       ③ 剥 Prime 后缀（p / p版 / Prime，含条目 zh 名）回退母武器再解析一次；
       ④ 同族的自家列表成员（`_riven_family_listed`，主武器未上 WM 时）；
@@ -188,7 +188,7 @@ def _same_family_listed(weapon: dict, entries: list, own: set) -> tuple[str, lis
 def _riven_family_root(key: str, cands) -> Optional[dict]:
     """家族**主武器**（谱系根）在 WM 自家列表里的条目；认不出 ⇒ None。
 
-    ★ 2026-10-10 用户口径：wr 只查家族主武器（Dex侍刃 → nikana，不查 dex_nikana）。
+    ★ wr 只查家族主武器（Dex侍刃 → nikana，不查 dex_nikana）。
     根 = `riven_families.json` 的家族根键（ExportWeapons uniqueName 尾段，如 Katana）：
       · WM 条目的 `game_ref`（= DE uniqueName）尾段 == 根键 ⇒ 主武器（nikana 的
         `.../KatanaAndWakizashi/Katana`）；
@@ -1069,7 +1069,7 @@ class MarketCommands:
                     )
                 )
             return reply
-        dual = getattr(self, "cfg", {}).get("riven_market_enabled") is True
+        dual = (getattr(self, "cfg", None) or {}).get("riven_market_enabled") is True
         wm_available = True
         with api_client.riven_query_tables():
             try:
@@ -1630,7 +1630,7 @@ class MarketCommands:
             # 离线，也比「词条不匹配的在线单」值得排在前面（2026-09-24）。
             return True
         status = (a.get("owner", {}) or {}).get("status")
-        # ★ 2026-10-08（用户口径）：**默认不再把离线挂单藏起来** ——
+        # ★ 2026-10-08：**默认不再把离线挂单藏起来** ——
         #   「即使某个词条的在线挂单只有一张，也要把离线的也列出来」。旧行为只在
         #   「完全匹配的在线单为 0」时才走 relaxed=offline 兜底 ⇒ 像「伯斯顿 + 弱点暴击几率」
         #   那种「唯一一张还离线」的场景直接空卡。现在默认（recent/在线）= 全部状态，

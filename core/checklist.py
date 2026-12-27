@@ -144,9 +144,9 @@ TASKS = (
         "weekly",
         "娜塔喀萨周商店",
         "Natahgasa’s Weekly Wares",
-        "娜塔喀薩週商店",
+        "娜塔咖薩週商店",
         "natahgasa",
-        ("娜塔喀萨", "娜塔喀薩", "natahgasa"),
+        ("娜塔喀萨", "娜塔喀薩", "娜塔咖薩", "natahgasa"),
     ),
 )
 BY_KEY = {t.key: t for t in TASKS}
@@ -242,6 +242,7 @@ def identity(event):
     group = getattr(event, "get_group_id", lambda: None)() or ""
     if not all(
         isinstance(v, (str, int))
+        and not isinstance(v, bool)
         and str(v).strip().casefold() not in {"", "0", "none", "unknown", "anonymous"}
         for v in (sender, instance)
     ):

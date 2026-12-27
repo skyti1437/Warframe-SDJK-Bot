@@ -9692,6 +9692,13 @@ WEB_TC_GROUP_MEANINGS = {
     "Reference and Push": r"(?:資料|查詢|參考).*(?:推送|通知|提醒|訂閱)",
 }
 WEB_TC_COMMAND_MEANINGS = {
+    "natahgasa": r"娜塔咖薩.*每週商店",
+    "drops": r"掉落表.*MOD",
+    "wfplan": r"光體.*規劃.*遺物",
+    "checklist": r"每日.*每週.*任務清單",
+    "today": r"輪替.*待辦",
+    "foundry": r"部件庫存.*缺件",
+    "mastery": r"裝備.*練滿.*精通",
     "help": r"指令.*(?:用法|使用)|可用指令",
     "status": r"版本|訂閱狀態|目前設定",
     "timers": r"計時|週期.*(?:剩餘|時間)|重設時間",
@@ -9753,6 +9760,7 @@ WEB_TC_COMMAND_MEANINGS = {
     "dun": r"訂閱.*(?:取消|提醒|推送)|符合條件.*提醒",
 }
 WEB_TC_FRESHNESS_MEANINGS = {
+    "娜塔喀萨本周货单": r"過期.*待更新.*上期",
     "信条元素加成": r"(?:本輪|換輪|本期).*(?:過期|超過|結束|來源)",
     "终幕元素加成": r"(?:本輪|換輪|本期).*(?:過期|超過|結束|來源)",
     "言录使本周货单": r"(?:本期|輪[換替]).*本週貨單",
@@ -11190,8 +11198,8 @@ def _check_web_baseline_probes():
         check("Web S4 生产 JS 探针", False, exc.stderr)
         return
     check(
-        "S4 英文无外部字典：55 路由边界与 50 个设置键",
-        rendered["standalone"] == {"fields": 50, "routes": 55},
+        "S4 英文无外部字典：55 路由边界与 52 个设置键",
+        rendered["standalone"] == {"fields": 52, "routes": 55},
         str(rendered["standalone"]),
     )
     zh = rendered["zh"]

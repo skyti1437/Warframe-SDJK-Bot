@@ -103,7 +103,7 @@ def tidy_effect_text(text: str) -> str:
 
 # DE 导出变量占位符（知识库正文保留了官方模板的 〈DAMAGE〉 这类 token）。
 # 数值不在导出包内（pep 只有模板、WFCD 也未替换，wiki 被 CF 拦）——
-# 按 2026-09-24 用户口径处理：能读顺的**直接删**，后随单位的换 X。
+# 占位符处理：能读顺的**直接删**，后随单位的换 X。
 _UNIT_AFTER = set("%×") | {"秒", "米", "次", "层", "倍", "点", "个", "名", "发", "枚", "颗", "段"}
 _PH_RE = re.compile(r"〈[^〉]+〉")
 _COLOR_RE = re.compile(r"〈(?:OPEN_COLOR|CLOSE_COLOR)〉", re.I)
@@ -186,7 +186,7 @@ def _localize(text: str) -> str:
     数值拿不到（导出包只有模板），所以：
     * 后随单位（``%`` ``×`` 秒 米 次 层…）→ 换 ``X``（「伤害增加 X%」「X 秒」）；
     * 其余位置**连同空格删掉**（「能造成 〈DAMAGE〉 伤害的冲击波」→
-      「能造成伤害的冲击波」，2026-09-24 用户口径：读顺优先）；
+      「能造成伤害的冲击波」）；
     * 〈OPEN_COLOR〉/〈CLOSE_COLOR〉 是富文本记号，删掉。
     """
     t = _COLOR_RE.sub("", text or "")
@@ -1540,8 +1540,7 @@ def loot_card(*names, format_place=None):
 def card_for(*names: str) -> Optional[tuple[str, list[str]]]:
     """卡片入口：知识库 → 掉落表 → 配方用途 → 遗物 → 兜底（**永远有卡**）。
 
-    用户口径（2026-09-25）：「正常情况下无论什么内容都得绘制」——命中条目时
-    哪怕本地没有简介数据，也要出一张只含名字的卡（链接另发 Plain）。
+    命中条目但缺少简介时仍出一张只含名字的卡，链接另发 Plain。
     """
     if i18n.uses_tc_pack():
         return None
@@ -1574,7 +1573,7 @@ def variants(base_name: str, limit: int = 6) -> list[str]:
     """基体名 → 变体条目名列表（知识库里同前缀的**变体**条目）。
 
     ``Nekros`` → ``['Nekros Prime']``；``布莱顿`` → ``['布莱顿 Prime', …]``。
-    查询没指明变体时，卡片在本体介绍后补一行「变体：…」（2026-09-24 用户口径）。
+    查询没指明变体时，卡片在本体介绍后补一行「变体：…」。
     只收真正的变体（剥掉变体 token 后与基体同名前缀，词表见 core.matching）——
     知识库还有大量同前缀的外观/装饰条目（「Nekros 迅捷站姿」这类），
     不过滤会把变体行冲掉（2026-09-24 实测）。

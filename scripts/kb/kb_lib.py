@@ -656,7 +656,7 @@ def load_i18n(idir):
             return merged
     raise FileNotFoundError(
         f"warframe-items 里既没有 {old}，也没有 {newdir}/*.json —— "
-        "上游 2026-09-24 改过 i18n 布局，见 warframe-kb-build/references/01-data-sources.md 的断链预警"
+        "请检查上游 i18n 目录结构和语言数据是否完整"
     )
 
 

@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""伤害计算对照复核 B 批回归（python3 tests/test_damage_review_b.py；2026-10-26 前名 test_wfsim_b_batch.py）
+"""伤害计算回归，覆盖持续伤害、爆头与元素合成。
 
-出处：研究仓 docs/wfsim-伤害计算对照-20261009.md §4.3 / §3.2 / §4.2 / §3.3
-（wfsim github.com/magenie33/wfsim @8f3e6a5，只读核对）。口径由维护者 2026-10-09 拍板：
+对照来源为 github.com/magenie33/wfsim @8f3e6a5。
 
   B1 DoT 乘本元素 MOD 括号：火 / 毒 / 电 ×(1+该元素 MOD%)，切割与毒气固定 1.0
      （wfsim fight/procs.rs elem_bracket；build/loadout/resolve.rs:569-574 按 MOD 自身元素累加）。
@@ -283,7 +282,7 @@ for _mode, _w in _pick.items():
             str(_r8["notes"]),
         )
 
-# 数据契约：只收默认 / 灵化形态（防副开火覆盖主形态，旧研究仓表 16 把错配）
+# 数据契约：只收默认 / 灵化形态（防止副开火覆盖主形态）
 check(
     "co_behavior.json 只有 base / incarnon 两种槽",
     all(set(v) <= {"base", "incarnon"} for v in _co.values()),

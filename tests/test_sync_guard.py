@@ -2136,11 +2136,32 @@ if _PR is not None:
         "任务书\u5207片 2",
         "追加\u6279",
         "收口\u6279",
+        "\u7528户口径",
+        "\u7528户原话",
+        "依\u7528户指令",
+        "会话\u4ea4接",
+        "本批\u4ea4接",
+        "\u4ea4接稿",
+        "私有 \u0073kill",
+        "独立\u5b9e验入口",
+        "\u5b9e验包",
+        "\u5be6驗包",
+        "bidirectional \u006cab view",
+        "pinned \u0074au experiment",
+        "引擎译名核对\u002emd",
+        "游戏译名核对\u002emd",
+        ".zcode/\u0063ommands/wf/pack.md",
+        "研究仓 \u0064ocs/sample.md",
+        "审核结论\u002dsample.md",
     ):
         with tempfile.TemporaryDirectory() as folder:
             fixture = Path(folder) / "sample.py"
             fixture.write_text("# " + text, encoding="utf-8")
             check("开发口吻扫描拦截：" + text, bool(_PR.scan_sensitive(Path(folder))))
+    check(
+        "运行模块拒绝私有脚本路径",
+        bool(_PR.public_text_problems("core/registry.py", ".zcode/skills/sample.py")),
+    )
     for text in (
         "2026-10-25 维护者定：内部约定",
         "\u7528\u6237可以上传字体并选择正文",

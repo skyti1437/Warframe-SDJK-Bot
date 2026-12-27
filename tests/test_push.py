@@ -1659,7 +1659,7 @@ async def z_send_failure_scenarios():
     check_abandon(lg.warn_lines, "达到重试次数上限", push_mod.PENDING_MAX_TRIES)
 
     # 连续失败达阈值 ⇒ 不再清理订阅，改为「暂停该会话推送」（别的会话不受影响）
-    # ★ 2026-10-17 用户口径：见 z_pause_scenarios 的完整语义回归
+    # ★ 见 z_pause_scenarios 的完整语义回归
     d, st, cl, box, lg, _ = _zmk()
     cl.data["invasions"] = [_zinv("a")]
     await st.add(_zsub("g1", "入侵", once=False))
@@ -2640,7 +2640,7 @@ async def z_arbi_tier_note():
     )
 
 
-# ★ 2026-10-16（用户口径）：n<5 的实测档标「样本少」，官方 tierlist 档不标；推送也标
+# ★ 2026-10-16：n<5 的实测档标「样本少」，官方 tierlist 档不标；推送也标
 async def z_arbi_low_sample():
     d, st, cl, box, lg, _ = _zmk()
     await st.add(_zsub("g1", "仲裁", once=False))

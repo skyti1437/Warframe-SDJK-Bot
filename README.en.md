@@ -6,7 +6,7 @@ Look up Warframe from your group chat on QQ, Telegram, Discord, Slack, KOOK and 
 
 Replies can be in **Simplified Chinese, English, or Traditional Chinese** (international servers only; Traditional Chinese is available via optional official language and font packs in the admin panel). English and Traditional Chinese modes use DE's official names for nodes, missions, items, weapons and factions wherever available.
 
-Commands take **free-form arguments**. Enter `command + content + modifiers` in any order, separated by spaces. The plugin provides **59 main commands**. Send `wfhelp` to see the commands enabled in your chat.
+Commands take **free-form arguments**. Enter `command + content + modifiers` in any order, separated by spaces. The plugin provides **66 main commands**. Send `wfhelp` to see the commands enabled in your chat.
 
 > Found a bug, translation or calculation discrepancy, card layout glitch, or have a feature request? Please open an issue on [GitHub Issues](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) (including the command you sent, screenshots, or error logs helps a lot).
 

@@ -378,7 +378,7 @@ if WI.available():
         bool(_pc) and "所在遗物" in "\n".join(_pc[1]),
         str(_pc)[:150],
     )
-    # 兜底卡：任何已解析条目都出图（用户口径：无论什么内容都得绘制）
+    # 兜底卡：任何已解析条目都出图
     _mc = WI.card_for("某不存在的冷门条目")
     check(
         "★ 兜底卡（未知条目也出图，不再回落 None）",
@@ -413,9 +413,7 @@ except Exception as _e:  # noqa: BLE001
     check("渲染器可画含极性标记的行", False, repr(_e))
 
 # ------------------------------------------------ 战甲黑话清单（wiki 段 + 澄清）
-# 来源 docs/reference/战甲黑话与招募简称-20260925.md；市场类已落 wm_items，
-# 这里验「外号 → 国际服英文页面」与「易混淆澄清」两层（2026-09-25 用户口径：
-# 页面名必须英文 —— 中文页面名正是最近修过的那批死链来源）。
+# 验证外号能映射到国际服英文页面，易混淆名称附带澄清说明。
 from core.api_client import WarframeClient  # noqa: E402
 
 _c = WarframeClient(flare_enabled=False)

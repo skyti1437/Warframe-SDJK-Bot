@@ -889,7 +889,7 @@ class RivenCommands:
             footer=fmt.fmt_platform_footer(platform),
         )
 
-    # 「词条范围」的组合写法（用户口径：不写组合默认 3正1负）
+    # 「词条范围」的组合写法（不写组合默认 3正1负）
     # 键 = **_fold_combo 归一后**的写法：`2+1` / `2+1-` / `2+1负` 三者同义（3+1 同）。
     _DEFAULT_RANGE_COMBO = (3, 1)
     _RANGE_COMBOS = {
@@ -2430,8 +2430,7 @@ class RivenCommands:
         # ★ 2026-10-02 反转词条注脚（两条路径都要解释）：图片路径由 vision 按
         #   符号自动归负、人工输入由上面的自洽改判处理。行内**保留卡面符号**并
         #   带「卡面+号·负面」标签（见 fmt_riven_analysis），这里再解释机理，
-        #   避免「卡面 + 号」与「分析按负面算」看起来矛盾（用户口径：
-        #   +后坐力 = 增加后坐力 = 负面；-后坐力 = 减少 = 正面）。
+        #   后坐力增加属于负面效果，后坐力减少属于正面效果。
         if not inverted_note:
             if any(RA.is_inverted(s) for s, _ in stats_neg):
                 inverted_note = ui(
@@ -2554,7 +2553,7 @@ class RivenCommands:
             tips = await self.client.suggest_riven_weapons(weapon_name.strip())
             if not tips and _near_names:
                 tips = _near_names[:3]
-            # ★ 2026-10-07 删除一条旧提示（用户口径 + 线上实证）：原文是一条「模块化
+            # ★ 2026-10-07 删除一条旧提示：原文是一条「模块化
             #   武器请连腔体与模式一起重发」的补发指引（附示例）。删除理由：
             #   ① 增幅器（Amp）**没有紫卡**（`_VEILED_SLUGS` 八大类无 Amp、紫卡表
             #      670 条也没有 Amp 条目），列出来就是错的；

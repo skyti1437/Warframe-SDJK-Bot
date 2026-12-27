@@ -7,7 +7,7 @@
 
 协议基线冻结于 e3eaf2c：保存直接互斥范围、既有 family 标识、既有条件/排除
 卡名与 grants_map 协议，避免把上次输出回读为本次输入。新数值只解析源文案；
-唯一例外是维护者要求保留的 Primed Deadly Efficiency 未决原值，明确标 pending。
+唯一例外是 Primed Deadly Efficiency 未决原值，明确标 pending。
 """
 
 from __future__ import annotations
@@ -1027,9 +1027,7 @@ def generate(official, pep, wiki_dir):
             # 特批：数值原样保留；两来源冲突以及未声明层数不作新事实认证。
             rule["conditionals"] = copy.deepcopy(BASELINE["pending"])
             rule["status"] = "pending"
-            rule["pending_reason"] = (
-                "wiki 16.5s / DE 17s 未裁决，且 InternalName 不同；依用户指令保留旧值"
-            )
+            rule["pending_reason"] = "wiki 16.5s / DE 17s 未裁决，且 InternalName 不同；保留旧值"
             rule["src"]["conditionals"] = (
                 f"{wiki_src} Mods['Primed Deadly Efficiency'].Description 与 DE ExportUpgrades uniqueName=/Lotus/Upgrades/Mods/Archwing/Rifle/PrimedArchwingDamageOnReloadMod levelStats[10].stats 冲突（保留旧值，非确认）"
             )
@@ -1038,7 +1036,7 @@ def generate(official, pep, wiki_dir):
                 cond["src"] = {
                     "value": f"{wiki_src} Mods['Primed Deadly Efficiency'].Description",
                     "duration": rule["src"]["conditionals"],
-                    "max_stacks": "DE ExportUpgrades_en.json ExportUpgrades uniqueName=/Lotus/Upgrades/Mods/Archwing/Rifle/PrimedArchwingDamageOnReloadMod levelStats[10].stats 未声明层数（依用户指令保留旧值1，非确认）",
+                    "max_stacks": "DE ExportUpgrades_en.json ExportUpgrades uniqueName=/Lotus/Upgrades/Mods/Archwing/Rifle/PrimedArchwingDamageOnReloadMod levelStats[10].stats 未声明层数（保留旧值1，非确认）",
                 }
             continue
         if name == "fortifying fire":

@@ -1330,6 +1330,7 @@ async def _portable_catalog(service, port, *, include_unavailable=False):
                                 "compatibility",
                                 "compatibilityTags",
                                 "incompatibilityTags",
+                                "modFamily",
                             )
                             if key in row
                         }

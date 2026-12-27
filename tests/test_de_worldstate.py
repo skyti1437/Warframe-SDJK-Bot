@@ -697,7 +697,7 @@ if _FULL.exists():
     print(
         f"§一 占位符加强版（全量包在）：{len(_ph_all)} 条「不可用」值全部返回空串"
         f"（其中严格大写 [PH] 前缀 {sum(1 for v in _ph_all.values() if str(v).strip().startswith('[PH]'))} 条，"
-        f"余为变量槽 |val| 一族 —— 本批 §二 新增判据）"
+        f"其余为变量槽 |val| 一族）"
     )
 else:
     print("§一 [PH] 加强版：跳过（core/data/_cache/ 未跟踪，本机无全量包）")
@@ -706,7 +706,7 @@ else:
 # §二 沉沦之地任务类型：DESCENT_TYPES 英文名订正 + 官方键接入（2026-09-28）
 # ---------------------------------------------------------------------------
 # ★ 端到端验收（最强的一条）：本周 21 层 × 逐层期望值（来源 = wiki `The Descendia`
-#   2026-09-23 本周表 + 官方简中全量包；见 `审核结论-Descendia资源与逐层对拍-20260928.md` §三/§四）。
+#   2026-09-23 当周表与官方简中全量包）。
 #   任何一层回退成英文或错槽 ⇒ 本断言必须变红。
 _DESCENT_WEEK21 = [
     ("DT_SHRINE_DEFENSE", "FreezeInShoot", "祈运坛防御", "冰封之光卓越者军团"),
@@ -951,7 +951,7 @@ for _s in (
     assert not dw._is_placeholder(_s), _s
 print("§二 判据：5 条正例 + 10 条反例（COLOR/COUNT/STAT1/数字段/PHAGE/PHAEDRA）全部符合预期")
 
-# ★ 反例护栏 2 条（本批指令点名）：**含标记但正文必须保留**
+# ★ 反例 2 条：**含标记但正文必须保留**
 assert (
     dw.language_text_zh("/Lotus/Language/CircleOfHell/CoHHarrowEximusDamageBoost_Desc")
     == "卓越者单位不再掉落球体，但是受到的伤害增加 100%。"

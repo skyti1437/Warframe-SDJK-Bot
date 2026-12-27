@@ -1,6 +1,5 @@
-"""Rank-aware WFSim notes for the pinned Tau experiment, separate from DE's card text.
+"""Rank-aware simulation notes, separate from DE's card text.
 
-See docs/引擎译名核对.md for the source, date and scope of each observation.
 Keep source identities and raw card segments on the host. Never turn a note
 or a rounded number from a view into a simulation input.
 """

@@ -4709,12 +4709,12 @@
     "src": {
      "value": "wiki Module:Mods/data oldid=2821029 Mods['Primed Deadly Efficiency'].Description",
      "duration": "wiki Module:Mods/data oldid=2821029 Mods['Primed Deadly Efficiency'].Description 与 DE ExportUpgrades uniqueName=/Lotus/Upgrades/Mods/Archwing/Rifle/PrimedArchwingDamageOnReloadMod levelStats[10].stats 冲突（保留旧值，非确认）",
-     "max_stacks": "DE ExportUpgrades_en.json ExportUpgrades uniqueName=/Lotus/Upgrades/Mods/Archwing/Rifle/PrimedArchwingDamageOnReloadMod levelStats[10].stats 未声明层数（依用户指令保留旧值1，非确认）"
+     "max_stacks": "DE ExportUpgrades_en.json ExportUpgrades uniqueName=/Lotus/Upgrades/Mods/Archwing/Rifle/PrimedArchwingDamageOnReloadMod levelStats[10].stats 未声明层数（保留旧值1，非确认）"
     }
    }
   ],
   "status": "pending",
-  "pending_reason": "wiki 16.5s / DE 17s 未裁决，且 InternalName 不同；依用户指令保留旧值"
+  "pending_reason": "wiki 16.5s / DE 17s 未裁决，且 InternalName 不同；保留旧值"
  },
  "primed dual rounds": {
   "family": "dual_rounds",

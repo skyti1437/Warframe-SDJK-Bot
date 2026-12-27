@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import asyncio
-import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import formatters as fmt
@@ -16,10 +16,11 @@ from ..api_client import WarframeAPIError
 from ..expedition.catalog import Catalog, Invalid
 from ..expedition.chat import Request as ExpRequest
 from ..expedition.chat import parse_chat, percent
-from ..expedition.language import Language
+from ..expedition.language import Language, english_part
 from ..expedition.planner import plan as exp_plan
 from ..player_tools import PlayerTools
 from ..render import CardPage, CardSemantics
+from . import directory
 from .base import Reply, err_card
 
 _EXP_CATALOG_PATH = Path(__file__).resolve().parent.parent / "expedition" / "catalog.json"
@@ -39,6 +40,8 @@ def _expedition_reply(
     """把远征规划结果渲染为标准奥罗金卡片（◆ 标题 + 全角表格 + ※ 注脚）。"""
     it = catalog.items[opts.target]
     target_title = lang.target(it)
+    if lang.code == "tc":
+        target_title = fmt.official_item_display(it["en"], official_en=it["en"])
     card_title = lang(
         f"远征规划 · {target_title}",
         f"Expedition Plan · {target_title}",
@@ -86,9 +89,9 @@ def _expedition_reply(
         card.section(
             lines,
             lang(
-                f"推荐路线（预计新增 {added} 种 · 集齐 {finish}）",
-                f"Recommended Route (Exp. +{added} parts · Finish {finish})",
-                f"推薦路線（預計新增 {added} 種 · 集齊 {finish}）",
+                f"未命中续刷路线（动态重算预计 +{added} 种 · 集齐 {finish}）",
+                f"If-Missed Route (Dynamic Replan: Exp. +{added} · Finish {finish})",
+                f"未命中續刷路線（動態重算預計 +{added} 種 · 集齊 {finish}）",
             ),
         )
         table = card.table(
@@ -119,10 +122,18 @@ def _expedition_reply(
         )
         if places := catalog.sources.get(step0["relic"]):
             location, prob = places[0]
+            source = lang.location(catalog, location)
+            if lang.code == "tc":
+                from .. import drops
+
+                fields = source.split(" · ")
+                if len(fields) >= 3 and not fields[2].startswith("Rot."):
+                    place = drops.parse_relic_place(
+                        location, region=fields[0], node=fields[1], mission=fields[2]
+                    )
+                    source = drops.place_tc(place)
             lines.append(
-                "· "
-                + lang("主要来源", "Top Source", "主要來源")
-                + f"　{lang.location(catalog, location)}（{prob:g}%）"
+                "· " + lang("主要来源", "Top Source", "主要來源") + f"　{source}（{prob:g}%）"
             )
         if world_line := extra.get("world"):
             lines.append("· " + lang("当前裂隙", "Live Fissure", "目前裂縫") + "　" + world_line)
@@ -148,9 +159,9 @@ def _expedition_reply(
     lines.append(
         "※ "
         + lang(
-            "按完整遗物起算，每轮最多选 1 件；末尾加「裂隙」「查价」可附查实时裂隙与最低卖单。",
-            "Calculated from Intact relics, 1 reward per round. Append 'fissures' or 'price' for live lookups.",
-            "依完整遺物起算，每輪最多選 1 件；末尾加「裂隙」「查價」可附查即時裂縫與最低賣單。",
+            "按完整遗物起算，每轮最多选 1 件；表中为连续未命中路径，任一轮出货后请加「已有=部件」重新规划以达到预计集齐率。",
+            "From Intact relics, 1 reward/round. Table shows the miss path; after any drop, re-run with owned=<part> to achieve the quoted finish rate.",
+            "依完整遺物起算，每輪最多選 1 件；表中為連續未命中路徑，任一輪出貨後請加「已有=部件」重新規劃以達到預計集齊率。",
         )
     )
     return Reply(
@@ -187,14 +198,22 @@ class PlayerCommands:
         return await self._player_tools().collect(parsed, event, platform)
 
     async def _wfplan_live_extra(
-        self, catalog: Catalog, opts, step: dict, flags: set[str], lang: Language, platform: str
+        self,
+        catalog: Catalog,
+        opts,
+        step: dict,
+        flags: set[str],
+        lang: Language,
+        platform: str,
+        event=None,
     ) -> dict[str, str]:
         extra: dict[str, str] = {}
         client = getattr(self, "client", None)
         if client is None:
             return extra
+        blocked = directory.disabled_for(self, event) if event is not None else set()
         it = catalog.items[opts.target]
-        if "裂隙" in flags:
+        if "裂隙" in flags and "fissures" not in blocked:
             tier_zh = step["relic"][:2]
             tier_map = {
                 "古纪": "Lith",
@@ -202,15 +221,49 @@ class PlayerCommands:
                 "中纪": "Neo",
                 "后纪": "Axi",
                 "安魂": "Requiem",
+                "全能": "Omnia",
             }
             want_tier = tier_map.get(tier_zh, "")
+            tier_label = (
+                lang.tier(tier_zh)
+                if tier_zh in ("古纪", "前纪", "中纪", "后纪", "全能")
+                else (want_tier if lang.code == "en" else tier_zh)
+            )
+
+            def _fissure_active(row: dict) -> bool:
+                if row.get("expired"):
+                    return False
+                exp_raw = row.get("expiry")
+                if not isinstance(exp_raw, str) or not exp_raw.strip():
+                    return False
+                try:
+                    exp_dt = datetime.fromisoformat(exp_raw.strip().replace("Z", "+00:00"))
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                    if exp_dt <= now_utc:
+                        return False
+                except ValueError:
+                    return False
+                act_raw = row.get("activation")
+                if isinstance(act_raw, str) and act_raw.strip():
+                    try:
+                        act_dt = datetime.fromisoformat(act_raw.strip().replace("Z", "+00:00"))
+                        if act_dt.tzinfo is None:
+                            act_dt = act_dt.replace(tzinfo=timezone.utc)
+                        if act_dt > now_utc:
+                            return False
+                    except ValueError:
+                        return False
+                return True
+
             try:
                 fissures = await client.worldstate(platform, "fissures")
+                now_utc = datetime.now(timezone.utc)
                 hits = [
                     f
                     for f in (fissures or [])
                     if isinstance(f, dict)
-                    and not f.get("expired")
+                    and _fissure_active(f)
                     and (f.get("tier") or "") == want_tier
                 ]
                 if hits:
@@ -218,28 +271,38 @@ class PlayerCommands:
                     node = f0.get("node") or "?"
                     mtype = f0.get("missionType") or ""
                     sp = lang("钢铁 ", "SP ", "鋼韌 ") if f0.get("isHard") else ""
-                    extra["world"] = f"{sp}{lang.tier(want_tier)} {mtype} · {node}".strip()
+                    extra["world"] = f"{sp}{tier_label} {mtype} · {node}".strip()
                 else:
                     extra["world"] = lang(
-                        f"当前暂无 {lang.tier(want_tier)} 裂隙",
-                        f"No active {want_tier} fissures",
-                        f"目前暫無 {lang.tier(want_tier)} 裂縫",
+                        f"当前暂无 {tier_label} 裂隙",
+                        f"No active {tier_label} fissures",
+                        f"目前暫無 {tier_label} 裂縫",
                     )
             except (WarframeAPIError, OSError, asyncio.TimeoutError):
                 extra["world"] = lang(
                     "实时裂隙暂不可用", "Fissures unavailable", "即時裂縫暫不可用"
                 )
-        if "查价" in flags:
+        if "查价" in flags and "wm" not in blocked:
             part_idx = step["order"][0]
+            slug = (
+                (it.get("slugs") or [None])[part_idx]
+                if part_idx < len(it.get("slugs") or ())
+                else ""
+            )
             part_en = (
-                lang.part(it, part_idx)
-                if lang.code == "en"
-                else f"{it['en']} {it['parts'][part_idx]}"
+                f"{it['en']} {english_part(slug)}"
+                if slug and "_prime_" in slug
+                else lang.part(it, part_idx)
             )
             try:
-                item = await client.resolve_wm_item(f"{it['en']} {it['parts'][part_idx]}")
-                if item:
-                    orders, _ = await client.wm_orders(item["url_name"], platform)
+                url_name = slug
+                if not url_name:
+                    item = await client.resolve_wm_item(part_en)
+                    url_name = (
+                        item["url_name"] if isinstance(item, dict) and item.get("url_name") else ""
+                    )
+                if url_name:
+                    orders, _ = await client.wm_orders(url_name, platform)
                     sells = [
                         o
                         for o in (orders or [])
@@ -269,6 +332,10 @@ class PlayerCommands:
                         )
                     else:
                         extra["market"] = lang("暂无在线卖单", "No online asks", "暫無線上賣單")
+                else:
+                    extra["market"] = lang(
+                        "未匹配到市场条目", "Item not found on market", "未匹配到市場條目"
+                    )
             except (WarframeAPIError, OSError, asyncio.TimeoutError):
                 extra["market"] = lang(
                     "市场查价暂不可用", "Price lookup unavailable", "市場查價暫不可用"
@@ -341,12 +408,10 @@ class PlayerCommands:
                 footer=fmt.fmt_platform_footer(platform, "DE / WFCD"),
                 semantic=CardSemantics((card,)),
             )
-        t0 = time.monotonic()
         result = await asyncio.to_thread(exp_plan, catalog, opts)
-        _ = t0
         extra: dict[str, str] = {}
         if result.get("route") and flags:
             extra = await self._wfplan_live_extra(
-                catalog, opts, result["route"][0], flags, lang, platform
+                catalog, opts, result["route"][0], flags, lang, platform, event=event
             )
         return _expedition_reply(catalog, opts, result, extra, lang, platform)

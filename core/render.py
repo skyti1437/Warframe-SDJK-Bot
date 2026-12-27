@@ -1487,7 +1487,7 @@ TITLE_THEME: list[tuple[tuple[str, ...], tuple[tuple[int, int, int], str]]] = [
     (("灵化",), (GOLD, "INCARNON ROTATION")),
     (("沉沦",), (GOLD, "DESCENDIA")),
     (("言录使",), (GOLD, "ACRITHIS")),
-    (("娜塔喀萨", "娜塔喀薩"), (VIOLET, "NATAHGASA")),
+    (("娜塔喀萨", "娜塔喀薩", "娜塔咖薩"), (VIOLET, "NATAHGASA")),
     (("裂隙",), (CYAN, "VOID FISSURES")),
     (("平原", "夜灵", "周期"), (AMBER, "OPEN WORLD CYCLES")),
     (("时效",), (CYAN, "TIMERS OVERVIEW")),
@@ -3072,6 +3072,7 @@ class CardPage:
             "mission_prefixes",
             "section_timers",
             "help_commands",
+            "listings",
         ):
             values = getattr(self, name)
             setattr(self, name, {positions[i]: value for i, value in values.items()})

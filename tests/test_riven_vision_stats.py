@@ -288,7 +288,7 @@ check(
     str(_notes),
 )
 
-# 行被拆开时的合并（用户口径：数值行 + 极性符号行并成一条）
+# 行被拆开时的合并（数值行 + 极性符号行并成一条）
 _lp2, _ln2, _ = RA.parse_riven_lines(["+", "120.5% 毒素伤害"], _resolve)
 check("合并：纯极性符号行 + 下一行", _lp2 == [("toxin_damage", 120.5)], str(_lp2))
 _lp3, _, _ = RA.parse_riven_lines(["+毒素伤害", "120.5"], _resolve)
@@ -340,7 +340,7 @@ check(
 _lp8, _ln8, _ = RA.parse_riven_lines([], _resolve)
 check("没有 lines 时行解析返回空（主流程据此退回语义 JSON）", not _lp8 and not _ln8)
 _lp9, _ln9, _ = RA.parse_riven_lines(["120.5% 毒素伤害"], _resolve)
-check("行首没有极性符号 ⇒ 不当词条（用户口径：只认 +/- 开头的行）", not _lp9 and not _ln9)
+check("行首没有极性符号 ⇒ 不当词条（只认 +/- 开头的行）", not _lp9 and not _ln9)
 
 
 # ---------------------------------------------------------------------------
@@ -904,7 +904,7 @@ check(
 )
 check("归并后基值不变：额外连击数几率仍为近战 58.77", RA._BASE["extra_combo_count"][4] == 58.77)
 
-# ★ 2026-10-03 术语（用户口径：远程叫「射速」、近战叫「攻速」）：`_STAT_ALIAS`
+# ★ 2026-10-03 术语（远程叫「射速」、近战叫「攻速」）：`_STAT_ALIAS`
 #   此前把「射速」改写成「攻速」⇒ 远程卡显示成近战词条 attack_speed。
 check(
     "★ 术语：射速 → fire_rate（不再被压成 attack_speed）",

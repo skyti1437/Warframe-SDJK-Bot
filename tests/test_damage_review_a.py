@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""伤害计算对照复核 A 批回归（python3 tests/test_damage_review_a.py；2026-10-26 前名 test_wfsim_a_batch.py）
+"""伤害计算回归，覆盖分段伤害、异况超量与创口溃烂。
 
-出处：研究仓 docs/wfsim-伤害计算对照-20261009.md §5.3 / §4.2-3 / §5.2 / §7.3
-（wfsim github.com/magenie33/wfsim @8f3e6a5，只读核对）。三项都是**确定的高估**：
+对照来源为 github.com/magenie33/wfsim @8f3e6a5。
 
   #1 含段合计重复：与主段同签名的段又加一遍（134 把）、attacks 段伤害带 `total`
      键致签名去重漏判（Kuva Ayanga 82.8 算两次）、互斥开火方式相加（Komorex 三档）。
