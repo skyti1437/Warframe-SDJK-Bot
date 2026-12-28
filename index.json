@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "published_at": "2026-12-28T00:00:00+00:00",
+ "published_at": "2026-12-29",
  "note": "由 automations/publish_community_snapshot.py 发布；只读，勿手工改",
  "files": {
   "valence.json": {
@@ -16,7 +16,7 @@
    "snapshot": "wiki《Natahgasa》当期 Wares（https://wiki.warframe.com/w/Natahgasa?oldid=2838949）"
   },
   "arb_ratings.json": {
-   "published_at": "2026-12-22",
+   "published_at": "2026-12-29",
    "snapshot": "https://arbi.wf.wiki/api/leaderboard?board=browse&nodeId=<key>"
   },
   "baro_history.json": {
