@@ -1,0 +1,191 @@
+{
+ "schema": 1,
+ "published_at": "2026-12-28T00:00:00+00:00",
+ "source": "wiki《Natahgasa》当期 Wares（https://wiki.warframe.com/w/Natahgasa?oldid=2838949）",
+ "license_note": "数据来自 wiki.warframe.com（CC BY-NC-SA 3.0）；Warframe 相关内容版权归 Digital Extremes 所有，本仓库仅供查询。",
+ "expiry": "2027-01-04T00:00:00+00:00",
+ "observed": "2026-12-28",
+ "updated_label": "December, 28th",
+ "items": [
+  {
+   "name": "裂罅破解器",
+   "en": "Veiled Riven Cipher",
+   "pack_qty": null,
+   "badge_count": null,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "筹码",
+     "en": "Chips",
+     "qty": 10000
+    },
+    {
+     "name": "液压流体",
+     "en": "Hydraulystic Fluid",
+     "qty": 40
+    }
+   ]
+  },
+  {
+   "name": "裂罅拼接器",
+   "en": "Riven Splicer",
+   "pack_qty": null,
+   "badge_count": null,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "通用羊水",
+     "en": "Universal Amniotika",
+     "qty": 40
+    },
+    {
+     "name": "Sentient 活化剂",
+     "en": "Sentient Vitalizer",
+     "qty": 500
+    }
+   ]
+  },
+  {
+   "name": "全能 Forma",
+   "en": "Omni Forma",
+   "pack_qty": null,
+   "badge_count": null,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "筹码",
+     "en": "Chips",
+     "qty": 29740
+    },
+    {
+     "name": "通用羊水",
+     "en": "Universal Amniotika",
+     "qty": 70
+    }
+   ]
+  },
+  {
+   "name": "3 天现金加成",
+   "en": "3 Day Credit Booster",
+   "pack_qty": null,
+   "badge_count": null,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "筹码",
+     "en": "Chips",
+     "qty": 20000
+    },
+    {
+     "name": "终绽图章",
+     "en": "Lastbloom Signet",
+     "qty": 120
+    }
+   ]
+  },
+  {
+   "name": "战甲特殊功能槽连接器",
+   "en": "Exilus Warframe Adapter",
+   "pack_qty": null,
+   "badge_count": null,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "筹码",
+     "en": "Chips",
+     "qty": 15000
+    },
+    {
+     "name": "通用羊水",
+     "en": "Universal Amniotika",
+     "qty": 60
+    }
+   ]
+  },
+  {
+   "name": "深红执刑官 Tau 融造源力石",
+   "en": "Tauforged Crimson Archon Shard",
+   "pack_qty": null,
+   "badge_count": null,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "通用羊水",
+     "en": "Universal Amniotika",
+     "qty": 82
+    },
+    {
+     "name": "提纯拉沙利",
+     "en": "Distilled Lashali",
+     "qty": 226
+    }
+   ]
+  },
+  {
+   "name": "深红执刑官源力石",
+   "en": "Crimson Archon Shard",
+   "pack_qty": null,
+   "badge_count": null,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "嵌合蒸馏液",
+     "en": "Chimeric Distillate",
+     "qty": 10
+    },
+    {
+     "name": "通用羊水",
+     "en": "Universal Amniotika",
+     "qty": 50
+    }
+   ]
+  },
+  {
+   "name": "荧尘储藏箱",
+   "en": "Vosfor Cache",
+   "pack_qty": null,
+   "badge_count": 5,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "通用羊水",
+     "en": "Universal Amniotika",
+     "qty": 50
+    },
+    {
+     "name": "Sentient 活化剂",
+     "en": "Sentient Vitalizer",
+     "qty": 450
+    }
+   ]
+  },
+  {
+   "name": "赤毒",
+   "en": "Kuva",
+   "pack_qty": 20000,
+   "badge_count": 5,
+   "weekly_limit": null,
+   "personal_remaining": null,
+   "costs": [
+    {
+     "name": "Sentient 活化剂",
+     "en": "Sentient Vitalizer",
+     "qty": 550
+    },
+    {
+     "name": "嵌合蒸馏液",
+     "en": "Chimeric Distillate",
+     "qty": 20
+    }
+   ]
+  }
+ ]
+}

@@ -11,6 +11,10 @@
    "published_at": "2026-12-28T00:00:00+00:00",
    "snapshot": "wiki《Acrithis/Current Offerings》当期上报（observed December 28, 2026）；插件自动抓取"
   },
+  "natahgasa_week.json": {
+   "published_at": "2026-12-28T00:00:00+00:00",
+   "snapshot": "wiki《Natahgasa》当期 Wares（https://wiki.warframe.com/w/Natahgasa?oldid=2838949）"
+  },
   "arb_ratings.json": {
    "published_at": "2026-12-22",
    "snapshot": "https://arbi.wf.wiki/api/leaderboard?board=browse&nodeId=<key>"

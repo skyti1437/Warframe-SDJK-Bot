@@ -7,6 +7,7 @@
 |---|---|---|
 | `valence.json` | 信条 / 终幕武器的当前**元素加成**（每 4 天轮换） | 快照换轮后 |
 | `acrithis_week.json` | 言录使**当期货单**（每周一 00:00 UTC 轮换） | 每周刷新后 |
+| `natahgasa_week.json` | 娜塔喀萨**周常商店**（每周一 00:00 UTC 轮换） | 每周刷新后 |
 | `arb_ratings.json` | 仲裁节点**社区实测评级**（arbi.wf.wiki 排行榜每节点生息中位数） | 每周重算，有变化才发 |
 | `baro_history.json` | 奸商（Baro Ki'Teer）**历次到访与货品** | 按官方实际到访更新，包含活动加场 |
 | `riven_sale.json` | 紫卡出售参考词条 | 每周检查，有变化才发 |
@@ -15,11 +16,10 @@
 
 ## 为什么有这个东西
 
-这两项数据 DE 官方接口不下发（实测 worldState 无对应字段），只能从
-[wiki.warframe.com](https://wiki.warframe.com) 取；而 wiki 在 Cloudflare 盾后，
-普通 HTTP 客户端会被挑战，需要自建 FlareSolverr 才能抓。为了让**没有部署
-FlareSolverr** 的插件用户也能拿到较新的数据，这里把「已经抓到的新鲜快照」发布成
-可直接 GET 的 JSON（`raw.githubusercontent.com` 免盾）。
+此处汇总轮换、周商店和社区参考数据，方便插件直接读取。
+[娜塔喀萨周商店](https://wiki.warframe.com/w/Natahgasa) 使用当期 Wares 标注的更新日期。
+每周一 00:00 UTC 换周，页面倒计时不代表货单已经更新。缺少本周有效数据时，
+插件可能仍会显示标明日期的上期内容。
 
 ## 数据来源与许可
 
