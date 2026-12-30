@@ -3,7 +3,7 @@
 
 from .parser import parse, parse_wm, parse_wr, parse_fissure_filter  # noqa: F401
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 
 
 def __getattr__(name):

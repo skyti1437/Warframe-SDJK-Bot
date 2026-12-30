@@ -2,6 +2,11 @@
 
 [简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.md) · **English**
 
+## v1.6.1
+
+- Fixed a daily briefing that could appear sent before AstrBot recognized the QQ group after a restart. Subscriptions are retained. If prompted in the dashboard, mention the bot and send `wfhelp` in that group.
+- Official QQ bots and webhooks can mention the members who subscribed to an alert. Group permissions stay in place. Adapters that disallow proactive messages will not attempt delivery. Members can still check and cancel their subscriptions.
+
 ## v1.6.0
 
 **Orokin remains the default. You can now switch card layouts without changing plugins.**
