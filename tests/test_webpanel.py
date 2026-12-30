@@ -232,6 +232,7 @@ vision_routes_isolated
 if edition.MODERN:
     WEB_SCHEMA_FIELDS = (WEB_SCHEMA_FIELDS - {"scan_debug_save"}) | {
         "lab_background",
+        "lab_extended_updates",
         "lab_push_enabled",
         "lab_scan_diagnostics",
         "lab_card_layout",
@@ -2390,7 +2391,7 @@ asyncio.run(_font_import_close_during_validation())
 _schema = W.load_schema()
 check(
     f"{len(WEB_SCHEMA_FIELDS)} 个 schema 字段登记完整",
-    len(WEB_SCHEMA_FIELDS) == (60 if edition.MODERN else 53) and set(_schema) == WEB_SCHEMA_FIELDS,
+    len(WEB_SCHEMA_FIELDS) == (61 if edition.MODERN else 53) and set(_schema) == WEB_SCHEMA_FIELDS,
     f"缺少={sorted(WEB_SCHEMA_FIELDS - _schema.keys())} 新增={sorted(_schema.keys() - WEB_SCHEMA_FIELDS)}",
 )
 check("schema 读得到 17 项以上", len(_schema) >= 17, str(len(_schema)))

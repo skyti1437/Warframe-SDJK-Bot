@@ -278,6 +278,97 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await building
 
+    async def test_snapshot_default_keeps_delivery_and_expensive_work_separate(self):
+        schema = json.loads((edition.ROOT / "_conf_schema.json").read_bytes())
+        if not edition.MODERN:
+            self.assertNotIn("lab_extended_updates", schema)
+            self.assertNotIn("lab_background", schema)
+            policy = await plugin.BUNDLE.start(SimpleNamespace())
+            self.assertTrue(policy.data and policy.push)
+            return
+        from ui_modern import bundle
+
+        self.assertIs(schema["lab_background"]["default"], True)
+        self.assertIs(schema["lab_extended_updates"]["default"], False)
+        self.assertIs(schema["lab_push_enabled"]["default"], False)
+        self.assertIs(schema["asset_auto_download"]["default"], False)
+        for enabled, extended, push in (
+            (True, False, False),
+            (True, False, True),
+            (True, True, False),
+            (False, True, False),
+            (False, False, True),
+        ):
+            host = object.__new__(plugin.WarframeSDJK)
+            host.lab_background, host.lab_extended_updates = enabled, extended
+            host.lab_push_enabled = push
+            host._background_status = {}
+            host._refresh_from_community = AsyncMock(return_value={"shop": "refreshed"})
+            host._refresh_static_community = AsyncMock(return_value={"ratings": "fresh"})
+            host._community_autoloop = AsyncMock()
+            with patch.object(bundle.expedition, "attach", AsyncMock()):
+                policy = await plugin.BUNDLE.start(host)
+                self.assertIs(policy.push, push)
+                self.assertIs(policy.data, enabled and extended)
+                task = getattr(host, "_community_task", None)
+                if enabled and not extended:
+                    await plugin.BUNDLE.start(host)
+                    self.assertIs(task, host._community_task)
+                    await asyncio.wait_for(task, 2)
+                    self.assertEqual(host._background_status["community"]["result"], "ok")
+                else:
+                    self.assertIsNone(task)
+                for work in (
+                    host._refresh_from_community,
+                    host._refresh_static_community,
+                    host._community_autoloop,
+                ):
+                    self.assertEqual(work.await_count, int(enabled and not extended))
+
+    async def test_snapshot_failure_does_not_prevent_next_tick_or_clean_shutdown(self):
+        if not edition.MODERN:
+            host = object.__new__(plugin.WarframeSDJK)
+            host._background_status = {}
+            host._refresh_from_community = AsyncMock(return_value={"shop": "failed"})
+            host._refresh_static_community = AsyncMock(return_value={"baro": "fresh"})
+            host.client = SimpleNamespace(
+                wm_items=AsyncMock(return_value=["item"]),
+                wm_riven_weapons=AsyncMock(return_value=["weapon"]),
+            )
+            await host._boot_warm()
+            self.assertEqual(host._background_status["boot"]["result"], "degraded")
+            host._refresh_static_community.assert_awaited_once()
+            return
+        from ui_modern import bundle
+
+        host = object.__new__(plugin.WarframeSDJK)
+        host._background_status = {}
+        host._refresh_from_community = AsyncMock(side_effect=TimeoutError("offline"))
+        host._refresh_static_community = AsyncMock(return_value={"baro": "fresh"})
+        host._community_autoloop = AsyncMock()
+        await bundle._sync_snapshots(host)
+        self.assertEqual(host._background_status["community"]["result"], "degraded")
+        self.assertEqual(host._community_autoloop.await_count, 1)
+        self.assertEqual(host._refresh_static_community.await_count, 1)
+        blocked, closed = asyncio.Event(), asyncio.Event()
+
+        async def pending():
+            blocked.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        host._refresh_from_community = pending
+        task = asyncio.create_task(bundle._sync_snapshots(host))
+        await asyncio.wait_for(blocked.wait(), timeout=2)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertTrue(closed.is_set())
+        self.assertEqual(host._background_status["community"]["state"], "cancelled")
+        self.assertEqual(host._community_autoloop.await_count, 1)
+
     async def test_initialize_and_first_wiki_lookup(self):
         search._index.cache_clear()
         self.addCleanup(search._index.cache_clear)
@@ -286,6 +377,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
             host.cfg = {}
             host.client = SimpleNamespace()
             host.lab_background = True
+            host.lab_extended_updates = True
             host.lab_push_enabled = False
         host.push = SimpleNamespace(start=lambda: None, task=None)
         host.renderer = SimpleNamespace(available=True)
