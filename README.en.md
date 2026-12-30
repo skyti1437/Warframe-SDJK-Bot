@@ -2,9 +2,88 @@
 
 > Preview of the 1.6.0 features. The existing 1.5.0 marketplace package retains its previous features.
 
-[简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.md) · **English** · [Changelog](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.en.md) · [Report an issue](https://github.com/skyti1437/Warframe-SDJK-Bot/issues)
+[简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.md) · **English** · [Changelog](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.en.md) · [Report an issue](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) · [Repositories](#editions-and-related-projects) · [Install](#install-or-upgrade)
 
-Plan a short Warframe session, check shop stock and find parts in AstrBot. The classic Orokin cards are the default. Existing groups keep their commands and subscriptions when changing card layouts.
+**A Warframe assistant for AstrBot.** Check live missions, find Prime parts, compare market prices, analyze Rivens and test weapon builds in chat. Track weekly rotations and get alerts for the missions you want.
+
+**Classic** uses Orokin cards and the original dashboard. In WebChat you can filter fissures, set alerts and compare two builds.
+
+Send `wfhelp -en` to see which of the **66 main commands** are enabled in this chat. Add `-en` to any example to request an English reply.
+
+## Chat examples
+
+These are cards rendered by this edition with sample data. Prices, timers, seller names and damage values are illustrative.
+
+| Steel Path fissures · `fissures steel` | Relic rewards · `relic Meso A1` |
+| --- | --- |
+| ![Missions by era with nodes, factions and time left](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/fissures-en.png) | ![Meso A1 rewards with rarity, Ducats and reference prices](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/relic-en.png) |
+
+## Classic dashboard
+
+In AstrBot, open **Extensions → SDJKBOT** to review command usage and response times. These screenshots use simulated activity.
+
+![Command volume, results and latency in the Orokin dashboard](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/console-en.png)
+
+Use **Command switches** to choose which commands are available. Test colors on a sample before saving your theme.
+
+| Command switches · choose available features | Appearance · preview your colors |
+| --- | --- |
+| ![Command switches grouped by feature](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/controls-en.png) | ![Editing the Orokin palette and previewing a card in the classic panel](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/appearance-en.png) |
+
+## Editions and related projects
+
+**Enable one edition per AstrBot instance.** Both understand the same commands. To change the look of chat cards while keeping your current panel, install a skin.
+
+| Repository | When to use it |
+| --- | --- |
+| [Classic · Orokin](https://github.com/skyti1437/Warframe-SDJK-Bot) · [Downloads](https://github.com/skyti1437/Warframe-SDJK-Bot/releases) | Keep the original plugin, subscriptions, Orokin cards, dashboard, fissure filters and build comparison |
+| [Void](https://github.com/skyti1437/Warframe-SDJK-Void) · [Downloads](https://github.com/skyti1437/Warframe-SDJK-Void/releases) | Use the Void dashboard and WebChat views to filter offers, test builds, plan relic runs and track progress |
+| [Languages, fonts and Wiki content](https://github.com/skyti1437/Warframe-SDJK-Assets) · [Downloads](https://github.com/skyti1437/Warframe-SDJK-Assets/releases) | English and Simplified Chinese come with the plugin. Use the panel to select Traditional Chinese, extra fonts or longer Wiki entries |
+| [Card skins and Interface workshop](https://github.com/skyti1437/Warframe-SDJK-Skins) | Get Atlas, Void and Prism skins or learn how to design cards, interactive views and dashboards. Void includes all three skins |
+| [Damage engine](https://github.com/skyti1437/warframe-damage-engine) | Both editions can use the same service for damage, build and Riven stat recommendations. Basic queries work without it |
+
+## Try a command
+
+| Task | Send | What you get |
+| --- | --- | --- |
+| Cycles and missions | `timers`, `fissures steel`, `arbi`, `sortie` | World cycles, fissure eras and factions, Arbitration ratings and time left |
+| Weekly rotations and vendors | `incarnon`, `baro`, `steelpath`, `natahgasa` | Rotating weapons, visits, stock and costs |
+| Relics and drops | `relic Meso A1`, `parts Wisp Prime Systems Blueprint`, `drops Hammer Shot` | Relic rewards, relics for a specific part and mod drop locations |
+| Squad runs | `wfplan Volt Prime 4p 2r 200t`, `ducats gold` | A plan based on your squad, rounds and Void Traces, plus Ducat values |
+| Market and auctions | `wm Serration`, `trend Serration`, `wr Rubico`, `xh Kuva Hek` | Sell orders, trade history, Riven and weapon auctions |
+| Rivens and builds | `dispo Rubico Prime`, `rivenranges Rubico Prime 3+1-`, `damage Karak`, `build Phenmor` | Disposition, stat ranges, damage and suggested builds |
+| Build screenshots | Send `scan` with a screenshot, then `scandamage` | Check mod slots and ranks before calculating damage |
+| Personal progress | `checklist`, `foundry Volt Prime`, `mastery Volt Prime`, `today 40m` | Record progress, check missing parts and plan a session |
+| Reference | `wiki Serration`, `translate Serration` | Wiki entries and names in English and Chinese |
+| Notifications | `subscribe fissures steel survival 1h` | Get an alert when a matching mission appears, where push is enabled |
+
+Damage calculations, builds and Riven stat recommendations require an engine connection. Screenshot reading needs a configured image reader. Your platform and administrator determine which commands and notifications are available.
+
+Mention the bot first if required. In official QQ groups, help buttons fill the composer. Review and send the command to run it.
+
+Use `-w` for text, `-t` for an image and `-2` for page two. The command language and reply language are independent. For example, `裂隙 -en` returns the fissure list in English.
+
+## Market prices and volume
+
+Compare what sellers are asking with the recent median trade price. An offer may change before you contact the seller.
+
+| Sell orders · `wm Serration` | Trade history · `trend Serration` |
+| --- | --- |
+| ![Serration offers with price, quantity and seller status](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/wm-en.png) | ![Median prices and trade volume for Serration](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/trend-en.png) |
+
+## Missions, Rivens and builds
+
+| World cycles · `timers` | Arbitration · `arbi` |
+| --- | --- |
+| ![Open-world cycles and daily and weekly timers](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/timers-en.png) | ![Current node, mission type, rating and next Arbitration](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/arbitration-en.png) |
+
+To check a roll, try `rivenanalysis Rubico Prime CriticalChance225 CriticalDamage178 -Zoom36`. To test a build, send `scan` with your screenshot, check the recognized slots and send `scandamage` in the same chat.
+
+| Riven analysis · `rivenanalysis` | Build screenshot and damage · `scan → scandamage` |
+| --- | --- |
+| ![Rubico Prime critical chance, critical damage and negative zoom rolls within their ranges](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/analysis-en.png) | ![Target settings, Serration rank and average DPS over 30 seconds for a scanned Karak build](https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/assets/readme/scandamage-en.png) |
+
+## Planning and weekly shops
 
 | I have 40 minutes | What can I get this week? |
 | --- | --- |
@@ -13,22 +92,7 @@ Plan a short Warframe session, check shop stock and find parts in AstrBot. The c
 
 The plan uses sample progress. The shop card shows a community snapshot from December 28, 2026. Check this week's prices in the game before spending resources.
 
-## Your first few commands
-
-Try `wfhelp -en`. There are **66 main commands**. Help lists the ones enabled for this chat. Mention the bot first if the platform requires it. In official QQ groups, help buttons fill the composer. Review the command and send it to run it.
-
-| Goal | Send | What to look for |
-| --- | --- | --- |
-| Catch a mission | `timers -en` or `fissures steel survival -en` | Remaining time, era and mission type |
-| Complete a set | `foundry Volt Prime -en` or `parts Wisp Prime Systems Blueprint -en` | Record a missing part and find its relic |
-| Plan a relic run | `wfplan Wisp -en` | Set your squad size, rounds and Void Trace budget |
-| Find a mod | `drops Hammer Shot -en` or `wm Serration -en` | Drop sources and current asking prices |
-| Check a Riven | `wr Rubico -en` or `rivenranges Rubico Prime 3+1- -en` | Compare listings and stat ranges |
-| Save progress | `checklist -en` or `mastery -en` | Mark completed tasks by hand |
-
 **You control what other people see.** Plans accept 5–180 minutes. Durations are estimates. A group plan uses public information by default. Add `mine` to include selected personal goals in that chat, or ask in private. Use `public` to omit personal records in a direct message. Planning leaves your checklist unchanged. The plugin has no access to your game account or inventory.
-
-Use `-w` for text, `-t` for an image and `-2` for page two. The command language and reply language are independent. For example, `裂隙 -en` returns the fissure list in English.
 
 ## Continue in WebChat
 

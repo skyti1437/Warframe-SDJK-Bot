@@ -1,10 +1,10 @@
 name: astrbot_plugin_warframe_sdjkbot
 display_name: Warframe SDJKBOT
-short_desc: Warframe 查询、配卡、遗物规划与订阅提醒，支持奥罗金卡片和可选皮肤
+short_desc: Warframe 时效与裂隙、市场查价、遗物掉落、紫卡分析、配卡与伤害计算、订阅提醒。奥罗金卡片与经典运维面板
 desc: >-
-  Warframe SDJKBOT：查裂隙、周商店和市场行情，规划遗物路线、配卡与每日任务。保留奥罗金卡片，可导入星图、虚空或分色皮肤。
+  Warframe SDJKBOT：面向国际服的聊天助手。查时效、裂隙、仲裁和周商店，找遗物与掉落，比市场行情，分析紫卡，识别配卡截图、计算伤害、订阅任务。保留奥罗金卡片，可导入星图、虚空或分色皮肤。
   
-  共 **66 个主指令**。发送「帮助」或 wfhelp，试试「今日 40分钟」「裂隙」「娜塔喀萨」。
+  共 **66 个主指令**。发送「帮助」或 wfhelp，试试「裂隙 钢铁」「遗物 前纪 A1」「wm 膛线」。
   
   伤害计算和配卡推荐需另接兼容引擎，识卡需配置视觉模型。本插件使用 DE 和社区数据，由玩家制作，与 Digital Extremes 无隶属关系。
 version: v1.5.0

@@ -165,6 +165,30 @@ def _snapshot(root: Path) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # 1. 夹具自检 + plugin 主场景（需传 / CRLF 标记 / 孤儿 / 动作 / 文本与 JSON 一致）
 # ---------------------------------------------------------------------------
+for _shell in ("ui_orokin", "ui_modern"):
+    _identity = {
+        "profile.json": json.dumps({"shell": _shell}),
+        "host/views.py": "pass",
+        "presentation/renderer_base.py": "pass",
+        "ui_orokin/render.py": "pass",
+        "ui_modern/render.py": "pass",
+        "ui_modern/public/readme.png": "art",
+    }
+    with tempfile.TemporaryDirectory() as _base:
+        _project, _target = Path(_base) / "project", Path(_base) / "target"
+        _target.mkdir()
+        for _rel, _content in _identity.items():
+            _write(_project, _rel, _content)
+        _rc, _p, _err = _plan_json("plugin", _project, _target)
+        check(
+            f"安装清单识别 {_shell}，列出共享层并排除无关界面和图片",
+            _rc == 0 and {x["path"] for x in (_p or {}).get("transfer", [])} == {
+                "profile.json", "host/views.py", "presentation/renderer_base.py",
+                f"{_shell}/render.py",
+            },
+            _err,
+        )
+
 LOCAL = _repo()
 SRV = _server(
     overrides={"core/a.py": "A = 2\n", "core/b.py": "line1\r\nline2\r\n"},
@@ -802,6 +826,11 @@ else:
             "_conf_schema.json",
             "requirements.txt",
             "metadata.yaml",
+            "profile.json",
+            "host/views.py",
+            "host/webpanel.py",
+            "presentation/renderer_base.py",
+            "ui_orokin/render.py",
             *(p.relative_to(ROOT).as_posix() for p in (ROOT / "core").glob("*.py")),
             *(p.relative_to(ROOT).as_posix() for p in (ROOT / "core/commands").glob("*.py")),
             "core/data/rotations.json",
@@ -903,6 +932,10 @@ else:
         "core/parser.py",
         "core/messaging.py",
         "core/cache.py",
+        "profile.json",
+        "host/views.py",
+        "presentation/renderer_base.py",
+        "ui_orokin/render.py",
         "pages/sdjk/index.html",
         "views/00-sdjk/index.html",
         "views/fissure-watch/index.html",

@@ -233,9 +233,9 @@ def _zip_datetime() -> tuple:
 # 开源 stage 的期望文件数（★ 必须与 dist/package_release.py::EXPECTED_OSS_STAGE_FILES **同步**；
 # 两处基线任一变动都要同笔改）。
 # 文件数用于初筛，GitHub 归档模式还要逐字节核对候选提交的开源投影。
-# 1.6.0 的六张中英使用示例随源码分发，市场 ZIP 仍按运行文件计数。
-EXPECTED_STAGE_FILES = 689
-EXPECTED_VOID_STAGE_FILES = 739
+# 中英文指令卡片、面板截图与资源示例随源码分发，市场 ZIP 仍按运行文件计数。
+EXPECTED_STAGE_FILES = 711
+EXPECTED_VOID_STAGE_FILES = 761
 EXPECTED_VOID_ENTRIES = 513
 
 MODERN_ADAPTERS = (

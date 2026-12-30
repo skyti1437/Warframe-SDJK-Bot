@@ -320,13 +320,20 @@ RSYNC_EXCLUDES = (
 # 2026-10-16 起根目录三件（_conf_schema.json / metadata.yaml / requirements.txt）属运行期面）。
 PLUGIN_RUNTIME_EXACT = (
     "main.py",
+    "profile.json",
     "_conf_schema.json",
     "metadata.yaml",
     "requirements.txt",
 )
 # 门面文档随 rsync 进入容器供面板读取，文档变更无需重载。
-PLUGIN_DOCS_EXACT = ("README.md", "CHANGELOG.md", "logo.png", "LICENSE")
-PLUGIN_RUNTIME_PREFIX = ("core/", "pages/", "views/", ".astrbot-plugin/")
+PLUGIN_DOCS_EXACT = (
+    "README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md",
+    "logo.png", "LICENSE", "THIRD_PARTY_NOTICES.md",
+)
+PLUGIN_RUNTIME_PREFIX = (
+    "core/", "host/", "presentation/", "ui_orokin/", "ui_modern/",
+    "pages/", "views/", ".astrbot-plugin/",
+)
 PLUGIN_TOOLS_PREFIX = ("scripts/",)
 # deploy.sh 在服务器树运行，rsync 不传入容器。脚本变动按工具文件处理，无需重载。
 # 根目录的 build_*.py 是本地开发用生成器，服务器不跑，故意不纳入。
@@ -371,7 +378,7 @@ DECISION_TABLE = (
         lambda rel: _match_face("plugin", rel) == "runtime",
         2,
         "reload",
-        "deploy.sh + reload（运行期面：main.py / core/** / pages/** / views/** / .astrbot-plugin/** / 根目录三件）",
+        "deploy.sh + reload（运行期面：插件入口、配置、共享模块、当前界面与视图）",
     ),
     (
         "plugin",
@@ -540,10 +547,25 @@ def build_plan(profile: str, local_root: Path, server_arg: str, container_arg: s
     if dirty:
         warnings.append("⚠ 工作树不干净，计划基于工作树内容")
 
+    # 双界面开发树还含另一个插件的源码和素材，只把当前安装身份的界面模块纳入。
+    shell = None
+    if deployment and "profile.json" in local_names:
+        identity = local_root / "profile.json"
+        if not identity.is_file() or identity.is_symlink():
+            raise ValueError("缺少常规文件 profile.json")
+        shell = json.loads(identity.read_bytes())["shell"]
+        if shell not in ("ui_orokin", "ui_modern"):
+            raise ValueError("没有可部署的界面")
+
+    def selected(rel: str) -> bool:
+        if shell is None or not rel.startswith(("ui_orokin/", "ui_modern/")):
+            return True
+        return rel.startswith(shell + "/") and rel.endswith(".py")
+
     local_profile = {
         rel: _hash_file(local_root / rel)
         for rel in sorted(local_names)
-        if _match_face(profile, rel)
+        if selected(rel) and _match_face(profile, rel)
         and (not deployment or _deployment_path(rel))
         and ((local_root / rel).is_file() or (local_root / rel).is_symlink())
     }
@@ -574,7 +596,7 @@ def build_plan(profile: str, local_root: Path, server_arg: str, container_arg: s
     orphans_runtime: list[str] = []
     orphans_review: list[str] = []
     for rel in sorted(server_profile):
-        if rel in local_names:
+        if rel in local_names and selected(rel):
             continue
         if git_ok and _git_ignored(local_root, rel):
             orphans_runtime.append(rel)  # 运行期件：.gitignore 忽略，预期存在
