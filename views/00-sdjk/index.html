@@ -518,6 +518,371 @@
     .vocr .ocrForm { grid-template-columns: 1fr; }
     .vmode .kv { grid-template-columns: 4.5em minmax(0, 1fr); }
   }
+#skinCenter{scroll-margin-block-start:110px;padding:0;margin-block:12px 18px;overflow:hidden}
+#skinCenter summary{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:48px;padding:8px 16px;font-weight:650}
+#skinCenter summary::before{content:"◇";font-size:18px}
+#skinCenter[open] summary::before{content:"◆";font-size:14px}
+#skinCurrent{margin-left:auto;font-size:12px;opacity:.8}
+#skinInner{padding:0 16px 14px}
+#skinOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:10px}
+#skinOptions button{font:inherit;display:grid;align-content:center;text-align:left;padding:12px 14px;min-height:78px;height:auto;white-space:normal;border:1px solid var(--line,#71634f);background:var(--swatch);color:var(--pen);position:relative;transition:box-shadow .14s,transform .14s}
+#skinOptions button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--pen)}
+#skinOptions button[aria-pressed=true]::after{content:"◆";position:absolute;right:11px;top:9px}
+#skinOptions button small{font-size:12px;font-weight:400;opacity:.85}
+#skinOptions button:active{transform:scale(.98)}
+#skinOptions button:focus-visible,#skinCenter summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+#skinCenter .skinStrip{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block:12px 4px}
+#skinCenter .skinStrip:empty{display:none}
+#skinCenter .skinStrip [hidden],#skinCenter [hidden]{display:none!important}
+#skinCenter .skinStrip label{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+#skinCenter input[type=color]{cursor:pointer;width:36px;height:28px;padding:2px;border:1px solid currentColor;border-radius:4px}
+#skinImageBox{max-height:65vh;overflow:auto;margin:12px auto 0;max-width:720px}
+#skinCenter #skinZoom{display:block;box-sizing:border-box;padding:0;margin:0;border:0;border-radius:0;cursor:zoom-in;background:transparent;color:inherit;line-height:0;width:100%;height:auto;max-width:none;min-height:0;transform:none;box-shadow:none}
+#skinCenter #skinZoom[aria-pressed=true]{cursor:zoom-out;width:max(100%,min(720px,180%))}
+#skinCenter #skinZoom:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+#skinImage{display:block;width:100%;height:auto;max-height:none}
+@media(max-width:680px){#skinCenter{scroll-margin-block-start:152px}}
+#skinSample{max-width:100%}
+@media(prefers-reduced-motion:reduce){#skinOptions button{transition:none}#skinOptions button:active{transform:none}}
+#skinInner{container:skin-workshop / inline-size}
+#skinCenter #skinBench{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+#skinEditor,#skinExchange{color:var(--ink);font-size:14px;min-width:0}
+#skinCenter .skinStrip.skinNav{margin-top:16px}
+#skinCenter .fsel{height:auto;min-width:0;width:auto;max-width:100%;font:inherit;min-height:34px;line-height:1.35}
+#skinControls{min-width:0}
+#skinCenter .skinHeading{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+#skinCenter .skinHeading strong,#skinExchangeLabel{font-size:15px;font-weight:650}
+#skinResult{margin:6px 0 10px;min-height:1.6em;overflow-wrap:anywhere}
+#skinCenter .skinGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(142px,100%),1fr));gap:10px 14px;margin-top:12px;align-items:end}
+#skinCenter .skinGrid label{display:grid;gap:6px;font-size:13px;color:var(--ink-dim);align-content:center}
+#skinCenter .skinGrid .fsel{width:100%;box-sizing:border-box}
+#skinCenter .skinCheck,#skinCenter label.skinCheck{display:flex;align-items:center;gap:7px;min-height:36px;cursor:pointer;font-size:13px;color:var(--ink)}
+#skinCenter .skinCheck input{margin:0;min-width:16px;width:16px;height:16px}
+#skinPalette,#skinCenter #skinPalette{gap:10px 16px;margin:10px 0 4px}
+#skinPalette label{cursor:pointer}
+#skinCenter #skinContrast{display:block;min-height:20px;color:var(--ink-dim);font-variant-numeric:tabular-nums}
+#skinCenter #skinContrast[data-low=true]{color:var(--warn,currentColor);font-weight:600}
+#skinCenter .hint{margin-block:6px 12px;line-height:1.55;overflow-wrap:anywhere}
+#skinOrder{padding:0;list-style:none;counter-reset:item;display:grid;margin:6px 0 2px}
+#skinOrder>li{display:flex;align-items:center;gap:6px;min-height:41px;padding:4px 0;border-bottom:1px solid var(--hair,var(--line));counter-increment:item}
+#skinOrder>li::before{content:counter(item,decimal-leading-zero);font-variant-numeric:tabular-nums;opacity:.72;font-size:.82em;min-width:24px}
+#skinOrder>li>span{flex:1;overflow-wrap:anywhere}
+#skinCenter #skinOrder button{min-width:35px;min-height:32px;padding:3px;line-height:1.1;font-size:17px}
+#skinOrder [aria-disabled=true]{opacity:.24;cursor:default}
+#skinCenter #skinExchange{margin:16px 0 0}
+#skinCenter #skinCopy{width:100%;margin:10px 0;display:block;box-sizing:border-box}
+#skinCenter #skinImageBox{width:100%;margin:0 auto;border:1px solid var(--line);box-sizing:border-box;background:var(--panel-alt);scrollbar-width:thin;scrollbar-gutter:stable;overscroll-behavior:contain}
+#skinImageBox[aria-busy=true]{opacity:.72}
+#skinCenter button:focus-visible,#skinCenter input:focus-visible,#skinCenter select:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+#skinCenter input[aria-invalid=true]{border-color:var(--warn,currentColor)}
+@container skin-workshop (min-width:780px){
+  #skinCenter #skinBench{grid-template-columns:minmax(320px,.8fr) minmax(0,1.1fr);gap:24px}
+  #skinImageBox{position:sticky;top:10px;max-height:min(740px,72vh)}
+  #skinUndo{margin-left:auto}
+}
+@container skin-workshop (max-width:779px){
+  #skinCenter #skinImageBox{grid-row:1;max-height:42vh}
+  #skinCenter #skinOptions{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  #skinCenter #skinOptions button{min-height:66px;padding:9px 10px}
+  #skinOrder>li{min-height:44px}
+  #skinCenter #skinOrder button{min-width:41px;min-height:38px}
+}
+
+
+:root[data-if-dashboard]{--ip-base:var(--ip-dark-base);--ip-plate:var(--ip-dark-surface);--ip-ink:var(--ip-dark-ink);--ip-muted:var(--ip-dark-muted);--ip-accent:var(--ip-dark-accent);--ip-radius:11px;--ip-gap:15px}
+:root[data-if-dashboard][data-theme=light]{--ip-base:var(--ip-light-base);--ip-plate:var(--ip-light-surface);--ip-ink:var(--ip-light-ink);--ip-muted:var(--ip-light-muted);--ip-accent:var(--ip-light-accent)}
+:root[data-if-corners=square]{--ip-radius:0}
+:root[data-if-corners=cut]{--ip-radius:3px}
+:root[data-if-density=compact]{--ip-gap:9px}
+:root[data-if-density=airy]{--ip-gap:22px}
+:root[data-if-dashboard] body{background:var(--ip-base)}
+:root[data-if-dashboard] .shell{
+  --bg-top:var(--ip-base);--bg-bot:var(--ip-base);--panel:var(--ip-plate);--panel-alt:color-mix(in srgb,var(--ip-plate) 62%,var(--ip-base));--field:var(--ip-base);
+  --ink:var(--ip-ink);--ink-dim:var(--ip-muted);--ink-faint:var(--ip-muted);--gold:var(--ip-accent);--gold-bright:var(--ip-accent);--gold-dim:color-mix(in srgb,var(--ip-accent) 70%,var(--ip-base));
+  --line:color-mix(in srgb,var(--ip-accent) 30%,var(--ip-plate));--hair:color-mix(in srgb,var(--ip-muted) 26%,var(--ip-plate));--btn-ink:var(--ip-base);--glow:transparent;
+  color:var(--ip-ink);background:var(--ip-base)
+}
+:root[data-if-dashboard] .content{min-width:0}
+:root[data-if-dashboard] .content>.on[data-view=overview]>.pagehead,
+:root[data-if-dashboard] .opsColumns:empty{display:none}
+:root[data-if-dashboard] .content>[data-view=overview]>.opsColumns{margin:0}
+:root[data-if-dashboard] .ifCommandDeck{padding-block:12px var(--ip-gap);margin-bottom:8px;container:deck / inline-size}
+:root[data-if-dashboard] .ifDeckTop{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-block:12px 17px;border-bottom:1px solid var(--line);margin-bottom:var(--ip-gap)}
+:root[data-if-dashboard] .ifDeckLabel{display:grid;gap:3px}
+:root[data-if-dashboard] .ifDeckLabel strong{font-size:clamp(21px,2vw,29px);font-weight:630;letter-spacing:.028em}
+:root[data-if-dashboard] .ifSector{font:600 11px/1.5 ui-monospace,monospace;color:var(--gold);letter-spacing:.11em}
+:root[data-if-dashboard] :is(#ifConfigure,.ifDeckJumps a){min-width:0;color:var(--ink);display:flex;align-items:center;gap:9px;text-decoration:none;font-size:14px;background:var(--field);border-radius:var(--ip-radius);border:1px solid var(--line);padding:9px 13px}
+:root[data-if-dashboard] :is(#ifConfigure,.ifDeckJumps a):hover{border-color:var(--gold);color:var(--gold-bright)}
+:root[data-if-dashboard] :is(#ifConfigure,.ifDeckJumps a, #nav a):focus-visible{outline:2px solid var(--gold);outline-offset:-3px}
+:root[data-if-dashboard] :is(.ifDataGrid,.ifDeckGrid){display:grid;min-width:0;gap:var(--ip-gap);align-items:start}
+:root[data-if-dashboard] .ifDeckPart,:root[data-if-dashboard] .ifDataGrid>*{min-width:0;max-width:100%}
+:root[data-if-dashboard] .ifDeckPart>*, :root[data-if-dashboard] .ifDataGrid>.panel{
+  border-radius:var(--ip-radius);margin:0;min-width:0;padding:clamp(13px,1.4vw,21px);
+  border:1px solid var(--hair);background:var(--panel);box-shadow:none;overflow-wrap:anywhere
+}
+:root[data-if-dashboard] .ifDeckPart>.opsEquipment{position:static}
+:root[data-if-dashboard] .ifDeckPart [class^=c]:is(i.c1,i.c2),:root[data-if-dashboard] .ifDataGrid :is(i.c1,i.c2){display:none}
+:root[data-if-dashboard] .ifDeckJumps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,134px),1fr));gap:9px;margin-top:12px}
+:root[data-if-dashboard] #ifCommandDeck #ovTiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:9px}
+:root[data-if-dashboard] #ifCommandDeck #ovTiles .stat{background:var(--field);border:1px solid var(--hair);padding:13px 14px;min-width:0;white-space:normal;border-radius:var(--ip-radius)}
+:root[data-if-dashboard] #ifCommandDeck #ovTiles .stat:hover{border-color:var(--gold)}
+:root[data-if-dashboard] #ifCommandDeck .ifDeckPart[data-unit=activity]{grid-column:1/-1}
+:root[data-if-dashboard] .ifDataGrid>.panel{border-top:2px solid var(--line);transition:border-color .2s}
+:root[data-if-dashboard] .ifDataGrid>.panel:focus-within{border-color:var(--gold)}
+:root[data-if-dashboard] .ifDataGrid .scroll{overflow:auto;max-width:100%}
+:root[data-if-dashboard] .ifDataGrid .ptitle{flex-wrap:wrap}
+:root[data-if-dashboard] .ifDataGrid :is(.hint,.ptitle){overflow-wrap:anywhere;min-width:0}
+@container deck (min-width:760px){
+ :root[data-if-dashboard=columns] .ifDeckGrid,:root[data-if-dashboard=focus] .ifDeckGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ :root[data-if-dashboard=focus] .ifDeckGrid>.ifDeckPart:first-child{grid-column:1/-1}
+ :root[data-if-dashboard=columns] .ifDeckGrid>.ifDeckPart[data-unit=shortcuts]{grid-column:1/-1}
+}
+@media(min-width:1240px){
+ :root[data-if-dashboard=columns] .ifDataGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:960px){
+ :root[data-if-nav=rail] .shell{display:grid;grid-template-columns:201px minmax(0,1fr);grid-template-rows:auto 1fr;min-height:100vh;align-items:start}
+ :root[data-if-nav=rail] #opsHeader{grid-column:1/-1}
+ :root[data-if-nav=rail] #navRail{display:block;grid-column:1;position:sticky;top:0;max-width:none;padding:0;background:var(--panel);max-height:100vh}
+ :root[data-if-nav=rail] #navRail :is(#sectionSpark,#navToggle){display:none}
+ :root[data-if-nav=rail] #nav{display:flex;flex-direction:column;position:sticky;top:0;width:100%;height:100vh;max-height:100vh;align-items:stretch;gap:4px;overflow:auto;padding:22px 11px;box-shadow:none;background:var(--panel);border-right:1px solid var(--line)}
+ :root[data-if-nav=rail] #nav a{display:flex;align-items:center;flex:0 0 auto;margin:0;gap:10px;justify-content:flex-start;height:auto;padding:12px;min-height:44px;border:1px solid transparent;border-left:2px solid transparent;border-radius:0 var(--ip-radius) var(--ip-radius) 0;color:var(--ink-dim);white-space:normal;line-height:1.45}
+ :root[data-if-nav=rail] #nav a.on,:root[data-if-nav=rail] #nav a[aria-current=page]{color:var(--gold-bright);background:var(--field);border-left-color:var(--gold)}
+ :root[data-if-nav=rail] #nav a:after,:root[data-if-nav=rail] #nav a:before{display:none}
+ :root[data-if-nav=rail] .shell>.content{grid-column:2;margin:0 auto;width:100%;max-width:1560px;padding-inline:clamp(20px,3vw,48px)}
+ :root[data-if-nav=top] .shell{display:block}
+ :root[data-if-nav=top] #nav{display:flex;flex-direction:row;align-items:center;flex-wrap:nowrap;overflow:auto;gap:5px;position:static;max-width:100%;height:auto;border:0;border-bottom:1px solid var(--line);padding:9px 14px;background:var(--panel)}
+ :root[data-if-nav=top] #nav .brand{display:none}
+ :root[data-if-nav=top] #nav a{height:auto;min-height:42px;border:0;border-bottom:2px solid transparent;flex:0 0 auto;white-space:nowrap;margin:0;padding:7px 11px}
+ :root[data-if-nav=top] #nav a.on{border-bottom-color:var(--gold)}
+ :root[data-if-nav=top] #nav .navfoot{padding:0;margin-left:auto;border:0;min-width:max-content}
+ :root[data-if-nav=top] .content{margin-inline:auto;max-width:1460px}
+}
+@media (prefers-reduced-motion:no-preference){
+ :root[data-if-motion=brief] .ifDeckPart{animation:ifDeckIn .24s ease both}
+ :root[data-if-motion=brief] .ifDeckPart:nth-child(2){animation-delay:.04s}
+ :root[data-if-motion=brief] .ifDeckPart:nth-child(3){animation-delay:.08s}
+}
+@keyframes ifDeckIn{from{opacity:.4;transform:translateY(5px)}to{opacity:1;transform:none}}
+:root[data-if-motion=none] .shell :is(.ifDeckPart,.ifDeckJumps a,.ifDataGrid>.panel,#nav a){animation:none;transition:none}
+
+#interfaceHub{scroll-margin-top:72px}
+:root[data-if-nav=rail] #nav{justify-content:flex-start}
+:root[data-if-dashboard] #ifCommandDeck #ovTiles .stat{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:6px;position:relative}
+:root[data-if-dashboard] #ifCommandDeck #ovTiles .stat::after{position:absolute;right:11px;top:10px}
+:root[data-if-dashboard] #ifCommandDeck #ovTiles .stat .v{text-align:left}
+:root[data-if-dashboard] .ifDeckGrid>.ifDeckPart:last-child:nth-child(even):not([data-unit=activity]){grid-column:1/-1}
+
+@media(min-width:960px){
+ :root[data-if-nav=rail] #orbit .orbitSpace{inset-inline:0;mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent)}
+}
+
+
+#interfaceHub{--if-edge:color-mix(in srgb,var(--ink) 17%,var(--panel));--if-tint:color-mix(in srgb,var(--gold) 9%,var(--field));padding:0;margin-block:0 16px;container:pack / inline-size;color:var(--ink);overflow:visible;isolation:isolate}
+#interfaceHub *{min-width:0;box-sizing:border-box;letter-spacing:normal}
+#interfaceHub [hidden]{display:none!important}
+#interfaceHub summary{list-style:none;cursor:pointer}
+#interfaceHub summary::-webkit-details-marker{display:none}
+#interfaceHub>summary{display:flex;gap:11px;align-items:center;padding:15px 19px;min-height:56px}
+#interfaceHub>summary:hover{background:var(--if-tint)}
+#interfaceHub>summary svg{flex:0 0 auto;color:var(--gold);width:25px;height:25px}
+#interfaceHub>summary svg:last-child{height:18px;width:18px}
+#interfaceHub[open]>summary svg:last-child{transform:rotate(180deg)}
+#interfaceHub strong{color:var(--ink);font-weight:620;font-size:15px;line-height:1.45}
+#interfaceHub .ifVersion{color:var(--gold-bright);font-size:11px;padding:0 6px;border:1px solid var(--gold-dim);border-radius:3px}
+#ifCurrent{flex:1;text-align:end;color:var(--ink-dim);font-size:12px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#interfaceHub .ifStage{border-top:1px solid var(--if-edge);padding:0 19px 20px}
+#interfaceHub #ifTabs{gap:8px;padding:13px 0}
+#interfaceHub #ifTabs button{border:0;border-bottom:2px solid transparent;background:transparent;min-height:38px;flex-shrink:0;border-radius:0}
+#interfaceHub #ifTabs button[aria-pressed=true]{color:var(--gold-bright);border-bottom-color:var(--gold);background:var(--if-tint)}
+#interfaceHub button,#interfaceHub input,#interfaceHub select,#interfaceHub textarea{font:inherit;font-size:13px;color:var(--ink);border:1px solid var(--if-edge);background:var(--field);box-shadow:none;border-radius:5px;min-height:36px;line-height:1.4;max-width:100%;padding:7px 10px;transition:background-color .14s,color .14s,border-color .14s}
+#interfaceHub button{height:auto;cursor:pointer;white-space:normal;overflow-wrap:anywhere;font-weight:520}
+#interfaceHub button:hover:not(:disabled),#interfaceHub button[aria-pressed=true]:not(:disabled){background:var(--if-tint);border-color:var(--gold);color:var(--gold-bright)}
+#interfaceHub button.ifMain{border-color:var(--gold-bright);background:var(--gold-bright);color:var(--btn-ink);font-weight:620}
+#interfaceHub button.ifBad{color:var(--stale)}
+#interfaceHub button:disabled{opacity:.52;cursor:not-allowed}
+#interfaceHub :is(button,summary,input,textarea,select):focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#interfaceHub input:not([type=checkbox]),#interfaceHub select{width:100%}
+#interfaceHub input[type=checkbox]{width:16px;height:16px;min-height:16px;accent-color:var(--gold);margin:0;flex:0 0 auto}
+#interfaceHub input[type=color]{padding:2px 4px;min-height:32px;cursor:pointer}
+#interfaceHub .ifLabel{display:grid;align-content:start;gap:5px;color:var(--ink-dim);font-size:12px}
+#interfaceHub .ifPalette{display:grid;gap:7px;grid-template-columns:repeat(5,minmax(0,1fr))}
+#interfaceHub .ifRow{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#interfaceHub .ifRow.between{justify-content:space-between}
+#interfaceHub .ifRow .ifLabel{flex:1 1 96px}
+#interfaceHub .ifGrid{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#interfaceHub .ifStack{display:flex;flex-direction:column;gap:12px;align-items:stretch}
+#interfaceHub .ifSub,#interfaceHub .ifHint{font-size:13px;color:var(--ink-dim);line-height:1.7;overflow-wrap:anywhere}
+#interfaceHub .ifSub{font-size:12px}
+#interfaceHub .ifStamp{font:600 11px/1.6 ui-monospace,monospace;color:var(--gold-bright);letter-spacing:.12em}
+#interfaceHub .ifPane,#interfaceHub .ifLesson{border:1px solid var(--if-edge);background:var(--panel);padding:15px;border-radius:6px}
+#interfaceHub .ifLesson{background:var(--field);padding:20px;display:grid;gap:7px}
+#interfaceHub .ifIntro{position:relative;isolation:isolate;overflow:hidden;padding:20px;border-inline-start:3px solid var(--gold);background:var(--panel-alt);display:grid;gap:10px}
+#interfaceHub .ifIntro strong{font-size:20px}
+#interfaceHub .ifIntro:after{content:"";position:absolute;z-index:-1;width:250px;height:250px;right:-90px;top:-70px;border-radius:50%;border:1px solid var(--if-edge);box-shadow:0 0 0 22px var(--if-tint),0 0 0 23px var(--if-edge),0 0 0 47px var(--if-tint),0 0 0 48px var(--if-edge);opacity:.53}
+#interfaceHub .ifScope{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#interfaceHub .ifOpt{display:flex;gap:7px;align-items:center;cursor:pointer;border:1px solid var(--if-edge);padding:7px 10px;border-radius:4px;font-size:13px;line-height:1.4}
+#interfaceHub .ifOpt:has(:checked){background:var(--if-tint);border-color:var(--gold-dim)}
+#ifFeedback:empty{display:none}
+#ifFeedback,#ifPrompt{margin-bottom:12px;padding:11px 14px;font-size:13px;line-height:1.6;background:var(--field);color:var(--ink);border-left:3px solid var(--gold);overflow-wrap:anywhere}
+#ifFeedback[data-fail=true]{border-color:var(--stale)}
+#ifPrompt{border:1px solid var(--gold);background:var(--if-tint);display:grid;gap:12px}
+#interfaceHub .ifWorkspace{display:grid;grid-template-columns:minmax(265px,.86fr) minmax(0,1.28fr);align-items:start;gap:19px}
+#interfaceHub .ifPage{position:sticky;top:12px;display:grid;gap:12px}
+#interfaceHub .ifTool{display:flex;align-items:center;flex-wrap:wrap;gap:7px;border-bottom:1px solid var(--if-edge);padding-bottom:10px}
+#interfaceHub .ifTool :is(button,select){width:auto}
+#interfaceHub .ifTool .ifMain{margin-left:auto}
+#interfaceHub .ifSection{border:1px solid var(--if-edge);background:var(--field);border-radius:5px;padding:0 13px}
+#interfaceHub .ifSection>summary{font-weight:600;color:var(--ink);padding:11px 0;line-height:1.45;font-size:14px}
+#interfaceHub .ifSection>summary:before{content:"＋";color:var(--gold-bright);display:inline-block;margin-right:8px}
+#interfaceHub .ifSection[open]>summary:before{content:"−"}
+#interfaceHub .ifSection>.ifStack{padding:0 0 14px}
+#interfaceHub .ifCode{display:block;resize:vertical;width:100%;font:12px/1.58 ui-monospace,Menlo,monospace;tab-size:2;min-height:245px;max-height:72vh;white-space:pre;overflow:auto}
+#interfaceHub .ifField{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--if-edge);padding:5px 0}
+#interfaceHub .ifField span{flex:1;font-size:13px;overflow-wrap:anywhere}
+#interfaceHub .ifField button{min-height:30px;padding:3px 9px}
+#interfaceHub .ifPaper{display:grid;align-items:start;gap:10px;grid-template-columns:1fr}
+#interfaceHub .ifPaper.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+#interfaceHub .ifPaper img{display:block;max-width:none;width:100%;height:auto;object-fit:contain}
+#interfaceHub .ifMount{background:var(--field);border:1px solid var(--if-edge);max-height:min(74vh,930px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-radius:3px}
+#interfaceHub .ifMount[data-zoom=true] img{width:1024px}
+#interfaceHub .ifMount[data-pending=true]{opacity:.64}
+#interfaceHub .ifMock{position:relative;display:grid;align-content:start;align-items:start;grid-template-columns:minmax(0,1fr);gap:12px;background:var(--if-base);color:var(--if-ink);padding:16px;line-height:1.55;min-height:290px;container:mock/inline-size;--size:9px;--radius:9px}
+#interfaceHub .ifMock[data-screen=phone]{max-width:360px;margin-inline:auto}
+#interfaceHub .ifMock[data-edges=cut]{--radius:3px}
+#interfaceHub .ifMock[data-edges=square]{--radius:0px}
+#interfaceHub .ifMock[data-density=airy]{--size:14px}
+#interfaceHub .ifMock[data-density=compact]{--size:6px}
+#interfaceHub .ifMockTitle{display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:space-between;padding-bottom:10px;border-bottom:1px solid color-mix(in srgb,var(--if-gold) 50%,transparent)}
+#interfaceHub .ifMockTitle strong{color:var(--if-ink);font-size:19px}
+#interfaceHub .ifMockTitle span{font-size:12px;color:var(--if-sub)}
+#interfaceHub .ifMockTile{display:grid;gap:var(--size);padding:calc(var(--size) + 4px);font-size:13px;background:var(--if-panel);border-radius:var(--radius);overflow-wrap:anywhere;border:1px solid color-mix(in srgb,var(--if-sub) 29%,transparent)}
+#interfaceHub .ifMockTile b{display:block;font-size:14px;color:var(--if-gold);font-weight:600}
+#interfaceHub .ifMockNav{display:flex;flex-wrap:wrap;gap:4px;color:var(--if-sub);font-size:12px}
+#interfaceHub .ifMockNav span{padding:3px 6px;overflow-wrap:anywhere}
+#interfaceHub .ifMockNav span[data-active=true]{color:var(--if-gold);background:var(--if-panel);border-left:2px solid var(--if-gold)}
+#interfaceHub .ifMockGrid,#interfaceHub .ifMockRows{display:grid;align-items:start;gap:var(--size)}
+#interfaceHub .ifMockRows .ifMockLine{padding-block:4px;border-top:1px solid color-mix(in srgb,var(--if-sub) 25%,transparent)}
+#interfaceHub .ifMockLine{display:flex;flex-wrap:wrap;align-items:center;gap:7px 10px;justify-content:space-between}
+#interfaceHub .ifMockLine span:last-child{color:var(--if-sub)}
+#interfaceHub .ifMockQuick{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,88px),1fr));gap:5px}
+#interfaceHub .ifMockQuick span{padding:6px 8px;color:var(--if-ink);background:var(--if-base);border-radius:var(--radius)}
+#interfaceHub .ifMockGrid.ledger{gap:0}
+#interfaceHub .ifMockGrid.ledger .ifMockTile{background:none;border-width:0 0 1px;border-radius:0;padding-inline:3px}
+#interfaceHub .ifPage select:not(#ifLocale):not(#ifCase){width:auto;max-width:100%}
+@container mock (min-width:480px){
+ #interfaceHub .ifMock[data-nav=rail] .ifMockNav{display:grid;grid-area:2 / 1;inline-size:96px}
+ #interfaceHub .ifMock[data-nav=rail] .ifMockGrid{grid-area:2 / 1;margin-left:106px}
+ #interfaceHub .ifMockGrid:is(.split,.columns,.focus){grid-template-columns:repeat(2,minmax(0,1fr))}
+ #interfaceHub .ifMockGrid.focus>.ifMockTile:first-child,#interfaceHub .ifMockGrid.focus>.ifMockTile:nth-child(even):last-child,
+ #interfaceHub .ifMockGrid.columns>.ifMockTile[data-unit=shortcuts],#interfaceHub .ifMockGrid.split>.ifMockTile:is([data-unit=results],[data-unit=editor],[data-unit=items]){grid-column:1/-1}
+}
+#interfaceHub .ifMobile{display:none}
+#interfaceHub .ifPage>.ifRow:first-child>.ifRow{flex:1}
+#interfaceHub .ifEditFields{display:grid;gap:9px}
+#interfaceHub .ifInfo{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;color:var(--ink-dim);font-size:12px}
+#interfaceHub .ifInfo code{background:var(--if-tint);font-size:12px;color:var(--gold-bright);padding:3px 6px;border-radius:4px}
+#interfaceHub #ifFields,#interfaceHub #ifStats{background:var(--panel)}
+#interfaceHub .ifPage,#interfaceHub #ifForm,#interfaceHub .ifSection,#interfaceHub #ifFeedback{scroll-margin-top:83px}
+#interfaceHub .ifMount:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+@container pack (max-width:760px){
+ #interfaceHub .ifMobile{display:inline-flex;align-items:center;justify-content:center}
+ #interfaceHub .ifPage>.ifRow:first-child>.ifRow{flex-basis:70%}
+ #interfaceHub .ifPage>.ifRow:first-child{align-items:flex-end}
+ #interfaceHub .ifField button{min-width:36px;min-height:36px}
+ #interfaceHub .ifWorkspace{grid-template-columns:1fr}
+ #interfaceHub .ifPage{position:relative;top:auto}
+ #interfaceHub .ifPaper.pair{grid-template-columns:1fr}
+ #interfaceHub .ifStage{padding:0 12px 14px}
+ #interfaceHub>summary{padding:12px;gap:6px}
+ #interfaceHub .ifTool .ifMain{margin-left:0}
+ #interfaceHub .ifGrid{grid-template-columns:1fr}
+ #interfaceHub #ifTabs{gap:4px}
+ #interfaceHub #ifTabs button{padding:5px 8px}
+ #interfaceHub .ifPane{padding:11px}
+ #interfaceHub .ifPalette{grid-template-columns:repeat(auto-fit,minmax(60px,1fr))}
+}
+@media(prefers-reduced-motion:reduce){#interfaceHub *{transition:none!important;animation:none!important}}
+
+#interfaceHub .ifChoices{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(100%,198px),1fr));max-height:20rem;overflow:auto;padding:3px;scroll-padding:6px;overscroll-behavior:contain}
+#interfaceHub .ifChoice{display:flex;align-items:center;cursor:pointer;gap:9px;min-height:46px;border:1px solid var(--if-edge);border-radius:4px;padding:8px 10px;background:var(--panel);font-size:13px;line-height:1.45}
+#interfaceHub .ifChoice span{flex:1;color:var(--ink);overflow-wrap:anywhere}
+#interfaceHub .ifChoice small,#ifCountCards{font-size:12px;color:var(--ink-dim)}
+#interfaceHub .ifChoice:has(input:checked){border-color:var(--gold);background:var(--if-tint)}
+#interfaceHub .ifChoice:has(input:disabled){opacity:.68;cursor:default}
+#interfaceHub .ifPicked{display:flex;flex-wrap:wrap;gap:4px;max-height:8rem;overflow:auto;padding:2px}
+#interfaceHub .ifPicked:empty{display:none}
+#interfaceHub .ifPicked button{background:var(--if-tint);border-color:var(--if-edge);font-size:12px;padding:4px 8px}
+#interfaceHub #ifCreateCards{margin-inline-start:auto;min-height:40px}
+#interfaceHub #ifChooseCards .ifRow button{width:auto}
+#interfaceHub #ifChooseCards .ifRow .ifLabel{flex-basis:140px}
+#interfaceHub .ifChooserBody{display:grid;gap:14px;align-items:start;grid-template-columns:minmax(0,1fr)}
+#interfaceHub .ifMini{background:var(--panel);border:1px solid var(--if-edge);padding:0 12px;border-radius:5px}
+#interfaceHub .ifMini>summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:12px 0;color:var(--ink-dim);font-size:12px}
+#interfaceHub .ifMini>summary:before{content:"＋"}
+#interfaceHub .ifMini[open]>summary:before{content:"−"}
+#interfaceHub .ifMini>summary strong{color:var(--gold-bright);margin-inline-start:auto;font-size:14px}
+#interfaceHub .ifMini>.ifSub{padding:10px 0;display:block;font-size:12px;line-height:1.55}
+#interfaceHub .ifMiniArt{max-height:315px;overflow:auto;scrollbar-width:thin}
+#interfaceHub .ifMiniArt[aria-busy=true]{min-height:150px;background:var(--field)}
+#interfaceHub .ifMiniArt img{width:100%;display:block;border-radius:3px}
+#interfaceHub #ifChooseCards{container-type:inline-size}
+#interfaceHub .ifChoice:has(input:focus-visible){outline:2px solid var(--gold);outline-offset:-2px}
+@container (max-width:520px){
+  #interfaceHub .ifChoices{grid-template-columns:repeat(2,minmax(0,1fr));max-height:min(19.5rem,43svh);overscroll-behavior:auto}
+  #interfaceHub .ifChoice{gap:6px;padding:7px 6px}
+  #interfaceHub .ifChoice small{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+  #interfaceHub #ifChooseCards .ifRow .ifLabel{flex-basis:105px}
+  #interfaceHub #ifChooseCards[lang=en] .ifRow .ifLabel{flex-basis:152px}
+  #interfaceHub .ifPicked{flex-wrap:nowrap;overflow:auto}
+  #interfaceHub .ifPicked button{flex:none;min-height:36px}
+  #interfaceHub #ifCountCards{flex:1 1 105px;line-height:1.6}
+  #interfaceHub #ifChooseCards .ifRow button{min-height:38px}
+}
+@container (max-width:216px){
+  #interfaceHub .ifChoices{grid-template-columns:minmax(0,1fr)}
+}
+@container (min-width:730px){
+  #interfaceHub .ifChooserBody{grid-template-columns:minmax(0,1.17fr) minmax(0,1fr)}
+  #interfaceHub .ifChoices{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+#resourceCenter,#projectLinks{min-width:0;overflow-wrap:anywhere}
+#resourceCenter[hidden],#resourceCenter [hidden]{display:none!important}
+#resourceCenter summary{cursor:pointer;line-height:1.55;color:var(--ink)}
+#resourceCenter>summary{padding:3px 0}
+#rcSummary{margin-inline-start:12px;color:var(--ink-dim);font-size:13px;white-space:nowrap}
+#resourceCenter .rcRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:10px 0}
+#resourceCenter button,#resourceCenter select{min-height:34px;max-width:100%}
+#resourceCenter select{width:auto;font-size:14px}
+#resourceCenter .rcBox{border-inline-start:2px solid var(--gold,var(--ink-dim));padding:9px 15px;background:var(--soft,rgba(127,147,171,.08));max-width:840px}
+#rcName,#rcHash{font:13px/1.6 ui-monospace,monospace;white-space:normal;overflow-wrap:anywhere;color:var(--ink);user-select:all}
+#rcName{font-size:14px}#rcVersion,#rcDetails{font-size:13px}
+#rcRelease{color:var(--cyan,var(--ink));font-size:14px;text-underline-offset:4px}
+#rcUrl{display:block;width:100%;margin-bottom:12px}
+#rcResult:empty,#rcState:empty{display:none}
+#resourceCenter summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+#projectLinks .resourceLine{display:grid;grid-template-columns:minmax(144px,28%) minmax(0,1fr);gap:4px 22px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+#projectLinks .resourceLine:last-child{border:0}
+#projectLinks .resourceLine .hint{margin:3px 0 0;line-height:1.55}
+#projectLinks .resourceLine .srclink{min-width:0;margin:0}
+@media(max-width:720px){#projectLinks .resourceLine{grid-template-columns:minmax(0,1fr);gap:8px}#resourceCenter .rcBox{padding-inline:10px}#resourceCenter button,#resourceCenter select{min-height:39px}}
+
+#sourceTrace{border-block:1px solid var(--line);margin-block:16px;min-width:0;font-size:14px}
+#sourceTrace[hidden]{display:none!important}
+#sourceTrace summary{padding:12px 0;cursor:pointer;color:var(--ink);line-height:1.5}
+#sourceTrace summary span{color:var(--ink-dim);margin-left:12px;font-size:13px;overflow-wrap:anywhere}
+#sourceTrace .sourceToolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#sourceTrace .sourceToolbar .fsel{min-height:34px;width:auto;max-width:100%;font-size:14px}
+#sourceTrace .sourceGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));margin:14px 0;gap:1px;background:var(--hair,var(--line));border:1px solid var(--hair,var(--line))}
+#sourceTrace .sourceRoute{background:var(--panel);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 14px;line-height:1.4}
+#sourceTrace .sourceRoute span{color:var(--ink-dim);font-size:13px;grid-column:1/-1;grid-row:2;overflow-wrap:anywhere}
+#sourceTrace .sourceRoute small{font-size:12px;color:var(--ink-dim)}
+#sourceTrace .sourceRoute small[data-attention=yes]{font-weight:700;color:var(--warn,var(--ink))}
+#sourceTrace .hint{margin:0;overflow-wrap:anywhere}
+#sourceTrace .sourceBody{padding:0 0 14px}
+#sourceTrace summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+
 </style>
 </head>
 <body>
@@ -569,6 +934,7 @@
     <div class="ptitle fresh-title"><h3>数据新鲜度</h3><div class="fresh-actions"><button id="crawlRiven">拉紫卡 WM 现价</button><button id="crawlWm">抓价格排行</button><button id="pull">从源头重抓</button><button class="primary" id="refresh">刷新社区快照</button></div></div>
     <details class="adv tip"><summary>四个按钮分别做什么</summary><div class="hint"><span data-i18n-text="panel.compact.refresh_community">刷新社区快照：只采用比本地更新的数据。社区地址可在设置中修改。</span><br><span data-i18n-text="panel.compact.refresh_source">从源头重抓：用 FlareSolverr 读取 Wiki；失败时尝试社区快照。</span><br><span data-i18n-text="panel.compact.refresh_market">紫卡现价需手动拉取。两类抓取共用 warframe.market 额度，聊天里的市场查询可能变慢。</span><br><span data-i18n-text="panel.compact.refresh_cooldown">重抓间隔：价格排行 30 分钟，紫卡现价 10 分钟。自动抓取、失败和取消也计入；受限时会显示原因。</span></div></details>
     <div id="refreshResult" class="result"></div>
+    <details id="sourceTrace" hidden data-raw></details>
     <div class="scroll"><table id="freshTable">
       <thead><tr><th>数据</th><th>状态</th><th>快照时间</th><th>用于</th><th>说明</th></tr></thead>
       <tbody id="fresh"></tbody>
@@ -674,6 +1040,81 @@
 <!-- ============ 外观 ============ -->
 <section data-view="appearance">
   <div class="pagehead"><h2>外观</h2><span class="desc" data-i18n-text="panel.compact.appearance">保存后立即用于新卡片。</span></div>
+<details id="interfaceHub" class="panel" data-raw>
+  <summary>
+    <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45">
+      <path d="M16 2 30 10 16 18 2 10Z M3 16 16 24 29 16 M3 22 16 30 29 22"/>
+      <path d="m16 7 5 3-5 3-5-3Z" fill="currentColor"/>
+    </svg>
+    <strong id="ifTitle"></strong><span class="ifVersion">v2</span>
+    <span id="ifCurrent"></span>
+    <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 7 6 6 6-6"/></svg>
+  </summary>
+  <div class="ifStage">
+    <div id="ifTabs" class="ifRow"></div>
+    <div id="ifFeedback" role="status" aria-live="polite" tabindex="-1"></div>
+    <div id="ifPrompt" hidden role="group"></div>
+    <div id="ifBody"></div>
+    <input id="ifArchive" type="file" accept=".zip,application/zip" hidden>
+    <input id="ifMark" type="file" accept=".png,image/png" hidden>
+  </div>
+</details>
+
+<details id="skinCenter" class="panel" data-raw>
+  <summary><span id="skinTitle">卡片皮肤</span><span id="skinCurrent"></span></summary>
+  <div id="skinInner">
+    <div id="skinOptions" role="group"></div>
+    <div class="skinStrip skinNav">
+      <select id="skinSample" class="fsel" aria-label="预览内容"></select>
+      <button type="button" class="sm" id="skinPreview"></button>
+      <button type="button" class="sm" id="skinImport"></button>
+      <button type="button" class="sm" id="skinRollback"></button>
+      <button type="button" class="sm danger" id="skinRemove"></button>
+      <button type="button" class="sm" id="skinUndo"></button>
+      <button type="button" class="sm primary" id="skinApply"></button>
+      <input hidden type="file" accept=".zip,application/zip" id="skinFile">
+    </div>
+    <div id="skinResult" class="hint" role="status" aria-live="polite"></div>
+    <div id="skinBench">
+      <div id="skinControls">
+        <section id="skinEditor" hidden>
+          <div class="skinHeading"><strong id="skinColorsLabel"></strong>
+            <select id="skinPreset" class="fsel" aria-labelledby="skinColorsLabel"></select>
+          </div>
+          <div id="skinPalette" class="skinStrip"></div>
+          <span id="skinContrast" class="hint"></span>
+          <div class="skinGrid">
+            <label><span id="skinDensityLabel"></span><select id="skinDensity" class="fsel"></select></label>
+            <label><span id="skinTailLabel"></span><select id="skinTail" class="fsel"></select></label>
+          </div>
+          <div class="skinGrid">
+            <label><span id="skinSigLabel"></span><input type="text" id="skinSignature" class="fsel" autocomplete="off" maxlength="16"></label>
+            <label class="skinCheck"><input type="checkbox" id="skinBadge"><span id="skinBadgeLabel"></span></label>
+          </div>
+          <p id="skinMediaHint" class="hint"></p>
+          <div class="skinHeading"><strong id="skinOrderLabel"></strong><button id="skinOrderReset" class="sm" type="button"></button></div>
+          <ol id="skinOrder" aria-labelledby="skinOrderLabel"></ol>
+        </section>
+        <section id="skinExchange">
+          <strong id="skinExchangeLabel"></strong>
+          <p class="hint" id="skinShareHint"></p>
+          <label class="skinCheck" id="skinSignField"><input type="checkbox" id="skinSigned"><span id="skinSignedLabel"></span></label>
+          <div class="skinStrip">
+            <button type="button" class="sm" id="skinRecipeImport"></button>
+            <button type="button" class="sm" id="skinJson"></button>
+            <button type="button" class="sm" id="skinZip"></button>
+            <input hidden type="file" accept=".zip,.json,application/zip,application/json" id="skinRecipe">
+          </div>
+          <textarea id="skinCopy" class="fsel" rows="5" hidden readonly></textarea>
+        </section>
+      </div>
+      <div id="skinImageBox" hidden>
+        <button type="button" id="skinZoom" aria-pressed="false"><img id="skinImage" alt=""></button>
+      </div>
+    </div>
+  </div>
+</details>
+
   <section class="panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>配色</h3><span class="ext"></span></div>
     <ol class="guide">
@@ -802,7 +1243,7 @@
   <div class="crossNote" id="visionCross" hidden></div>
   <section class="panel" id="vSummary"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>状态与提醒</h3><span class="ext"></span><button class="sm" id="vSumRefresh">重新读取</button></div>
-    <div class="hint vnote">模型建议：优先使用千问（Qwen）小型视觉模型；紫卡窄读和配卡文字定位可搭配千问 OCR。模型只负责识图，词条校验、等级核对和分析由插件完成。</div>
+    <div class="hint vnote">模型建议：优先使用千问小型视觉模型；紫卡窄读和配卡文字定位可搭配千问 OCR。模型只负责识图，词条校验、等级核对和分析由插件完成。</div>
     <div id="vSumBody"><div class="hint">读取中…</div></div>
   </section>
   <details class="panel grp vtask" id="vRiven" data-vtask="riven" data-required-commands="analysis" open><i class="c1"></i><i class="c2"></i>
@@ -872,6 +1313,33 @@
     <p class="hint" id="languageAssetsHelp" data-raw></p>
     <div id="languageAssetsList" data-raw></div>
   </section>
+  <details class="panel" id="resourceCenter" hidden data-raw>
+    <summary><strong id="rcTitle"></strong><span id="rcSummary"></span></summary>
+    <p id="rcHint" class="hint"></p>
+    <div class="rcRow">
+      <select id="rcSelect" class="fsel"></select>
+      <span id="rcVersion"></span>
+      <button type="button" class="sm" id="rcRefresh"></button>
+    </div>
+    <div class="rcBox">
+      <code id="rcName"></code>
+      <div class="rcRow">
+        <a id="rcRelease"></a>
+        <button type="button" class="sm" id="rcCopy"></button>
+      </div>
+      <input type="text" readonly hidden id="rcUrl" class="linkbox">
+      <details><summary id="rcDetails"></summary><code id="rcHash"></code></details>
+    </div>
+    <div class="rcRow">
+      <button type="button" class="sm" id="rcFetch"></button>
+      <button type="button" class="sm" id="rcFile"></button>
+      <input type="file" id="rcInput" accept=".zip,application/zip" hidden>
+      <button type="button" class="sm primary" id="rcApply" hidden></button>
+      <button type="button" class="sm" id="rcClear" hidden></button>
+    </div>
+    <div id="rcState" class="hint" role="status"></div>
+    <div id="rcResult" class="hint" role="status" aria-live="polite"></div>
+  </details>
   <section class="panel" id="maint-deps"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>Python 依赖</h3><span class="ext"></span></div>
     <div class="scroll"><table class="cards">
@@ -904,6 +1372,7 @@
     <div class="ptitle"><h3>插件与运行环境</h3><span class="ext"></span></div>
     <div class="scroll"><table><tbody id="aboutInfo"></tbody></table></div>
   </section>
+  <section id="projectLinks" class="panel"></section>
   <section class="panel"><i class="c1"></i><i class="c2"></i>
     <div class="ptitle"><h3>数据版本</h3><span class="ext"></span></div>
     <div class="scroll"><table><tbody id="aboutData"></tbody></table></div>
@@ -1173,7 +1642,7 @@
       ["word.advanced_controls", "详细自定义", "Advanced controls"],
       ["word.status_notices", "状态与提醒", "Status & notices"],
       ["word.read_again", "重新读取", "Read again"],
-      ["word.try_a_small_qwen_vision_model_first_qwen_ocr_can_help_with_individual_riven_lines_and_locating_loadout_text_the_plugin_validates_stats_and_ranks_and_performs_the_analysis", "模型建议：优先使用千问（Qwen）小型视觉模型；紫卡窄读和配卡文字定位可搭配千问 OCR。模型只负责识图，词条校验、等级核对和分析由插件完成。", "Try a small Qwen vision model first. Qwen OCR can help with individual Riven lines and locating loadout text. The plugin validates stats and ranks and performs the analysis."],
+      ["word.try_a_small_qwen_vision_model_first_qwen_ocr_can_help_with_individual_riven_lines_and_locating_loadout_text_the_plugin_validates_stats_and_ranks_and_performs_the_analysis", "模型建议：优先使用千问小型视觉模型；紫卡窄读和配卡文字定位可搭配千问 OCR。模型只负责识图，词条校验、等级核对和分析由插件完成。", "Try a small Qwen vision model first. Qwen OCR can help with individual Riven lines and locating loadout text. The plugin validates stats and ranks and performs the analysis."],
       ["word.loading", "读取中…", "Loading…"],
       ["word.riven_reading", "紫卡识别", "Riven reading"],
       ["word.read_the_official_weapon_or_modular_part_name_on_the_first_line_the_latin_riven_affix_after_the_name_is_separate", "紫卡读卡面首行的官方武器名或模块部件名；名称后面的拉丁部分是紫卡词缀，不计入武器名。", "Read the official weapon or modular part name on the first line. The Latin Riven affix after the name is separate."],
@@ -1377,7 +1846,7 @@
       ["word.expired_3", "（已过期）", "(expired)"],
       ["word.subscription_id", "订阅 ID", "Subscription ID"],
       ["word.de_official_api", "DE 官方直连", "DE official API"],
-      ["word.english", "英文（English）", "English"],
+      ["word.english", "英文", "English"],
       ["word.follow_the_astrbot_system_time_zone", "跟随 AstrBot 系统时区", "Follow the AstrBot system time zone"],
       ["word.image_cards", "图片卡片", "Image cards"],
       ["word.images_for_long_replies", "长内容才转图片", "Images for long replies"],
@@ -1733,9 +2202,9 @@
       ["word.download_set_up_local_ocr", "下载并部署本地 OCR", "Download & set up local OCR"],
       ["word.fill_suggested_paths_draft", "填入推荐路径（不保存）", "Fill suggested paths (draft)"],
       ["word.refresh_setup_status", "刷新部署状态", "Refresh setup status"],
-      ["word.complete_local_read_accepted", "本地识别完整（accepted）", "Complete local read (accepted)"],
-      ["word.partial_read_verify_manually_partial", "部分识别，需要核对（partial）", "Partial read; verify manually (partial)"],
-      ["word.read_not_accepted_verify_manually_rejected", "未采信，需要核对（rejected）", "Read not accepted; verify manually (rejected)"],
+      ["word.complete_local_read_accepted", "本地识别完整", "Complete local read (accepted)"],
+      ["word.partial_read_verify_manually_partial", "部分识别，需要核对", "Partial read; verify manually (partial)"],
+      ["word.read_not_accepted_verify_manually_rejected", "未采信，需要核对", "Read not accepted; verify manually (rejected)"],
       ["word.local_ocr_is_off_or_settings_changed_during_the_read_save_check_and_enable_ocr_before_retrying", "本地 OCR 未启用，或识别期间配置已变化：按「保存→检查→启用」完成配置后再试。", "Local OCR is off or settings changed during the read. Save, check and enable OCR before retrying."],
       ["word.the_saved_settings_have_not_passed_the_check_check_them_and_confirm_activation", "已保存配置还没有检查通过：先检查，再确认启用。", "The saved settings have not passed the check. Check them and confirm activation."],
       ["word.local_ocr_is_busy_with_another_image_try_again_later", "本地 OCR 正忙（同一时刻只运行一张图）：稍后再点试识别，页面不会自动重试。", "Local OCR is busy with another image. Try again later."],
@@ -1799,12 +2268,12 @@
       ["word.save_and_check_your_settings_even_when_the_model_files_already_exist", "（目录里已有模型文件，仍需你主动保存、检查并启用。）", "(Save and check your settings even when the model files already exist.)"],
       ["word.engine", "引擎", "Engine"],
       ["word.runtime_python_interpreter", "运行环境（Python 解释器）", "Runtime (Python interpreter)"],
-      ["word.e_g_astrbot_data_plugin_data_astrbot_plugin_warframe_sdjkbot_riven_ocr_runtime_bin_python", "例：/AstrBot/data/plugin_data/astrbot_plugin_warframe_sdjkbot/riven-ocr/runtime/bin/python", "e.g. /AstrBot/data/plugin_data/astrbot_plugin_warframe_sdjkbot/riven-ocr/runtime/bin/python"],
-      ["word.e_g_astrbot_data_plugin_data_astrbot_plugin_warframe_sdjkbot_riven_ocr_models", "例：/AstrBot/data/plugin_data/astrbot_plugin_warframe_sdjkbot/riven-ocr/models", "e.g. /AstrBot/data/plugin_data/astrbot_plugin_warframe_sdjkbot/riven-ocr/models"],
+      ["word.ocr_example_runtime_bin_python", "例：/AstrBot/data/plugin_data/astrbot_plugin_warframe_sdjkbot/riven-ocr/runtime/bin/python", "e.g. /AstrBot/data/plugin_data/astrbot_plugin_warframe_sdjkbot/riven-ocr/runtime/bin/python"],
+      ["word.ocr_example_models", "例：/AstrBot/data/plugin_data/astrbot_plugin_warframe_sdjkbot/riven-ocr/models", "e.g. /AstrBot/data/plugin_data/astrbot_plugin_warframe_sdjkbot/riven-ocr/models"],
       ["word.use_absolute_paths_astrbot_can_access_for_containers_use_paths_inside_the_container", "路径填 AstrBot 实际运行环境里能看到的绝对路径：容器部署填容器内的挂载路径，不是宿主机路径。", "Use absolute paths AstrBot can access. For containers, use paths inside the container."],
       ["word.keep_the_environment_and_models_in_a_persistent_location_such_as_plugin_data_plugin_updates_replace_the_source_directory", "环境与模型放在插件数据目录等持久位置，不要放进插件源码目录（插件更新会整体替换）。插件不会搬移或删除你的文件。", "Keep the environment and models in a persistent location such as plugin data. Plugin updates replace the source directory."],
       ["word.reports_issues_and_stops_on_missing_files_version_mismatch_resource_limits_timeout_or_incomplete_reading_disabling_local_ocr_preserves_cloud_channel_settings", "未配置、缺文件、版本不符、资源不足、超时或识别不完整时提示并停止，不改用模型渠道或云端；关闭本地 OCR 不改模型渠道配置。", "Reports issues and stops on missing files, version mismatch, resource limits, timeout or incomplete reading. Disabling local OCR preserves cloud channel settings."],
-      ["word.partial_or_rejected_reads_are_for_review_only_and_are_excluded_from_pricing_see_local_riven_ocr_in_the_readme", "部分识别（partial）或未采信（rejected）的结果只供核对，不进入估价。详细说明见 README「本地紫卡 OCR」。", "Partial or rejected reads are for review only and are excluded from pricing. See Local Riven OCR in the README."],
+      ["word.partial_or_rejected_reads_are_for_review_only_and_are_excluded_from_pricing_see_local_riven_ocr_in_the_readme", "部分识别或未采信的结果只供核对，不进入估价。详细说明见 README「本地紫卡 OCR」。", "Partial or rejected reads are for review only and are excluded from pricing. See Local Riven OCR in the README."],
       ["word.the_backend_reports_that_local_ocr_is_closed_the_plugin_may_be_reloading_read_again_later", "后端报告本地 OCR 管理器已关闭（插件可能正在重载），稍后重新读取。", "The backend reports that local OCR is closed. The plugin may be reloading. Read again later."],
       ["word.engine_paths", "引擎与路径", "Engine & paths"],
       ["word.test_read_running", "试识别进行中", "Test read running"],
@@ -2634,6 +3103,7 @@
       "panel_language": ["Panel language"],
       "worldsource": ["World state source", "DE official is the default. Some networks may be blocked, and DE does not include Kuva, Arbitration or Steel Path rotations. warframestat.us covers all endpoints but can be blocked by Cloudflare."],
       "de_worldstate_url": ["DE world state URL", "Separate multiple URLs with commas or line breaks. The plugin tries them in order. Leave blank for the official DE endpoint. If all endpoints fail, it falls back to warframestat.us. Enable allow_private_urls to use a private mirror."],
+      "de_prefer_ipv6": ["Prefer IPv6 for direct DE world state requests", "Off by default. When both address families are available, try IPv6 first and fall back to IPv4 on a connection failure or HTTP 403. This setting applies only to direct requests to the official endpoint on this instance. It leaves mirrors and proxies unchanged."],
       "default_language": ["Default chat language", "Sets the default language for chat replies and the sample card. Use .language to set a chat’s default. Use -cn or -en for a single reply, or -tc after installing the Traditional Chinese pack."],
       "display_timezone": ["Display time zone", "Defaults to the AstrBot system zone. You can choose a fixed UTC offset. Replies, cards, push and this panel display times in this zone. Existing subscription hours and weekdays use the current zone from the next push poll after saving. Game resets follow their source times."],
       "default_platform": ["Default query platform", "Use the platform command to override this for a group, or -pc / -ps / -xb / -sw for one message."],
@@ -3739,6 +4209,7 @@
     updateLanguageControls();
   }
   function applyLocale() {
+    applyLocale.onInterfaceChange?.();
     const selected = byId(locale);
     const enteringExternal = selected?.pack_id && document.documentElement.lang !== selected.html_lang;
     document.documentElement.lang = selected?.html_lang || "zh-CN";
@@ -3932,7 +4403,192 @@
     const row = packRow(id);
     return !packReady(id) && Boolean(row?.last_error || row?.active_version || ["failed", "cooldown"].includes(row?.state));
   };
+  // 只显示本机插件清单支持的目标版本。资源包与皮肤各有自己的校验入口。
+  const resourceCenter = (() => {
+    const text = (zh, en, tc) => locale === "en" ? en : locale === "tc" ? tc : zh;
+    const labels = {
+      "locale-tc": ["繁中语言", "Traditional Chinese", "繁中語言"],
+      "fonts-tc": ["繁中字体", "Traditional Chinese fonts", "繁中字型"],
+      "fonts-sc-enhanced": ["简中增强字体", "Full Simplified Chinese fonts", "簡中增強字型"],
+      "wiki-intro": ["百科长文", "Wiki descriptions", "百科長文"],
+    };
+    const base = "https://github.com/skyti1437/Warframe-SDJK-Assets/releases";
+    let chosen = "", draft = null, checking = false, pending = false, snapshot = "", serial = 0;
+    const host = () => $("resourceCenter");
+    const available = () => packRows.filter(row => Object.hasOwn(labels, row.pack_id) &&
+      row.target_filename === row.pack_id + "-" + row.target_version + ".zip" &&
+      /^[\da-f]{64}$/.test(row.target_sha256) && row.target_max_bytes > 0 &&
+      /^assets-v\d+\.\d+\.\d+$/.test(row.release_tag));
+    const selected = () => available().find(row => row.pack_id === chosen);
+    const report = (s, tone = "") => {
+      const out = $("rcResult");
+      if (!out) return;
+      out.className = "hint " + tone;
+      out.textContent = s;
+    };
+    function reset() {
+      serial++;
+      checking = false;
+      draft = null;
+      const field = $("rcInput");
+      if (field) field.value = "";
+      report("");
+    }
+    function update() {
+      const row = selected();
+      const running = row?.state === "running";
+      const locked = pending || Boolean(installingLanguage) || checking;
+      const ready = Boolean(row && row.active_version === row.target_version &&
+        !row.last_error && (!row.consumer_state || row.consumer_state === "verified"));
+      $("rcSelect").disabled = locked;
+      $("rcFetch").disabled = locked || !row || running || ready;
+      $("rcFile").disabled = locked || !row || running;
+      $("rcApply").hidden = !draft;
+      $("rcApply").disabled = locked || !draft || running;
+      $("rcClear").hidden = !draft || pending;
+      $("rcFetch").textContent = running ? text("安装中…","Installing…","安裝中…")
+        : ready ? text("已安装","Installed","已安裝") : text("在线安装","Install online","線上安裝");
+      $("rcFile").textContent = checking ? text("核对中…","Checking…","核對中…")
+        : text("选择离线 ZIP","Choose local ZIP","選擇離線 ZIP");
+      $("rcApply").textContent = pending ? text("导入中…","Importing…","匯入中…") : text("确认导入","Import","確認匯入");
+    }
+    async function choose() {
+      const file = $("rcInput").files?.[0], row = selected();
+      if (!file || pending || !row) return;
+      reset();
+      const current = serial;
+      if (file.name !== row.target_filename || !file.size || file.size > row.target_max_bytes) {
+        report(text("请选择当前版本的原始文件","Select the original file","請選擇目前版本的原始檔案") + " · " + row.target_filename, "s-warn");
+        update();
+        return;
+      }
+      checking = true;
+      update();
+      try {
+        const subtle = globalThis.crypto?.subtle;
+        if (subtle) {
+          const hash = await subtle.digest("SHA-256", await file.arrayBuffer());
+          if (current !== serial) return;
+          const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+          if (digest !== row.target_sha256) {
+            report(text("文件校验未通过，请从资源仓重新下载。","This file does not match. Download it again from the assets repository.","檔案校驗失敗，請從資源庫重新下載。"),"s-warn");
+            return;
+          }
+        }
+        if (current !== serial || row.target_sha256 !== selected()?.target_sha256) return;
+        draft = {file, hash: row.target_sha256};
+        report((subtle ? text("本机校验通过","Local checksum verified","本機校驗通過") :
+          text("等待服务器校验","Waiting for server validation","等待伺服器校驗")) +
+          " · " + file.name + " · " + text("确认后上传并启用","Confirm to upload and activate","確認後上傳並啟用"));
+      } catch (_) {
+        report(text("无法读取这个 ZIP。","Could not read this ZIP.","無法讀取這個 ZIP。"),"s-warn");
+      } finally {
+        if (current === serial) { checking = false; update(); }
+      }
+    }
+    async function install(local) {
+      const row = selected();
+      if (pending || checking || installingLanguage || !row || row.state === "running") return;
+      if (local && (!draft || draft.hash !== row.target_sha256 || draft.file.name !== row.target_filename)) return;
+      const entry = draft;
+      pending = true;
+      if (!local) reset();
+      update();
+      report(local ? text("正在上传并校验…","Uploading and verifying…","正在上傳並校驗…") :
+        text("正在提交安装请求…","Requesting installation…","正在提交安裝請求…"));
+      try {
+        const result = local ? await bridge.upload("asset_pack_import", entry.file)
+          : await bridge.apiPost("asset_pack_install",{pack_id:row.pack_id,retry:Boolean(row.last_error)});
+        if (result?.error || result?.status === "error") throw new Error("resource");
+        reset();
+        await refreshLanguagePacks();
+        const active = selected();
+        if (active?.state === "running") {
+          report("");
+        } else if (active?.active_version === row.target_version && !active.last_error) {
+          report(text("已安装","Installed","已安裝") + " · " + row.target_filename, "s-ok");
+          refreshLanguageViews();
+        } else {
+          report(receiptText(active || {}) || message("assets.failed"), "s-warn");
+        }
+      } catch (_) {
+        report(text("未确认安装。请刷新状态并核对版本、校验值和网络。","Installation unconfirmed. Refresh and check the version, digest and network.","尚未確認安裝。請重新整理並核對版本、校驗值和網路。"),"s-warn");
+      } finally {
+        pending = false;
+        update();
+      }
+    }
+    function paint() {
+      const panel = host();
+      if (!panel) return;
+      const items = available();
+      panel.hidden = !items.length;
+      if (!items.length) {reset();snapshot="";return;}
+      const pick = $("rcSelect");
+      if (!selected()) {reset();chosen = items.find(i=>i.pack_id==="locale-tc")?.pack_id || items[0].pack_id;}
+      const row = selected();
+      if (draft && row.target_sha256 !== draft.hash) reset();
+      const signature = JSON.stringify([locale,chosen,items.map(r=>[r.pack_id,r.target_sha256,r.active_version,r.target_version,r.state,r.consumer_state,r.last_error,r.release_tag])]);
+      if (signature !== snapshot) {
+        snapshot=signature;
+        $("rcTitle").textContent=text("资源包与离线导入","Resource packs and offline import","資源包與離線匯入");
+        $("rcHint").textContent=text("选择资源查看适配版本。繁中出图还需要繁中字体。卡片皮肤请在「外观」导入。",
+          "Choose a pack to see the required version. Traditional Chinese cards also need the matching fonts. Import card skins in Appearance.",
+          "選擇資源查看適用版本。繁中圖片另需繁中字型。卡片外觀請在「外觀」匯入。");
+        $("rcSummary").textContent=items.filter(r=>r.active_version===r.target_version && !r.last_error).length+" / "+items.length+" "+text("已安装","installed","已安裝");
+        pick.setAttribute("aria-label",text("选择资源包","Resource pack","選擇資源包"));
+        pick.replaceChildren(...items.map(r=>el("option",{value:r.pack_id},text(...labels[r.pack_id]))));
+        pick.value=chosen;
+        const target="v"+row.target_version;
+        const active=row.active_version ? "v"+row.active_version : message("assets.absent");
+        const state=row.last_error ? receiptText(row) : row.state==="running" ? message("assets.running") : "";
+        $("rcVersion").textContent=text("当前 ","Active ","目前 ")+active+"　·　"+text("目标 ","Target ","目標 ")+target;
+        $("rcState").textContent=state || "";
+        $("rcState").className=row.last_error?"hint s-warn":"hint";
+        $("rcName").textContent=row.target_filename;
+        $("rcHash").textContent="SHA-256  "+row.target_sha256;
+        $("rcDetails").textContent=text("查看校验值","Show checksum","查看校驗值");
+        $("rcRelease").textContent=text("资源仓","Releases","資源庫")+" · "+row.release_tag+" ↗";
+        $("rcRelease").href=base+"/tag/"+row.release_tag;
+        $("rcRelease").title=base+"/tag/"+row.release_tag;
+        $("rcCopy").textContent=text("复制下载地址","Copy download link","複製下載位址");
+        $("rcClear").textContent=text("取消","Cancel","取消");
+        $("rcRefresh").textContent=text("刷新状态","Refresh status","重新整理");
+        $("rcUrl").value=base+"/download/"+row.release_tag+"/"+row.target_filename;
+        $("rcUrl").setAttribute("aria-label",text("下载地址","Download link","下載位址"));
+        $("rcUrl").hidden=true;
+      }
+      if (!panel.dataset.ready) {
+        panel.dataset.ready="1";
+        pick.onchange=()=>{chosen=pick.value;reset();paint();};
+        $("rcFile").onclick=()=>$("rcInput").click();
+        $("rcInput").onchange=choose;
+        $("rcFetch").onclick=()=>install(false);
+        $("rcApply").onclick=()=>install(true);
+        $("rcClear").onclick=()=>{reset();update();};
+        $("rcRefresh").onclick=()=>{if(!pending){report("");refreshLanguagePacks().catch(()=>report(message("assets.failed"),"s-warn"));}};
+        const manual=async()=>{
+          const box=$("rcUrl");
+          box.hidden=false;
+          const ok=await copyText(box.value,box);
+          report(ok?text("已复制资源包地址","Download link copied","已複製資源包位址"):text("选中地址后手动复制","Select the address to copy it","請選取位址並手動複製"),ok?"s-ok":"s-warn");
+          if(!ok){box.focus();box.select();}
+        };
+        $("rcCopy").onclick=manual;
+        $("rcRelease").onclick=event=>{
+          event.preventDefault();
+          let tab=null;
+          try{tab=window.open($("rcRelease").href,"_blank");}catch(_){}
+          if(tab){try{tab.opener=null;}catch(_){}}
+          else manual();
+        };
+      }
+      update();
+    }
+    return {paint};
+  })();
   function paintLanguagePacks() {
+    resourceCenter.paint();
     const notices = [panelPreference?.panel_fallback, panelPreference?.card_fallback,
       panelPreference?.catalog_error || packManifestError].filter(Boolean);
     $("maint-assets").hidden = !languagePacks.length && !notices.length;
@@ -3990,7 +4646,7 @@
     if (ticket !== packApplied) return;
     if ((changed && synced) || fontsChanged) refreshLanguageViews();
     clearTimeout(packTimer);
-    if (!synced || languagePacks.some((item) => packIds(item).some(packRunning))) {
+    if (!synced || packRows.some((row) => row.state === "running")) {
       packTimer = setTimeout(readLanguagePacks, 900);
     }
   }
@@ -4594,6 +5250,45 @@
     return d ? `${d} 天 ${h} 小时` : h ? `${h} 小时 ${m} 分钟` : `${m} 分钟`;
   }
   let aboutSeq = 0;
+  function renderProjectLinks(plugin) {
+    const target = $("projectLinks");
+    if (!target) return;
+    const t = (zh, en, tc) => locale === "en" ? en : locale === "tc" ? tc : zh;
+    const links = [
+      [t("字体与语言","Language and fonts","語言與字型"),
+       t("繁中、配套字体和百科长文。在线安装和离线 ZIP 都在「维护」。",
+         "Open Maintenance to install language packs, fonts and Wiki descriptions online or from ZIP.",
+         "在「維護」線上安裝或從 ZIP 匯入繁中、配套字型與百科長文。"),
+       "https://github.com/skyti1437/Warframe-SDJK-Assets/releases"],
+      [t("社区货单","Community snapshots","社群貨單"),
+       t("信条、终幕、言录使和娜塔喀萨。在「数据」查看更新时间和来源。",
+         "Check Data for the source and age of Tenet, Coda, Acrithis and Natahgasa snapshots.",
+         "在「資料」查看信條、終幕、言錄使與娜塔喀薩的更新時間與來源。"),
+       "https://github.com/skyti1437/Warframe-SDJK-Bot/tree/bot-data"],
+      [t("伤害引擎","Damage engine","傷害引擎"),
+       t("仅模拟和推荐需要。按引擎协议与数据版本判断兼容性。",
+         "Used for simulations and recommendations. Compatibility depends on the API and game data.",
+         "用於模擬與推薦，依引擎協定和資料版本判斷相容性。"),
+       "https://github.com/skyti1437/warframe-damage-engine"],
+    ];
+    if (/^https:\/\/github\.com\/skyti1437\/Warframe-SDJK-(?:Bot|Void)$/.test(plugin.repo || "")) {
+      links.unshift([t("版本记录","Changelog","版本記錄"),
+        t("查看本版的操作变化和升级说明。","Review changes and upgrade notes.","查看操作變更與升級說明。"),
+        plugin.repo + "/blob/main/CHANGELOG" + (locale === "en" ? ".en" : "") + ".md"]);
+    }
+    target.replaceChildren(
+      el("div",{class:"ptitle"},el("h3",{"data-raw":true},t("使用与下载","Guides and downloads","使用與下載"))),
+      ...links.map(([title,help,url])=>el("div",{class:"resourceLine"},
+        el("div",{"data-raw":true},el("strong",{},title),el("p",{class:"hint"},help)),srcLinkRow(url))),
+      el("div",{class:"resourceLine"},
+        el("div",{"data-raw":true},el("strong",{},t("卡片皮肤","Card skins","卡片外觀")),
+          el("p",{class:"hint"},t("皮肤和样式只改变聊天图片。","Skins and styles only affect chat images.","外觀與樣式只改變聊天圖片。"))),
+        el("div",{class:"row","data-raw":true},
+          el("button",{type:"button",class:"sm",onclick:()=>{location.hash="#/appearance";}},
+            t("打开外观","Appearance","開啟外觀")),
+          el("button",{type:"button",class:"sm",onclick:()=>{location.hash="#/maint";}},
+            t("管理资源包","Manage packs","管理資源包")))));
+  }
   async function loadAbout() {
     const seq = ++aboutSeq;
     try {
@@ -4609,6 +5304,7 @@
       ]);
       if (repo) rows.splice(4, 0, el("tr", {}, el("th", {}, "公开仓"), el("td", {}, repo)));
       $("aboutInfo").replaceChildren(...rows);
+      renderProjectLinks(p);
       const status = Object.entries(d.registry_status || {});
       $("aboutData").replaceChildren(...kvRows([
         ["伤害数据（wiki 快照）", d.damage_wiki_snapshot],
@@ -4941,7 +5637,77 @@
     }));
   }
 
+  function renderSources(rows,info) {
+    const host=$("sourceTrace");
+    if (!host || !info?.last || !Array.isArray(rows)) return;
+    const t=(zh,en,tc)=>locale==="en"?en:locale==="tc"?tc:zh;
+    const names={
+      de:t("DE 官方","DE official","DE 官方"),"de-configured":t("DE 格式 · 自定义","Custom DE feed","DE 格式 · 自訂"),
+      community:t("社区","Community","社群"),market:"warframe.market",wiki:t("Wiki 玩家上报","Wiki reports","Wiki 玩家回報"),
+      seed:t("随包数据","Bundled","隨附資料"),direct:t("直连","Direct","直連"),"bot-data":"bot-data",wfhelper:"WFHelper",
+      pending:t("暂无记录","Not observed","暫無記錄"),unknown:t("未记录","Unrecorded","未記錄")
+    };
+    const title={
+      world:t("世界状态","World state","世界狀態"),
+      tenet:t("信条","Tenet","信條"),coda:t("终幕","Coda","終幕"),acrithis:t("言录使","Acrithis","言錄使"),
+      natahgasa:t("娜塔喀萨","Natahgasa","娜塔喀薩"),
+      riven_weekly:t("紫卡周报","Riven trades","紫卡週報"),riven_rt:t("紫卡现价","Riven listings","紫卡現價"),
+      wm_ranks:t("价格排行","Market rankings","價格排行"),baro:t("奸商历史","Baro history","奸商歷史"),
+      arbitration:t("仲裁评级","Arbitration ratings","仲裁評級"),drops:t("掉落表","Drops","掉落表")
+    };
+    const states={
+      ok:t("有效","Current","有效"),stale:t("已过期","Stale","已過期"),partial:t("部分可用","Partial","部分可用"),
+      warn:t("需核对","Review","需核對"),info:t("记录","Saved","記錄"),unknown:t("未确认","Unverified","未確認")
+    };
+    const showing=host.open;
+    const records=[info.last,...rows.filter(r=>r.provenance).map(r=>({...r.provenance,status:r.status}))];
+    const oldFilter=host.querySelector("select")?.value || "all";
+    const select=el("select",{class:"fsel","aria-label":t("筛选来源","Filter by source","篩選來源")},
+        ...[["all",t("全部来源","All sources","全部來源")],...["de","wiki","market","community"].map(k=>[k,names[k]])].map(
+          ([k,name])=>el("option",{value:k,"data-raw":true},name)));
+    select.value=oldFilter;
+    const fallback=t("已切备用","Fallback","已切備援");
+    const last=info.last, age=Number(state.ov?.now)-last.asof;
+    const sourceText=(row)=>{
+      const name=names[row.origin]||names.unknown,via=names[row.via]||names.unknown;
+      if(row.key==="world")return via;
+      if(row.via===row.origin||row.via==="pending"||row.via==="unknown")return name;
+      return name+" › "+via;
+    };
+    const list=el("div",{class:"sourceGrid"});
+    function draw(){
+      const filtered=records.filter(r=>select.value==="all"||r.origin===select.value);
+      list.replaceChildren(...filtered.map(r=>{
+        const needsReview=["warn","partial","stale"].includes(r.status);
+        const state=r.via==="pending"&&!needsReview?names.pending:states[r.status]||states.unknown;
+        const label=el("strong",{},title[r.key]||names.unknown);
+        const path=el("span",{},sourceText(r));
+        return el("div",{class:"sourceRoute","data-source-key":r.key},
+          label,path,el("small",{"data-attention":needsReview?"yes":"no"},state));
+      }));
+      if(!filtered.length)list.append(el("p",{class:"hint"},names.pending));
+    }
+    select.onchange=draw;
+    const preferred=info.preferred==="de"
+      ? t("按序尝试 DE，再查社区整包","DE endpoints in order, then a community bundle","依序嘗試 DE，再查社群整包")
+      : t("使用社区整包","Community bundle selected","使用社群整包");
+    const note=t("Wiki、WFHelper 与 bot-data 可能来自同一次玩家上报，不能互相验证。","Wiki, WFHelper and bot-data can relay the same player report.","Wiki、WFHelper 與 bot-data 可能來自同一次玩家回報，無法互相驗證。");
+    const elapsed=last.asof&&Number.isFinite(age)?t("数据时间 ","As of ","資料時間 ")+fmtTime(new Date(last.asof*1000).toISOString()):"";
+    const route=[title.world+" · "+preferred,elapsed,last.fallback?fallback:"",last.reused?t("沿用最近有效缓存","Last valid cache","沿用最近有效快取"):""].filter(Boolean);
+    const channels=["Wiki",info.wfhelper?"WFHelper":"","bot-data"].filter(Boolean);
+    const proxy=info.wiki_proxy?t("直连及可选代理","Direct or proxy","直連及選用代理"):t("仅直连","Direct only","只用直連");
+    const policy=t("效价可用通道","Bonus channels","效價可用管道")+" · "+channels.join(" / ")+"　Wiki · "+proxy;
+    const body=el("div",{class:"sourceBody"},el("div",{class:"sourceToolbar"},select,el("p",{class:"hint"},route.join(" · "))),list,
+      el("p",{class:"hint"},policy),el("p",{class:"hint"},note));
+    const head=el("summary",{},el("strong",{},t("数据来源","Data sources","資料來源")),
+      el("span",{},title.world+" · "+sourceText(last)+(last.fallback?" · "+fallback:"")));
+    host.replaceChildren(head,body);
+    host.hidden=false;host.open=showing;
+    draw();
+  }
+
   function renderFresh(rows) {
+    renderSources(rows,state.ov?.source_status);
     if (unchanged("fresh", rows)) return;
     $("fresh").replaceChildren(...rows.map((r) => el("tr", {},
       el("td", { class: "nw" }, r.label_key ? templateText(r.label_key, {}) : r.item),
@@ -6784,8 +7550,8 @@
   // —— 单次本地试识别：只在紫卡区；选图、换图、预览、读状态都不识别。图片只留在本页内存，不写浏览器存储 ——
   const OT = { file: null, url: "", mime: "", gen: 0, w: 0, h: 0, busy: false, res: null, msg: null };
   const OT_MAX = 10 * 1024 * 1024, OT_PIXELS = 24000000;
-  const OT_STATE = { accepted: ["本地识别完整（accepted）", "s-ok"], partial: ["部分识别，需要核对（partial）", "s-warn"],
-    rejected: ["未采信，需要核对（rejected）", "s-stale"] };
+  const OT_STATE = { accepted: ["本地识别完整", "s-ok"], partial: ["部分识别，需要核对", "s-warn"],
+    rejected: ["未采信，需要核对", "s-stale"] };
   const OT_FAIL = {
     disabled: "未启用",
     unchecked: "已保存配置还没有检查通过",
@@ -7004,7 +7770,7 @@
     const notes = el("ul", {},
       el("li", {}, "路径填 AstrBot 实际运行环境里能看到的绝对路径：容器部署填容器内的挂载路径，不是宿主机路径。"),
       el("li", {}, "环境与模型放在插件数据目录等持久位置，不要放进插件源码目录（插件更新会整体替换）。插件不会搬移或删除你的文件。"),
-      el("li", {}, "部分识别（partial）或未采信（rejected）的结果只供核对，不进入估价。详细说明见 README「本地紫卡 OCR」。"));
+      el("li", {}, "部分识别或未采信的结果只供核对，不进入估价。详细说明见 README「本地紫卡 OCR」。"));
     if (st?.closed) notes.prepend(el("li", { class: "s-warn" }, "后端报告本地 OCR 管理器已关闭（插件可能正在重载），稍后重新读取。"));
     const manual = el("details", { class: "ocrBlock", id: "ocrManual", open: !!$("ocrManual")?.open },
       el("summary", {}, templateText("ocr.advanced", {})), form, notes,
@@ -8299,7 +9065,1334 @@
     $("panelAlpha").value = TH.cur.panel_alpha; $("panelAlphaV").textContent = Math.round(TH.cur.panel_alpha * 100) + "%";
     updateThemeActions();
   }
+  // 只移动宿主自己持有的控件。路由、确认框、警告和恢复入口不接受第三方 HTML。
+  const interfaceDashboard = (() => {
+    let current="",anchors=[],created=[],active=null;
+    const S=(cn,en,tc)=>locale==="en"?en:locale==="tc"?tc:cn;
+    const html=document.documentElement;
+    const page=key=>document.querySelector('.content > [data-view="'+key+'"]');
+    const node=(tag,c,...kids)=>el(tag,{class:c},...kids);
+    function move(child,target){
+      if(!child?.parentNode)throw Error("component");
+      const original=document.createComment("layout");
+      child.before(original);anchors.push([child,original]);target.append(child);
+    }
+    function add(child,append){
+      created.push(child);append(child);return child;
+    }
+    function reset(){
+      for(const [child,marker] of anchors.reverse())marker.replaceWith(child);
+      for(const e of created)e.remove();
+      for(const key of ["ifDashboard","ifMotion","ifCorners","ifDensity","ifNav"])delete html.dataset[key];
+      for(const code of ["light","dark"])for(const token of ["base","surface","ink","muted","accent"])html.style.removeProperty("--ip-"+code+"-"+token);
+      anchors=[];created=[];active=null;current="";
+    }
+    function packLink(){
+      const a=el("a",{id:"ifConfigure",href:"#/appearance","data-raw":true},S("界面与恢复","Layout & reset","介面與還原"));
+      a.addEventListener("click",()=>setTimeout(()=>{
+        const hub=$("interfaceHub");
+        hub.open=true;
+        hub.scrollIntoView({block:"start"});
+        hub.querySelector("summary").focus({preventScroll:true});
+      },35));
+      return a;
+    }
+    function sync(data){
+      const key=data?.api===2?JSON.stringify([data,locale]):"";
+      if(key===current)return;
+      reset();
+      if(!key)return;
+      try{
+        const {theme,layout}=data,menu=$("nav"),home=page("overview"),details=page("data");
+        const links=Object.fromEntries([...menu.querySelectorAll("a[data-go]")].map(a=>[a.dataset.go,a]));
+        const perm=(values,keys)=>Array.isArray(values)&&keys.length===values.length&&new Set(values).size===values.length&&values.every(k=>keys.includes(k));
+        const blocks={health:$("ovTiles").closest("section"),attention:$("todo").closest("section"),activity:$("background-panel")};
+        const detailKeys=["fresh","comm","ledger","reg"];
+        const order=layout.details||detailKeys;
+        if(!perm(layout.navigation,Object.keys(links))||!perm(layout.home,[...Object.keys(blocks),"shortcuts"])||
+           !perm(order,detailKeys)||!layout.shortcuts.every(k=>Object.hasOwn(links,k)))return;
+        for(const code of ["light","dark"])for(const token of ["base","surface","ink","muted","accent"]){
+          const value=theme[code][token];
+          if(!/^#[0-9a-f]{6}$/i.test(value))throw Error("color");
+          html.style.setProperty("--ip-"+code+"-"+token,value);
+        }
+        html.dataset.ifDashboard=layout.layout;
+        html.dataset.ifNav=layout.position;
+        html.dataset.ifMotion=theme.motion;
+        html.dataset.ifDensity=theme.density;
+        html.dataset.ifCorners=theme.corners;
+        const navEnd=menu.querySelector(".navfoot");
+        const menuItems=document.createDocumentFragment();
+        for(const id of layout.navigation)move(links[id],menuItems);
+        menu.insertBefore(menuItems,navEnd);
+        const paper=node("div","ifCommandDeck");
+        paper.id="ifCommandDeck";
+        const title=node("div","ifDeckTop",node("div","ifDeckLabel",
+          node("span","ifSector","SDJK　/　"+S("指挥台","COMMAND","指揮台")),
+          node("strong","",S("运行概览","Operations","執行概覽"))),packLink());
+        title.setAttribute("data-raw","");
+        const grid=node("div","ifDeckGrid");
+        const shortcuts=node("div","ifDeckShortcuts");
+        const strip=node("div","ifDeckJumps");
+        for(const [i,k] of layout.shortcuts.entries()){
+          const link=links[k];
+          const copy=link.cloneNode(true);
+          copy.querySelectorAll(".badge,svg,[hidden]").forEach(n=>n.remove());
+          const a=el("a",{href:"#/"+k},node("span","ifSector",String(i+1).padStart(2,"0")),copy.textContent.trim()||k);
+          strip.append(a);
+        }
+        shortcuts.append(node("strong","",S("快捷入口","Shortcuts","快速入口")),strip);
+        shortcuts.setAttribute("data-raw","");
+        paper.append(title,grid);
+        add(paper,n=>home.prepend(n));
+        for(const id of layout.home){
+          const tile=node("div","ifDeckPart");tile.dataset.unit=id;
+          grid.append(tile);
+          if(id==="shortcuts")tile.append(shortcuts);
+          else move(blocks[id],tile);
+        }
+        const columns=node("div","ifDataGrid");
+        add(columns,n=>details.append(n));
+        for(const id of order){
+          const panel=$(id)?.closest("section.panel");
+          if(!details.contains(panel))throw Error("detail");
+          move(panel,columns);
+        }
+        active=data;current=key;
+      }catch{reset();}
+    }
+    return {sync,language:()=>{if(active)sync(active);}};
+  })();
+
+  // 通过审查的界面工坊。包中的 JSON 只作为数据，不载入脚本、CSS 或网页。
+  const interfaceStudio = (() => {
+    const hub=$("interfaceHub"),body=$("ifBody"),tabs=$("ifTabs"),feedback=$("ifFeedback"),prompt=$("ifPrompt");
+    let info=null,draft=null,choice="cards/fissures.json",page=1,pane="library",localeSeen="",lang="zh",
+        fixture="normal",busy=false,sequence=0,timer=0,proof=null,pinned=null,dark=true,dirty=false,sourceDirty=false;
+    let fieldFocus="",mockScreen="auto",mockPage="overview";
+    const clone=o=>JSON.parse(JSON.stringify(o));
+    const T=(zh,en,tc)=>locale==="en"?en:locale==="tc"?tc:zh;
+    const ix=()=>({zh:0,tc:1,en:2}[locale]??0);
+    const box=(c,...items)=>el("div",{class:c},...items);
+    const hint=s=>box("ifHint",s),sub=s=>box("ifSub",s),strong=s=>el("strong",{},s);
+    const stack=(...kids)=>box("ifStack",...kids),row=(...kids)=>box("ifRow",...kids);
+    const btn=(id,label,run,c="")=>el("button",{type:"button",id,class:c,onclick:()=>{if(!busy)run();}},label);
+    const label=(title,node)=>el("label",{class:"ifLabel"},title,node);
+    function menu(id,options,current,run){
+      const select=el("select",{id,onchange:e=>run(e.target.value)});
+      for(const [k,v] of options)select.append(el("option",{value:k},v));
+      select.value=current;
+      return select;
+    }
+    function input(id,val,update,max=48){
+      return el("input",{id,value:val,maxlength:max,autocomplete:"off",oninput:e=>update(e.target.value)});
+    }
+    function fold(name,kids,open=false){
+      return el("details",{class:"ifSection",open},el("summary",{},name),stack(...kids));
+    }
+    const names={
+      "fissure-watch":["裂隙与蹲点","Fissure watch","裂縫與訂閱"],"loadout-compare":["配卡对比","Build comparison","配卡比較"],
+      "query-board":["查询看板","Query board","查詢看板"],"loadout-studio":["配装工作室","Build studio","配裝工作室"],
+      "player-tools":["玩家工具","Player tools","玩家工具"],"collection":["收藏","Collection","收藏"],"expedition":["远征","Expedition","遠征"],
+      console:["运维面板","Dashboard","維運面板"],overview:["概览","Overview","概覽"],push:["推送","Alerts","推播"],
+      stats:["统计","Stats","統計"],commands:["指令","Commands","指令"],settings:["设置","Settings","設定"],
+      engine:["引擎","Engine","引擎"],vision:["识别","Recognition","辨識"],appearance:["外观","Appearance","外觀"],
+      data:["数据","Data","資料"],maint:["维护","Maintenance","維護"],about:["关于","About","關於"],
+      fresh:["新鲜度","Freshness","新鮮度"],comm:["社区通道","Community","社群通道"],reg:["登记","Registry","登記"],
+      health:["运行概况","System health","執行概況"],activity:["操作摘要","Activity","操作摘要"],
+      shortcuts:["快捷入口","Shortcuts","快速入口"],attention:["需要处理","Attention","需要處理"],
+      filters:["筛选","Filters","篩選"],results:["结果","Results","結果"],watch:["蹲点","Watch","訂閱"],
+      summary:["摘要","Summary","摘要"],controls:["操作","Controls","操作"],tools:["工具","Tools","工具"],
+      tabs:["分类","Categories","分類"],items:["清单","Items","清單"],metrics:["数值","Metrics","數值"],
+      editor:["编辑器","Editor","編輯器"],plan:["路线","Plan","路線"],
+      base:["背景","Base","背景"],surface:["区块","Surface","區塊"],ink:["正文","Text","內文"],muted:["辅助","Muted","輔助"],accent:["强调","Accent","強調"],
+      none:["无","None","無"],orbit:["轨道","Orbit","軌道"],rail:["侧栏","Rail","側欄"],top:["顶部","Top bar","頂部"],
+      focus:["聚焦","Focus","焦點"],columns:["分栏","Columns","分欄"],stack:["纵排","Stack","直排"],split:["分区","Split","分區"],ledger:["清单","Ledger","清單"],
+      normal:["标准","Normal","標準"],long:["长名称","Long names","長名稱"],late:["上期","Previous","上期"],missing:["数据缺失","Missing data","資料缺漏"],empty:["空结果","Empty","無結果"],
+      light:["浅色","Light","淺色"],dark:["深色","Dark","深色"],compact:["紧凑","Compact","緊湊"],airy:["宽松","Airy","寬鬆"],
+      cut:["切角","Cut","切角"],soft:["圆角","Rounded","圓角"],square:["直角","Square","直角"],brief:["短动效","Brief","短動效"],
+      start:["左对齐","Left","靠左"],center:["居中","Center","置中"],end:["右对齐","Right","靠右"],
+      list:["列表","List","清單"],tiles:["网格","Tiles","網格"],timeline:["时间线","Timeline","時間軸"],table:["表格","Table","表格"],
+      body:["正文","Body","內文"],title:["标题","Title","標題"],caption:["小字","Caption","小字"],
+      text:["文本","Text","文字"],badge:["标签","Badge","標籤"],emblem:["徽记","Emblem","徽記"],
+      countdown:["倒计时","Countdown","倒數"],rule:["分隔线","Divider","分隔線"],
+      rows:["分行","Rows","分列"],plain:["纯排版","Plain","純排版"],index:["编号","Indexed","編號"],
+    };
+    function word(k){return info?.titles?.[k]?.[ix()]||info?.labels?.[k]?.[ix()]||(names[k]?T(...names[k]):k);}
+    const opts=keys=>keys.map(k=>[k,word(k)]);
+    function slot(k){return word(k.split(":").pop());}
+    function tabTitle(k){return ({library:T("已安装","Library","已安裝"),studio:T("制作","Create","製作"),learn:T("教程","Guide","教學")})[k];}
+    function status(s,fail=false){feedback.dataset.fail=String(fail);feedback.textContent=s;}
+    function resetPrompt(){prompt.hidden=true;prompt.replaceChildren();proof=null;}
+    function describe(e){
+      const key=e?.code||"unknown";
+      const tips={
+        files:T("包内最多 28 份文件。请先移除未用布局或另建一个包。","Up to 28 files per pack. Split this draft or remove unused layouts.","套件最多 28 個檔案，請移除未用版面或另建套件。"),
+        unknown:T("有不适用于当前组件的属性，请检查字段名。","Check the listed property names and their component.","有不適用於此元件的屬性，請核對欄位。"),
+        stale:T("另一处已修改界面。请重新载入后核对。","Settings changed elsewhere. Reload and review.","另一處已修改介面，請重新載入。"),
+        expired:T("复核已失效，请重新检查。","Review has expired. Check the draft again.","複核已失效，請重新檢查。"),
+        contrast:T("对比度不足，文字和两个底色都要达到 4.5∶1。","Use at least 4.5∶1 on both surfaces.","對比不足，文字與兩個底色都需達 4.5∶1。"),
+        missing:T("请补齐必需字段。","Add the required fields.","請補齊必要欄位。"),
+        unsupported:T("本版不支持包内声明的视图。","This edition lacks the requested views.","本版不支援套件宣告的檢視。"),
+        size:T("超出文件或资源限制。","File or resource is too large.","已超出檔案或資源上限。"),
+        inventory:T("请让清单与包内文件逐项对应。","Match the manifest to the files.","請讓清單與套件檔案逐一對應。"),
+        narrow:T("列宽不足，请减少并排列数或调整比重。","Allow more width per column.","欄寬不足，請減少並排欄數或調整比重。"),
+        height:T("内容过长，请减小每页条数。","Lower the page size.","內容過長，請降低每頁筆數。"),
+        capacity:T("已到容量上限，请先移除不用的包。","Remove an unused pack to free space.","已達容量上限，請先移除不用的套件。"),
+        json:T("请核对 JSON 格式。","Check the JSON syntax.","請檢查 JSON 格式。"),
+        encoding:T("文件格式无效。","Invalid encoding.","檔案格式無效。"),
+        image:T("图标请用单帧 PNG。","Use a single-frame PNG.","圖示請用單幀 PNG。"),
+        binding:T("检查字段、分组和视图编号。","Check field, group and view bindings.","請檢查欄位、群組與檢視編號。"),
+        complex:T("减少嵌套层数或删除多余组件。","Reduce nesting or remove extra components.","請減少巢狀層級或多餘元件。"),
+        empty:T("至少选一项。","Choose at least one item.","至少選擇一項。"),
+        pixels:T("单图宽高均不能超过 1024 像素。","Each side must be at most 1024 pixels.","單圖邊長不可超過 1024 像素。"),
+        unused:T("移除未使用的图片及其署名。","Remove unused artwork and its credit.","請移除未使用的圖像與署名。"),
+        identifier:T("标识用小写英文开头，限 3 至 40 位字母、数字和短横线。","Use 3–40 lowercase letters, digits or hyphens. Start with a letter.","識別碼限 3 至 40 位小寫英文字母、數字或短橫線，首位用字母。"),
+        duplicate:T("同一字段只能出现一次。","Each field can appear only once.","同一欄位只能出現一次。"),
+        field:T("只使用该卡片列出的显示字段。","Use fields listed for this card.","只可使用此卡片列出的欄位。"),
+        version:T("检查界面协议版本和三个数字组成的包版本。","Check the interface API and three-part package version.","請核對介面協定及三段數字版本。"),
+        missing_font:T("请在维护页检查当前语言的字体。","Check language fonts in Maintenance.","請在維護頁檢查目前語言的字型。"),
+        request:T("操作未获确认，当前选择未更新。","Unconfirmed action. Check the current selection.","操作未獲確認，請核對目前選擇。")
+      };
+      return [tips[key]||T("未通过检查","Check failed","未通過檢查"),e?.path,key,e?.detail].filter(Boolean).join(" · ");
+    }
+    function ask(head,text,accept,cb,details=[]){
+      resetPrompt();
+      prompt.replaceChildren(strong(head),hint(text),...details,row(
+        btn("ifAccept",accept,()=>{const pending=cb;resetPrompt();pending();},"ifMain"),
+        btn("ifCancel",T("取消","Cancel","取消"),resetPrompt)));
+      prompt.hidden=false;
+      $("ifCancel").focus();
+    }
+    function fresh(cb){
+      if(dirty||sourceDirty)ask(T("替换草稿","Replace draft","取代草稿"),T("这会替换尚未导出的编辑内容。","Unexported changes will be discarded.","將取代尚未匯出的編輯內容。"),T("继续","Continue","繼續"),cb);
+      else cb();
+    }
+    async function api(op,args={}){
+      const data=op==="list"?await bridge.apiGet("interface_list",{}):await bridge.apiPost("interface_pack",{revision:info.revision,op,...args});
+      if(!data||data.error||data.status==="error")throw data||{code:"request"};
+      return data;
+    }
+    async function run(fn){
+      if(busy)return;
+      busy=true;sequence++;clearTimeout(timer);
+      hub.setAttribute("aria-busy","true");body.inert=true;tabs.inert=true;opCount++;
+      try{await fn();}
+      catch(e){status(describe(e),true);feedback.focus();}
+      finally{opCount--;busy=false;body.inert=false;tabs.inert=false;hub.setAttribute("aria-busy","false");}
+    }
+    function summary(){
+      const n=info?Object.keys(info.targets).length:0;
+      $("ifCurrent").textContent=n?T(n+" 处已启用",n+" active",n+" 處已啟用"):T("独立布局与面板","Layouts & dashboard","獨立版面與面板");
+    }
+    function reload(){
+      if(!readyToCheck())return;
+      run(async()=>{info=await api("list");summary();status("");draw();});
+    }
+    function chooseTemplate(template){
+      fresh(()=>run(async()=>adopt((await api("template",{template})).document)));
+    }
+    function adopt(doc){
+      draft=doc;fieldFocus="";mockScreen="auto";mockPage="overview";dirty=false;sourceDirty=false;page=1;pane="studio";fixture="normal";pinned=null;
+      choice=surfaceList()[0]||"manifest.json";dark=doc["themes/main.json"].card==="dark";
+      lang=["zh","en","tc"].includes(locale)?locale:"zh";
+      status(T("草稿仅在当前页面，尚未启用。","Draft only. Nothing is active yet.","草稿僅在此頁面，尚未啟用。"));draw();
+    }
+    function update(op,args={}){
+      run(async()=>{
+        const data=await api(op,args);
+        if(!data.installed)throw {code:"request"};
+        const key=op==="install"?draft["manifest.json"].id:args.id;
+        info=data;summary();
+        if(op==="install"){dirty=false;sourceDirty=false;pane="library";}
+        if(state.ov){state.ov.interface_layout=info.console;}
+        interfaceDashboard.sync(info.console);
+        status(({install:T("已安装。勾选范围后再启用。","Installed. Select where to apply it.","已安裝。勾選範圍後再啟用。"),
+          reset:T("已恢复原界面。","Original interface restored.","已還原原介面。"),
+          undo:T("已撤销上一次更改。","Last change undone.","已復原上一次變更。"),
+          remove:T("已移除并恢复原布局。","Removed. Default layouts restored.","已移除並還原原版面。"),
+          apply:T("已保存。新消息使用新布局，旧卡刷新后更新。","Applied. Refresh existing cards to update.","已儲存，新訊息使用新版面，舊卡重新整理後更新。")})[op]||T("已恢复","Restored","已還原"));
+        draw();
+        if(key&&$("ifPackage-"+key))$("ifPackage-"+key).scrollIntoView({block:"nearest"});
+      });
+    }
+    function applyCard(p,boxNode){
+      const selected=[...boxNode.querySelectorAll("input:checked")].map(e=>e.value);
+      const removed=Object.keys(info.targets).filter(k=>info.targets[k]===p.id&&!selected.includes(k));
+      const impact=selected.map(k=>slot(k)+(info.targets[k]&&info.targets[k]!==p.id?" ← "+info.targets[k]:"")).join(" · ");
+      const reset=removed.length?T("恢复原布局","Restore","還原原版面")+"　"+removed.map(slot).join(" · "):"";
+      ask(T("确认应用","Confirm selection","確認套用")+" · "+p.name,[impact,reset].filter(Boolean).join(" / ")||T("只保留安装","Keep installed","只保留安裝"),T("应用所选范围","Apply to selected","套用所選範圍"),()=>update("apply",{id:p.id,targets:selected}));
+    }
+    function library(){
+      if(info.corrupt)return stack(hint(T("安装状态损坏，已回到原版。","Invalid saved state. Defaults are in use.","安裝狀態損毀，已回到原版。")),
+        btn("ifRecover",T("备份并重置","Back up and reset","備份並重設"),()=>ask(T("重置界面包","Reset packs","重設介面包"),T("保留损坏文件的副本。","A copy will be retained.","保留毀損檔案的副本。"),T("确认","Confirm","確認"),()=>update("recover"))));
+      const block=stack();
+      if(!info.installed.length)block.append(box("ifIntro",box("ifStamp","SDJK　/　02"),
+        strong(T("让同一份数据换一种读法","A different way to read your data","讓同一份資料換一種讀法")),
+        hint(T("可单独替换某条指令的卡片、交互视图或运维首页，原配色与皮肤会保留。","Change individual cards, views or this dashboard. Existing skins and colors stay available.","可分別替換指令卡片、互動檢視或維運首頁，並保留原有配色與外觀。")),
+        templates()));
+      const undo=btn("ifUndo",T("撤销上次更改","Undo last change","復原上次變更"),()=>update("undo"));undo.disabled=!info.undo;
+      const def=btn("ifReset",T("全部恢复原版","Restore defaults","全部還原原版"),()=>ask(T("恢复默认界面","Restore defaults","還原預設介面"),T("只停用界面包。保留已安装文件、原皮肤和自定义配色。","Disable all layouts and keep installed files, skins and colors.","只停用介面包，保留檔案、原有外觀和配色。"),T("恢复","Restore","還原"),()=>update("reset")));def.disabled=!Object.keys(info.targets).length;
+      block.append(row(btn("ifImport",T("导入 ZIP","Import ZIP","匯入 ZIP"),()=>$("ifArchive").click(),"ifMain"),undo,def));
+      const problems=Object.entries(info.fallback||{});
+      if(problems.length)block.append(hint(T("已回退至原布局","Showing default layout","已還原原版面")+" · "+problems.map(([k,v])=>word(k)+" "+v).join(" / ")));
+      for(const p of info.installed){
+        const root=box("ifPane ifStack");root.id="ifPackage-"+p.id;
+        const choices=box("ifScope");
+        const pick=(all)=>{for(const item of choices.querySelectorAll("input"))item.checked=all;};
+        for(const k of p.slots)choices.append(el("label",{class:"ifOpt"},el("input",{type:"checkbox",value:k,checked:info.targets[k]===p.id}),slot(k)));
+        root.append(box("ifRow between",strong(p.name),sub(p.id+"   /   "+p.version)),sub([p.author,p.license,p.digest.slice(0,12)].join("   ·   ")),choices);
+        if(p.unsupported.length)root.append(sub(T("本版跳过","Unavailable here","本版略過")+" · "+p.unsupported.map(word).join(" · ")));
+        root.append(row(btn("ifApply-"+p.id,T("应用","Apply","套用"),()=>applyCard(p,choices),"ifMain"),
+          btn(null,T("全选","Select all","全選"),()=>pick(true)),btn(null,T("清空","Clear","清除"),()=>pick(false)),
+          btn("ifEdit-"+p.id,T("编辑副本","Edit copy","編輯副本"),()=>fresh(()=>run(async()=>adopt((await api("read",{id:p.id})).document)))),
+          btn("ifRemove-"+p.id,T("卸载","Remove","移除"),()=>ask(T("移除","Remove","移除")+" · "+p.name,T("卸载会停用相关布局并清除撤销记录。","Removing this pack disables its layouts and clears undo history.","移除會停用相關版面並清除還原記錄。"),T("确认卸载","Remove","確認移除"),()=>update("remove",{id:p.id})),"ifBad")));
+        block.append(root);
+      }
+      return block;
+    }
+    function templates(){
+      return row(btn("ifOrbit",T("从轨道信标开始","Orbital Beacon","從軌道信標開始"),()=>chooseTemplate("orbit"),"ifMain"),
+        btn("ifIndex",T("从象牙档案开始","Ivory Index","從象牙檔案開始"),()=>chooseTemplate("index")));
+    }
+    function guide(){
+      const a=T(
+        [["选一个起点","在制作页选择轨道信标或象牙档案。先修改标识、名称和作者，避免覆盖现有包。"],
+         ["从一张裂隙卡开始","在卡片中选定分组字段。可按纪元排表，也可按行星连接节点。布局文件允许组合行、堆叠、网格和徽记。"],
+         ["重排交互和首页","在目标选择器中选择视图或运维面板。移动区块后核对窄屏顺序。订阅与保存仍需插件授权，包内不能添加脚本。"],
+         ["使用模拟数据试排","检查简中、繁中、英文，试试长名称、90 条裂隙、缺失价格和上期货单。预览不读取真实群、个人进度或市场密语。"],
+         ["检查后导出或安装","先检查文件、许可和摘要。安装后单独选取应用范围，异常时可以撤销或一键恢复。导出文件仅含声明及包内图片。"]],
+        [["Pick a starting point","Start from a template. Give it your own ID, name and author to avoid overwriting another pack."],
+         ["Design a fissure card","Choose a grouping field, then arrange rows, stacks, grids and emblems. Compare era tables with planetary groups."],
+         ["Rearrange views and the home page","Use the surface selector and move existing blocks. Permissions and confirmation remain with the plugin. No scripts are loaded."],
+         ["Test synthetic cases","Check all languages, long names, 90 missions, missing data and old rotations. Previews use no real chats, progress or whispers."],
+         ["Check and share","Review the author, license and digest. Install and choose specific targets. Export only the layout declarations and supplied artwork."]],
+        [["選擇起點","從軌道信標或象牙檔案開始。先修改識別碼、名稱與作者，避免覆寫現有套件。"],
+         ["先做一張裂縫卡","選擇分組欄位，可依紀元排表或依行星連接節點。版面可組合橫列、堆疊、網格和徽記。"],
+         ["重排互動和首頁","選擇檢視或維運面板，移動區塊後檢查窄螢幕。訂閱與儲存仍由外掛授權，不載入腳本。"],
+         ["使用模擬資料","檢查三種語言、長名稱、90 條裂縫、資料缺漏和上期貨單。預覽不會讀取真實群組、進度或密語。"],
+         ["檢查後匯出或安裝","核對檔案、授權與摘要。安裝後選擇套用範圍，可復原或還原原版。匯出只包含宣告與套件圖片。"]]);
+      return stack(box("ifIntro",strong(T("用两份文件开始","Start with two layouts","從兩份版面開始")),
+        hint(T("用相同的裂隙数据做一张静态卡和一张交互卡，再分别试用。","Design a static card and a watch view for the same fissures.","用相同的裂縫資料做一張靜態卡和一張互動卡，再分別試用。")),
+        row(btn("ifLesson",T("打开练习草稿","Open tutorial draft","開啟練習草稿"),practice,"ifMain"))),
+        ...a.map(([k,v],i)=>box("ifLesson",box("ifStamp","0"+(i+1)),strong(k),hint(v))),templates());
+    }
+    function surfaceList(){
+      const m=draft["manifest.json"];
+      return [...m.cards.map(k=>"cards/"+k+".json"),...m.views.map(k=>"views/"+k+".json"),...(m.console?["console/overview.json"]:[])];
+    }
+    const surface=()=>choice.split("/")[1]?.replace(".json","");
+    function edit(redraw=false){
+      resetPrompt();dirty=true;sequence++;page=1;
+      status(T("正在编辑草稿","Editing a draft","編輯草稿中"));
+      if(redraw){draw();return;}
+      if($("ifCode")&&!sourceDirty)showCode();
+      schedule();
+    }
+    function showCode(){
+      const file=$("ifFile")?.value;
+      if(file && draft[file])$("ifCode").value=JSON.stringify(draft[file],null,2);
+      if($("ifCodeState"))$("ifCodeState").textContent="";
+    }
+    function useCode(){
+      const selected=$("ifFile").value;
+      const source=$("ifCode").value;
+      run(async()=>{
+        let result;
+        try{result=await api("edit",{document:draft,file:selected,source});}
+        catch(e){
+          const box=$("ifCodeState"),where=e?.detail;
+          if(box)box.textContent=describe(e);
+          if(e?.code==="json"&&/^\d+ · \d+$/.test(where)){
+            const [line,col]=where.split(" · ").map(Number);
+            const rows=source.split("\n");
+            const start=rows.slice(0,line-1).reduce((n,s)=>n+s.length+1,0)+Array.from(rows[line-1]||"").slice(0,col-1).join("").length;
+            $("ifCode")?.setSelectionRange(start,start+1);
+          }
+          throw e;
+        }
+        draft=result.document;
+        sourceDirty=false;
+        if(!surfaceList().includes(choice))choice=surfaceList()[0];
+        edit(true);
+        $("ifFile").value=selected;$("ifFile").dataset.last=selected;showCode();
+        $("ifFile").closest("details").open=true;
+      });
+    }
+    function picker(index,name,obj,key,keys,redraw=false,fallback=null){
+      return label(name,menu(index,opts(keys),obj[key]??fallback??keys[0],v=>{obj[key]=v;edit(redraw);}));
+    }
+    function sortList(id,values,nameOf,update){
+      return box("ifOrder",...values.map((n,i)=>{
+        const title=nameOf(n);
+        const move=d=>{
+          const arr=values.slice();
+          arr.splice(i+d,0,arr.splice(i,1)[0]);update(arr);edit(true);
+          $(id+"-"+(i+d)+"-"+(i+d===0?"down":"up"))?.focus();
+        };
+        const up=btn(id+"-"+i+"-up","↑",()=>move(-1)),down=btn(id+"-"+i+"-down","↓",()=>move(1));
+        up.disabled=i===0;down.disabled=i===values.length-1;
+        up.setAttribute("aria-label",T("上移 ","Move up ","上移 ")+title);down.setAttribute("aria-label",T("下移 ","Move down ","下移 ")+title);
+        return box("ifField",el("span",{},title),up,down);
+      }));
+    }
+    // 视图编辑器只更改受控数据。控件均取自宿主，不把包内容当作 HTML、样式或代码。
+    function visibleLeaves(root){
+      const next=[];
+      function walk(item,parent){
+        if(item.field)next.push({key:item.field,item,parent});
+        else for(const child of item.children||[])walk(child,item);
+      }
+      walk(root,null);
+      return next;
+    }
+    function fieldTools(route,doc,group){
+      const children=doc.layout.children;
+      const all=visibleLeaves(group.row);
+      const keys=all.map(k=>k.key);
+      let focus=keys.includes(fieldFocus)?fieldFocus:keys[0];
+      const pane=stack();
+      const select=menu("ifField",opts(keys),focus,v=>{
+        focus=fieldFocus=v;
+        paint();
+      });
+      const flag=(id,text,obj,key)=>el("label",{class:"ifOpt"},
+        el("input",{id,type:"checkbox",checked:!!obj[key],onchange:e=>{obj[key]=e.target.checked;edit();}}),text);
+      const number=(id,title,obj,key,def,min,max)=>{
+        const options=Array.from({length:max-min+1},(_,i)=>[min+i,min+i]);
+        return label(title,menu(id,options,String(obj[key]??def),v=>{obj[key]=Number(v);edit();}));
+      };
+      function paint(){
+        const {item,parent}=all.find(v=>v.key===focus);
+        const options=["text","badge"];
+        if(focus==="remaining")options.push("countdown");
+        if(["era","faction"].includes(focus))options.push("emblem");
+        const neighbors=parent?.children||[];
+        const labelOf=n=>n.type==="rule"?word("rule"):visibleLeaves(n).map(v=>word(v.key)).join(" · ");
+        const enabled=parent&&["row","grid"].includes(parent.type);
+        const fields=box("ifEditFields",row(
+          picker("ifComponent",T("组件","Component","元件"),item,"type",options),
+          picker("ifWeightStyle",T("文字","Type size","文字"),item,"style",["body","title","caption"])),
+          row(picker("ifTone",T("颜色","Color","顏色"),item,"tone",["ink","muted","accent"]),
+            picker("ifTextAlign",T("对齐","Align","對齊"),item,"align",["start","center","end"])),
+          parent?row(
+           enabled?number("ifWeight",T("列宽比重","Column weight","欄寬權重"),item,"weight",1,1,16):null,
+           number("ifGap",T("同组间距","Spacing","同組間距"),parent,"gap",parent.type==="row"?12:8,0,28)):null,
+          box("ifScope",flag("ifCaption",T("显示字段名","Show label","顯示欄位名稱"),item,"label"),
+              flag("ifEmpty",T("空值不占行","Hide empty value","隱藏空值"),item,"if_present")));
+        const meta=el("div",{class:"ifInfo"},el("code",{},focus),
+          el("span",{},T("文本 · 最长 500 字符","Text · up to 500 characters","文字 · 最長 500 字元")));
+        pane.replaceChildren(meta,fields,sub(T("缺少值时默认显示横线。隐藏空值会收起空行，表格仍为它保留列宽。",
+            "Missing values show a dash. Hidden values collapse vertically but keep their column.",
+            "無值時顯示橫線。隱藏空值會收起空列但保留欄寬。")));
+        if(neighbors.length>1){
+          pane.append(sub(T("同组顺序","Order in this group","同組順序")),sortList("ifPeers",neighbors,labelOf,next=>{
+            parent.children=next;fieldFocus=focus;
+          }));
+        }
+      }
+      paint();
+      const detail=fold(T("字段与组件","Fields and components","欄位與元件"),[label(T("当前字段","Field","目前欄位"),select),pane]);
+      detail.id="ifFields";
+      const metrics=info.metrics[route];
+      const stats=children.find(n=>n.type==="stats");
+      const metricsPane=fold(T("页内统计","Page totals","頁內統計"),[
+        sub(T("按当前页计数，取消全部选项即可隐藏。","Counts on this page. Uncheck all to hide.","只計本頁，全部取消即可隱藏。")),
+        box("ifScope",...metrics.map(key=>el("label",{class:"ifOpt"},
+          el("input",{id:"ifCount-"+key,type:"checkbox",checked:stats?.fields.includes(key),onchange:e=>{
+            const node=children.find(n=>n.type==="stats");
+            if(e.target.checked){
+              if(node)node.fields.push(key);
+              else if(children.length<8)children.splice(1,0,{type:"stats",fields:[key]});
+              else{e.target.checked=false;status(describe({code:"complex",path:choice}),true);return;}
+            }else if(node){
+              node.fields=node.fields.filter(k=>k!==key);
+              if(!node.fields.length)children.splice(children.indexOf(node),1);
+            }
+            edit(true);
+          }}),word(key))))]);
+      metricsPane.id="ifStats";
+      return [detail,metricsPane];
+    }
+
+    function trimIcons(doc){
+      const headers=new Set(doc["manifest.json"].cards.map(r=>doc["cards/"+r+".json"].layout.children[0].image));
+      for(const name of Object.keys(doc["manifest.json"].assets)){
+        if(headers.has(name))continue;
+        delete doc["manifest.json"].assets[name];
+        delete doc["assets/"+name+".png"];
+      }
+      return doc;
+    }
+    function subset(doc,keep){
+      const copy=clone(doc),m=copy["manifest.json"];
+      for(const name of Object.keys(copy)){
+        if(/^(cards|views|console)\//.test(name)&&!keep.includes(name))delete copy[name];
+      }
+      m.cards=m.cards.filter(key=>keep.includes("cards/"+key+".json"));
+      m.views=m.views.filter(key=>keep.includes("views/"+key+".json"));
+      m.console=keep.includes("console/overview.json");
+      return trimIcons(copy);
+    }
+    // 添加布局只取宿主生成的声明。导入草稿继续沿用作者的主题、署名和已改好的字段。
+    function cardChooser(add){
+      const groups={
+        base:T("常用","Basics","常用"),
+        vendors:T("商店与轮换","Vendors","商店與輪替"),
+        missions:T("任务与事件","Missions","任務與事件"),
+        player:T("掉落与进度","Progress","掉落與進度"),
+        exchange:T("交易与排行","Trading","交易與排行")
+      };
+      const used=add?draft["manifest.json"].cards:[];
+      const limit=info.maxFiles-(add?Object.keys(draft).length:2);
+      const selected=new Set();
+      const familyLabel=el("span",{"aria-live":"polite"});
+      const family=menu("ifFamily",Object.entries(groups),"vendors",()=>paint());
+      const search=input("ifFindCards","",()=>paint(),48);
+      search.type="search";
+      search.placeholder=T("名称或指令","Search cards","名稱或指令");
+      const style=menu("ifCardStyle",[
+         ["orbit",T("轨道信标","Orbital Beacon","軌道信標")],
+         ["index",T("象牙档案","Ivory Index","象牙檔案")]
+      ],add&&draft["themes/main.json"].card==="light"?"index":"orbit",()=>previewCard(viewing,true));
+      let viewing=null,version=0,waitForPreview;
+      const previewName=strong("");
+      const sample=box("ifMiniArt");
+      const details=el("span",{class:"ifSub"});
+      const preview=el("details",{class:"ifMini",id:"ifMini",open:!add&&window.innerWidth>=925},
+        el("summary",{},T("样式预览","Sample preview","版面預覽"),previewName),sample,details);
+      function previewCard(key,force=false){
+        if(key===viewing&&!force)return;
+        viewing=key;const token=++version;
+        clearTimeout(waitForPreview);
+        previewName.textContent=key?word(key):"";
+        details.textContent=key?info.fields[key].map(word).join("  ·  "):"";
+        sample.replaceChildren();sample.removeAttribute("aria-busy");preview.hidden=!key;
+        if(!key||!preview.open)return;
+        sample.setAttribute("aria-busy","true");
+        const usable=()=>token===version&&preview.isConnected&&preview.open&&preview.closest("details.ifSection")?.open;
+        waitForPreview=setTimeout(async()=>{
+          if(!usable())return;
+          try{
+            const doc=(await api("cards",{template:style.value,cards:[key]})).document;
+            if(!usable())return;
+            if(add)doc["themes/main.json"]=clone(draft["themes/main.json"]);
+            const language=["zh","en","tc"].includes(locale)?locale:"zh";
+            const data=await api("preview",{document:doc,sample:key,locale:language,case:"normal",page:1});
+            if(!usable())return;
+            if(!data.image?.startsWith("data:image/png;base64,"))throw {code:"request"};
+            sample.replaceChildren(el("img",{alt:word(key),src:data.image}));
+          }catch(e){
+            if(usable())sample.replaceChildren(hint(describe(e)));
+          }finally{
+            if(usable())sample.removeAttribute("aria-busy");
+          }
+        },170);
+      }
+      preview.addEventListener("toggle",()=>previewCard(viewing,true));
+      const choices=box("ifChoices");choices.id="ifChoices";
+      const message=el("span",{id:"ifCountCards","aria-live":"polite"});
+      const create=btn("ifCreateCards",add?T("添加所选","Add selected","新增所選"):T("新建草稿","New draft","新增草稿"),submit,"ifMain");
+      const all=btn("ifAllCards",T("选择当前结果","Select results","選取目前結果"),()=>{
+        for(const id of visible()){
+          if(selected.size>=limit)break;
+          if(!used.includes(id))selected.add(id);
+        }
+        paint();
+      });
+      const clear=btn("ifClearCards",T("清空选择","Clear","清除選擇"),()=>{selected.clear();paint();});
+      const tags=box("ifPicked");
+      function visible(){
+        const text=search.value.trim().toLowerCase();
+        if(!text)return info.collections[family.value];
+        return Object.keys(info.fields).filter(k=>[k,...info.titles[k]].some(v=>v.toLowerCase().includes(text)));
+      }
+      function update(){
+        const n=selected.size;
+        create.disabled=!n||n>limit;
+        clear.disabled=!n;
+        all.disabled=n>=limit||!visible().some(k=>!selected.has(k)&&!used.includes(k));
+        const spare=limit-n;
+        message.textContent=T("已选 "+n+" 张 · 可再加 "+spare+" 张",n+" selected · "+spare+" left","已選 "+n+" 張 · 可再加 "+spare+" 張");
+        tags.replaceChildren(...[...selected].map(k=>{
+          const button=btn(null,word(k)+" ×",()=>{selected.delete(k);paint();search.focus({preventScroll:true});});
+          button.setAttribute("aria-label",T("取消选择 ","Deselect ","取消選擇 ")+word(k));
+          return button;
+        }));
+        for(const field of choices.querySelectorAll("input"))field.disabled=used.includes(field.value)||(!field.checked&&n>=limit);
+      }
+      function paint(){
+        family.disabled=!!search.value.trim();
+        const hits=visible();
+        const scope=family.disabled?T("全部匹配","Matches","全部符合"):T("分组","Collection","分組");
+        familyLabel.textContent=scope+" · "+hits.length;
+        choices.replaceChildren(...hits.map(k=>{
+          const item=el("input",{type:"checkbox",value:k,checked:selected.has(k),onchange:e=>{
+            if(e.target.checked)selected.add(k);else selected.delete(k);
+            previewCard(k);
+            update();
+          }});
+          const n=info.fields[k].length;
+          const describe=used.includes(k)?T("已添加","Added","已新增"):
+            n?T(n+" 个字段",n+" fields",n+" 個欄位"):T("保留原文","Body text","保留原文");
+          item.addEventListener("focus",()=>previewCard(k));
+          const option=el("label",{class:"ifChoice"},item,el("span",{},word(k)),el("small",{},describe));
+          // 滚动列表本身也可能触发 pointerenter，不应抢走触控或键盘选中的预览。
+          option.addEventListener("pointermove",e=>{
+            if(e.pointerType==="mouse"&&(e.movementX||e.movementY)&&!item.disabled)previewCard(k);
+          });
+          return option;
+        }));
+        previewCard(hits.find(k=>!used.includes(k))||hits[0]);
+        if(!hits.length)choices.append(sub(T("没有匹配的卡片。","No matching cards.","沒有相符的卡片。")));
+        update();
+      }
+      function submit(){
+        if(!readyToCheck()||!selected.size||selected.size>limit)return;
+        const cards=[...selected];
+        run(async()=>{
+          let doc=(await api("cards",{template:style.value,cards})).document;
+          if(add){
+            const next=clone(draft);
+            for(const id of cards){
+              const filename="cards/"+id+".json";
+              if(next[filename])throw {code:"duplicate",path:filename};
+              next[filename]=doc[filename];
+              next["manifest.json"].cards.push(id);
+            }
+            doc=next;
+          }else{
+            const id="my-"+Array.from(crypto.getRandomValues(new Uint8Array(4)),v=>v.toString(16).padStart(2,"0")).join("");
+            Object.assign(doc["manifest.json"],{id,author:T("本地作者","Local author","本機作者"),
+                name:cards.length===1?word(cards[0]):T("我的界面","My interface","我的介面")});
+          }
+          doc=(await api("validate",{document:doc})).document;
+          if(add){
+            draft=doc;choice="cards/"+cards[0]+".json";fixture="normal";fieldFocus="";pinned=null;edit(true);
+          }else{
+            adopt(doc);dirty=true;
+          }
+          const sheet=$("ifChooseCards");
+          if(sheet)sheet.open=false;
+          status(add?T("已加入草稿。原来编辑的字段和主题已保留。","Added to the draft. Existing fields and theme were kept.","已加入草稿。原有欄位與主題已保留。"):
+            T("已生成独立标识。分享前请在「包信息」填写署名。","New ID created. Add your credit in Pack details before sharing.","已產生獨立識別碼。分享前請在「套件資訊」填寫署名。"));
+          requestAnimationFrame(()=>{const target=$("ifSurface");if(target){target.focus({preventScroll:true});target.scrollIntoView({block:"nearest"});}});
+        });
+      }
+      paint();
+      const title=add?T("添加卡片","Add cards","新增卡片"):T("从卡片库新建","Start from the card library","從卡片庫新增");
+      const chooser=fold(title,[
+        row(label(familyLabel,family),label(T("排版","Template","版面"),style)),
+        label(T("搜索全部卡片","Search all cards","搜尋全部卡片"),search),
+        box("ifChooserBody",stack(choices,row(all,clear),tags,row(message,create)),preview),
+        sub(T("可跨分组多选。只替换启用的卡片，其他指令沿用原样。","Select across collections. Other replies keep their existing layout.","可跨分組複選。只取代啟用的卡片，其他指令保留原樣。"))
+      ],!add);
+      chooser.id="ifChooseCards";
+      chooser.lang=T("zh-Hans","en","zh-Hant");
+      chooser.addEventListener("toggle",()=>previewCard(viewing,true));
+      return chooser;
+    }
+    function removeSurface(){
+      const rest=surfaceList().filter(f=>f!==choice);
+      if(!rest.length||!readyToCheck())return;
+      const name=choice.startsWith("console/")?word("console"):word(surface());
+      ask(T("从草稿移除","Remove from draft","從草稿移除")+" · "+name,
+        T("会一起移除不再使用的包内图片。已安装的界面保持不变。","Unused pack artwork will also be removed. Installed layouts are unchanged.","會一併移除不再使用的套件圖片。已安裝的介面維持不變。"),
+        T("确认移除","Remove","確認移除"),()=>run(async()=>{
+          draft=(await api("validate",{document:subset(draft,rest)})).document;
+          choice=rest[0];fixture="normal";pinned=null;fieldFocus="";edit(true);
+        }));
+    }
+    function practice(){
+      fresh(()=>run(async()=>{
+        const source=(await api("template",{template:"orbit"})).document;
+        const demo=subset(source,["cards/fissures.json","views/fissure-watch.json"]);
+        Object.assign(demo["manifest.json"],{id:"my-first-map",name:T("我的第一张星图","My first chart","我的第一張星圖"),
+          author:T("示例作者","Example author","範例作者")});
+        demo["cards/fissures.json"].layout.children= [
+          {type:"heading",decoration:"split"},
+          {type:"group",mode:"timeline",by:"era",row:{type:"stack",children:[
+            {type:"row",children:[
+              {type:"text",field:"mission",weight:5,style:"title"},
+              {type:"badge",field:"tags",weight:4,if_present:true},
+              {type:"countdown",field:"remaining",weight:5,align:"end",tone:"accent"}]},
+            {type:"row",children:[
+              {type:"text",field:"planet",weight:4,tone:"muted"},
+              {type:"text",field:"node",weight:6},
+              {type:"emblem",field:"faction",weight:5,align:"end"}]}
+          ]}}
+        ];
+        adopt((await api("validate",{document:demo})).document);
+        $("ifFields").open=true;
+        status(T("练习草稿只含裂隙卡和蹲点视图。先选一个字段，再调整组件或显示顺序。",
+          "This lesson includes a fissure card and watch view. Pick a field and try changing its component or position.",
+          "練習草稿只有裂縫卡與訂閱檢視。選擇欄位，再調整元件或順序。"));
+      }));
+    }
+    function shareSelection(){
+      const list=surfaceList();
+      const root=box("ifScope",...list.map(name=>{
+        const title=name.startsWith("console/")?word("console"):word(name.split("/")[1].split(".")[0]);
+        return el("label",{class:"ifOpt"},el("input",{type:"checkbox",value:name,checked:name===choice}),title);
+      }));
+      const sheet=fold(T("只导出部分布局","Export selected layouts","只匯出部分版面"),[
+        sub(T("选中要分享的布局。只保留所需图片和配色，草稿不变。同一标识的包会互相替换。",
+            "Only referenced artwork and the theme are included. The draft is unchanged. Packs with the same ID replace each other.",
+            "只保留選取版面所需的圖片與配色，草稿不變。同一識別碼的套件將互相取代。")),root,
+        btn("ifShare",T("导出所选 ZIP","Export selection","匯出所選 ZIP"),()=>{
+          const names=[...root.querySelectorAll("input:checked")].map(el=>el.value);
+          if(!names.length){status(describe({code:"empty",path:"manifest.json"}),true);return;}
+          exportPack(subset(draft,names));
+        })
+      ]);
+      sheet.id="ifSubset";
+      return sheet;
+    }
+
+    function cardFields(r,doc){
+      const children=doc.layout.children;
+      const head=children[0],node=children.find(item=>["group","repeat","body"].includes(item.type));
+      const parts=[row(picker("ifAlign",T("标题","Heading","標題"),head,"align",["start","center","end"]),
+        picker("ifDecoration",T("装饰","Decoration","裝飾"),head,"decoration",["none","rail","orbit","split"]))];
+      if(r==="default"){
+        parts.push(picker("ifMode",T("正文排版","Body","內文排版"),node,"style",["plain","rows","index"]));
+        parts.push(label(T("正文列数","Columns","內文欄數"),menu("ifCols",[["1","1"],["2","2"]],String(node.columns||1),v=>{node.columns=Number(v);edit();})));
+        return parts;
+      }
+      const groups=info.groups[r];
+      if(groups.length){
+        parts.push(label(T("分组字段","Group by","分組欄位"),menu("ifBy",opts(["none",...groups]),node.by||"none",v=>{
+          const current=node.by;
+          if(current===v)return;
+          // 只转换标准分组。自定义树也保留原有的叶子组件与全部字段。
+          const moveField=n=>{
+            if(!n.children)return;
+            for(const kid of n.children)moveField(kid);
+            if(current){
+              for(const kid of n.children)if(kid.field===v){kid.field=current;if(kid.type==="emblem")kid.type="text";}
+            }else{
+              n.children=n.children.filter(k=>k.field!==v && (!k.children||k.children.length));
+            }
+          };
+          if(v==="none"){
+            const leaf={type:"text",field:current,tone:"accent",weight:3};
+            if(node.row.type==="row")node.row.children.unshift(leaf);
+            else node.row={type:"stack",children:[leaf,node.row]};
+            delete node.by;node.type="repeat";
+          }else{
+            moveField(node.row);
+            node.type="group";node.by=v;
+          }
+          if(node.mode==="orbit"&&v!=="planet")node.mode="list";
+          edit(true);
+        })));
+      }
+      const modes=["list","tiles","timeline"];
+      if(node.by==="planet")modes.push("orbit");
+      if(node.row.type==="row"&&node.row.children.every(c=>c.field))modes.push("table");
+      parts.push(label(T("陈列方式","Layout","陳列方式"),menu("ifMode",opts(modes),node.mode||"list",v=>{
+        node.mode=v;if(v!=="tiles")delete node.columns;edit(true);
+      })));
+      if(node.mode==="tiles")parts.push(label(T("每行数量","Tiles per row","每列數量"),menu("ifCols",[["1","1"],["2","2"],["3","3"]],String(node.columns||2),v=>{node.columns=Number(v);edit();})));
+      if(!info.fixedPages.includes(r)){
+        const size=doc.page_size||(r==="fissures"?36:60);
+        parts.push(label(T("每页条数","Page size","每頁筆數"),menu("ifPageSize",[...new Set([12,24,30,36,48,60,90,size])].sort((a,b)=>a-b).map(x=>[x,x]),String(size),v=>{doc.page_size=Number(v);edit();})));
+      }
+      const describeNode=n=>n.field?word(n.field):(n.children||[]).map(describeNode).join(" · ")||"—";
+      if(node.row.children)parts.push(sortList("ifRow",node.row.children,describeNode,v=>{node.row.children=v;}));
+      parts.push(...fieldTools(r,doc,node));
+      parts.push(sub(T("可绑定字段","Available fields","可繫結欄位")+"  ·  "+info.fields[r].map(k=>word(k)+" "+k).join(" / ")));
+      return parts;
+    }
+    function makeInspector(){
+      const cfg=draft[choice],r=surface();
+      if(choice.startsWith("cards/"))return cardFields(r,cfg);
+      if(choice.startsWith("views/")){
+        const parts=[picker("ifMode",T("交互布局","View layout","互動版面"),cfg,"layout",["stack","split","ledger"])];
+        if(r==="fissure-watch")parts.push(picker("ifBy",T("节点分组","Group missions","節點分組"),cfg,"group_by",["none","planet","era","faction"]));
+        parts.push(sortList("ifSlots",cfg.order,word,v=>{cfg.order=v;}));
+        if(!info.views.includes(r))parts.unshift(hint(T("此版可编辑并导出该视图，启用时会跳过。","Editable and exportable. This edition will skip it.","可編輯及匯出此檢視，本版啟用時會略過。")));
+        return parts;
+      }
+      return [
+        row(picker("ifMode",T("首页布局","Home layout","首頁版面"),cfg,"layout",["focus","columns","stack"]),
+            picker("ifNavPos",T("导航位置","Navigation","導覽位置"),cfg,"position",["rail","top"])),
+        sortList("ifHome",cfg.home,word,v=>{cfg.home=v;}),
+        fold(T("数据详情顺序","Data sections","資料詳情順序"),[sortList("ifData",cfg.details||["fresh","comm","ledger","reg"],v=>v==="ledger"?T("有效数据账本","Data ledger","有效資料帳本"):word(v),v=>{cfg.details=v;})]),
+        fold(T("导航排序","Navigation order","導覽順序"),[sortList("ifNav",cfg.navigation,word,v=>{cfg.navigation=v;})]),
+        sub(T("快捷入口，选择 1 至 6 项","Select 1–6 shortcuts","快速入口，選擇 1 至 6 項")),
+        box("ifScope",...cfg.navigation.map(k=>el("label",{class:"ifOpt"},
+          el("input",{type:"checkbox",checked:cfg.shortcuts.includes(k),onchange:e=>{
+            const list=cfg.shortcuts.filter(v=>v!==k);
+            if(e.target.checked)list.push(k);
+            if(!list.length||list.length>6){e.target.checked=!e.target.checked;return;}
+            cfg.shortcuts=list;edit();
+          }}),word(k))))
+      ];
+    }
+    function codeFields(){
+      const code=el("textarea",{id:"ifCode",class:"ifCode",spellcheck:"false","aria-label":T("布局声明","Layout JSON","版面宣告"),oninput:()=>{
+        sourceDirty=true;sequence++;clearTimeout(timer);resetPrompt();
+        $("ifCodeState").textContent=T("代码尚未写入，先校验或放弃。","Apply or discard the JSON change first.","請先驗證或放棄程式碼變更。");
+      }});
+      const file=menu("ifFile",Object.keys(draft).filter(k=>k.endsWith(".json")).sort().map(k=>[k,k]),choice,v=>{
+        if(sourceDirty){file.value=file.dataset.last;return;}file.dataset.last=v;showCode();
+      });
+      file.dataset.last=choice;
+      return [label(T("文件","File","檔案"),file),code,el("div",{id:"ifCodeState",class:"ifSub"}),
+        row(btn("ifUseCode",T("校验并写入草稿","Validate JSON","驗證並寫入草稿"),useCode,"ifMain"),
+        btn("ifDropCode",T("放弃代码改动","Discard JSON edits","放棄程式碼變更"),()=>{sourceDirty=false;showCode();schedule();}))];
+    }
+    function palette(){
+      const theme=draft["themes/main.json"];
+      const tones=theme.card;
+      return [
+        row(picker("ifCardTheme",T("卡片底色","Card tone","卡片底色"),theme,"card",["dark","light"],true),
+          picker("ifDensity",T("间距","Spacing","間距"),theme,"density",["compact","normal","airy"]),
+          picker("ifCorners",T("边角","Corners","邊角"),theme,"corners",["cut","soft","square"])),
+        ...[tones,tones==="dark"?"light":"dark"].map(k=>stack(sub(word(k)),box("ifPalette",
+             ...Object.keys(theme[k]).map(slot=>label(word(slot),el("input",{type:"color",value:theme[k][slot],"data-tone":k,"data-swatch":slot,oninput:e=>{
+               theme[k][slot]=e.target.value;edit();
+             }})))))),
+        picker("ifMotion",T("面板动效","Motion","面板動效"),theme,"motion",["none","brief"])
+      ];
+    }
+    function mock(node){
+      const d=draft[choice],theme=draft["themes/main.json"],colors=theme[dark?"dark":"light"];
+      const part=choice.startsWith("console/")?"console":surface();
+      const details=part==="console"&&mockPage==="data";
+      const title=details?word("data"):part==="console"?word("overview"):word(part);
+      const panel=box("ifMock",box("ifMockTitle",strong(title),el("span",{},T("模拟数据","Sample","模擬資料"))));
+      panel.dataset.nav=d.position||"top";
+      panel.dataset.edges=theme.corners;
+      panel.dataset.density=theme.density;
+      panel.dataset.screen=mockScreen;
+      for(const [k,value] of Object.entries({base:colors.base,ink:colors.ink,panel:colors.surface,gold:colors.accent,sub:colors.muted}))
+        if(/^#[0-9a-f]{6}$/i.test(value))panel.style.setProperty("--if-"+k,value);
+      const chunk=(...entries)=>box("ifMockLine",...entries.map(value=>el("span",{},value)));
+      const menu=box("ifMockNav",...(d.navigation||[]).map(k=>el("span",{"data-active":k===mockPage?"true":"false"},word(k))));
+      const quick=box("ifMockQuick",...(d.shortcuts||[]).map((k,i)=>el("span",{},String(i+1).padStart(2,"0")+"   "+word(k))));
+      const fresh=T("最新","Current","最新"), normal=T("正常","Healthy","正常");
+      const samples={
+        health:chunk(T("推送开启","Alerts on","推播開啟"),T("12 条订阅","12 subscriptions","12 條訂閱"),T("4 个群","4 groups","4 個群")),
+        attention:T("1 项数据待刷新","1 source due","1 項資料待更新"),
+        activity:box("ifMockRows",
+          chunk(T("轮换检查","Rotations","輪替檢查"),normal,T("5 分钟前","5 min ago","5 分鐘前")),
+          chunk(T("语言资源","Language packs","語言資源"),fresh,"1.1.1")),
+        shortcuts:quick,
+        fresh:chunk(T("世界状态","World","世界狀態"),fresh,T("25 秒前","25 s ago","25 秒前")),
+        reg:chunk(T("基础字库","Fonts","基礎字型"),normal),
+        ledger:chunk(T("武器数据","Weapons","武器資料"),"45.0.2"),
+        comm:chunk(T("商店更新","Vendor update","商店更新"),fresh),
+        summary:T("今日任务 · 40 分钟","Daily plan · 40 min","今日任務 · 40 分鐘"),
+        filters:chunk(T("纪元","Era","紀元"),word("faction"),word("mission")),
+        results:chunk(T("计划","Plan","計畫"),T("每日活动","Daily activities","每日活動"),"17 min"),
+        watch:T("确认前核对订阅权限","Check permission before confirming","確認前檢查訂閱權限"),
+        metrics:chunk("A   1,206","B   849","Δ   −357"),
+        editor:chunk("01","02","03","04","05","06","07","08"),
+        tabs:chunk(T("武器","Weapons","武器"),T("战甲","Warframes","戰甲"),T("同伴","Companions","同伴")),
+        items:chunk("Braton","Paris","Bo"),
+        tools:chunk(T("清单","Checklist","清單"),T("追踪","Tracking","追蹤"),T("精通","Mastery","精通")),
+        controls:chunk(T("次数","Rounds","次數"),"6",T("小队","Squad","小隊"),"4"),
+        plan:chunk("01  Lith A2","02  Meso A1")
+      };
+      if(part==="fissure-watch"){
+        const region=d.group_by==="planet",tier=d.group_by==="era";
+        const label=region?T("地球","Earth","地球"):tier?T("古纪","Lith","古紀"):d.group_by==="faction"?"Grineer":"";
+        samples.results=box("ifMockRows",label?el("b",{},label):null,
+          chunk("E Prime",T("歼灭","Exterminate","殲滅"),"07:00"),
+          chunk(region?"Everest":"V Prime",T("生存","Survival","生存"),"17:00"));
+      }else if(part==="loadout-compare"||part==="loadout-studio"){
+        samples.summary="Braton   ·   Lv. 120   ·   30 s";
+        samples.results=samples.metrics;
+        samples.controls=chunk("A   01   ·   R5","B   01   ·   R6");
+      }else if(part==="collection")samples.summary=chunk("12 / 24",T("已掌握","Mastered","已精通"));
+      else if(part==="player-tools")samples.summary=T("追踪中 · 2 项","Tracking 2 items","追蹤中 · 2 項");
+      if(d.navigation)panel.append(menu);
+      const units=details?(d.details||["fresh","comm","ledger","reg"]):(d.home||d.order);
+      panel.append(box("ifMockGrid "+d.layout,...units.map((key,i)=>{
+        const label=key==="ledger"?T("有效数据账本","Data ledger","有效資料帳本"):word(key);
+        const tile=box("ifMockTile",el("b",{},String(i+1).padStart(2,"0")+"     "+label),samples[key]);
+        tile.dataset.unit=key;return tile;
+      })));
+      node.replaceChildren(panel);
+    }
+    async function repaint(token){
+      if(token!==sequence||!draft||!hub.open||pane!=="studio"||sourceDirty)return;
+      const mount=$("ifMount"),meta=$("ifMetrics");
+      if(!mount)return;
+      mount.dataset.pending="true";
+      try{
+        const card=choice.startsWith("cards/");
+        if(!card){
+          await api("validate",{document:draft});
+          if(token!==sequence)return;
+          mock(mount);
+          if(feedback.dataset.fail==="true")status("");
+          meta.textContent=T("区块示意 · 模拟内容，不执行操作","Block preview · Simulated data, no actions","區塊示意 · 模擬資料，不執行操作");
+          return;
+        }
+        const reply=await api("preview",{document:draft,locale:lang,sample:surface(),case:fixture,page});
+        if(token!==sequence)return;
+        if(reply.native){
+          mount.replaceChildren(hint(T("空结果将使用原卡片","Default card for empty results","空結果將使用原卡片")));
+          meta.textContent="";$("ifPosition").textContent="1 / 1";
+          $("ifPrev").disabled=$("ifNext").disabled=true;return;
+        }
+        if(!reply.image?.startsWith("data:image/png;base64,"))throw {code:"request"};
+        mount.replaceChildren(el("img",{src:reply.image,alt:word(surface())}));
+        $("ifPrev").disabled=page<=1;$("ifNext").disabled=page>=reply.pages;
+        $("ifPosition").textContent=page+" / "+reply.pages;
+        meta.textContent=[reply.width+" × "+reply.height,Math.ceil(reply.size/1024)+" KiB",
+           reply.wraps+" "+T("处折行","wraps","處換行"),reply.limited?T("仅用样例字库","Sample font only","僅用範例字型"):""].filter(Boolean).join("   ·   ");
+        if(feedback.dataset.fail==="true")status("");
+      }catch(e){
+        if(token===sequence){status(describe(e),true);meta.textContent=T("待修正，保留上次预览","Check failed. Keeping last preview.","待修正，保留上次預覽");}
+      }finally{if(token===sequence)mount.dataset.pending="false";}
+    }
+    function schedule(instant=false){
+      const token=++sequence;
+      clearTimeout(timer);timer=setTimeout(()=>repaint(token),instant?10:360);
+    }
+    function doPreview(){
+      const card=choice.startsWith("cards/");
+      const r=surface();
+      const variants=info.cases?.[r]||["normal","empty"];
+      if(!variants.includes(fixture))fixture="normal";
+      const opts=variants.map(v=>[v,/^\d+$/.test(v)?v+T(" 条"," missions"," 條"):word(v)]);
+      const pin=btn("ifPin",pinned?T("取消对照","Unpin","取消對照"):T("固定对照","Compare","固定對照"),()=>{
+        const img=$("ifMount").querySelector("img");
+        if(!pinned&&!img)return;
+        pinned=pinned?null:{src:img.src,name:img.alt};
+        draw();
+      });
+      const zoom=btn("ifZoom",T("原尺寸","Actual size","原尺寸"),()=>{
+        const m=$("ifMount");m.dataset.zoom=m.dataset.zoom==="true"?"false":"true";
+        zoom.setAttribute("aria-pressed",m.dataset.zoom);
+      });
+      const pos=el("span",{id:"ifPosition","aria-live":"polite"},"1 / 1");
+      const arrow=(delta,id,txt)=>el("button",{id,type:"button",disabled:true,"aria-label":txt,onclick:()=>{if(busy)return;page+=delta;$("ifNext").disabled=$("ifPrev").disabled=true;schedule(true);}},delta<0?"←":"→");
+      const selectLang=menu("ifLocale",[["zh","简体中文"],["tc","繁體中文"],["en","English"]],lang,v=>{lang=v;page=1;schedule(true);});
+      const a=card?row(label(T("样例语言","Language","範例語言"),selectLang),
+        label(T("场景","Sample","情境"),menu("ifCase",opts,fixture,v=>{fixture=v;page=1;schedule(true);})))
+          :row(btn("ifToggleMock",T("切换明暗","Light / dark","切換明暗"),()=>{dark=!dark;schedule(true);}),
+            menu("ifScreen",[["auto",T("可用宽度","Available width","可用寬度")],["phone",T("手机 · 360","Phone · 360","手機 · 360")]],mockScreen,v=>{mockScreen=v;schedule(true);}),
+            choice.startsWith("console/")?menu("ifExamplePage",[["overview",word("overview")],["data",word("data")]],mockPage,v=>{mockPage=v;schedule(true);}):null);
+      a.querySelector("#ifScreen")?.setAttribute("aria-label",T("预览宽度","Preview width","預覽寬度"));
+      a.querySelector("#ifExamplePage")?.setAttribute("aria-label",T("预览页面","Preview page","預覽頁面"));
+      const m=box("ifMount");m.id="ifMount";m.tabIndex=0;
+      const paper=box("ifPaper"+(pinned?" pair":""),pinned?box("ifMount",el("img",{src:pinned.src,alt:pinned.name})):null,m);
+      const back=btn("ifBackFields",T("返回编辑","Back to editor","返回編輯"),()=>{
+        const target=$("ifSurface");target.focus({preventScroll:true});target.scrollIntoView({block:"center"});
+      },"ifMobile");
+      return box("ifPage",row(a,back),card?box("ifRow between",row(arrow(-1,"ifPrev",T("上一页","Previous page","上一頁")),pos,arrow(1,"ifNext",T("下一页","Next page","下一頁"))),row(zoom,pin)):null,
+          paper,el("div",{id:"ifMetrics",class:"ifSub","aria-live":"polite"},T("生成预览…","Rendering…","產生預覽…")));
+    }
+    function uploadIcon(){
+      const file=$("ifMark").files[0];$("ifMark").value="";
+      if(!file||!draft)return;
+      if(file.size>384000){status(describe({code:"size",path:"PNG"}),true);return;}
+      const target=choice,key="header-"+surface();
+      const fileName="assets/"+key+".png";
+      const credit=$("ifCredit").value.trim();
+      if(!credit){status(T("请先填写图标来源及许可","Enter image credit and license first","請先填寫圖示來源與授權"),true);return;}
+      const reader=new FileReader(),doc=draft;
+      reader.onerror=()=>status(describe({code:"encoding",path:fileName}),true);
+      reader.onload=()=>{if(doc!==draft||target!==choice||busy||sourceDirty)return;
+        const updated=clone(draft);updated[fileName]=String(reader.result).split(",")[1];
+        updated["manifest.json"].assets[key]=credit;
+        if(!updated[choice]?.layout)return;
+        updated[choice].layout.children[0].image=key;
+        trimIcons(updated);
+        run(async()=>{const d=await api("validate",{document:updated});draft=d.document;edit(true);});
+      };
+      reader.readAsDataURL(file);
+    }
+    function iconPanel(){
+      const header=draft[choice].layout.children[0];
+      return fold(T("包内题图","Heading image","套件標題圖"),[
+        hint(T("填写来源和许可，选择单张 PNG。不会读取个人背景和氏族角标。","Credit a local PNG. Personal backgrounds and clan emblems are excluded.","填寫來源與授權後選單張 PNG。不讀取個人背景與氏族角標。")),
+        label(T("来源及许可","Credit and license","來源及授權"),input("ifCredit",draft["manifest.json"].assets[header.image]||"",()=>{},96)),
+        row(btn("ifChooseMark",T("选择 PNG","Choose PNG","選擇 PNG"),()=>$("ifMark").click()),
+          header.image?btn("ifClearMark",T("移除引用","Remove reference","移除引用"),()=>{
+            const image=header.image;delete header.image;
+            if(!Object.keys(draft).some(k=>k.startsWith("cards/")&&draft[k].layout.children[0].image===image)){
+              delete draft["assets/"+image+".png"];delete draft["manifest.json"].assets[image];}
+            edit(true);
+          }):null)]);
+    }
+    function exportPack(selection=null){
+      if(!readyToCheck())return;
+      run(async()=>{
+        const r=await api("export",{document:selection||draft});
+        if(!r.ticket)throw {code:"request"};
+        try{
+          await hostBridge.download("skin_download",{ticket:r.ticket},r.filename);
+          status(T("已请求下载","Download requested","已請求下載")+" · "+r.filename);
+          if(!selection)dirty=false;
+        }catch{status(T("宿主未提供下载。可用本地制作工具打包。","Download unavailable. Use the local authoring tool.","宿主無下載功能，可使用本機製作工具。"),true);}
+      });
+    }
+    function readyToCheck(){
+      if(!sourceDirty)return true;
+      status(T("请先校验 JSON 或放弃代码改动。","Validate or discard the JSON edits first.","請先驗證 JSON 或放棄程式碼變更。"),true);
+      $("ifCode")?.focus();return false;
+    }
+    function review(){
+      if(!readyToCheck())return;
+      run(async()=>{
+        status(T("正在校验字段、资源和三语排版…","Checking fields, files and layouts…","正在驗證欄位、資源和三語版面…"));
+        const r=await api("review",{document:draft}),m=r.info;
+        const replace=info.installed.find(p=>p.id===m.id);
+        const txt=[m.name+"  "+m.version,m.author,m.license,Math.ceil(m.size/1024)+" KiB",m.slots.map(slot).join(" / ")].join("  ·  ");
+        const lines=[
+          sub("SHA-256  "+m.digest),sub(T("试排通过","Layouts checked","試排通過")+"　"+r.checks.length),
+          ...Object.entries(m.assets).map(([k,v])=>sub(k+" · "+v))
+        ];
+        if(r.checks.some(c=>c.limited))lines.push(sub(T("繁中预览使用样例字库，聊天出图需完整繁中字库。","A sample font is used for previews. Install the full TC font pack for chat.","繁中預覽採範例字型，聊天圖片需要完整繁中字型包。")));
+        if(m.unsupported.length)lines.push(hint(T("本版跳过","Unavailable here","本版略過")+" · "+m.unsupported.map(word).join(" · ")));
+        if(replace)lines.push(hint(T("将替换同名包并停用相关布局，需重新启用。","Replacing the pack disables its layouts until you reapply them.","將取代同名套件並停用相關版面，需重新啟用。")));
+        status(T("检查通过，请核对来源和应用范围。","Checks passed. Review credits and scope.","檢查通過，請核對來源與套用範圍。"));
+        ask(T("本机安装确认","Install locally","本機安裝確認"),txt,T("确认安装","Install","確認安裝"),()=>{
+          update("install",{token:r.token,digest:m.digest});
+        },lines);
+        proof=r;
+      });
+    }
+    function studio(){
+      if(!draft)return stack(hint(T("选择起点或导入 ZIP。","Choose a starting point or import a ZIP.","選擇起點或匯入 ZIP。")),cardChooser(false),templates(),btn("ifFromZip",T("导入 ZIP","Import ZIP","匯入 ZIP"),()=>$("ifArchive").click()));
+      const m=draft["manifest.json"];
+      const target=label(T("编辑目标","Surface","編輯目標"),menu("ifSurface",surfaceList().map(f=>{
+        const k=f.split("/")[1].replace(".json","");
+        const prefix=f.startsWith("views/")?T("交互","View","互動"):T("卡片","Card","卡片");
+        return [f,f.startsWith("console/")?word("console"):prefix+" · "+word(k)];
+      }),choice,v=>{choice=v;fixture="normal";page=1;pinned=null;draw();}));
+      const general=fold(T("包信息","Pack details","套件資訊"),[
+        row(...[["name",T("名称","Name","名稱")],["author",T("作者","Author","作者")]].map(([k,v])=>label(v,input("ifMeta-"+k,m[k],s=>{m[k]=s;edit();})))),
+        label(T("唯一标识 · 小写字母开头","Pack ID · lowercase first","識別碼 · 小寫字母開頭"),input("ifMeta-id",m.id,s=>{m.id=s;edit();},40)),
+        row(label(T("版本","Version","版本"),input("ifMeta-version",m.version,s=>{m.version=s;edit();},14)),
+           label(T("许可","License","授權"),input("ifMeta-license",m.license,s=>{m.license=s;edit();}))),
+        templates()]);
+      const cut=surfaceList().length>1?btn("ifRemoveSurface",T("移除当前布局","Remove this layout","移除目前版面"),removeSurface):null;
+      const parts=stack(target,cardChooser(true),fold(T("布局","Layout","版面"),makeInspector(),true),
+                         fold(T("明暗配色与间距","Palette and spacing","配色與間距"),palette()),
+                         choice.startsWith("cards/")?iconPanel():null,general,shareSelection(),cut);
+      parts.id="ifForm";
+      const jump=btn("ifJumpPreview",T("看预览","Preview","看預覽"),()=>{
+        const area=$("ifMount");area.focus({preventScroll:true});
+        area.closest(".ifPage").scrollIntoView({block:"start"});
+      },"ifMobile");
+      return stack(box("ifTool",strong(m.name),jump,btn("ifDraftImport",T("导入","Import","匯入"),()=>$("ifArchive").click()),
+                 btn("ifExport",T("导出 ZIP","Export ZIP","匯出 ZIP"),exportPack),
+                 btn("ifReview",T("检查并安装","Review & install","檢查並安裝"),review,"ifMain")),
+                 box("ifWorkspace",stack(parts,fold(T("编辑 JSON","Edit JSON","編輯 JSON"),codeFields())),doPreview()));
+    }
+    function draw(){
+      resetPrompt();sequence++;clearTimeout(timer);
+      const opened=new Map([...body.querySelectorAll("details.ifSection")].map(d=>[d.id||d.firstChild.textContent,d.open]));
+      const focus=hub.contains(document.activeElement)?document.activeElement.id:"";
+      tabs.replaceChildren(...["library","studio","learn"].map(k=>{
+        const b=btn("ifTab-"+k,tabTitle(k),()=>{if(!readyToCheck())return;pane=k;status("");draw();});
+        b.setAttribute("aria-pressed",String(pane===k));return b;
+      }),btn("ifReload",T("重新载入","Reload","重新載入"),reload));
+      if(!info)return;
+      body.replaceChildren(pane==="library"?library():pane==="learn"?guide():studio());
+      if(pane==="studio"&&draft){
+        showCode();
+        const fields=$("ifCode");
+        fields.addEventListener("input",()=>{$("ifForm").inert=true;});
+        $("ifDropCode").addEventListener("click",()=>{$("ifForm").inert=false;});
+        body.querySelectorAll("details.ifSection").forEach(d=>{
+          const key=d.id||d.firstChild.textContent;
+          if(opened.has(key))d.open=opened.get(key);
+        });
+        schedule(true);
+      }
+      if(focus&&!busy)$(focus)?.focus({preventScroll:true});
+    }
+    function mount(){
+      if(!hub||!bridge)return;
+      $("ifTitle").textContent=T("界面工坊","Interface workshop","介面工坊");
+      summary();
+      if(localeSeen===locale)return;
+      localeSeen=locale;
+      hub.ontoggle=()=>{
+        if(hub.open&&!info)reload();
+        else if(hub.open&&pane==="studio")schedule(true);
+      };
+      $("ifArchive").onchange=()=>{
+        const f=$("ifArchive").files[0];$("ifArchive").value="";
+        if(!f||!info)return;
+        if(f.size>info.maxBytes){status(describe({code:"size",path:"ZIP"}),true);return;}
+        fresh(()=>{
+          const reader=new FileReader(),stamp=sequence;
+          reader.onerror=()=>status(describe({code:"encoding"}),true);
+          reader.onload=()=>{
+            if(stamp!==sequence||busy)return;
+            run(async()=>adopt((await api("inspect",{data:String(reader.result).split(",")[1]})).document));
+          };
+          reader.readAsDataURL(f);
+        });
+      };
+      $("ifMark").onchange=uploadIcon;
+      prompt.onkeydown=e=>{if(e.key==="Escape"&&!busy){e.preventDefault();e.stopPropagation();resetPrompt();hub.querySelector("summary").focus();}};
+      if(!sourceDirty)draw();
+      if(hub.open&&!info)reload();
+    }
+    return {mount};
+  })();
+
+  applyLocale.onInterfaceChange = () => {interfaceStudio.mount(); interfaceDashboard.language();};
+  applyLocale.onInterfaceOverview = interfaceDashboard.sync;
+  function mountSkinCenter(){
+    const root=document.getElementById("skinCenter");
+    if(!root || !bridge)return;
+    const text=(cn,en,tc)=>locale==="en"?en:locale==="tc"?tc:cn;
+    const button=(id,...names)=>{const b=$(id);b.textContent=text(...names);return b;};
+    button("skinTitle","卡片皮肤","Card skins","卡片外觀");
+    if(root.dataset.mounted===locale)return;
+    root.dataset.mounted=locale;
+    const names={orokin:text("奥罗金","Orokin","歐羅金"),classic:text("经典","Compact","經典"),atlas:text("星图","Atlas","星圖"),void:text("虚空","Void","虛空"),prism:text("分色","Prism","分色")};
+    const tones={orokin:["#10131c","#e0c084"],classic:["#121823","#f0d79a"],atlas:["#10273a","#84dadf"],void:["#111c29","#f1d7a6"],prism:["#0a1424","#c8d9ef"]};
+    const pick=$("skinOptions"),note=$("skinResult"),sample=$("skinSample"),file=$("skinFile"),img=$("skinImage"),box=$("skinImageBox"),palette=$("skinPalette");
+    const apply=button("skinApply","应用","Apply","套用"),preview=button("skinPreview","预览","Preview","預覽"),upload=button("skinImport","导入 ZIP","Import ZIP","匯入 ZIP"),back=button("skinRollback","回滚","Roll back","回復"),remove=button("skinRemove","卸载","Remove","移除");
+    const items=[["fissures","裂隙","Fissures","裂縫"],["long","30 条裂隙","30 fissures","30 條裂縫"],["wm","市场","Market","市場"],["relic","遗物","Relic","遺物"],["help","帮助","Help","幫助"],["timers","时效","Timers","週期"]];
+    sample.replaceChildren(...items.map(([id,...titles])=>el("option",{value:id,"data-raw":true},text(...titles))));
+    sample.setAttribute("aria-label",text("预览内容","Sample","預覽內容"));
+    const menu=(node,items)=>node.replaceChildren(...items.map(([value,...labels])=>el("option",{value,"data-raw":true},text(...labels))));
+    const editor=$("skinEditor"),density=$("skinDensity"),tail=$("skinTail"),sig=$("skinSignature"),badge=$("skinBadge");
+    const recipe=$("skinRecipe"),signed=$("skinSigned"),preset=$("skinPreset"),copy=$("skinCopy"),zoom=$("skinZoom"),contrast=$("skinContrast");
+    const undo=button("skinUndo","撤销","Undo edits","還原");
+    const sections={
+      world:text("开放世界","Open world","開放世界"),daily:text("每日","Daily","每日"),
+      weekly:text("每周","Weekly","每週"),other:text("其它周期","Other cycles","其他週期")
+    };
+    button("skinDensityLabel","行距","Spacing","行距");
+    button("skinTailLabel","长图底部","Long cards","長圖底部");
+    button("skinColorsLabel","工坊配色","Workshop palette","工坊配色");
+    button("skinSigLabel","署名 · 最多 16 字","Signature · 16 chars","署名 · 最多 16 字");
+    button("skinOrderLabel","时效分区顺序","Timer sections","計時區塊順序");
+    button("skinBadgeLabel","显示氏族角标","Show clan badge","顯示氏族角標");
+    button("skinMediaHint","背景和角标沿用下方已保存的图片。工坊改过的颜色会优先使用。","Saved images are shared. Workshop colours take precedence.","背景與角標沿用下方已儲存的圖片。工坊色彩優先。");
+    button("skinExchangeLabel","分享样式","Share a style","分享樣式");
+    button("skinShareHint","JSON 只含参数，ZIP 可带基础皮肤。均不含上传的图片。导入后先预览，应用后生效。","JSON includes settings only. ZIP can add a base skin. Both exclude uploaded images. Review before applying.","JSON 只含參數，ZIP 可附基礎外觀。均不含上傳圖片。匯入後先預覽，套用後生效。");
+    button("skinSignedLabel","导出时附带署名","Include my signature","匯出時附帶署名");
+    button("skinRecipeImport","导入样式","Import style","匯入樣式").onclick=()=>recipe.click();
+    button("skinImport","安装皮肤包","Install skin","安裝外觀包");
+    const json=button("skinJson","导出 JSON","Save JSON","匯出 JSON"),zip=button("skinZip","打包 ZIP","Save ZIP","匯出 ZIP");
+    menu(density,[["compact","紧凑","Compact","緊湊"],["standard","标准","Standard","標準"],["relaxed","宽松","Relaxed","寬鬆"]]);
+    menu(tail,[["inherit","沿用设置","As saved","沿用設定"],["contour","取色与纹理","Colour + contours","取色與紋理"],["tint","取色渐隐","Colour fade","取色漸隱"],["theme","融入底色","Fade to theme","融入底色"]]);
+    menu(preset,[["custom","当前配色","Current","目前配色"],["reset","沿用原配色","Inherit","沿用原色"],["kuva","赤毒","Kuva","赤毒"],["void","深空","Deep space","深空"],["ivory","象牙","Ivory","象牙"]]);
+    let data=null,selected="",style=null,busy=false,confirm="",serial=0,timer=0,drawing=false,queued=false;
+    const drafts=new Map(),clone=s=>JSON.parse(JSON.stringify(s));
+    const item=()=>data?.rows.find(row=>row.id===selected);
+    const live=()=>root.open && root.dataset.mounted===locale;
+    const setBusy=value=>{
+      busy=value;root.setAttribute("aria-busy",String(value));
+      for(const c of root.querySelectorAll("button, input, select"))c.disabled=value;
+    };
+    function invalidate(){
+      clearTimeout(timer);queued=false;serial++;box.setAttribute("aria-busy","false");
+    }
+    function message(message){
+      note.textContent=message;
+    }
+    function failure(){
+      message(text("操作未完成。请检查文件或版本，重新打开此栏可刷新。","Check the file and version, then reopen to refresh.","操作未完成，請檢查檔案或版本後重新開啟。"));
+    }
+    function valid(){
+      const ok=/^[\p{L}\p{N}_· .\-]{0,16}$/u.test(sig.value);
+      sig.setAttribute("aria-invalid",String(!ok));
+      if(!ok)message(text("署名限文字、数字、空格、点、短横线和下划线。","Use letters, numbers, spaces, dots, dashes or underscores.","署名限文字、數字、空格、點、短橫線和底線。"));
+      return ok;
+    }
+    function schedule(wait=300){
+      invalidate();
+      if(!live()||!item()?.available||!style||!valid())return;
+      box.setAttribute("aria-busy","true");
+      const seq=serial;
+      timer=setTimeout(()=>{if(seq===serial)paint();},wait);
+    }
+    async function paint(){
+      if(!live()||busy||!item()?.available||!style||!valid())return;
+      if(drawing){queued=true;return;}
+      const seq=serial;
+      drawing=true;queued=false;
+      try{
+        const d=await bridge.apiPost("skin_preview",{id:selected,sample:sample.value,style:clone(style)});
+        if(seq!==serial||!live())return;
+        if(!d.image?.startsWith("data:image/png;base64,"))throw Error();
+        const label=names[selected]+" · "+sample.selectedOptions[0].textContent;
+        if(img.alt!==label){zoom.setAttribute("aria-pressed","false");box.scrollTop=0;box.scrollLeft=0;}
+        img.src=d.image;img.alt=label;box.hidden=false;
+        if(!note.textContent)message(names[selected]+text(" · 模拟数据 · 仅预览"," · Sample data · Preview only"," · 模擬資料 · 僅預覽"));
+      }catch{if(seq===serial&&live()){box.hidden=true;failure();}}
+      finally{
+        drawing=false;
+        if(seq===serial)box.setAttribute("aria-busy","false");
+        if(queued&&live())paint();
+      }
+    }
+    function edit(){
+      if(busy||!style)return;
+      confirm="";copy.hidden=true;
+      drafts.set(selected,clone(style));
+      undo.hidden=false;
+      message(text("预览草稿 · 应用后生效","Draft · Apply to save","預覽草稿 · 套用後生效"));
+      schedule();
+    }
+    function checkColors(){
+      const c={...item().defaults,...style.colors};
+      const light=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).reduce((n,v,i)=>n+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4),0);
+      const a=light(c.ink)+.05,b=light(c.bg)+.05,ratio=Math.max(a,b)/Math.min(a,b);
+      contrast.dataset.low=String(ratio<4.5);
+      contrast.textContent=text("正文与底色","Text on background","內文與底色")+" "+ratio.toFixed(1)+"∶1"+(ratio<4.5?text(" · 建议拉开明暗"," · Increase contrast"," · 建議拉開明暗"):"");
+    }
+    function drawColors(){
+      palette.replaceChildren();
+      const c={...item().defaults,...style.colors};
+      const labels=[["bg","底色","Background","底色"],["accent","强调","Accent","強調"],["ink","正文","Text","內文"]];
+      for(const [key,...values] of labels){
+        const field=el("input",{type:"color",value:c[key]});
+        field.oninput=()=>{style.colors[key]=field.value;preset.value="custom";checkColors();edit();};
+        palette.append(el("label",{},text(...values),field));
+      }
+      checkColors();
+    }
+    function drawOrder(){
+      const list=$("skinOrder");
+      list.replaceChildren(...style.order.map((key,i)=>{
+        const move=(step,name,arrow)=>{
+          const to=i+step,bound=to<0||to>=style.order.length;
+          const btn=el("button",{type:"button",class:"sm","aria-disabled":String(bound),
+            "aria-label":name+" · "+sections[key],"data-move":step===1?"down":"up"},arrow);
+          btn.onclick=()=>{
+            if(busy||bound)return;
+            [style.order[to],style.order[i]]=[style.order[i],style.order[to]];
+            sample.value="timers";drawOrder();edit();
+            list.children[to].querySelector('[data-move="'+btn.dataset.move+'"]')?.focus();
+          };
+          return btn;
+        };
+        return el("li",{"data-part":key},el("span",{},sections[key]),
+          move(-1,text("上移","Move up","上移"),"↑"),move(1,text("下移","Move down","下移"),"↓"));
+      }));
+    }
+    function controls(){
+      const row=item();
+      const active=!!(row?.available&&row.style);
+      editor.hidden=json.hidden=zip.hidden=$("skinSignField").hidden=!active;
+      apply.hidden=preview.hidden=!row?.available;
+      remove.hidden=!row?.installed;back.hidden=!row?.rollback;upload.hidden=!row?.size;
+      undo.hidden=!drafts.has(selected);
+      signed.checked=false;copy.hidden=true;copy.value="";
+      style=active?clone(drafts.get(selected)||row.style):null;
+      if(!active){box.hidden=true;return;}
+      density.value=style.density;tail.value=style.extension;sig.value=style.signature;badge.checked=style.badge;
+      preset.value="custom";drawColors();drawOrder();
+    }
+    function show(){
+      $("skinCurrent").textContent=names[data.active]||data.active;
+      apply.textContent=text("应用","Apply","套用")+(selected===data.active?"":" · "+names[selected]);
+      pick.replaceChildren(...data.rows.map(r=>{
+        const btn=el("button",{type:"button","data-skin":r.id,"aria-pressed":String(selected===r.id)});
+        const [bg,fg]=tones[r.id]||tones.orokin;
+        btn.style.setProperty("--swatch",bg);btn.style.setProperty("--pen",fg);
+        const state=r.id===data.active?text("使用中","Active","使用中"):r.installed?text("已安装","Installed","已安裝"):r.bundled?text("内置","Built in","內建"):text("待导入","Import required","待匯入");
+        btn.append(el("strong",{},names[r.id]||r.id),el("small",{},state+(r.version?" · "+r.version:"")));
+        btn.onclick=()=>{
+          if(busy||selected===r.id)return;
+          invalidate();confirm="";selected=r.id;message("");box.hidden=true;show();
+          pick.querySelector('[aria-pressed="true"]')?.focus();schedule(60);
+        };
+        return btn;
+      }));
+      controls();
+      if(!item()?.available)message(text("选择对应的皮肤 ZIP，或导入含基础皮肤的样式包。","Install the skin ZIP or import a style package with a base skin.","選取對應的外觀 ZIP 或匯入附有基礎外觀的樣式包。"));
+    }
+    async function perform(op,extra={}){
+      if(busy||!live())return;
+      if((op==="select"||op==="share")&&(!style||!valid()))return;
+      if(op==="remove" && confirm!==selected){
+        invalidate();confirm=selected;message(text("再按一次卸载，当前皮肤会恢复默认。","Press Remove again to confirm.","再次按移除確認，使用中的外觀會恢復預設。"));return;
+      }
+      invalidate();confirm="";setBusy(true);
+      message(text("正在处理…","Working…","處理中…"));
+      let repaint=false;
+      try{
+        const updated=op==="read"?await bridge.apiGet("skin_list",{}):await bridge.apiPost("skin_change",{id:selected,revision:data.revision,op,...extra});
+        if(op==="share"){
+          if(!updated.ticket||!updated.filename)throw Error();
+          try{
+            await hostBridge.download("skin_download",{ticket:updated.ticket},updated.filename);
+            message(text("已请求下载","Download requested","已請求下載")+" · "+updated.filename);
+          }catch{
+            copy.value=updated.recipe;copy.hidden=false;
+            message(text("宿主未完成下载，可复制下方 JSON。","Download unavailable. Copy the JSON below.","宿主未完成下載，可複製下方 JSON。"));
+          }
+          return;
+        }
+        if(!updated.rows?.length)throw Error();
+        data=updated;
+        if(op==="recipe"){
+          selected=updated.draft.id;drafts.set(selected,updated.draft.style);box.hidden=true;
+          message(text("已导入草稿 · 尚未应用","Style imported · Not applied","已匯入草稿 · 尚未套用"));
+        }else{
+          if(op==="read")drafts.clear();
+          drafts.delete(selected);
+          if(op==="read"||op==="remove")selected=data.active;
+          message(op==="select"?text("已应用","Applied","已套用")+" · "+names[selected]:selected===data.active?"":text("仅预览","Preview only","僅預覽")+" · "+names[selected]);
+        }
+        if(!live())return;
+        show();repaint=true;
+        if(op==="select"||op==="remove")root.dispatchEvent(new CustomEvent("skinapplied",{bubbles:true,detail:{active:data.active}}));
+      }catch{if(live())failure();}
+      finally{setBusy(false);if(repaint)schedule(50);}
+    }
+    function readFile(input,op,limit){
+      const f=input.files[0];input.value="";
+      if(!f||busy||!data)return;
+      if(f.size>limit){message(text("文件过大","File too large","檔案過大"));return;}
+      const pending=selected,rev=data.revision;
+      const reader=new FileReader();
+      reader.onload=()=>{if(selected===pending&&rev===data.revision)perform(op,{data:String(reader.result).split(",")[1]});};
+      reader.onerror=()=>message(text("读取失败","Read failed","讀取失敗"));reader.readAsDataURL(f);
+    }
+    preset.onchange=()=>{
+      if(preset.value==="custom")return;
+      style.colors=clone(data.presets[preset.value]||{});
+      drawColors();edit();
+    };
+    density.onchange=()=>{style.density=density.value;edit();};
+    tail.onchange=()=>{style.extension=tail.value;sample.value="long";edit();};
+    sig.oninput=()=>{style.signature=sig.value;edit();};
+    badge.onchange=()=>{style.badge=badge.checked;edit();};
+    undo.onclick=()=>{drafts.delete(selected);controls();message("");schedule(0);};
+    button("skinOrderReset","恢复顺序","Reset order","還原順序").onclick=()=>{
+      style.order=Object.keys(sections);sample.value="timers";drawOrder();edit();
+    };
+    json.onclick=()=>perform("share",{format:"json",style:clone(style),signed:signed.checked});
+    zip.onclick=()=>perform("share",{format:"zip",style:clone(style),signed:signed.checked});
+    root.ontoggle=()=>{if(root.open)perform("read");else invalidate();};
+    root.refreshSkins=()=>{if(root.open)perform("read");};
+    zoom.title=text("放大或缩小样卡","Toggle preview zoom","放大或縮小樣卡");
+    zoom.setAttribute("aria-label",zoom.title);
+    zoom.onclick=()=>{
+      const enlarge=zoom.getAttribute("aria-pressed")!=="true";
+      zoom.setAttribute("aria-pressed",String(enlarge));
+      if(!enlarge)box.scrollLeft=0;
+    };
+    upload.onclick=()=>file.click();
+    file.onchange=()=>readFile(file,"import",2000000);
+    recipe.onchange=()=>readFile(recipe,"recipe",2010000);
+    apply.onclick=()=>perform("select",{style:clone(style)});
+    remove.onclick=()=>perform("remove");back.onclick=()=>perform("rollback");
+    preview.onclick=()=>schedule(0);sample.onchange=()=>schedule(0);
+    if(root.open)perform("read");
+  }
+
   async function loadTheme() {
+    interfaceStudio.mount(); mountSkinCenter();
     if (TH.loading) return;
     TH.loading = true;
     try {
@@ -8409,6 +10502,7 @@
         if (gen !== loadGen || reveal !== $("reveal").checked) return;
         applyDisabledCommands(ov.disabled_commands, snapshot);
         state.ov = ov;
+        applyLocale.onInterfaceOverview?.(ov.interface_layout);
         if (setDisplayClock(ov.display_timezone)) {
           memoReset();
           if (state.vr) renderVisionSummary();

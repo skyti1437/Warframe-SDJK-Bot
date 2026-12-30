@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import edition
 import asyncio
 import json
 import sys
@@ -158,6 +159,7 @@ class _AdminEvent:
 
 def _make_plugin(tmp: Path):
     obj = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
+    edition.enable_fixture_push(obj)
     obj.cfg = {}
     obj.groups = GroupStore(tmp / "groups.json", default_platform="pc")
     return obj
@@ -529,14 +531,27 @@ async def qq_official_group_admin_checks() -> None:
             case_dir.mkdir()
             obj = _make_plugin(case_dir)
             obj.cfg = config or {}
+            edition.enable_fixture_push(obj, "qq_official")
             obj.subs = types.SimpleNamespace(for_umo=lambda _u: [])
             await obj.groups.set_switch(event.unified_msg_origin, "推送", False)
+            if edition.MODERN:
+                await obj.groups.set_switch(event.unified_msg_origin, "聊天", False)
             before_bytes = (case_dir / "groups.json").read_bytes()
             before_raw = copy.deepcopy(event.message_obj.raw_message.raw_data)
             before_role = event.role
             reply = await obj._handle_admin(event, ".开启 推送")
-            opened = reply is not None and "推送功能已开启" in (reply.raw_text or "")
-            push = obj.groups.get(event.unified_msg_origin)["push"]
+            switch = "推送"
+            if edition.MODERN:
+                check(
+                    f"QQ 官方权限：{label} 仍不能开启主动发送",
+                    reply is not None
+                    and ("仅支持被动回复" in (reply.raw_text or "")) == allowed
+                    and (case_dir / "groups.json").read_bytes() == before_bytes,
+                )
+                switch = "聊天"
+                reply = await obj._handle_admin(event, ".开启 聊天")
+            opened = reply is not None and f"{switch}功能已开启" in (reply.raw_text or "")
+            push = obj.groups.get(event.unified_msg_origin)["quiet" if edition.MODERN else "push"]
             unchanged = (case_dir / "groups.json").read_bytes() == before_bytes
             check(
                 f"QQ 官方权限：{label}",
@@ -554,7 +569,7 @@ async def qq_official_group_admin_checks() -> None:
         for role in ("admin", "owner"):
             event = _QQOfficialGroupEvent()
             event.message_obj.raw_message.raw_data["author"]["member_role"] = role
-            await run_case(f"当前群当前发送者 {role} 可开启推送", event, True)
+            await run_case(f"当前群当前发送者 {role} 可操作会话开关", event, True)
 
         for role in ("member", None, "", "administrator", "ADMIN", " owner ", 1, True, ["owner"]):
             event = _QQOfficialGroupEvent()
@@ -615,12 +630,14 @@ async def qq_official_group_admin_checks() -> None:
         obj = await run_case("撤权前 admin 可操作", event, True)
         event = _QQOfficialGroupEvent()
         event.message_obj.raw_message.raw_data["author"]["member_role"] = "member"
-        reply = await obj._handle_admin(event, ".关闭 推送")
+        switch = "聊天" if edition.MODERN else "推送"
+        reply = await obj._handle_admin(event, f".关闭 {switch}")
         check(
             "QQ 官方权限：角色撤销后的下一条管理指令立即拒绝，不缓存旧权限",
             reply is not None
-            and "推送功能已关闭" not in (reply.raw_text or "")
-            and obj.groups.get(event.unified_msg_origin)["push"] is True
+            and f"{switch}功能已关闭" not in (reply.raw_text or "")
+            and obj.groups.get(event.unified_msg_origin)["quiet" if edition.MODERN else "push"]
+            is True
             and event.role == "member",
             repr(reply),
         )
@@ -674,7 +691,7 @@ async def group_policy_checks() -> None:
 
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "groups.json"
-        obj = object.__new__(plugin.WarframeSDJK)
+        obj = edition.enable_fixture_push(object.__new__(plugin.WarframeSDJK))
         obj.cfg = {}
         obj.groups = GroupStore(path)
 
@@ -784,13 +801,13 @@ async def group_policy_checks() -> None:
 async def digest_checks() -> None:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "groups.json"
-        obj = object.__new__(plugin.WarframeSDJK)
+        obj = edition.enable_fixture_push(object.__new__(plugin.WarframeSDJK))
         obj.cfg = {"default_language": "en", "display_timezone": "UTC+10:00"}
         obj.groups = GroupStore(path)
         obj.render_mode = "text"
         umo = "test:GroupMessage:one"
         sender = AsyncMock(return_value=True)
-        obj.context = types.SimpleNamespace(send_message=sender)
+        obj.context.send_message = sender
         obj.client = types.SimpleNamespace(
             sortie=AsyncMock(return_value={"boss": "Vay Hek", "expiry": "2026-11-11T17:00:00Z"}),
             archon_hunt=AsyncMock(side_effect=plugin.WarframeAPIError("offline")),
@@ -843,8 +860,8 @@ async def digest_checks() -> None:
         first_body = sender.await_args_list[0].args[1].text
         check(
             "早报单项失败仍成卡，按群语言列活动到期",
-            "Live event" in first_body
-            and "11-11 22:00 UTC+10:00" in first_body
+            "Live event　12h left" in first_body
+            and "11-11 22:00 UTC+10:00" not in first_body
             and "Unavailable this time: Archon Hunt" in first_body,
             first_body,
         )
@@ -927,6 +944,92 @@ async def digest_checks() -> None:
                 and sender.await_args.args[1].text
                 and obj._render_card.await_count == 1,
             )
+
+
+async def digest_permission_checks() -> None:
+    """用真实群存档验证早报的取数、认领、投递和撤销边界。"""
+    with tempfile.TemporaryDirectory() as folder:
+        obj = edition.enable_fixture_push(object.__new__(plugin.WarframeSDJK))
+        obj.cfg = {"digest_timezone": "Asia/Shanghai"}
+        obj.groups = GroupStore(Path(folder) / "groups.json")
+        obj.render_mode = "text"
+        scope = "fixture:GroupMessage:group"
+        target = scope + ":topic"
+        sender = AsyncMock(return_value=True)
+        obj.context.send_message = sender
+        now = datetime(2026, 12, 28, tzinfo=timezone.utc).timestamp()
+        await obj.groups.set_switch(scope, "push", True)
+        # 先前已开启的早报，投递目标和策略作用域不同。
+        await obj._digest_command(scope, ["on"], origin=target)
+        original = obj.groups.get(scope)["digest"]
+        obj._build_digest_card = AsyncMock(return_value=(None, "sample"))
+        blocked = {target}
+
+        def policy(host, address):
+            return "push.replies_only" if address in blocked else None
+
+        with patch.object(plugin.BUNDLE, "push_restriction", side_effect=policy):
+            await obj._daily_digest_tick(now)
+            check(
+                "按实际早报投递地址检查权限，拒绝时不取数", obj._build_digest_card.await_count == 0
+            )
+            reply = await obj._digest_command(scope, ["on", "07:30"], origin=target)
+            check(
+                "不可投递时不覆盖旧计划",
+                bool(reply.raw_text) and obj.groups.get(scope)["digest"] == original,
+            )
+
+            async def withdraw_during_build(*_args):
+                blocked.add(target)
+                return None, "sample"
+
+            blocked.clear()
+            obj._build_digest_card.side_effect = withdraw_during_build
+            await obj._daily_digest_tick(now)
+            check("成卡时停用不认领日期", obj.groups.get(scope)["digest"] == original)
+            obj._build_digest_card.side_effect = None
+            edit = obj.groups.edit_option
+
+            for mode in ("disable", "cancel"):
+                blocked.clear()
+
+                async def after_claim(umo, key, apply, outcome=mode):
+                    result = await edit(umo, key, apply)
+                    if isinstance(result, dict) and result.get("last") == "2026-12-28":
+                        if outcome == "cancel":
+                            raise asyncio.CancelledError()
+                        blocked.add(target)
+                    return result
+
+                with patch.object(obj.groups, "edit_option", side_effect=after_claim):
+                    try:
+                        await obj._daily_digest_tick(now)
+                    except asyncio.CancelledError:
+                        assert mode == "cancel"
+                    else:
+                        assert mode == "disable"
+                check(
+                    "认领后未交给平台仍可重试 " + mode,
+                    sender.await_count == 0
+                    and GroupStore(obj.groups.path).get(scope)["digest"] == original,
+                )
+            sender.return_value = False
+            await obj._daily_digest_tick(now)
+            check("平台明确拒绝时归还早报日期", obj.groups.get(scope)["digest"] == original)
+            sender.return_value = True
+            sender.side_effect = TimeoutError("late")
+            await obj._daily_digest_tick(now + 10)
+            await obj._daily_digest_tick(now + 20)
+            check("早报回执未知时不重复投递", sender.await_count == 2)
+            sender.side_effect = None
+            await obj._daily_digest_tick(now + 86400)
+            check(
+                "下一日按原始地址正常送达",
+                sender.await_count == 3 and sender.await_args.args[0] == target,
+            )
+            blocked.add(target)
+            await obj._digest_command(scope, ["off"], origin=target)
+            check("仅被动通道仍能取消原有早报", obj.groups.get(scope)["digest"]["time"] is None)
 
 
 async def group_store_failure_checks() -> None:
@@ -1204,6 +1307,7 @@ if __name__ == "__main__":
     asyncio.run(qq_official_group_admin_checks())
     asyncio.run(group_policy_checks())
     asyncio.run(digest_checks())
+    asyncio.run(digest_permission_checks())
     asyncio.run(group_store_failure_checks())
     asyncio.run(group_store_cancelled_write_checks())
     asyncio.run(command_stats_checks())

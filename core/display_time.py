@@ -15,6 +15,22 @@ _setting: ContextVar[timezone | None] = ContextVar("sdjk_display_timezone", defa
 _OFFSET = re.compile(r"UTC([+-])(\d{2}):([0-5]\d)")
 
 
+def utc_now() -> datetime:
+    """倒计时和轮换使用同一 UTC 时钟，时区偏好只影响展示。"""
+    return datetime.now(timezone.utc)
+
+
+def parse_iso(value: object) -> datetime | None:
+    """解析带偏移量的 ISO 时间，缺失时区时沿用 UTC。"""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
 def _fixed_zone(value: object) -> timezone | None:
     match = _OFFSET.fullmatch(value) if isinstance(value, str) else None
     if match is None:

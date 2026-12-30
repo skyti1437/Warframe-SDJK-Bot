@@ -5062,9 +5062,8 @@ def _weapon_line(weapon):
         )
     if i18n.current_lang() == "zh":
         return ui(
-            "scan.weapon.heading_names",
+            "scan.weapon.heading",
             name=weapon.get("zh") or name,
-            english=name,
             category=CATEGORY_ZH.get(category, category),
             mastery=mastery,
         )

@@ -4,7 +4,7 @@
 背景（2026-09-20 实测事故）
 --------------------------
 服务器上 FlareSolverr 是通的（容器内 ``172.17.0.1:8191`` 返回 405），
-``main.py::_valence_autoloop`` 每 6 小时也会调 ``refresh_valence()``，
+``host/tasks/snapshots.py::_valence_autoloop`` 每 6 小时也会调 ``refresh_valence()``，
 但装着的 rotations.json 一直停在 2026-09-17 的旧值，plugin_data 下从没
 写出过 rotations.json，日志里一条刷新记录都没有 —— **自动刷新在空转**。
 
@@ -352,17 +352,23 @@ check(
     not any(WC.valence_is_stale(s, NOW) for s in (_tenet_fresh, _coda_fresh)),
 )
 
-# 源码相位：refresh_valence 的持锁实现里不许再出现「遍历到第一个新鲜就 return」
-_src = inspect.getsource(WC._refresh_valence_locked)
-check("refresh_valence 用 any(...) 汇总各段是否过期", "any(" in _src)
-_loops = [i for i, ln in enumerate(_src.splitlines()) if 'return "fresh"' in ln]
-check(
-    "refresh_valence 不在逐段循环里 return fresh",
-    # 2026-10-17：any(...) 与 return 之间多了一行 _note_comm（社区快照采用记录）；
-    # 完整性、时间过期、数值过期三个判据都位于 any 内；只检查首个短路区块。
-    len(_loops) == 1 and "any(" in _src.split('return "fresh"', 1)[0],
-    str(_src.splitlines()[max(0, (_loops or [0])[0] - 1) : (_loops or [1])[0] + 1]),
-)
+# 用真实两段数据验证整体判据，任一部分过期、缺失或不完整都不能短路。
+_ready_client = WC.__new__(WC)
+_ready_rot = {
+    "tenet": dict(_tenet_fresh, valence_values_since=_tenet_win.isoformat()),
+    "coda": dict(_coda_fresh, batch_values_since=[_coda_win.isoformat()] * 2),
+}
+check("新鲜的完整双段可以跳过联网", _ready_client._valence_ready(_ready_rot, NOW))
+for _side in ("tenet", "coda"):
+    _stale_section = dict(_ready_rot[_side], valence_snapshot=(NOW - timedelta(days=8)).isoformat())
+    _incomplete = dict(_ready_rot[_side], **({"batches": []} if _side == "coda" else {"items": []}))
+    check(
+        f"{_side} 一段过期、缺失或残缺时，另一段新鲜也须回源",
+        all(
+            not _ready_client._valence_ready({**_ready_rot, _side: part}, NOW)
+            for part in (_stale_section, _incomplete, None)
+        ),
+    )
 
 
 # ---------------------------------------------------------------- 锚点
@@ -516,6 +522,7 @@ _install_astrbot_stub_min()
 import importlib as _il  # noqa: E402
 
 P = _il.import_module("main")
+source_jobs = _il.import_module("host.tasks.snapshots")
 
 
 def _aligned_tick_checks():
@@ -542,7 +549,7 @@ def _aligned_tick_checks():
         for jitter, expected in ((0, low), (15, high)):
             with (
                 patch("datetime.datetime", Clock),
-                patch.object(P.random, "randint", return_value=jitter),
+                patch.object(source_jobs.random, "randint", return_value=jitter),
             ):
                 delay = P.WarframeSDJK._secs_to_aligned_tick()
             check(f"对齐刷新 {stamp} 抖动{jitter}分", delay == expected, str(delay))
@@ -587,7 +594,7 @@ def _aligned_tick_checks():
 
     with (
         patch("datetime.datetime", LoopClock),
-        patch.object(P.random, "randint", return_value=0),
+        patch.object(source_jobs.random, "randint", return_value=0),
         patch.object(P.asyncio, "sleep", capture_sleep),
     ):
         for enabled, reachable in ((False, False), (True, False), (True, True)):
@@ -671,8 +678,8 @@ def _flare_checks():
         def warning(self, *a, **k):
             rec.append(str(a[0]) if a else "")
 
-    old = P.logger
-    P.logger = _Rec()
+    old = source_jobs.logger
+    source_jobs.logger = _Rec()
     try:
         obj = SimpleNamespace()
         P.WarframeSDJK._warn_flare_absent_once(obj)
@@ -687,15 +694,13 @@ def _flare_checks():
             rec[0][:60],
         )
     finally:
-        P.logger = old
+        source_jobs.logger = old
 
     # 刷新是否受FS阻断由上面的真实循环入口检查；保留退役定时任务接线守卫。
-    src = (ROOT / "main.py").read_text(encoding="utf-8")
-    i = src.index("async def _valence_autoloop")
-    body = src[i : i + 5200]
+    body = inspect.getsource(P.WarframeSDJK._valence_autoloop)
     check(
         "★ 真故障告警未被静默（可达时刷新失败仍 WARN）；倾向表重抓已退役",
-        'logger.warning("[sdjk] 元素加成快照刷新失败' in body
+        'logger.warning("元素加成快照刷新失败' in body
         and "refresh_wiki_disp" not in body,  # 2026-10 倾向取消：倾向表定时重抓已退役
     )
 
@@ -727,7 +732,7 @@ def _boot_warm_checks():
             return [{"name": "fixture"}]
 
     class _RecLogger:
-        """记录 (level, message)；swap 进 P.logger 用。"""
+        """记录 (level, message)；swap 进 source_jobs.logger 用。"""
 
         def __init__(self):
             self.records: list[tuple[str, str]] = []
@@ -762,12 +767,12 @@ def _boot_warm_checks():
             client=client, _refresh_from_community=refresh, _refresh_static_community=_static
         )
         rec = _RecLogger()
-        old = P.logger
-        P.logger = rec
+        old = source_jobs.logger
+        source_jobs.logger = rec
         try:
             await P.WarframeSDJK._boot_warm(obj)
         finally:
-            P.logger = old
+            source_jobs.logger = old
         return rec
 
     async def cases():
@@ -1138,7 +1143,7 @@ def _stale_value_checks():
             try:
                 c = WC()
 
-                async def _cj(urls):
+                async def _cj(urls, *, validator=None):
                     return {
                         "expiry": (now + timedelta(days=3)).isoformat(),
                         "observed": monday,
@@ -1165,7 +1170,7 @@ def _stale_value_checks():
             try:
                 c = WC()
 
-                async def _cj(urls):
+                async def _cj(urls, *, validator=None):
                     return {
                         "expiry": (now + timedelta(days=3)).isoformat(),
                         "observed": monday,
@@ -1561,6 +1566,18 @@ def _background_result_checks():
 
         obj.client = type("FailingRefresh", (), {})()
         obj.client.refresh_valence = failed_refresh
+        shops = []
+
+        async def failed_shop():
+            shops.append("acrithis")
+            raise TimeoutError("shop fixture")
+
+        async def second_shop():
+            shops.append("natahgasa")
+            return "fresh"
+
+        obj.client.refresh_acrichis_week = failed_shop
+        obj.client.refresh_natahgasa_week = second_shop
         waits = []
 
         async def capture(seconds):
@@ -1572,12 +1589,36 @@ def _background_result_checks():
                 await obj._valence_autoloop()
             except asyncio.CancelledError:
                 pass
+        check("效价异常和首个商店超时均不阻断第二个商店", shops == ["acrithis", "natahgasa"])
         check(
             "轮换失败保留一小时退避与可观测失败状态",
             waits[0][0] == 3600
             and waits[0][1]["result"] == "error"
             and waits[0][1]["next_run"] > waits[0][1]["last_attempt"]
             and "last_success" not in waits[0][1],
+        )
+
+        last = obj._background_status["valence"]
+        check(
+            "取消退避后清除下一轮时间，保留上次出错记录",
+            last["state"] == "cancelled"
+            and last.get("next_run") is None
+            and last["result"] == "error"
+            and last["last_error"] == "RuntimeError",
+        )
+
+        async def cancel_refresh():
+            raise asyncio.CancelledError
+
+        shops.clear()
+        obj.client.refresh_valence = cancel_refresh
+        try:
+            await asyncio.wait_for(obj._valence_autoloop(), 2)
+        except asyncio.CancelledError:
+            pass
+        check(
+            "停用取消直接传播，没有额外商店请求",
+            not shops and obj._background_status["valence"]["state"] == "cancelled",
         )
 
     asyncio.run(cases())
@@ -1784,8 +1825,9 @@ def _revision_client_checks():
             logs.append(message % args if args else message)
 
         with patch.object(mod.logger, "warning", side_effect=warn):
-            with patch.object(
-                mod, "ROTATION_REVISION_API", mod.ROTATION_REVISION_API + "&rvlimit=1"
+            with patch(
+                "core.sources.revisions.ROTATION_REVISION_API",
+                mod.ROTATION_REVISION_API + "&rvlimit=1",
             ):
                 result = await c.check_rotation_revisions()
             check(
@@ -2300,7 +2342,7 @@ def _revision_client_checks():
             await asyncio.wait_for(entered.wait(), 2)
             c._community_generation += 1
             release.set()
-            with patch.object(mod, "_invalidate_static") as invalidate:
+            with patch("core.sources.community._invalidate_static") as invalidate:
                 assert await task == {name: "unavailable"}
                 invalidate.assert_not_called()
             assert not (h.root / name).exists() and c.community_log == {name: {"result": "fresh"}}
@@ -3145,8 +3187,9 @@ def _wiki_governance_checks():
 
         c = await make(delayed)
         try:
-            with patch.object(
-                mod, "anyio", SimpleNamespace(**(vars(anyio) | {"fail_after": deadline}))
+            with patch(
+                "core.sources.wiki.anyio",
+                SimpleNamespace(**(vars(anyio) | {"fail_after": deadline})),
             ):
                 try:
                     await c.fetch_wiki_source(raw_url)
@@ -3222,7 +3265,7 @@ def _wiki_governance_checks():
         try:
             clock = SimpleNamespace(time=time.time, monotonic=lambda: now)
             local = SimpleNamespace(**(vars(asyncio) | {"sleep": sleep}))
-            with patch.object(mod, "time", clock), patch.object(mod, "asyncio", local):
+            with patch("core.sources.wiki.time", clock), patch("core.sources.wiki.asyncio", local):
                 check("Wiki默认最小请求间隔为一秒", c.WIKI_MIN_INTERVAL_S == 1.0)
                 await asyncio.gather(
                     c.fetch_wiki_source(raw_url, ttl=600),
@@ -3302,7 +3345,7 @@ def _revision_loop_checks():
 
         obj._background_sleep = sleep
         obj._note_background = lambda key, state, detail="": outcomes.append(state)
-        with patch.object(P.random, "uniform", return_value=0):
+        with patch.object(source_jobs.random, "uniform", return_value=0):
             try:
                 await obj._revision_autoloop()
             except asyncio.CancelledError:

@@ -433,11 +433,38 @@ check(
     _info.maxsize is None and _info.currsize == 2,
     f"maxsize={_info.maxsize} currsize={_info.currsize}",
 )
-check(
-    "世界状态解析走线程池",
-    "asyncio.to_thread(de_worldstate.parse_worldstate"
-    in (ROOT / "core" / "api_client.py").read_text(encoding="utf-8"),
-)
+
+
+async def verify_parse_off_loop():
+    import threading
+    from unittest.mock import patch
+
+    loop_thread = threading.get_ident()
+    calls = []
+
+    def parse(raw):
+        calls.append(threading.get_ident())
+        return {"marker": raw["marker"]}
+
+    client = _WC(flare_enabled=False)
+    raw = {"marker": 12345}
+    try:
+        with (
+            patch.object(_DW, "parse_worldstate", parse),
+            patch.object(_DW, "next_update_ms", return_value=None),
+        ):
+            first = await client._parsed_ws_bundle(raw, "de", fallback=None)
+            again = await client._parsed_ws_bundle(raw, "de", fallback=None)
+        check("世界状态解析走线程池", len(calls) == 1 and calls[0] != loop_thread)
+        check("同一原包在有效期内复用解析结果", first == again == {"marker": 12345})
+    finally:
+        await client.close()
+
+
+import asyncio as _parse_loop  # noqa: E402
+
+_parse_loop.run(verify_parse_off_loop())
+
 check(
     "_build_results 是异步生成器（渲染改在线程池跑）",
     _inspect.isasyncgenfunction(plugin.WarframeSDJK._build_results),
@@ -449,7 +476,13 @@ _parents = {child: node for node in _ast.walk(_main_tree) for child in _ast.iter
 _render_refs = [
     node
     for node in _ast.walk(_main_tree)
-    if isinstance(node, _ast.Attribute) and _ast.unparse(node) == "self.renderer.render"
+    if isinstance(node, _ast.Attribute)
+    and _ast.unparse(node)
+    in {
+        "self.renderer.render",
+        "self.renderer.render_with_asset_fonts",
+        "port.render",
+    }
 ]
 
 
@@ -478,7 +511,7 @@ _wrapped_calls = [
 ]
 check(
     "渲染无残留同步调用",
-    bool(_render_refs)
+    len(_render_refs) == 1
     and all(_render_in_thread(node) for node in _render_refs)
     and len(_wrapped_calls) == 2,
     f"线程渲染引用={len(_render_refs)}，单页/多页包装入口={len(_wrapped_calls)}",
@@ -534,14 +567,21 @@ class _RecRank:
         return any(lv == level and needle in m for lv, m in self.records)
 
 
+from host.tasks import ranking as _rank_tasks  # noqa: E402
+from unittest.mock import patch as _rank_patch  # noqa: E402
+import threading as _rank_threads  # noqa: E402
+
+
 class _RankLoopClient:
     """只服务 _rank_autoloop 的假客户端：句柄数据 + 抓取记录。"""
 
     def __init__(self, data):
         self.data = data
+        self.reads = []
         self.crawls = []
 
     def _load_json_file(self, path):
+        self.reads.append((path, _rank_threads.get_ident()))
         return self.data
 
     async def crawl_wm_ranks(self, limit=None):
@@ -554,20 +594,20 @@ async def _run_loop_once(data, hour):
     obj.client = _RankLoopClient(data)
     _FakeDT.hour = hour
     rec = _RecRank()
-    old_logger, old_dt, old_sleep = plugin.logger, _dt.datetime, _aio.sleep
-    plugin.logger, _dt.datetime = rec, _FakeDT
 
-    async def _stop(_delay, *a, **k):
+    async def _stop(_name, _delay):
+        obj.client.delay = _delay
         raise _StopLoop()
 
-    _aio.sleep = _stop
-    try:
+    obj._background_sleep = _stop
+    with (
+        _rank_patch.object(_rank_tasks, "logger", rec),
+        _rank_patch.object(_rank_tasks, "datetime", _FakeDT),
+    ):
         try:
             await obj._rank_autoloop()
         except _StopLoop:
             pass
-    finally:
-        plugin.logger, _dt.datetime, _aio.sleep = old_logger, old_dt, old_sleep
     return obj.client, rec
 
 
@@ -619,22 +659,36 @@ check(
     str(_c5.crawls) + " | " + str(_r5.records)[:200],
 )
 
-_src_loop = _ins.getsource(plugin.WarframeSDJK._rank_autoloop)
-# 只看**代码行**（注释里为说明事故会引用旧写法 api_client.RANKS_FILE）
-_code_lines = [
-    ln for ln in _src_loop.splitlines() if ln.strip() and not ln.lstrip().startswith("#")
-]
 check(
-    "★ 源码接线：RANKS_FILE 经 core_paths.read_path 解析为绝对路径",
-    any("core_paths.read_path(api_client.RANKS_NAME)" in ln for ln in _code_lines)
-    and not any("api_client.RANKS_FILE" in ln for ln in _code_lines),
-    str([ln for ln in _code_lines if "RANKS_FILE" in ln])[:200],
+    "排行文件由实际数据目录定位，抓取前后两次读取都在后台线程",
+    len(_c1.reads) == 2
+    and all(
+        path == _rank_tasks.core_paths.read_path(_rank_tasks.RANKS_NAME)
+        and path.is_absolute()
+        and tid != _rank_threads.get_ident()
+        for path, tid in _c1.reads
+    ),
+    str(_c1.reads),
 )
-check(
-    "★ 解析语句在 try 内（异常不再冒泡出协程）",
-    _src_loop.index("while True:") < _src_loop.index("RANKS_FILE ="),
-    "位置不对",
-)
+with _rank_patch.object(_rank_tasks.core_paths, "read_path", side_effect=OSError("test")):
+    _broken, _logs = _aio.run(_run_loop_once(_STALE, 3))
+    check(
+        "路径解析出错时保留十分钟重试",
+        _broken.delay == 600 and _logs.has("warning", "10 分钟后重试"),
+    )
+
+for _invalid in ([], {"ts": 1234}, {"ts": "bad"}):
+    _miss, _ = _aio.run(_run_loop_once(_invalid, 3))
+    _busy, _ = _aio.run(_run_loop_once(_invalid, 7))
+    check("无效缓存只在闲时重建", _miss.crawls == [900] and not _busy.crawls)
+for _hrs, _expected in ((44, []), (44.01, [900])):
+    _stamp = _FakeDT.now(_rank_tasks.BEIJING_TZ).replace(hour=3) - _dt.timedelta(hours=_hrs)
+    _match, _ = _aio.run(
+        _run_loop_once(
+            {"ts": _stamp.astimezone(_dt.timezone.utc).isoformat().replace("+00:00", "Z")}, 3
+        )
+    )
+    check(f"榜单 {_hrs} 小时的临界值与 UTC 时间戳", _match.crawls == _expected)
 _src_init = _ins.getsource(plugin.WarframeSDJK.initialize)
 check(
     "★ 加固：四个后台任务都挂了 done-callback",

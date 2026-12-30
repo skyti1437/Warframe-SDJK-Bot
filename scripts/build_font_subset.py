@@ -70,13 +70,19 @@ def _json_chars(obj):
 
 
 _NON_SC_LITERALS = {
+    "core/activity_plan.py": {"_PLAN_WORDS", "_SENTENCE"},  # 匹配输入，不用于出图
+    "core/tau_terms.py": {"_MEASURED_HINTS", "_MEASURED_MODS"},  # 网页装备说明，使用浏览器字体
+    "core/command_catalog.py": {"SEARCH_TERMS"},  # 仅用于输入匹配，无卡面字形需求
     "core/damage_calc.py": {"_TAU_TC"},
     "core/commands/daily.py": {"_BARO_PREDICT_TC"},
     "core/commands/market.py": {"_TC_DUCAT_TIERS"},
     "core/commands/riven.py": {"_TC_NEGATIVE_MARK"},
     "core/commands/wiki_misc.py": {"_PLAY_TC"},
-    "core/de_worldstate.py": {"_EVENT_TEXT_TC"},
-    "core/formatters.py": {"_TC_DUVIRI_MOODS"},
+    "core/worldstate/language.py": {"_EVENT_TEXT_TC"},
+    "core/worldstate/nodes.py": {"_TC_NODE_NAME_UNAVAILABLE"},
+    "core/formatting/cycles.py": {"_TC_DUVIRI_MOODS"},
+    "core/formatting/relics.py": {"_TC_RELIC_SUFFIX", "_TC_RELIC_TIERS"},
+    "core/display_values.py": {"_TC_RELIC_ETERNA"},
     "core/loadout_ocr.py": {"_PANEL_FIELDS_EN_TC"},
     "core/matching.py": {"_TC_VARIANT_TOKENS"},
     "core/parser.py": {
@@ -118,11 +124,60 @@ def _builtin_tc_templates(tree):
     return set()
 
 
+def _player_tc_templates(tree):
+    """player_cards.localized(lang) 的第三项由繁中字体包绘制。"""
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not any(
+            isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "t" for t in n.targets)
+            and isinstance(n.value, ast.Call)
+            and isinstance(n.value.func, ast.Name)
+            and n.value.func.id == "localized"
+            for n in fn.body
+        ):
+            continue
+        for call in ast.walk(fn):
+            if (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id == "t"
+                and len(call.args) == 3
+                and all(isinstance(arg, (ast.Constant, ast.JoinedStr)) for arg in call.args)
+            ):
+                arg = call.args[2]
+                if isinstance(arg, ast.Constant):
+                    yield id(arg)
+                else:
+                    yield from (
+                        id(value) for value in arg.values if isinstance(value, ast.Constant)
+                    )
+
+
 def collect_chars() -> set[str]:
     chars = set(tier1_chars() + EXTRA_SYMBOLS)
     for start, stop in ((0x20, 0x7F), (0x3000, 0x3040), (0xFF00, 0xFFF0)):
         chars.update(map(chr, range(start, stop)))
-    for file in (ROOT / "main.py", *(ROOT / "core").rglob("*.py")):
+    # 将共享排版和当前安装的渲染器一起纳入语料，避免移动函数后丢字。
+    profile = json.loads((ROOT / "profile.json").read_bytes())
+    rendering = {
+        ROOT
+        / ("presentation/render.py" if profile["shell"] == "ui_modern" else "ui_orokin/render.py"),
+        ROOT / "presentation/layout_rules.py",
+        ROOT / "presentation/renderer_base.py",
+    }
+    for file in (
+        ROOT / "main.py",
+        *(ROOT / "core").rglob("*.py"),
+        *rendering,
+        ROOT / "host/webpanel.py",
+        *(ROOT / "host/panel").rglob("*.py"),
+        *(ROOT / "host/tasks").rglob("*.py"),
+        ROOT / "host/panel_status.py",
+        ROOT / "host/fissure_view.py",
+        ROOT / "host/loadout_compare.py",
+    ):
         tree = ast.parse(file.read_text(encoding="utf-8"))
         non_sc = _NON_SC_LITERALS.get(file.relative_to(ROOT).as_posix(), ())
         docstrings = {
@@ -144,13 +199,8 @@ def collect_chars() -> set[str]:
                     or (file == ROOT / "core/i18n.py" and target.id.startswith("TC_"))
                     or (file == ROOT / "core/parser.py" and target.id == "_TC_STAT_INPUT_ALIASES")
                     or (file == ROOT / "core/drops.py" and target.id.startswith("_TC_SOURCE_"))
-                    or (file == ROOT / "core/formatters.py" and target.id.startswith("_TC_RELIC_"))
                     or (
-                        file == ROOT / "core/de_worldstate.py"
-                        and target.id == "_TC_NODE_NAME_UNAVAILABLE"
-                    )
-                    or (
-                        file == ROOT / "core/render.py"
+                        (file in rendering or file == ROOT / "core/card_document.py")
                         and (target.id.startswith("_TC_") or target.id.endswith("_TC"))
                     )
                 )
@@ -160,6 +210,12 @@ def collect_chars() -> set[str]:
         }
         if file == ROOT / "core/ui_messages.py":
             tc_only.update(_builtin_tc_templates(tree))
+        if file.relative_to(ROOT).as_posix() in {
+            "core/plan_cards.py",
+            "core/plan_sources.py",
+            "core/player_tools.py",
+        }:
+            tc_only.update(_player_tc_templates(tree))
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if id(node) not in docstrings and id(node) not in tc_only:

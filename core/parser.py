@@ -32,6 +32,8 @@ from types import MappingProxyType
 from typing import Iterable, Optional
 
 from . import i18n
+from .worldstate.tiers import FISSURE_TIERS, TIER_CN, TIER_T_ALIAS
+from .activity_plan import english_args, natural
 from .de_worldstate import _load_file, fissure_mission, nodes_zh, node_display_keys
 
 # ---------------------------------------------------------------------------
@@ -841,6 +843,7 @@ class Parsed:
     preset_id: str | None = None
     quoted_content: set[int] = field(default_factory=set)
     replay_platform: str | None = None
+    recheck_rotation: bool = False  # 仅供已授权的既有查询重读，用户输入无法设置
 
     @property
     def content_str(self) -> str:
@@ -914,6 +917,12 @@ def _find_command(
             if low not in EN_ALIAS_TO_COMMAND:
                 return index, tok
         if first_word and low in EN_ALIAS_TO_COMMAND:
+            if (
+                low == "today"
+                and not quoted
+                and english_args([t for t in tokens[index + 1 :] if not _is_command_modifier(t)])
+            ):
+                return index, tok
             if low not in _STANDALONE_EN or all(
                 _is_command_modifier(t) for i, t in enumerate(tokens) if i != index
             ):
@@ -941,7 +950,7 @@ def parse(message: str, *, extra_commands: Optional[dict[str, str]] = None) -> P
     text = message.strip()
     if text.startswith("/"):
         return res
-    words = list(_tokenize(text))
+    words = list(_tokenize(natural(text)))
     tokens = [token for token, _ in words]
     quoted = {index for index, (_, wrapped) in enumerate(words) if wrapped}
     locales = i18n.registry()
@@ -2553,42 +2562,6 @@ _CN_TO_MISSION.update(
     }
 )
 
-# 遗物纪元中文名（DE 官方简中，见 /Lotus/Language/Relics/Era_*）
-# ⚠️ Omnia（全能）与 Requiem（安魂）是两个不同的纪元，绝不能都译成「安魂」——
-#    旧实现把 Omnia 也写成「安魂」，于是扎里曼/联结生存的裂隙全部显示成安魂裂缝。
-TIER_CN = {
-    "Lith": "古纪",
-    "Meso": "前纪",
-    "Neo": "中纪",
-    "Axi": "后纪",
-    "Requiem": "安魂",
-    "Omnia": "全能",
-    "Vanguard": "先锋",
-    "古纪": "Lith",
-    "前纪": "Meso",
-    "中纪": "Neo",
-    "后纪": "Axi",
-    "安魂": "Requiem",
-    "全能": "Omnia",
-    "先锋": "Vanguard",
-}
-_TIER_KEYS = ("Lith", "Meso", "Neo", "Axi", "Requiem", "Omnia")
-
-# ★ 2026-10-03：裂隙档位的 T 编号别名（DE 官方 VoidT1..T6 的编号）。
-#   ★ **不要并入 TIER_CN** —— TIER_CN 被「遗物」等共用（relic.py 明说以它作
-#     真源），塞进去会串味。T 别名只在裂隙筛选侧生效（经 FISSURE_TIER_WORDS
-#     过滤）。映射与 DE 官方 VoidT1..T6（原 core/data/de/fissureModifiers.json，2026-10-17 因无人读取删除）及
-#     core/de_worldstate.py::fissure_tier() 完全一致（单一真源，勿另写）。
-TIER_T_ALIAS: dict[str, str] = {
-    "t1": "Lith",
-    "t2": "Meso",
-    "t3": "Neo",
-    "t4": "Axi",
-    "t5": "Requiem",
-    "t6": "Omnia",
-}
-
-
 # ---------------------------------------------------------------------------
 # ★ 裂隙筛选的「纯修饰词」（2026-09-26）
 #   这类词**单独出现时不构成条件**，本意是与任务/纪元词**合成一个词元**
@@ -2600,23 +2573,7 @@ FISSURE_HARD_WORDS = ("钢铁", "钢路")
 FISSURE_STORM_WORDS = ("九重天", "empyrean")
 FISSURE_NORMAL_WORD = "普通"
 FISSURE_VOID_WORD = "虚空"
-# ★ 2026-10-03：档位词表扩为 古纪/前纪/中纪/后纪 + 安魂 + 全能 + T1–T6。
-#   此前安魂/全能不在表里 ⇒ 退化成节点子串、永不命中（实测坑 2）；T1..T6
-#   同理（坑 1）。FISSURE_MODIFIER_WORDS 是它的派生 ——**同源一处，别各写一份**。小写 t1..t6 供 p.lower() 匹配。
-FISSURE_TIER_WORDS = (
-    "古纪",
-    "前纪",
-    "中纪",
-    "后纪",
-    "安魂",
-    "全能",
-    "t1",
-    "t2",
-    "t3",
-    "t4",
-    "t5",
-    "t6",
-)
+FISSURE_TIER_WORDS = tuple(TIER_CN[name] for name in FISSURE_TIERS) + tuple(TIER_T_ALIAS)
 FISSURE_MODIFIER_WORDS = (
     FISSURE_HARD_WORDS
     + FISSURE_STORM_WORDS
@@ -2714,14 +2671,11 @@ class FissureFilter:
             if g.get("missions"):
                 seg.append("/".join(MISSION_CN.get(m, m) for m in sorted(g["missions"])))
             if g.get("tiers"):
-                # ★ 2026-10-03：档位统一显示「中文名（Tn）」（古纪（T1）…全能（T6）），
-                #   编号顺序与 formatters._TIER_ORDER（Lith=0…Omnia=5）对齐；此处用
-                #   本地有序元组推编号，避免 parser ↔ formatters 循环 import。
                 seg.append(
                     "/".join(
                         (
-                            f"{TIER_CN.get(t, t)}（T{_TIER_ORDER_LOCAL.index(t) + 1}）"
-                            if t in _TIER_ORDER_LOCAL
+                            f"{TIER_CN.get(t, t)}（T{FISSURE_TIERS.index(t) + 1}）"
+                            if t in FISSURE_TIERS
                             else TIER_CN.get(t, t)
                         )
                         for t in g["tiers"]
@@ -2806,7 +2760,7 @@ _FISSURE_EN_MISSIONS = {key: _CN_TO_MISSION.get(zh, key) for key, zh in MISSION_
 _FISSURE_EN_MISSIONS.update({"skirmish": "skirmish", "rescue": "rescue", "alchemy": "alchemy"})
 _FISSURE_EN_TERMS = {
     **_FISSURE_EN_FLAGS,
-    **{tier.casefold(): {"tier": tier} for tier in _TIER_KEYS},
+    **{tier.casefold(): {"tier": tier} for tier in FISSURE_TIERS},
     **{key: {"mission": value} for key, value in _FISSURE_EN_MISSIONS.items()},
 }
 _FISSURE_EN_RE = re.compile(
@@ -2939,10 +2893,9 @@ FISSURE_FILTER_HELP = (
 )
 
 
-# T1–T6 展示编号顺序（与 formatters._TIER_ORDER 的 Lith=0…Omnia=5 对齐；
-# 本地元组避免 parser ↔ formatters 循环 import —— 两处语义必须一致）。
-_TIER_ORDER_LOCAL = ("Lith", "Meso", "Neo", "Axi", "Requiem", "Omnia")
-_TIER_RANGE_TEXT = "T1古纪 / T2前纪 / T3中纪 / T4后纪 / T5安魂 / T6全能"
+_TIER_RANGE_TEXT = " / ".join(
+    f"{code.upper()}{TIER_CN[name]}" for code, name in TIER_T_ALIAS.items()
+)
 
 
 def contains_fissure_tier(text: str) -> bool:

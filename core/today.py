@@ -6,13 +6,13 @@ import asyncio
 import time
 from collections import Counter
 
-from . import de_worldstate, display_time
+from . import de_worldstate, display_time, source_status
 from .api_client import WarframeAPIError, _CommunitySnapshotTimeError
 from .commands import directory
 from .drop_terms import pool_name
 from .formatters import _cycle_display_state
 from .player_cards import ToolReply, localized
-from .render import CardPage, CardSemantics
+from .card_document import CardPage, CardSemantics
 from .de_worldstate import duviri_mood_cn
 
 CYCLES = {
@@ -30,7 +30,7 @@ PHASES = {
     "zariman": {"grineer", "corpus"},
 }
 COMMANDS = {"cetus", "voidtrader", "fissures", "archon", "sortie"}
-MAX_AGE = 600
+MAX_AGE = source_status.WORLD_TTL
 
 
 def _stamp(raw):
@@ -73,7 +73,7 @@ def summarize(bundle, blocked, now, lang):
     t = localized(lang)
     source = t("社区", "Community", "社群") if "_source" in bundle else "DE"
     stamp = _stamp(bundle.get("timestamp"))
-    if not stamp or stamp > now + 120 or now - stamp >= MAX_AGE:
+    if not stamp or stamp > now + source_status.WORLD_FUTURE or now - stamp >= MAX_AGE:
         return _world("stale" if stamp else "unknown", now, source, stamp)
     result = _world("ok", now, source, stamp)
     failed = set(bundle.get("_failed") or ())
@@ -165,12 +165,12 @@ def summarize(bundle, blocked, now, lang):
     return result
 
 
-async def fetch(plugin, platform, blocked, lang):
-    if not COMMANDS - blocked:
+async def fetch(plugin, platform, blocked, lang, *, extract=summarize, commands=COMMANDS):
+    if not commands - blocked:
         return _world("disabled", int(time.time()))
     try:
         bundle = await asyncio.wait_for(plugin.client.today_bundle(platform), timeout=7)
-        return summarize(bundle, blocked, int(time.time()), lang)
+        return extract(bundle, blocked, int(time.time()), lang)
     except _CommunitySnapshotTimeError:
         return _world("stale", int(time.time()))
     except (

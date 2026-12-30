@@ -10,11 +10,11 @@
     --head      本次发版所在（默认 HEAD）
     --json      以 JSON 输出同一份内容（stdout 是纯 JSON，便于脚本消费）
     --patch-out FILE
-                把 6 处可机械替换的版本行写成 unified diff（**不应用**，只落盘）。
+                把 可机械替换的版本行写成 unified diff（**不应用**，只落盘）。
                 FILE 必须落在仓库之外；落在仓库内 ⇒ 拒绝并退出非 0。
 
 输出六节：
-  ① 版本落点（7 处）+ 建议下一版；
+  ① 版本落点+ 建议下一版；
   ② base..head 改动集（按面分组，列新增 / 删除文件名 —— 它们影响基线）；
   ③ 基线（开源 stage 投影 / 两处 stage 基线 / 市场件基线）—— **只报告，不改**；
   ④ CHANGELOG 候选（分「候选 / 内部」）；
@@ -53,13 +53,13 @@ try:  # 复用 sync_opensource 的落点 / 投影规则
 except Exception as e:  # noqa: BLE001
     raise SystemExit(f"✗ 无法导入 dist/sync_opensource.py：{e}")
 
-# 两份门面模板与公开投影采用同一版本。
-FACADE_READMES = ("dist/OPENSOURCE_README.md", "dist/SDJKwfbot_README.md")
-VERSION_LANDINGS = tuple(S.VERSION_SOURCES) + FACADE_READMES
-# 6 处**可机械替换**的版本行（CHANGELOG 只提示「需新增小节」，不生成文案）
-MECHANICAL_LANDINGS = tuple(
-    r for r in VERSION_LANDINGS if r not in ("CHANGELOG.md", "CHANGELOG.en.md")
+# 共享代码只有一份主版本。两个界面的说明和更新日志逐一验收。
+FACADE_READMES = tuple(k for k, v in S.DEVELOPMENT_DOCS.items() if v == "README.md")
+VERSION_LANDINGS = tuple(S.VERSION_SOURCES) + tuple(S.DEVELOPMENT_DOCS)
+CHANGELOGS = tuple(
+    r for r in VERSION_LANDINGS if Path(r).name in ("CHANGELOG.md", "CHANGELOG.en.md")
 )
+MECHANICAL_LANDINGS = tuple(r for r in VERSION_LANDINGS if r not in CHANGELOGS)
 
 # 发版草稿（用户手写、放在工作区外）—— 只列文件名，不读内容
 DRAFT_DIR = Path("/root")
@@ -178,7 +178,7 @@ def section_changes(repo: Path, base: str, head: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# ① 版本落点（7 处）
+# ① 版本落点
 # ---------------------------------------------------------------------------
 _LINE_PATTERNS = {
     "metadata.yaml": re.compile(r"^version:\s*v?\d+\.\d+\.\d+\s*$"),
@@ -202,7 +202,7 @@ def _landing_line_no(rel: str, text: str, ver: str | None) -> int | None:
             if ver and ver in ln:
                 return base_no + off
         return None
-    pat = _LINE_PATTERNS.get(rel)
+    pat = _LINE_PATTERNS.get(S.DEVELOPMENT_DOCS.get(rel, rel))
     if pat is None:
         return None
     for no, ln in enumerate(lines, 1):
@@ -216,9 +216,7 @@ def read_landing(repo: Path, rev: str, rel: str) -> dict:
     raw = show_file(repo, rev, rel)
     if raw is None:
         return {"path": rel, "version": None, "line_no": None, "line": None}
-    # 版本取值复用 sync_opensource.version_of_file（不复制规则）；两份门面 README
-    # 按 README.md 的「首行取版本」分支走（rel 传 README.md 即命中该分支）。
-    key = "README.md" if rel in FACADE_READMES else rel
+    key = S.DEVELOPMENT_DOCS.get(rel, rel)
     ver = S.version_of_file(key, raw)
     ver_str = ".".join(map(str, ver)) if ver else None
     no = _landing_line_no(rel, raw, ver_str)
@@ -228,7 +226,7 @@ def read_landing(repo: Path, rev: str, rel: str) -> dict:
 
 
 def section_versions(repo: Path, base: str, head: str) -> dict:
-    """7 处落点 + 一致性 + 建议下一版（含 base 侧是否已抬过）。"""
+    """各处落点 + 一致性 + 建议下一版（含 base 侧是否已抬过）。"""
     landings = [read_landing(repo, head, rel) for rel in VERSION_LANDINGS]
     five = {}
     for item in landings:
@@ -347,6 +345,11 @@ def projection_paths(repo: Path, rev: str) -> set[str] | None:
     return out
 
 
+def _inventory_matches(expected: object, files: dict[str, bytes]) -> bool:
+    """逐路径对拍固定清单，等量替换或重复路径也应阻止交付。"""
+    return isinstance(expected, list) and bool(expected) and expected == sorted(files)
+
+
 def section_baselines(repo: Path, base: str, head: str, head_is_head: bool, changes: dict) -> dict:
     """三处 stage 基线 + 市场件基线：期望 vs 实际 vs 是否互相一致。"""
     oss_stage = _number_in(repo / "dist" / "package_release.py", _NUM_RE["oss_stage"])
@@ -355,21 +358,33 @@ def section_baselines(repo: Path, base: str, head: str, head_is_head: bool, chan
     agents_stage = agents_baseline(repo, AGENTS_STAGE_LABEL)
     agents_market = agents_baseline(repo, AGENTS_MARKET_LABEL)
 
-    stage_proj, proj_err = None, None
-    try:  # expected_stage 读的是 HEAD（不切分支）
-        stage_proj = len(S.expected_stage(repo))
-    except Exception as e:  # noqa: BLE001 —— 临时仓里降级
+    stage_proj = market_proj = inventory_count = proj_err = None
+    paths_agree = False
+    try:  # 与打包使用同一个提交、同一份运行清单规则。
+        import make_market_zip as market
+
+        projected = S.expected_stage(repo)
+        stage_proj = len(projected)
+        inventory = json.loads(show_file(repo, "HEAD", "dist/pair_inventory.json") or "{}")[
+            "orokin"
+        ]
+        paths_agree = _inventory_matches(inventory, projected)
+        inventory_count = len(inventory) if isinstance(inventory, list) else None
+        market_proj = len(market.market_files(projected))
+    except Exception as e:  # noqa: BLE001 —— 旧工作树或临时夹具不具备完整投影
         proj_err = f"{type(e).__name__}: {e}"
 
-    stage_triple = [oss_stage, mm_stage, agents_stage]
+    # 当前工作约定只在两个打包脚本登记数量。旧工作树若另有登记仍要相符。
     stage_consistent = (
-        stage_proj is not None
-        and None not in stage_triple
-        and len(set(stage_triple)) == 1
-        and stage_triple[0] == stage_proj
+        paths_agree
+        and stage_proj == oss_stage == mm_stage == inventory_count
+        and (agents_stage is None or agents_stage == stage_proj)
     )
-    market_pair = [mm_market, agents_market]
-    market_consistent = None not in market_pair and len(set(market_pair)) == 1
+    market_consistent = (
+        market_proj is not None
+        and mm_market == market_proj
+        and (agents_market is None or agents_market == market_proj)
+    )
 
     notes = []
     if not head_is_head:
@@ -377,9 +392,9 @@ def section_baselines(repo: Path, base: str, head: str, head_is_head: bool, chan
     if proj_err:
         notes.append(f"无法计算开源投影（基线一节降级）：{proj_err}")
     if stage_proj is not None and not stage_consistent:
-        notes.append("✗ 需人工审定：三处 stage 基线与投影不一致")
+        notes.append("✗ 需人工审定：源码数量或逐路径清单与投影不一致")
     if not market_consistent:
-        notes.append("✗ 需人工审定：市场件基线与 AGENTS.md 不一致")
+        notes.append("✗ 需人工审定：市场件数量与运行文件清单未能对齐")
 
     proj_head = projection_paths(repo, head)
     proj_base = projection_paths(repo, base)
@@ -400,10 +415,16 @@ def section_baselines(repo: Path, base: str, head: str, head_is_head: bool, chan
         "stage_baselines": {
             "package_release": oss_stage,
             "make_market_zip": mm_stage,
+            "inventory": inventory_count,
+            "paths_agree": paths_agree,
             "agents": agents_stage,
         },
         "stage_consistent": stage_consistent,
-        "market_baselines": {"make_market_zip": mm_market, "agents": agents_market},
+        "market_baselines": {
+            "make_market_zip": mm_market,
+            "projected": market_proj,
+            "agents": agents_market,
+        },
         "market_consistent": market_consistent,
         "stage_clues": stage_clues,
         "market_clues": market_clues,
@@ -441,10 +462,10 @@ def section_changelog(repo: Path, base: str, head: str, next_ver: str | None) ->
                 "bucket": bucket,
             }
         )
-    cl_raw = show_file(repo, head, "CHANGELOG.md") or ""
-    m = re.search(r"^##\s*v?(\d+\.\d+\.\d+)", cl_raw, re.M)
-    first = m.group(1) if m else None
-    ready = bool(first and next_ver and first == next_ver)
+    headings = {path: read_landing(repo, head, path)["version"] for path in CHANGELOGS}
+    first = headings["CHANGELOG.md"]
+    pending = [path for path, version in headings.items() if not next_ver or version != next_ver]
+    ready = not pending
     try:
         drafts = sorted(p.name for p in DRAFT_DIR.glob(DRAFT_GLOB))
     except OSError:
@@ -455,6 +476,8 @@ def section_changelog(repo: Path, base: str, head: str, next_ver: str | None) ->
         "internal": [c for c in commits if c["bucket"] == "internal"],
         "others": [c for c in commits if c["bucket"] == "other"],
         "first_heading": first,
+        "headings": headings,
+        "pending": pending,
         "ready": ready,
         "needs_section": None if ready else next_ver,
         "drafts": drafts,
@@ -466,10 +489,10 @@ def section_changelog(repo: Path, base: str, head: str, next_ver: str | None) ->
 # ⑤ 待审修改草稿（只给草稿，不落笔到仓库）
 # ---------------------------------------------------------------------------
 def section_draft(repo: Path, head: str, versions: dict) -> dict:
-    """6 处可机械替换的版本行；取不到行号的标 manual（由人补）。"""
+    """可机械替换的版本行；取不到行号的标 manual（由人补）。"""
     edits = []
     for item in versions["landings"]:
-        if item["path"] in ("CHANGELOG.md", "CHANGELOG.en.md"):
+        if item["path"] in CHANGELOGS:
             continue
         old, no, ver, new_ver = item["line"], item["line_no"], item["version"], versions["next"]
         if ver and new_ver and ver == new_ver:
@@ -560,6 +583,7 @@ def section_gates(repo: Path, versions: dict, baselines: dict, changelog: dict) 
             "worktree_dirty_lines": dirty[:20],
             "versions_agree": versions["agree"],
             "stage_consistent": baselines["stage_consistent"],
+            "market_consistent": baselines["market_consistent"],
             "changelog_ready": changelog["ready"],
         },
         "manual_steps": list(MANUAL_STEPS),
@@ -602,8 +626,8 @@ def summary_dict(plan: dict) -> dict:
         "next": v["next"],
         "versions_agree": v["agree"],
         "stage_proj": b["stage_proj"],
-        "stage_baselines": [sb["package_release"], sb["make_market_zip"], sb["agents"]],
-        "market_baseline": [mb["make_market_zip"], mb["agents"]],
+        "stage_baselines": [sb["package_release"], sb["make_market_zip"], sb["inventory"]],
+        "market_baseline": [mb["make_market_zip"], mb["projected"]],
         "candidates": len(c["candidates"]),
         "internal": len(c["internal"]),
         "changelog_ready": c["ready"],
@@ -616,7 +640,7 @@ def _num(x) -> str:
 
 
 def summary_line(plan: dict) -> str:
-    """末行的机器可读摘要（口径与 AGENTS.md 的基线三处一致）。"""
+    """末行的机器可读摘要（显示脚本登记值和真实投影值）。"""
     s = plan["summary"]
     return (
         "RELEASE_PLAN"
@@ -654,9 +678,9 @@ def render_text(plan: dict) -> str:
         ver = f"v{item['version']}" if item["version"] else "（读不出）"
         loc = f"第 {item['line_no']} 行" if item["line_no"] else "行号 ?"
         out.append(f"    {item['path']:<28} {ver:<8} （{loc}）")
-    out.append(f"    五处落点一致：{'是' if v['agree_five'] else '否'} —— {v['agree_detail']}")
+    out.append(f"    公开投影版本一致：{'是' if v['agree_five'] else '否'} —— {v['agree_detail']}")
     out.append(
-        "    两份门面 README 同号："
+        "    双界面说明和更新日志同号："
         + ("是" if not v["extras_mismatch"] else f"否 {v['extras_mismatch']}")
     )
     out.append(
@@ -685,21 +709,23 @@ def render_text(plan: dict) -> str:
     out.append(f"    开源 stage 投影（expected_stage(HEAD)）：{_num(bl['stage_proj'])}")
     sb = bl["stage_baselines"]
     out.append(
-        "    三处 stage 基线：package_release={} / make_market_zip={} / AGENTS.md={} → {}".format(
+        "    源码基线：package_release={} / make_market_zip={} / pair_inventory={} → {}".format(
             _num(sb["package_release"]),
             _num(sb["make_market_zip"]),
-            _num(sb["agents"]),
+            _num(sb["inventory"]),
             "与投影一致 ✔" if bl["stage_consistent"] else "✗ 需人工审定",
         )
     )
     mb = bl["market_baselines"]
     out.append(
-        "    市场件基线：make_market_zip={} / AGENTS.md={} → {}".format(
+        "    市场件基线：make_market_zip={} / 实际运行文件={} → {}".format(
             _num(mb["make_market_zip"]),
-            _num(mb["agents"]),
+            _num(mb["projected"]),
             "一致 ✔" if bl["market_consistent"] else "✗ 需人工审定",
         )
     )
+    if sb["agents"] is not None or mb["agents"] is not None:
+        out.append(f"    旧版 AGENTS.md 登记值 {_num(sb['agents'])} / {_num(mb['agents'])}")
     if bl["stage_clues"]:
         out.append("    线索（base..head 落在开源投影内的新增/删除）：")
         out += [f"      {c}" for c in bl["stage_clues"]]
@@ -722,13 +748,9 @@ def render_text(plan: dict) -> str:
         out.append(f"    其他（未动运行期面、也不在内部清单）（{len(log['others'])}）：")
         for c in log["others"]:
             out.append(f"      {c['short']}  {c['subject']}  [{len(c['files'])} 文件]")
-    if log["ready"]:
-        out.append(f"    CHANGELOG 首条：v{log['first_heading']} ⇒ 已是建议下一版 ✔")
-    else:
-        out.append(
-            f"    CHANGELOG 首条：v{log['first_heading'] or '（读不出）'} ⇒ "
-            f"需新增 ## v{log['needs_section']} 小节"
-        )
+    for path, heading in log["headings"].items():
+        state = "需更新" if path in log["pending"] else "✔"
+        out.append(f"    {path} 首条 v{heading or '（读不出）'} {state}")
     out += [f"    工作区发版草稿：{n}" for n in log["drafts"]]
 
     out += ["", f"[5] 待审修改草稿（{len(dr['edits'])} 处版本行，CHANGELOG 只提示）"]
@@ -737,8 +759,8 @@ def render_text(plan: dict) -> str:
             out.append(f"    {e['path']}:{_num(e['line_no'])}  ⚠ 取不到可替换行，需人工改")
         else:
             out.append(f"    {e['path']}:{e['line_no']}  {e['old']} → {e['new']}")
-    if not log["ready"]:
-        out.append(f"    CHANGELOG.md：需新增 ## v{log['needs_section']} 小节（文案不自动生成）")
+    for path in log["pending"]:
+        out.append(f"    {path}：需新增 ## v{log['needs_section']} 小节（文案不自动生成）")
 
     out += ["", "[6] 发版前闸门清单"]
     g = ga["gates"]
@@ -747,7 +769,8 @@ def render_text(plan: dict) -> str:
         + ("" if g["worktree_clean"] else f"（{len(g['worktree_dirty_lines'])} 条改动）")
     )
     out.append(f"    {'✔' if g['versions_agree'] else '✗'} 版本落点一致")
-    out.append(f"    {'✔' if g['stage_consistent'] else '✗'} 三处 stage 基线一致且 = 投影")
+    out.append(f"    {'✔' if g['stage_consistent'] else '✗'} 源码数量、路径与投影一致")
+    out.append(f"    {'✔' if g['market_consistent'] else '✗'} 市场件数量与运行文件一致")
     out.append(f"    {'✔' if g['changelog_ready'] else '✗'} CHANGELOG 首条 = 建议版本")
     out.append("    需人工 / 他人执行（本脚本不执行任何一步）：")
     out += [f"      - {s}" for s in ga["manual_steps"]]
@@ -774,7 +797,7 @@ def main(argv: list[str] | None = None) -> int:
         "--patch-out",
         metavar="FILE",
         default=None,
-        help="把 6 处版本行写成 unified diff（不应用；FILE 须在仓库外）",
+        help="把可机械替换的版本行写成 unified diff（不应用；FILE 须在仓库外）",
     )
     args = ap.parse_args(argv)
 

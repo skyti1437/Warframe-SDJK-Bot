@@ -1,0 +1,227 @@
+{
+  "zh": {
+    "timers": [
+      "时效总览",
+      [
+        "◆ 开放世界",
+        "· 夜灵平野　白天　剩余 27分钟",
+        "· 奥布山谷　温暖　剩余 不到1分钟",
+        "· 魔胎之境　Fass（白天）　剩余 27分钟",
+        "· 双衍王境　喜悦　剩余 1小时27分",
+        "· 扎里曼号　Corpus　剩余 1小时17分",
+        "◆ 每日",
+        "· 仲裁　每小时轮换　剩余 27分钟",
+        "· 每日突击　重置　剩余 1小时27分",
+        "· 钢铁之路　侵袭 · 每日重置　剩余 6小时0分",
+        "◆ 每周（周一 00:00 UTC 统一重置）",
+        "· 本周重置　剩余 4天9小时",
+        "　执刑官 · 1999 日历 · 深层/时光科研 · 沉沦之地 · 钢铁回廊灵化",
+        "◆ 其它周期",
+        "· 虚空商人　抵达　8天22小时 后抵达",
+        "· 午夜电波　赛季结束　剩余 179天9小时",
+        "· 信条武器　每 4 天　剩余 2天9小时",
+        "· 终幕武器　每 4 天　剩余 3天9小时",
+        "※ 以上为各周期内容的当前剩余时间，到点自动轮换/重置"
+      ]
+    ],
+    "fissures": [
+      "虚空裂隙",
+      [
+        "◆ 裂隙列表（按纪元排序）",
+        "　纪元　类型　节点　派系　标记",
+        "· [古纪]　歼灭　女娲之矿（海王星比邻星域）　Corpus　钢铁 九重天　剩余 不到1分钟",
+        "· [前纪]　前哨战　魔多星团（土星比邻星域）　Grineer　九重天　剩余 17分钟",
+        "· [中纪]　间谍　薄暮星团（海王星比邻星域）　Corpus　九重天　剩余 17分钟",
+        "· [后纪]　移动防御　Minthe（冥王星）　Corpus　钢铁　剩余 43分钟",
+        "· [安魂]　强袭　Koro（赤毒要塞）　Grineer　钢铁　剩余 43分钟",
+        "· [全能]　生存　不灭之地（火卫二）　低语者　　剩余 1小时24分"
+      ]
+    ],
+    "wm": [
+      "膛线 在售单",
+      [
+        "◆ 最低价：31p｜在线中位 31p｜在线合计 1 单（共 1 单）",
+        "◆ 游戏在线卖单 · 0级（价格升序）",
+        "　价格　数量　卖家　信誉",
+        "· 31p　×2　Demo　信42",
+        "※ 状态顺序：游戏在线 → 网页在线 → 离线，同档按价格升序"
+      ]
+    ],
+    "relic": [
+      "遗物：前纪 A1",
+      [
+        "◆ 状态：该遗物已入库，当前不可刷取",
+        "◆ 三槽位奖励",
+        "　稀有度　奖励　杜卡德　白金　杜/p",
+        "· [常见]　⟦b⟧布里斯提卡 Prime 下弓臂⟦/b⟧　⟦b⟧15杜⟦/b⟧　8p　1.9",
+        "· [常见]　⟦b⟧席芭莉丝 Prime 枪托⟦/b⟧　⟦b⟧25杜⟦/b⟧　8p　3.1",
+        "· [常见]　⟦s⟧欧特鲁斯 Prime 握柄⟦/s⟧　⟦s⟧45杜⟦/s⟧　8p　5.6",
+        "· [罕见]　2X Forma 蓝图　—　—　—",
+        "· [罕见]　⟦s⟧皇家拐刃 Prime 握柄⟦/s⟧　⟦s⟧65杜⟦/s⟧　8p　8.1",
+        "· [稀有]　⟦g⟧觉醒双枪 Prime 枪管⟦/g⟧　⟦g⟧100杜⟦/g⟧　8p　12.5",
+        "※ 杜=杜卡德　p=白金　杜/p=每白金换到的杜卡德（越高越值）；价格来自 warframe.market 杜卡德计算器同源数据（近 1 小时）"
+      ]
+    ],
+    "help": [
+      "指令一览",
+      [
+        "※ 远征 刀哥 4人 · -2 / -3 翻页 · -w 文字 · -t 图片 · -r 密语",
+        "◆ 最常用",
+        "· 时效 / 周报　各周期剩余时间总览",
+        "· 裂隙 / 开核桃　虚空裂隙（可筛 钢铁/类型/纪元）｜刷遗物建议",
+        "· 赏金 / 声望　各地区赏金与奖励（地球 = 地球赏金）",
+        "· wm 物品名　市场在售/收购（加 蓝图/机体 查部件）"
+      ]
+    ]
+  },
+  "en": {
+    "timers": [
+      "Timers Overview",
+      [
+        "◆ Open World",
+        "· Plains of Eidolon　Day　27m left",
+        "· Orb Vallis　Warm　<1m left",
+        "· Cambion Drift　Fass (Day)　27m left",
+        "· Duviri　Joy　1h 27m left",
+        "· Zariman　Corpus　1h 17m left",
+        "◆ Daily",
+        "· Arbitration　Hourly rotation　27m left",
+        "· Sortie　Reset　1h 27m left",
+        "· Steel Path　Incursions · daily reset　6h left",
+        "◆ Weekly (all reset Mon 00:00 UTC)",
+        "· Weekly Reset　4d 9h left",
+        "　Archon Hunt · 1999 Calendar · Deep/Temporal Archimedea · Descendia · Circuit Incarnon",
+        "◆ Other Cycles",
+        "· Void Trader　Arrival　in 8d 22h",
+        "· Nightwave　Season ends　179d 9h left",
+        "· Tenet Weapons　Every 4 days　2d 9h left",
+        "· Coda Weapons　Every 4 days　3d 9h left",
+        "※ Time left on each cycle above; cycles rotate/reset automatically"
+      ]
+    ],
+    "fissures": [
+      "Void Fissures",
+      [
+        "◆ Fissure List (by tier)",
+        "　Tier　Type　Node　Faction　Tags",
+        "· [Lith]　Exterminate　Nu-gua Mines (Neptune Proxima)　Corpus　Steel Path Void Storms　<1m left",
+        "· [Meso]　Skirmish　Mordo Cluster (Saturn Proxima)　Grineer　Void Storms　17m left",
+        "· [Neo]　Spy　Brom Cluster (Neptune Proxima)　Corpus　Void Storms　17m left",
+        "· [Axi]　Mobile Defense　Minthe (Pluto)　Corpus　Steel Path　43m left",
+        "· [Requiem]　Assault　Koro (Kuva Fortress)　Grineer　Steel Path　43m left",
+        "· [Omnia]　Survival　Persto (Deimos)　The Murmur　　1h 24m left"
+      ]
+    ],
+    "wm": [
+      "Serration Sell Orders",
+      [
+        "◆ Lowest price: 31p｜Online median 31p｜1 online (1 total)",
+        "◆ In Game Sell Orders · Rank 0 (price ascending)",
+        "　Price　Qty　Seller　Rep",
+        "· 31p　×2　Demo　Rep 42",
+        "※ Status: In Game → Web Online → Offline, then price ascending"
+      ]
+    ],
+    "relic": [
+      "Relic: Meso A1",
+      [
+        "◆ Status: This relic is vaulted and cannot be farmed right now",
+        "◆ Three Reward Slots",
+        "　Rarity　Reward　Ducats　Plat　D/p",
+        "· [Common]　⟦b⟧Ballistica Prime Lower Limb⟦/b⟧　⟦b⟧15 Ducats⟦/b⟧　8p　1.9",
+        "· [Common]　⟦b⟧Sybaris Prime Stock⟦/b⟧　⟦b⟧25 Ducats⟦/b⟧　8p　3.1",
+        "· [Common]　⟦s⟧Orthos Prime Handle⟦/s⟧　⟦s⟧45 Ducats⟦/s⟧　8p　5.6",
+        "· [Uncommon]　2X Forma Blueprint　—　—　—",
+        "· [Uncommon]　⟦s⟧Kronen Prime Handle⟦/s⟧　⟦s⟧65 Ducats⟦/s⟧　8p　8.1",
+        "· [Rare]　⟦g⟧Akjagara Prime Barrel⟦/g⟧　⟦g⟧100 Ducats⟦/g⟧　8p　12.5",
+        "※ p = Platinum　D/p = Ducats per Platinum (higher is better); prices come from the same data as the warframe.market Ducat calculator (last hour)"
+      ]
+    ],
+    "help": [
+      "Command List",
+      [
+        "※ wfplan Wisp · -2 / -3 pages · -w text · -t image · -r whisper",
+        "◆ Most Used",
+        "· timers　Time left on every cycle, at a glance",
+        "· fissures / relicrun　Void Fissures (filter by Steel Path / mission type / era) | relic-cracking tips",
+        "· bounty　Bounties and rewards by region",
+        "· wm <item>　Market sell/buy orders (add blueprint / part words to look up a part)"
+      ]
+    ]
+  },
+  "tc": {
+    "timers": [
+      "時間總覽",
+      [
+        "◆ 開放世界",
+        "· 夜靈平野　白晝　剩餘 27 分鐘",
+        "· 奧布山谷　溫暖　剩餘 不到 1 分鐘",
+        "· 魔裔禁地　Fass（白晝）　剩餘 27 分鐘",
+        "· 渡域　喜樂　剩餘 1 小時 27 分鐘",
+        "· 扎日曼　Corpus　剩餘 1 小時 17 分鐘",
+        "◆ 每日",
+        "· 仲裁　每小時輪替　剩餘 27 分鐘",
+        "· 突擊　重置　剩餘 1 小時 27 分鐘",
+        "· 鋼韌之道　侵襲每日重置　剩餘 6 小時",
+        "◆ 每週（週一 00:00 UTC 重置）",
+        "· 本週重置　剩餘 4 天 9 小時",
+        "　執政官狩獵 · 1999 日曆 · 深度／時空探研 · 墮落淵獄 · 應感創件",
+        "◆ 其他週期",
+        "· 虛空商人　抵達　8 天 22 小時後抵達",
+        "· 午夜電波　賽季結束　剩餘 179 天 9 小時",
+        "· 教條武器　每 4 天　剩餘 2 天 9 小時",
+        "· 勾瘩體武器　每 4 天　剩餘 3 天 9 小時",
+        "※ 以上為各週期目前剩餘的時間，到期後將自動輪替或重置"
+      ]
+    ],
+    "fissures": [
+      "虛空裂縫",
+      [
+        "◆ 裂縫清單（依時代排序）",
+        "　時代　類型　節點　派系　標記",
+        "· [古紀]　殲滅　女媧星礦（海王星毗鄰星）　Corpus　鋼韌之道 虛空風暴　剩餘 不到 1 分鐘",
+        "· [前紀]　前哨戰　莫度星團（土星毗鄰星）　Grineer　虛空風暴　剩餘 17 分鐘",
+        "· [中紀]　間諜　布朗星團（海王星毗鄰星）　Corpus　虛空風暴　剩餘 17 分鐘",
+        "· [後紀]　移動防禦　Minthe（冥王星）　Corpus　鋼韌之道　剩餘 43 分鐘",
+        "· [鎮魂]　強襲　Koro（赤毒要塞）　Grineer　鋼韌之道　剩餘 43 分鐘",
+        "· [全紀]　生存　佩斯托（火衛二）　喃喃者　　剩餘 1 小時 24 分鐘"
+      ]
+    ],
+    "wm": [
+      "Mesa Prime 藍圖 出售單",
+      [
+        "◆ 最低價：31p｜上線報價中位數 31p｜上線 1 筆（共 1 筆）",
+        "◆ 遊戲內上線出售單 · 0 級（價格由低到高）",
+        "　價格　數量　賣家　信譽",
+        "· 31p　×2　Demo　信譽 42",
+        "※ 依遊戲內上線、網頁上線、離線排列，同狀態按價格由低到高排序"
+      ]
+    ],
+    "relic": [
+      "遺物：前紀 A1",
+      [
+        "◆ 狀態：此遺物已入庫，目前無法刷取",
+        "◆ 三個欄位的獎勵",
+        "　稀有度　獎勵　杜卡德　白金　杜／白金",
+        "· [常見]　⟦b⟧布里斯提卡 Prime 下弓臂⟦/b⟧　⟦b⟧15 杜卡德⟦/b⟧　8p　1.9",
+        "· [常見]　⟦b⟧席芭莉絲 Prime 槍托⟦/b⟧　⟦b⟧25 杜卡德⟦/b⟧　8p　3.1",
+        "· [常見]　⟦s⟧歐特魯斯 Prime 握柄⟦/s⟧　⟦s⟧45 杜卡德⟦/s⟧　8p　5.6",
+        "· [罕見]　2X Forma 藍圖　—　—　—",
+        "· [罕見]　⟦s⟧皇家拐刃 Prime 握柄⟦/s⟧　⟦s⟧65 杜卡德⟦/s⟧　8p　8.1",
+        "· [稀有]　⟦g⟧覺醒雙槍 Prime 槍管⟦/g⟧　⟦g⟧100 杜卡德⟦/g⟧　8p　12.5",
+        "※ p 為白金。每白金可換得的杜卡德越多，價值越高。價格取自 warframe.market 最近一小時的兌換計算資料"
+      ]
+    ],
+    "help": [
+      "指令一覽",
+      [
+        "※ 遠征 Wisp 4人 · -2 / -3 翻頁 · -w 文字 · -t 圖片 · -r 密語",
+        "◆ 最常用",
+        "· 計時　總覽各種週期的剩餘時間",
+        "· 虛空裂縫 / 開核桃　虛空裂縫（可篩選鋼韌之道、任務類型、紀元）｜開啟遺物建議",
+        "· 賞金　各地區的賞金任務與獎勵",
+        "· wm 物品名 / 查價 物品名　市場出售與收購掛單（輸入藍圖或部件全名可單查部件）"
+      ]
+    ]
+  }
+}

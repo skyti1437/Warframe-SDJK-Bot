@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import edition
 import asyncio
 import base64 as _b64
 import json
@@ -28,10 +29,19 @@ sys.path.insert(0, str(ROOT))
 
 from core import paths  # noqa: E402
 from core import webpanel as W  # noqa: E402
+from host.panel import (  # noqa: E402
+    comparison as panel_comparison,
+    fonts as panel_fonts,
+    overview as panel_overview,
+    settings as panel_settings,
+    sources as panel_sources,
+    theme as panel_theme,
+    vision as panel_vision,
+)
 from core.commands.vision import VisionCommands as _VisionCommands  # noqa: E402
 from core.store import Subscription  # noqa: E402
 
-PLUGIN = "astrbot_plugin_warframe_sdjkbot"
+PLUGIN = edition.PLUGIN_ID
 fails = 0
 
 
@@ -206,7 +216,7 @@ WEB_ROUTE_METHODS = {
 
 WEB_SCHEMA_FIELDS = frozenset(
     """
-worldsource de_worldstate_url default_language panel_language panel_language_initialized
+worldsource de_worldstate_url de_prefer_ipv6 default_language panel_language panel_language_initialized
 disabled_commands display_timezone default_platform render_mode page_size digest_timezone
 push_interval http_timeout proxy super_admins qq_markdown_cards qq_merge_image_actions
 qq_price_detail_url qq_price_cover_url text_chunk_limit vision_provider_id riven_single_ocr riven_local_cloud_fallback vision_provider_id_riven
@@ -219,6 +229,18 @@ riven_sale_sheet_url scan_detail_mode scan_cooldown scan_max_concurrent panel_pl
 vision_routes_isolated
 """.split()
 )
+if edition.MODERN:
+    WEB_SCHEMA_FIELDS = (WEB_SCHEMA_FIELDS - {"scan_debug_save"}) | {
+        "lab_background",
+        "lab_push_enabled",
+        "lab_scan_diagnostics",
+        "lab_card_layout",
+        "lab_starchart_3d",
+        "prefer_cards",
+        "enable_fissures",
+        "enable_prices",
+    }
+
 check(
     "55 路由登记完整，写操作走 POST、读走 GET",
     len(routes) == len(WEB_ROUTE_METHODS) == 55
@@ -364,7 +386,7 @@ try:
         and overview["push"]["ticks"] == _Push._tick_no
         and len(by_item) == len(rows),
     )
-    with _patch.object(W, "freshness", side_effect=TypeError("汇总异常")):
+    with _patch.object(panel_overview, "freshness", side_effect=TypeError("汇总异常")):
         degraded = asyncio.run(panel.overview())
     check(
         "新鲜度汇总意外失败仍可看诊断账本和守护状态",
@@ -629,7 +651,7 @@ check(
         (k == "display_timezone" and re.fullmatch(r"UTC[+-]\d{2}:\d{2}", o))
         or (k == "default_language" and "item?.native_name || f.option_labels?.[o]" in _html)
         or (
-            k in ("damage_engine_mode", "damage_engine_network_policy")
+            k in ("damage_engine_mode", "damage_engine_network_policy", "lab_card_layout")
             and f'"field.{k}.option.{o}"' in _html
         )
         or re.search(rf"{k}: \{{[^}}]*\b{re.escape(o)}: ", _opt_block.group(1))
@@ -1905,7 +1927,9 @@ check("页面目录名不含 ops（开源打包会按 ops 段排除）", "ops" n
 i18n = json.loads((ROOT / ".astrbot-plugin/i18n/zh-CN.json").read_text(encoding="utf-8"))
 check(
     "新旧宿主均可读取本地化面板标题",
-    i18n["views"]["00-sdjk"]["title"] == i18n["pages"]["sdjk"]["title"] == "SDJKBOT 运维面板",
+    i18n["views"]["00-sdjk"]["title"]
+    == i18n["pages"]["sdjk"]["title"]
+    == next(v["title"] for v in edition.PROFILE["views"] if v["name"] == "00-sdjk"),
 )
 host_schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
 check(
@@ -1927,7 +1951,11 @@ for key in (
     )
 
 main_src = (ROOT / "main.py").read_text(encoding="utf-8")
-check("main.py 注册面板", "WebPanel(self, PLUGIN_NAME)" in main_src)
+check(
+    "main.py 通过当前视图包注册面板",
+    "BUNDLE.panel(self, PLUGIN_NAME)" in main_src
+    and "routes=self._views.web_routes(self)" in main_src,
+)
 
 
 # ---- 9. 依赖与资源（2026-10-16 维护者要求：面板里能下载需要的依赖）----
@@ -2321,7 +2349,7 @@ async def _font_import_close_during_validation():
                 panel._fonts_state = lambda: {}
                 worker = AsyncMock()
                 with (
-                    patch.object(W, "private_url_reason", reason),
+                    patch.object(panel_fonts, "private_url_reason", reason),
                     patch.object(panel, "_import_worker", worker),
                 ):
                     request = asyncio.create_task(panel.font_import_url())
@@ -2361,8 +2389,8 @@ asyncio.run(_font_import_close_during_validation())
 # ---- 10. 设置 / 订阅操作（2026-10-16 维护者定：面板要能调整，不能比配置页还少）----
 _schema = W.load_schema()
 check(
-    "52 个 schema 字段登记完整",
-    len(WEB_SCHEMA_FIELDS) == 52 and set(_schema) == WEB_SCHEMA_FIELDS,
+    f"{len(WEB_SCHEMA_FIELDS)} 个 schema 字段登记完整",
+    len(WEB_SCHEMA_FIELDS) == (60 if edition.MODERN else 53) and set(_schema) == WEB_SCHEMA_FIELDS,
     f"缺少={sorted(WEB_SCHEMA_FIELDS - _schema.keys())} 新增={sorted(_schema.keys() - WEB_SCHEMA_FIELDS)}",
 )
 check("schema 读得到 17 项以上", len(_schema) >= 17, str(len(_schema)))
@@ -2606,6 +2634,39 @@ async def _asset_route_checks():
         check("正式导入处理完整上传流并激活", (await upload())["active_version"] == "2.0.0")
         body = {"pack_id": PACK}
         check("回退已注册接口切换活动版", (await rollback())["active_version"] == "1.0.0")
+        # 4.30 的页面桥禁止上传端点带 ?，仅允许规范名称触发当前版本校验。
+        current = (await stat())["packs"][0]
+        check(
+            "资源页从随包清单读取目标名、上限与摘要",
+            current["target_filename"] == f"{PACK}-2.0.0.zip"
+            and current["target_sha256"] == two[0]["archive_sha256"]
+            and current["target_max_bytes"] == two[0]["archive_max_bytes"]
+            and not current["release_tag"].startswith("http"),
+        )
+        query.clear()
+        for filename in ("", "../other-2.0.0.zip", "unknown-2.0.0.zip", f"{PACK}-1.0.0.zip"):
+            uploaded = Upload(two[1])
+            uploaded.filename = filename
+            result = await upload()
+            check(
+                "无查询串上传拒绝未知或非目标版本 " + filename,
+                "error" in result and not uploaded.requests,
+            )
+        uploaded = Upload(one[1])
+        uploaded.filename = current["target_filename"]
+        check(
+            "改名无法通过摘要校验，当前版本保留",
+            "error" in await upload() and (await stat())["packs"][0]["active_version"] == "1.0.0",
+        )
+        uploaded = Upload(two[1])
+        uploaded.filename = current["target_filename"]
+        check(
+            "无查询串上传通过完整校验后才能激活",
+            (await upload())["active_version"] == "2.0.0" and bool(uploaded.requests),
+        )
+        check("桥接离线导入可回退", (await rollback())["active_version"] == "1.0.0")
+        query["pack_id"] = PACK
+
         for validate in (True, False):
             if validate:
                 query["validate_only"] = "1"
@@ -2765,7 +2826,7 @@ asyncio.run(_asset_import_query_checks())
 _asset_html = (ROOT / "pages/sdjk/index.html").read_text(encoding="utf-8")
 check(
     "设置 schema 默认值与英文映射",
-    _schema["asset_auto_download"]["default"] is True
+    _schema["asset_auto_download"]["default"] is (not edition.MODERN)
     and _schema["asset_mirror_base_url"]["default"] == ""
     and '"asset_auto_download": ["Automatically download registered asset packs"' in _asset_html
     and '"asset_mirror_base_url": ["Asset pack HTTPS mirror"' in _asset_html,
@@ -3198,6 +3259,29 @@ async def _settings_private_policy_checks():
         host = SimpleNamespace(_config=conf, cfg=dict(conf), client=client)
         return W.WebPanel(host, PLUGIN), client, conf, requests
 
+    panel, client, conf, _ = await setup(False)
+    try:
+        old_key = panel._data_test_key()
+        saved = await post(panel, {"de_prefer_ipv6": True})
+        check(
+            "DE IPv6 默认关，面板保存即生效且旧探测缓存失效",
+            _schema["de_prefer_ipv6"]["default"] is False
+            and saved == {"saved": ["de_prefer_ipv6"], "need_reload": []}
+            and client.de_prefer_ipv6 is True
+            and conf["de_prefer_ipv6"] is True
+            and panel._data_test_key() != old_key,
+        )
+        await post(panel, {"de_prefer_ipv6": False})
+        await post(panel, {"de_prefer_ipv6": "false"})
+        check(
+            "关闭恢复原策略，字符串不误开启",
+            client.de_prefer_ipv6 is False
+            and conf["de_prefer_ipv6"] is False
+            and panel._data_test_key() == old_key,
+        )
+    finally:
+        await client.close()
+
     urls = ("https://unused.example.com/synthetic.json",)
     for old, new in ((True, False), (False, True)):
         panel, client, conf, requests = await setup(old)
@@ -3611,12 +3695,12 @@ if _sub2 is not None:
             return asyncio.run(_run())
 
         # 离线也稳定：x.com 视为公网，其余地址走真实内网判定（IP 直写不联网）
-        _real_reason = W.private_url_reason
+        _real_reason = panel_fonts.private_url_reason
 
         async def _reason(u):
             return "" if "://x.com/" in u else await _real_reason(u)
 
-        W.private_url_reason = _reason
+        panel_fonts.private_url_reason = _reason
         check("URL 非 http(s) 被拒", _imp("file:///etc/passwd").get("status") == "error")
         _r_lo = _imp("http://127.0.0.1:18702/fonts/a.ttf")
         check(
@@ -3646,7 +3730,7 @@ if _sub2 is not None:
             )
     finally:
         if "_real_reason" in dir():
-            W.private_url_reason = _real_reason
+            panel_fonts.private_url_reason = _real_reason
         _sh.rmtree(_fd2, ignore_errors=True)
 check(
     "页面调用的字体端点都已注册",
@@ -3900,7 +3984,9 @@ try:
                     and _zh.get("火焰") == _en.get("Heat") == _R2.ELEMENT_COLOR
                     and _zh.get("32%") == _en.get("32%") == _R2.BONUS_COLOR
                     and _zh.get("40%") == _en.get("40%") == _R2.BONUS_COLOR
-                    and _zh.get("[古纪]") == _en.get("[Lith]") == _R2.TIER_COLOR["Lith"]
+                    and _zh.get("古纪" if edition.MODERN else "[古纪]")
+                    == _en.get("Lith" if edition.MODERN else "[Lith]")
+                    == _R2.TIER_COLOR["Lith"]
                     and _zh.get("生存") == _en.get("Survival") == _R2.MISSION_TYPE_COLOR
                     and _cycle.get("Cold") == _R2.CYAN,
                     str(_drawn),
@@ -3915,7 +4001,7 @@ try:
         r = _tpost(
             pt.theme_save,
             {
-                "colors": {"accent": "#5ab0ff", "ink": "#ece8de", "x": "#000000"},
+                "colors": {"accent": "#5ab0ff", "ink": _R2.theme_defaults()["ink"], "x": "#000000"},
                 "bg_dim": 5,
                 "panel_alpha": 0.1,
             },
@@ -4493,6 +4579,7 @@ _ab = W.about_info(now=W._LOADED_AT + 3700)
 check(
     "关于：版本 / 许可 / 公开仓 / 主指令数 / 运行时长",
     _ab["plugin"]["version"]
+    and _ab["plugin"]["author"] == edition.PROFILE["author"]
     and _ab["plugin"]["license"] == "GPL-3.0"
     and _ab["plugin"]["repo"].startswith("https://github.com/")
     and _ab["plugin"]["commands"] > 0
@@ -4549,9 +4636,9 @@ async def _overview_ledger_thread_checks():
         paths.set_run_dir(first_root)
         try:
             with (
-                _patch.object(W, "freshness", return_value=[]),
-                _patch.object(W, "registry_rows", return_value=[]),
-                _patch.object(W, "ledger_rows", side_effect=ledger),
+                _patch.object(panel_overview, "freshness", return_value=[]),
+                _patch.object(panel_overview, "registry_rows", return_value=[]),
+                _patch.object(panel_overview, "ledger_rows", side_effect=ledger),
             ):
                 first = asyncio.create_task(panel.overview())
                 try:
@@ -4652,12 +4739,14 @@ async def _overview_shared_cold_scan():
         try:
             with (
                 _patch.object(
-                    W, "freshness", side_effect=instrument("freshness", W.freshness)
+                    panel_overview, "freshness", side_effect=instrument("freshness", W.freshness)
                 ) as fresh,
                 _patch.object(
-                    W, "registry_rows", side_effect=instrument("registry", W.registry_rows)
+                    panel_overview,
+                    "registry_rows",
+                    side_effect=instrument("registry", W.registry_rows),
                 ) as registry,
-                _patch.object(W, "ledger_rows", wraps=W.ledger_rows) as ledger,
+                _patch.object(panel_overview, "ledger_rows", wraps=W.ledger_rows) as ledger,
                 _patch.object(Path, "read_text", read),
             ):
                 masked = asyncio.create_task(panel.overview())
@@ -4701,9 +4790,9 @@ async def _background_overview_checks():
     panel = _panel()
     panel._query = lambda *args: "0"
     with (
-        patch.object(W, "freshness", return_value=[]),
-        patch.object(W, "registry_rows", return_value=[]),
-        patch.object(W, "ledger_rows", return_value=[]),
+        patch.object(panel_overview, "freshness", return_value=[]),
+        patch.object(panel_overview, "registry_rows", return_value=[]),
+        patch.object(panel_overview, "ledger_rows", return_value=[]),
     ):
         old = await panel.overview()
         old_rows = {r["key"]: r for r in old["background"]}
@@ -5406,7 +5495,7 @@ async def _font_exclusive_publish_checks():
                                 return
                     job["state"] = "failed"
 
-                with _patch.object(W, "_MIN_FONT_BYTES", len(bold) - 1):
+                with _patch.object(panel_fonts, "_MIN_FONT_BYTES", len(bold) - 1):
                     downloader._font_task = asyncio.create_task(direct_download())
                     if mode in ("download_race", "repair_race"):
                         await entered.wait()
@@ -5466,7 +5555,7 @@ async def _font_exclusive_publish_checks():
                 check("上传取消：保持取消状态", isinstance(result, asyncio.CancelledError))
             else:
                 limit = len(regular) - 1 if mode == "oversize" else W._IMPORT_MAX_BYTES
-                with _patch.object(W, "_IMPORT_MAX_BYTES", limit):
+                with _patch.object(panel_fonts, "_IMPORT_MAX_BYTES", limit):
                     result = await panel.font_upload()
                 check(f"上传{mode}：拒绝无效内容", result.get("status") == "error")
             check(f"上传{mode}：未发布目标", not (root / "custom.otf").exists())
@@ -5570,7 +5659,7 @@ async def _panel_late_request_checks():
 
                     panel._body = get_body
 
-                with _patch.object(W, "freshness", return_value=[]):
+                with _patch.object(panel_sources, "freshness", return_value=[]):
                     response = await run_request(panel, getattr(panel, route), pause, close)
                 effects = {
                     "crawl": client.start_rank_crawl.call_count > 0,
@@ -6247,6 +6336,11 @@ check(
 )
 _src_rows = W.about_info()["sources"]
 check(
+    "关于页按安装清单显示图标来源",
+    [row["source"] for row in _src_rows if row["id"] == "icon"] == [edition.PROFILE["icon_credit"]]
+    and bool(edition.PROFILE["icon_credit"].strip()),
+)
+check(
     "关于页每个来源带链接列表，链接都是 http(s)",
     all(isinstance(x.get("links"), list) for x in _src_rows)
     and all(u.startswith(("https://", "http://")) for x in _src_rows for u in x["links"])
@@ -6275,7 +6369,10 @@ check(
     "显示完整标识" in _html
     and "显示完整号码" not in _html
     and "号码" not in _html
-    and "号码" not in (ROOT / "core" / "webpanel.py").read_text(encoding="utf-8")
+    and all(
+        "号码" not in module.read_text(encoding="utf-8")
+        for module in [ROOT / "host/webpanel.py", *(ROOT / "host/panel").glob("*.py")]
+    )
     and "OpenID" in _html,
 )
 _about_js = _html[_html.index("async function loadAbout()") : _html.index("// —— 概览 ——")]
@@ -6336,7 +6433,7 @@ check(
 )
 check(
     "解析结果文案为「兼容主渠道」",
-    "兼容主渠道（按优先级）" in (ROOT / "core" / "webpanel.py").read_text(encoding="utf-8"),
+    "兼容主渠道（按优先级）" in Path(panel_vision.__file__).read_text(encoding="utf-8"),
 )
 
 
@@ -6616,7 +6713,7 @@ async def _vision_compare_api_checks():
             raise RuntimeError(image + secret)
 
         failure_token = (await prepare(revision=2))["token"]
-        with patch.object(W, "run_comparison", failing):
+        with patch.object(panel_comparison, "run_comparison", failing):
             failed = await post("vision_compare_run", {"token": failure_token, "confirm": True})
         serialized = json.dumps(failed, ensure_ascii=False)
         check(
@@ -6801,7 +6898,7 @@ async def _vision_compare_prepare_capacity_checks():
         raise ValueError("请求体读取失败")
 
     panel._body = bad_body
-    with _patch.object(W, "prepare_image", side_effect=AssertionError):
+    with _patch.object(panel_comparison, "prepare_image", side_effect=AssertionError):
         try:
             await panel.vision_compare_prepare()
         except ValueError:
@@ -6836,7 +6933,7 @@ async def _vision_compare_prepare_capacity_checks():
         result = await asyncio.wait_for(panel.vision_compare_prepare(), 1)
         assert result["code"] == "prepare_capacity" and result["attempted"] == 0
 
-    with patch.object(W, "prepare_image", blocked_prepare):
+    with patch.object(panel_comparison, "prepare_image", blocked_prepare):
         first = asyncio.create_task(prepare())
         try:
             await asyncio.wait_for(entered.wait(), 2)
@@ -6865,7 +6962,7 @@ async def _vision_compare_prepare_capacity_checks():
     for unloading in (False, True):
         entered.clear()
         release.clear()
-        with patch.object(W, "prepare_image", blocked_prepare):
+        with patch.object(panel_comparison, "prepare_image", blocked_prepare):
             request = asyncio.create_task(prepare())
             try:
                 await asyncio.wait_for(entered.wait(), 2)
@@ -6933,7 +7030,7 @@ check(
 )
 check(
     "自动刷新避开按钮操作、可见的字体轮询与未保存设置",
-    _js.count("opCount += 1") == _js.count("opCount -= 1") == 4
+    len(re.findall(r"opCount\s*\+=\s*1", _js)) == len(re.findall(r"opCount\s*-=\s*1", _js)) == 4
     and "!opCount && !(fontRunning && fontPollVisible()) && !Object.keys(state.edits).length" in _js
     and "button:disabled" not in _js,
 )
@@ -7011,11 +7108,15 @@ def _panel_privacy_and_compare_ui():
 
     code = {
         "load": snippet("let loadGen = 0", "async function reloadPanel"),
-        "toggle": snippet('$("reveal").onchange', "let dataActionSeq"),
+        "toggle": "" if edition.MODERN else snippet('$("reveal").onchange', "let dataActionSeq"),
+        "modern": edition.MODERN,
         "query": snippet("async function vcQuery()", "function vcTextBlock"),
         "clock": snippet("function vcRender()", "const img = VC.img;") + "}",
         "theme": snippet("function thDirty()", "// 外观标签")
-        + snippet("function thBody()", "function luminance"),
+        + snippet(
+            "function thBody()",
+            "function updateThemeActions" if edition.MODERN else "function luminance",
+        ),
     }
     program = r"""
 const vm = require('node:vm'), assert = require('node:assert/strict');
@@ -7024,6 +7125,7 @@ const pending = [], dom = {}, cache = {}, state = {ov:null};
 const $ = id => dom[id] ||= {value:'',replaceChildren(...nodes){this.textContent=nodes.join('');}};
 const noop = ()=>{};
 const c = vm.createContext({$, state, memoSig:cache, subsOpen:new Set(), subsClosed:new Set(),
+  dashboardPalette:{ticket:()=>0,load:noop},nextCommandSnapshot:()=>1,
   commandSnapshot:0, curView:'push', showErr:noop, memoReset:noop, fetchRes:async()=>{},
   setDisplayClock:()=>false, applyDisabledCommands:noop, fmtTime:noop, renderFresh:noop, renderPush:noop,
   renderSubs(s){$('subs').textContent=cache.subs=JSON.stringify(s);},
@@ -7032,6 +7134,17 @@ const c = vm.createContext({$, state, memoSig:cache, subsOpen:new Set(), subsClo
 vm.runInContext(src.load + src.toggle, c);
 (async()=>{
   const raw = {subs:{total:1,sessions:['raw-user-id']}}, masked = {subs:{total:1,sessions:['masked']}};
+  if(src.modern) {
+    // 虚空的浏览器无原文开关。过时响应即便携带原文也不能覆盖当前快照。
+    const older=c.load(), late=pending.shift(), current=c.load(), request=pending.shift();
+    assert.equal(Object.hasOwn(request.params,"reveal"), false);
+    request.resolve(masked); await current;
+    late.resolve(raw); await older;
+    assert.equal(state.ov.subs.sessions[0],"masked");
+    assert(!JSON.stringify([state,dom,cache]).includes('raw-user-id'));
+    const failed=c.load(); pending.shift().reject(new Error("offline")); await failed;
+    assert.equal(state.ov.subs.sessions[0],"masked");
+  } else {
   $('reveal').checked=true;
   const first=c.load(); pending.shift().resolve(raw); await first;
   const older=c.load(), late=pending.shift();
@@ -7048,6 +7161,7 @@ vm.runInContext(src.load + src.toggle, c);
   const retry=c.load();pending.shift().resolve(masked);await retry;assertMasked();
   assert.equal(state.ov.subs.sessions[0],'masked');
 
+  }
   const p={key:'original',state:'unknown',d:{token:'old'},expiresAt:Date.now()+100000};
   let key='new image',reply='ready',clears=0,executions=0,queries=0;
   Object.assign(c,{VC:{prep:p,timer:1},vcNode:{isConnected:true},curView:'vision',visionAdv:true,
@@ -7068,6 +7182,10 @@ vm.runInContext(src.load + src.toggle, c);
   c.VC.prep=null;c.vcRender();assert.equal(c.VC.timer,0);assert(clears>0);
 
   c.TH={cur:{colors:{},use_bg:true,use_logo:true,image_drafts:{}},orig:null};
+  if(src.modern){
+    c.TH.cur.palettes={void:{}};
+    c.TH.meta={slots:[],palettes:{void:{defaults:{}}}};
+  }
   c.same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);c.themeColors=x=>x;
   vm.runInContext(src.theme,c);c.TH.orig=c.thBody();assert(!c.thDirty());
   for(const kind of ['bg','logo']){
@@ -7129,7 +7247,7 @@ async def _compare_retained_cache_checks():
         calls += 1
         return {"ok": True, "attempted": 2, "sent": True, "actual_http_requests": None}
 
-    with patch.object(W, "run_comparison", compare):
+    with patch.object(panel_comparison, "run_comparison", compare):
         first = seed()
         await post("vision_compare_run", first)
         for _ in range(5):
@@ -7292,9 +7410,21 @@ check(
     "紫卡和配卡识卡分别存设置，识卡模型、详情和排查位于引擎页",
     "const VISION_SCOPE = new Set([...VISION_KEYS," in _js
     and 'const V_RIVEN = ["vision_provider_id_riven", "vision_provider_id_line"];' in _b17
-    and 'const V_SCAN = ["vision_provider_id_scan", "vision_provider_id_scan_equipment", "scan_detail_mode", "scan_debug_save"];'
-    in _b17
-    and 'const V_BEHAVIOR = ["scan_cooldown", "scan_max_concurrent"];' in _b17
+    and (
+        (
+            'const V_SCAN = ["vision_provider_id_scan", "vision_provider_id_scan_equipment", "scan_detail_mode"];'
+            in _b17
+            and 'const V_BEHAVIOR = ["scan_cooldown", "scan_max_concurrent", "lab_scan_diagnostics"];'
+            in _b17
+            and '"scan_debug_save"' not in _js
+        )
+        if edition.MODERN
+        else (
+            'const V_SCAN = ["vision_provider_id_scan", "vision_provider_id_scan_equipment", "scan_detail_mode", "scan_debug_save"];'
+            in _b17
+            and 'const V_BEHAVIOR = ["scan_cooldown", "scan_max_concurrent"];' in _b17
+        )
+    )
     and 'const V_ADV = ["vision_provider_id", "vision_provider_id_line_recheck"];' in _b17
     and 'ENGINE_SCOPE.has(k) ? "engine"' in _js
     and "vpPanel()" not in _js[_js.index("function renderSettings()") : _js.index("const SAVEBAR")],
@@ -8136,7 +8266,7 @@ async def _font_pinned_protocol_checks():
             panel.font_job = {"state": "running", "log": [], "got": 0, "total": 0}
             backend = Backend()
             with patch.object(
-                W,
+                panel_fonts,
                 "font_url_transport",
                 lambda proxy: api.font_url_transport(proxy or "", network_backend=backend),
             ):
@@ -8156,7 +8286,7 @@ async def _font_pinned_protocol_checks():
             logged = []
             with (
                 patch.object(
-                    W,
+                    panel_fonts,
                     "font_url_transport",
                     lambda proxy: api.font_url_transport(proxy or "", network_backend=backend),
                 ),
@@ -8455,7 +8585,7 @@ async def _panel_private_error_checks():
     client.refresh_valence = client.refresh_acrichis_week = AsyncMock(side_effect=failure)
     client.refresh_community_static = AsyncMock(side_effect=failure)
     panel = _panel(client=client)
-    with patch.object(W, "logger") as log:
+    with patch.object(panel_sources, "logger") as log:
         for action in (panel.refresh, panel.pull):
             reply = await action()
             check(
@@ -8533,7 +8663,7 @@ async def _de_mirror_settings_checks():
     client._http = httpx.AsyncClient(transport=httpx.MockTransport(transport))
     try:
         with patch(
-            "core.api_client.public_url_transport", return_value=httpx.MockTransport(transport)
+            "core.sources.http.public_url_transport", return_value=httpx.MockTransport(transport)
         ):
             await panel.conntest()
             body = {"changes": {"de_worldstate_url": f" {official},\n{first}, {first} "}}
@@ -8575,8 +8705,9 @@ async def _de_mirror_settings_checks():
             return transport(request)
 
         body = {"target": "worldstate"}
-        with patch.object(
-            api_client, "public_url_transport", return_value=httpx.MockTransport(guarded_transport)
+        with patch(
+            "core.sources.http.public_url_transport",
+            return_value=httpx.MockTransport(guarded_transport),
         ):
             result = await panel.conntest()
         check(
@@ -8673,7 +8804,7 @@ async def _damage_engine_panel_checks():
 
     proxy = "http://fixture-user:fixture-password@127.0.0.1:7890"
     token = "dummy-token"
-    with _patch.object(W, "logger") as log:
+    with _patch.object(panel_settings, "logger") as log:
         changed = await save(proxy=proxy)
         assert changed == {"saved": ["proxy"], "need_reload": ["proxy"]}
         assert config["proxy"] == proxy
@@ -9449,7 +9580,13 @@ def _complete_settings_node():
     editor = "\n".join(
         (
             source[source.index("  const ENGINE_FIELDS") : source.index("  // 识图路由小结：")],
-            source[source.index("  const curVal =") : source.index("  // title：页面上的短标题")],
+            source[
+                source.index("  const curVal =") : source.index(
+                    "const { fieldRow, scopeSaves,"
+                    if edition.MODERN
+                    else "  // title：页面上的短标题"
+                )
+            ],
             source[
                 source.index("  async function saveScope(") : source.index(
                     "  function discardScope("
@@ -10117,6 +10254,25 @@ async def _web_baseline_payload(root, directory):
         await manager.close()
 
 
+def _browser_panel(panel, root):
+    """Use the current package's theme, layout and localization handlers in browser fixtures."""
+    if not edition.MODERN:
+        return panel
+    from host.skins import SkinLibrary
+    from ui_modern.bundle import Console
+
+    host = panel.p
+    host.data_dir = root
+    host.expedition_service = None
+    host.lab_push_enabled = False
+    host.renderer.lab_card_layout = edition.PROFILE["default_skin"]
+    host.skin_library = SkinLibrary(host)
+    result = Console(host, PLUGIN)
+    result._query = lambda _key, default="": default
+    result._body = lambda: asyncio.sleep(0, result={})
+    return result
+
+
 async def _english_page_payload(panel, root, preferences):
     from types import SimpleNamespace
 
@@ -10129,6 +10285,7 @@ async def _english_page_payload(panel, root, preferences):
     host = panel.p
     host.context = SimpleNamespace(get_all_providers=host._vision_providers)
     host.renderer = ImageRenderer(root / "cards", asset_packs=host.asset_packs)
+    panel = _browser_panel(panel, root)
     host.local_ocr = LocalRivenOCR(root, ROOT)
     host.local_ocr_installer = LocalOCRInstaller(root, ROOT)
     host.damage_engine = EngineService(root)
@@ -10169,6 +10326,8 @@ async def _english_page_payload(panel, root, preferences):
     route_panel.p.local_ocr = host.local_ocr
     responses["vision_routes"] = route_panel._test_vision_routes()
     responses["theme_preview"] = await panel.theme_preview()
+    if edition.MODERN:
+        await host.skin_library.manager.close()
     return responses
 
 
@@ -10191,9 +10350,18 @@ def _web_baseline_dom(node, payload):
                 "\n",
             ),
             section("  function renderCommandGroups(", "  async function loadCommandSwitches("),
-            section("  function renderFresh(", "  // —— 推送与订阅"),
+            section(
+                "  function renderSources("
+                if "  function renderSources(" in source
+                else "  function renderFresh(",
+                "const { renderPush, armed," if edition.MODERN else "  // —— 推送与订阅",
+            ),
             section("  const OPT_LABEL = ", "  // 视觉渠道"),
-            section("  const curVal = ", "  // 聊天平台："),
+            section(
+                "  const curVal = ",
+                "const { fieldRow, scopeSaves," if edition.MODERN else "  // 聊天平台：",
+            ),
+            section("  function fieldRow(", "  // 聊天平台：") if edition.MODERN else "",
             section("  const VP = ", "  // 启用 / 恢复"),
             section("  function vpRenderPick(", "  // 概览只显示存档元数据"),
         )
@@ -10364,9 +10532,28 @@ def _english_page_dom(node, payload):
     parser.feed(source)
     assert not parser.stack
     script = source.split('<script type="module">', 1)[1].split("</script>", 1)[0]
+    if edition.MODERN:
+        # 仅给 Node 进程内的探针暴露闭包引用。实装 HTML 和无痕浏览器不注入这些钩子。
+        for boundary, access in (
+            ("  const CONN_SKIP =", "renderConn"),
+            (
+                "  return { fieldRow, scopeSaves",
+                "renderSettings, fieldRejectionText, showAll: () => {showAllPlat=true;}",
+            ),
+            ("  return { OCR, ocrRevoke", "ocrAdopt, renderOcr, ocrCheckFeedback"),
+            ("  return { stopEnginePoll, engineStatus", "engineInstallFeedback"),
+        ):
+            assert script.count(boundary) == 1, boundary
+            script = script.replace(
+                boundary, "  Object.assign(globalThis, {" + access + "});\n" + boundary
+            )
     program = r"""
 const assert = require("node:assert/strict");
 const [body, source, replies] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+replies.skin_list = {revision: 1, active: "orokin", rows: [
+  {id:"orokin", bundled:true, available:true},
+  {id:"atlas", bundled:false, available:false, size:1024, version:"1.0.0"}
+]};
 const attrPattern = /\[([\w-]+)(?:="?([^"\]]*)"?)?\]/g;
 const noop = () => {};
 const selectorCache = new Map();
@@ -10376,7 +10563,7 @@ function compileTerm(term) {
   assert.match(name, /^(?:[\w-]+)?(?:[.#:][\w-]+)*$/, term);
   const tag = name.match(/^[\w-]+/)?.[0] || "";
   const checks = [...name.matchAll(/([.#:])([\w-]+)/g)].map(([, type, value]) => {
-    if (type === ":" && value !== "checked") assert.equal(value, "invalid", term);
+    if (type === ":") assert(["checked", "last-child", "first-child", "invalid"].includes(value), term);
     return [type, value];
   });
   return {tag, attrs, checks};
@@ -10385,7 +10572,7 @@ function compileSelector(selector) {
   let compiled = selectorCache.get(selector);
   if (compiled) return compiled;
   compiled = selector.split(",").map(part =>
-    part.trim().split(/\s+/).map(tok => (tok === ">" ? ">" : compileTerm(tok)))
+    part.replace(/>/g," > ").trim().split(/\s+/).map(tok => (tok === ">" ? ">" : compileTerm(tok)))
   );
   selectorCache.set(selector, compiled);
   return compiled;
@@ -10402,6 +10589,10 @@ function matchTerm(node, term) {
       if (!node.classList.contains(value)) return false;
     } else if (type === "#") {
       if (node.id !== value) return false;
+    } else if (value === "last-child") {
+      if (node.parentElement?.lastElementChild !== node) return false;
+    } else if (value === "first-child") {
+      if (node.parentElement?.firstElementChild !== node) return false;
     } else if (value === "checked") {
       if (!node.checked) return false;
     } else {
@@ -10427,7 +10618,8 @@ class Node {
   static ELEMENT_NODE = 1;
   static TEXT_NODE = 3;
   constructor(tag, attrs = {}, data = "") {
-    Object.assign(this, {tag, attrs: {}, data, childNodes: [], parentElement: null, dataset: {}, style: {}});
+    const style = {setProperty(name,value){this[name]=String(value);},removeProperty(name){delete this[name];}};
+    Object.assign(this, {tag, attrs: {}, data, childNodes: [], parentElement: null, dataset: {}, style});
     this.nodeType = tag ? Node.ELEMENT_NODE : Node.TEXT_NODE;
     for (const [key, value] of Object.entries(attrs)) this.setAttribute(key, value ?? "");
     this.value = this.getAttribute("value") ?? "";
@@ -10452,6 +10644,19 @@ class Node {
   set hidden(value) { value ? this.setAttribute("hidden", "") : this.removeAttribute("hidden"); }
   get open() { return this.getAttribute("open") !== null; }
   set open(value) { value ? this.setAttribute("open", "") : this.removeAttribute("open"); }
+  get options() {return this.querySelectorAll("option");}
+  get selectedOptions() {return this.options.filter(n=>n.selected || n.value===this.value);}
+  get tagName() {return this.tag?.toUpperCase();}
+  get firstElementChild() {return this.children[0] ?? null;}
+  get lastElementChild() {return this.children.at(-1) ?? null;}
+  get childElementCount() {return this.children.length;}
+  prepend(...items) {this.replaceChildren(...items,...this.childNodes);}
+  toggleAttribute(key, force = !this.hasAttribute(key)) {
+    if (force) this.setAttribute(key,"");
+    else this.removeAttribute(key);
+    return !!force;
+  }
+  getBoundingClientRect() {return {x:0,y:0,top:0,left:0,width:0,height:0,bottom:0,right:0};}
   get children() { return this.childNodes.filter(node => node.tag); }
   get firstChild() { return this.childNodes[0] ?? null; }
   get textContent() { return this.tag ? this.childNodes.map(n => n.textContent).join("") : this.data; }
@@ -10533,12 +10738,13 @@ class Node {
   focus() { document.activeElement = this; }
   showModal() { this.open = true; }
   close() { this.open = false; }
+  dispatchEvent(event) { this["on" + event.type]?.call(this, event); return !event.defaultPrevented; }
   addEventListener(event, fn) { this["on" + event] = fn; }
 }
 const html = new Node("html");
 const document = {
   documentElement: html, visibilityState: "visible", activeElement: null,
-  createElement: tag => new Node(tag), createTextNode: data => new Node(null, {}, data),
+  createElement: tag => new Node(tag), createElementNS: (ns,tag) => new Node(tag), createTextNode: data => new Node(null, {}, data),
   getElementById: id => html.querySelector("#" + id),
   querySelector: selector => html.querySelector(selector), querySelectorAll: selector => html.querySelectorAll(selector),
   addEventListener: noop,
@@ -10548,9 +10754,18 @@ function build(item) {
   const [tag, attrs, children] = item;
   const node = new Node(tag, attrs);
   node.append(...children.map(build));
+  if (tag === "select") node.value = (node.options.find(o => o.hasAttribute("selected")) ?? node.options[0])?.value ?? "";
   return node;
 }
 html.append(build(body));
+globalThis.Option = class extends Node {
+  constructor(label, value, active, selected) {
+    super("option");
+    this.textContent = label; this.value = value ?? label;
+    this.defaultSelected = !!active; this.selected = !!selected;
+  }
+};
+document.body = html.firstElementChild;
 const missed = new Set();
 const reply = (name, query = {}) => {
   const key = name === "vision_prompts" && query.task ? name + ":" + query.task
@@ -10571,6 +10786,10 @@ const window = {
 };
 Object.assign(globalThis, {window, document, Node, location, CSS: {escape: String},
   MutationObserver: class { observe() {} }, Image: class { async decode() {} }});
+globalThis.requestAnimationFrame = window.requestAnimationFrame = fn => setImmediate(()=>fn(performance.now()));
+globalThis.cancelAnimationFrame = window.cancelAnimationFrame = clearImmediate;
+Object.assign(globalThis, {innerWidth:1024, innerHeight:768, addEventListener:noop, removeEventListener:noop});
+globalThis.matchMedia = window.matchMedia = () => ({matches:true, addEventListener:noop});
 const timer = globalThis.setTimeout;
 globalThis.setInterval = () => 0;
 globalThis.setTimeout = (fn, ms) => ms === 0 ? timer(fn, 0) : 0;
@@ -10624,7 +10843,7 @@ const probe = `
     labelize();
     for (const detail of shell.querySelectorAll("details")) detail.open = true;
     audit(document.title, "document.title");
-    scan(shell, panelPreference.card_language);
+    scan(shell, typeof preferredCardLanguage === "function" ? preferredCardLanguage() : panelPreference.card_language);
   }
   for (const view of views) {
     location.hash = "#/" + view;
@@ -10633,11 +10852,16 @@ const probe = `
     await settle();
     assert.equal(curView, view);
     assert.equal($("err").hidden, true, view + ": " + $("err").textContent);
-    for (const id of expected[view]) assert.ok($(id)?.textContent.trim(), view + " #" + id);
+    for (const id of expected[view]) assert.ok($(id)?.textContent.trim(), view + " #" + id + " " + ($("themeReadError")?.textContent || ""));
     if (view === "vision") assert.ok(!$("ocrManual").open);
+    if (view === "appearance" && $("skinCenter")) {
+      assert.equal($("skinTitle").textContent,"Card skins");
+      assert.equal($("skinCurrent").textContent,"Orokin");
+      assert.match($("skinOptions").textContent,/Import required/);
+    }
     capture();
     if (view === "settings") {
-      showAllPlat = true;
+      if ($("opsHeader")) showAll(); else showAllPlat = true;
       renderSettings();
       capture();
     } else if (view === "vision") {
@@ -11198,8 +11422,8 @@ def _check_web_baseline_probes():
         check("Web S4 生产 JS 探针", False, exc.stderr)
         return
     check(
-        "S4 英文无外部字典：55 路由边界与 52 个设置键",
-        rendered["standalone"] == {"fields": 52, "routes": 55},
+        f"S4 英文无外部字典：55 路由边界与 {len(WEB_SCHEMA_FIELDS)} 个设置键",
+        rendered["standalone"] == {"fields": len(WEB_SCHEMA_FIELDS), "routes": 55},
         str(rendered["standalone"]),
     )
     zh = rendered["zh"]
@@ -11358,6 +11582,7 @@ async def _browser_tc_production(root, directory):
     panel.p.asset_packs = manager = AssetPackManager(root, settings=lambda: panel.p.cfg)
     panel.p.locales = LocaleProvider(manager)
     panel.p.renderer = ImageRenderer(root / "cards", asset_packs=manager)
+    panel = _browser_panel(panel, root)
 
     async def body():
         return {}
@@ -11411,6 +11636,8 @@ async def _browser_tc_production(root, directory):
             "theme": await panel.theme(),
         }
     finally:
+        if edition.MODERN:
+            await panel.p.skin_library.manager.close()
         await manager.close()
 
 
@@ -11618,6 +11845,9 @@ window.fixtureRun = async () => {
     $("reload").click();
   }
   await until(() => dialog.open && !select.disabled, "initial dialog opens");
+  // Wait for the real opener transition before comparing CSS width to screen coordinates.
+  await Promise.all(dialog.getAnimations().filter(a => a.effect.getTiming().iterations === 1)
+    .map(a => a.finished.catch(() => {})));
   const box = dialog.getBoundingClientRect();
   const dimensions = buttons().map((b) => {
     const { x, y, width, height } = b.getBoundingClientRect();
@@ -11635,7 +11865,9 @@ window.fixtureRun = async () => {
     dimensions.every(d => Math.abs(d.width - $("languageChoices").clientWidth) < 1), "stacked full width");
   else assert(new Set(dimensions.map((v) => v.y)).size === 1, "single row");
   const bar = document.querySelector(".languagebar");
-  assert([...bar.children].map(el => el.id).join() === "panelLocale,reload", "two top-bar controls");
+  const modern = !!$("opsHeader");
+  const expectedBar = modern ? ",wheelGrip,labShortcut,opsTrace,panelLocale,reload" : "panelLocale,reload";
+  assert([...bar.children].map(el => el.id).join() === expectedBar, "top-bar controls");
   assert(Math.abs(select.getBoundingClientRect().y - $("reload").getBoundingClientRect().y) <= 4 &&
     bar.scrollWidth <= bar.clientWidth, "top bar stays on one row");
   for (const block of dialog.querySelectorAll("#languageHeading span, #languageSyncHint span"))
@@ -11867,7 +12099,7 @@ window.fixtureRun = async () => {
     button("en").click();
     await until(() => !dialog.open && !select.disabled, "late initial receipt");
     assert(document.documentElement.lang === "zh-Hant" && select.value === "tc" && card === "en", "accept persisted choice");
-    assert(document.title === "SDJKBOT TEST PANEL", "document dictionary");
+    assert(document.title === (modern ? "SDJK Void TEST PANEL" : "SDJKBOT TEST PANEL"), "document dictionary");
     await until(() => document.querySelector("#subsSummary").textContent.includes("TEST SUBSCRIPTIONS / 1"),
       "subscription dictionary");
     await until(() => document.body.textContent.includes("TEST STALE / Fixture / TEST SNAPSHOT"),
@@ -11998,6 +12230,10 @@ window.fixtureRun = async () => {
         command = [
             found,
             "--headless",
+            # 临时浏览器目录不会隔离 macOS 的登录钥匙串。测试进程只使用模拟钥匙串。
+            *(["--use-mock-keychain"] if sys.platform == "darwin" else []),
+            "--disable-sync",
+            "--no-default-browser-check",
             "--no-first-run",
             "--disable-background-networking",
             "--disable-extensions",
@@ -12329,8 +12565,12 @@ async def test_sync_uploads_and_limits():
             font = route == "font_upload"
             data = b"font" * 8 if font else png.getvalue()
             with (
-                _patch.object(W, "_IMPORT_MIN_BYTES", 1),
-                _patch.object(W, "_IMPORT_MAX_BYTES" if font else "_IMG_MAX_BYTES", len(data)),
+                _patch.object(panel_fonts, "_IMPORT_MIN_BYTES", 1),
+                _patch.object(
+                    panel_fonts if font else panel_theme,
+                    "_IMPORT_MAX_BYTES" if font else "_IMG_MAX_BYTES",
+                    len(data),
+                ),
             ):
                 for payload, oversized in ((data + b"!", True), (data, False)):
                     panel._upload_file = AsyncMock(return_value=Uploaded(payload))
@@ -12347,7 +12587,7 @@ async def test_sync_uploads_and_limits():
         up = Uploaded(data[:32])
         up.filename = "\U00020000" * 80 + ".ttf"
         panel._upload_file.return_value = up
-        with _patch.object(W, "_IMPORT_MIN_BYTES", 1):
+        with _patch.object(panel_fonts, "_IMPORT_MIN_BYTES", 1):
             result = await panel.font_upload()
         assert (renderer.user_font_dir / result["saved"]).read_bytes() == data[:32]
         assert len(("." + result["saved"] + "." + "a" * 32 + ".part").encode()) <= 255
@@ -12617,7 +12857,6 @@ async def test_idle_cache_expiry_and_capacity():
     panel._upload_file = AsyncMock(side_effect=upload)
     loop = asyncio.get_running_loop()
     schedule = loop.call_later
-    clock = SimpleNamespace(monotonic=lambda: now, time=time.time, perf_counter=time.perf_counter)
     now = 1000
     alarms = {}
 
@@ -12635,7 +12874,10 @@ async def test_idle_cache_expiry_and_capacity():
                 handle.cancel()
                 callback(*args)
 
-    with _patch.object(W, "time", clock), _patch.object(loop, "call_later", call_later):
+    with (
+        _patch.object(panel, "_monotonic", lambda: now),
+        _patch.object(loop, "call_later", call_later),
+    ):
         pending = asyncio.gather(*(panel.theme_upload_bg() for _ in range(8)))
         try:
             await asyncio.wait_for(occupied.wait(), 1)

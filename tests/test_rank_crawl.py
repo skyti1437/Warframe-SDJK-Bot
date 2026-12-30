@@ -69,12 +69,15 @@ def _rank_record_stub(it, stats):
 
 
 # ★ 2026-10-03：真实现句柄（下面 main2 要还原 —— stub 会掩盖 rec=None 的语义）
-_REAL_RANK_RECORD = WarframeClient.__dict__.get("_rank_record")
-_REAL_RANK_CANDIDATE = AC._rank_candidate
+from inspect import getattr_static  # noqa: E402
+from core.sources import rankings  # noqa: E402
+
+_REAL_RANK_RECORD = getattr_static(WarframeClient, "_rank_record")
+_REAL_RANK_CANDIDATE = rankings._rank_candidate
 
 
 async def main():
-    AC._rank_candidate = lambda it: True
+    rankings._rank_candidate = lambda it: True
     WarframeClient._rank_record = staticmethod(_rank_record_stub)
 
     store: dict = {}
@@ -223,7 +226,7 @@ class FlakyClient(WarframeClient):
 
 
 async def main3():
-    AC._rank_candidate = lambda it: True
+    rankings._rank_candidate = lambda it: True
     WarframeClient._rank_record = staticmethod(_rank_record_stub)
 
     # ① 2/10 失败 = 80% ⇒ 刚好达标：刷新 ts，失败项进待补
@@ -345,7 +348,7 @@ async def main5():
     previous = paths._RUN
     with (
         tempfile.TemporaryDirectory(prefix="wf_rank_sequence_") as temp,
-        patch.object(AC, "_rank_candidate", _REAL_RANK_CANDIDATE),
+        patch.object(rankings, "_rank_candidate", _REAL_RANK_CANDIDATE),
         patch.object(WarframeClient, "_rank_record", _REAL_RANK_RECORD),
     ):
         paths.set_run_dir(temp)
@@ -649,7 +652,7 @@ async def automatic_batch_manual_guard():
     now = [20000.0]
     with (
         patch.object(AC.time, "time", side_effect=lambda: now[0]),
-        patch.object(AC, "_rank_candidate", lambda item: True),
+        patch.object(rankings, "_rank_candidate", lambda item: True),
         patch.object(WarframeClient, "_rank_record", staticmethod(_rank_record_stub)),
     ):
         for outcome in ("成功", "取消"):

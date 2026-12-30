@@ -18,6 +18,8 @@ import httpx
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from source_cases import market_clock, market_data  # noqa: E402
+
 from core import api_client, damage_engine, formatters as fmt, riven_analysis as RA  # noqa: E402
 from core.commands.market import MarketCommands  # noqa: E402
 from core.commands.riven import RivenCommands  # noqa: E402
@@ -908,9 +910,8 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="messaging-commands-") as data_dir:
         clock = _APIVirtualClock()
         with (
-            patch.object(api_client, "DATA_DIR", Path(data_dir)),
-            patch.object(api_client, "time", clock.time),
-            patch.object(api_client, "asyncio", clock.asyncio),
+            market_data(Path(data_dir)),
+            market_clock(clock.time, clock.asyncio),
         ):
             asyncio.run(main(clock))
         check("桩网络仍走真实限速等待并推进虚拟时间", any(delay > 0 for delay in clock.waits))

@@ -263,12 +263,12 @@ _tg_title, _tg_lines = _F.fmt_synth_targets(_TG)
 #   下面三条断言只针对数据行（「· 」开头），断言内容不变。
 _tg_lines = [x for x in _tg_lines if x.startswith("· ")]
 check(
-    "结合目标：行 = 名称 / 节点 / 类型（派系） 三格",
-    _tg_lines[0].split("　") == ["· 远古干扰者（Ancient Disruptor）", "Tikal", "挖掘（Infested）"],
+    "结合目标：名称只用当前语言，节点、类型和派系保留三格对齐",
+    _tg_lines[0].split("　") == ["· 远古干扰者", "Tikal", "挖掘 · Infested"],
     str(_tg_lines[0].split("　")),
 )
 check(
-    "结合目标：派系缺失时不留空括号（回落成纯类型）",
+    "结合目标：缺少派系时只显示任务类型",
     _tg_lines[1].split("　")[2] == "捕获",
     str(_tg_lines[1].split("　")),
 )
@@ -323,7 +323,7 @@ try:
 
         # 结合目标卡（同款两向验证）
         _syn = [
-            "　".join(["· 远古干扰者（Ancient Disruptor）", "Tikal", "挖掘（Infested）"]),
+            "　".join(["· 远古干扰者", "Tikal", "挖掘 · Infested"]),
             "　".join(["· 恐鸟（MOA）", "Venera", "捕获（Corpus）"]),
         ]
         _rend.render("结合仪式目标（39 种，静态库）", _syn, "国际服")

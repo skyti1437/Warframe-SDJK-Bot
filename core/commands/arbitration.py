@@ -19,7 +19,7 @@ from .. import formatters as fmt
 from ..display_time import local_datetime, offset_label
 from ..i18n import is_en
 from ..i18n import uses_tc_pack
-from ..render import CardPage, CardSemantics
+from ..card_document import CardPage, CardSemantics
 from ..ui_messages import ui
 from .base import Reply, err_card
 

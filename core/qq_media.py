@@ -145,12 +145,12 @@ class QQMaterialStore:
         except (OSError, ValueError, RecursionError) as exc:
             self._ledger_disabled = True
             logger.warning(
-                "[warframe] QQ 素材账本不可读，已保留原文件并停用素材复用（%s）", type(exc).__name__
+                "QQ 素材账本不可读，已保留原文件并停用素材复用（%s）", type(exc).__name__
             )
             return
         for index, row in enumerate(loaded["items"]):
             if not self._valid_record(row):
-                logger.warning("[warframe] QQ 素材账本第 %d 条记录无效，已跳过", index + 1)
+                logger.warning("QQ 素材账本第 %d 条记录无效，已跳过", index + 1)
                 continue
             self._records[row["owner"]] = row
 

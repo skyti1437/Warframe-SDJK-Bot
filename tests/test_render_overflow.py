@@ -25,7 +25,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core import i18n as _i18n  # noqa: E402
+import edition  # noqa: E402
 from core import render as R  # noqa: E402
+
+DetailedRenderer = edition.detailed_renderer(R.ImageRenderer)
 
 FAILED: list[str] = []
 
@@ -76,7 +79,7 @@ for title, groups, rest in PAGE_CASES:
 if R.Image is None:
     print("[SKIP] 未安装 Pillow，跳过渲染溢出检查")
 else:
-    probe = R.ImageRenderer(Path(tempfile.mkdtemp(prefix="sdjk_render_")))
+    probe = DetailedRenderer(Path(tempfile.mkdtemp(prefix="sdjk_render_")))
     if not probe.available:
         print("[SKIP] 无可用 CJK 字体，跳过渲染溢出检查")
     else:
@@ -309,7 +312,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     from unittest.mock import patch
 
     with patch.object(R._Fonts, "SYSTEM", []):
-        _r = R.ImageRenderer(Path(_tmp))
+        _r = DetailedRenderer(Path(_tmp))
         check(
             "正文和粗体用同一 Regular 定宽缓存",
             _r.fonts.get("regular", 20) is _r.fonts.get("bold", 20),
@@ -431,15 +434,15 @@ def _spy_render(
         rec["text"].append((tuple(xy), text, fill, font))
         return o_text(self, xy, text, fill, font, *a, **k)
 
-    def s_tok(self, d, text, x, y, font, base_color, max_w):
+    def s_tok(self, d, text, x, y, font, base_color, max_w, **kwargs):
         rec["tok"].append((text, x, base_color))
-        return o_tok(self, d, text, x, y, font, base_color, max_w)
+        return o_tok(self, d, text, x, y, font, base_color, max_w, **kwargs)
 
     _ID.ImageDraw.rounded_rectangle, _ID.ImageDraw.rectangle = s_rr, s_rect
     _ID.ImageDraw.line, _ID.ImageDraw.text = s_line, s_text
     R.ImageRenderer._draw_tokens = s_tok
     try:
-        r = R.ImageRenderer(Path(tempfile.mkdtemp(prefix="sdjk_b12_")))
+        r = DetailedRenderer(Path(tempfile.mkdtemp(prefix="sdjk_b12_")))
         rec["png"] = r.render(title, lines, footer, semantic=semantic)
         rec["r"] = r
     finally:
@@ -712,8 +715,13 @@ async def _render_cancel_checks():
         if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name in names
     ]
     cls = ast.ClassDef(name="WarframeSDJK", bases=[], keywords=[], body=methods, decorator_list=[])
+    from host.contracts import RenderRequest
+    from host.views import select
+
     warnings = []
     scope = {
+        "RenderRequest": RenderRequest,
+        "BUNDLE": select(),
         "text_card": R.text_card,
         "asyncio": asyncio,
         "Path": Path,
@@ -922,7 +930,7 @@ async def _render_cancel_checks():
         assert release.wait(5)
         return False
 
-    class AssetRenderer(R.ImageRenderer):
+    class AssetRenderer(DetailedRenderer):
         def __init__(self):
             pass
 
@@ -934,6 +942,7 @@ async def _render_cancel_checks():
 
     obj.asset_packs = SimpleNamespace()
     obj.renderer = AssetRenderer()
+    obj.renderer.asset_packs = obj.asset_packs
     tasks = [asyncio.create_task(obj._render_card(str(i), [], "")) for i in range(24)]
     try:
         assert await asyncio.to_thread(refreshing.wait, 2)
@@ -1119,8 +1128,8 @@ def _long_heading_and_build_checks(renderer):
     draw_diamond = renderer._diamond
     draw_line = R.ImageDraw.ImageDraw.line
 
-    def tokens(d, text, x, y, font, color, edge):
-        end = draw_tokens(d, text, x, y, font, color, edge)
+    def tokens(d, text, x, y, font, color, edge, **kwargs):
+        end = draw_tokens(d, text, x, y, font, color, edge, **kwargs)
         if font is renderer.fonts.get("bold", R.FS_BODY + 1):
             seen.append((text, x, end, edge))
         return end
@@ -1270,7 +1279,7 @@ async def _damage_and_riven_card_checks():
     )
     host = Host()
     with tempfile.TemporaryDirectory(prefix="wf-damage-riven-cards-") as folder:
-        renderer = R.ImageRenderer(Path(folder))
+        renderer = DetailedRenderer(Path(folder))
         polarity_cases = {
             "AP_ATTACK": "madurai",
             "AP_TACTIC": "naramon",
@@ -1540,7 +1549,7 @@ def _live_riven_trait_smoke_cards():
     if R.Image is None or not probe.available:
         return
     with tempfile.TemporaryDirectory(prefix="wf-live-trait-") as folder:
-        renderer = R.ImageRenderer(Path(folder))
+        renderer = DetailedRenderer(Path(folder))
         for lang, weapon in (("zh", "执法者"), ("zh-TW", "執法者"), ("en", "Magistar")):
             with _i18n.use_lang(lang):
                 title = ui("riven.recommend.riven_reroll_suggestions") + " · " + weapon
@@ -1564,7 +1573,7 @@ _live_riven_trait_smoke_cards()
 
 
 with tempfile.TemporaryDirectory(prefix="wf-render-png-lifetime-") as _folder:
-    _r = R.ImageRenderer(Path(_folder))
+    _r = DetailedRenderer(Path(_folder))
     _pngs = [_r.render(f"保留图片{i}", [f"第{i}张待交付正文"]) for i in range(3)]
     check("三张真实图片均成功渲染", all(_pngs))
     check("第三张渲染不能抢删尚未交付的首张", all(p and Path(p).exists() for p in _pngs))
@@ -1587,7 +1596,7 @@ with tempfile.TemporaryDirectory() as _folder:
     _past = _time.time() - 3600
     _os.utime(_old, (_past, _past))
     _os.utime(_other, (_past, _past))
-    R.ImageRenderer(Path(_folder))
+    DetailedRenderer(Path(_folder))
     check("启动清理删除超过 10 分钟的旧卡片图", not _old.exists())
     check("启动清理保留缓冲期内的新卡片图", _new.exists())
     check("启动清理不碰非卡片文件", _other.exists())
@@ -1645,7 +1654,7 @@ def _canvas_budget_checks():
         return
     title, lines = "画布预算", ["很长的装备说明与掉落地点" * 40]
     with tempfile.TemporaryDirectory() as folder:
-        renderer = R.ImageRenderer(Path(folder))
+        renderer = DetailedRenderer(Path(folder))
         normal = renderer._render(title, lines, "")
         assert normal
         with R.Image.open(normal) as output:
@@ -1730,7 +1739,8 @@ def _background_windows():
             k = {"tile": R.SS, "contain": min(canvas.width / size[0], canvas.height / size[1])}.get(
                 fit, canvas.width * scale / size[0]
             )
-            full = source.convert("RGB").resize(
+            # 虚空保留透明度，经典沿用 RGB 底图。
+            full = (source if edition.MODERN else source.convert("RGB")).resize(
                 tuple(max(1, int(v * k + 0.5)) for v in size), R.Image.BILINEAR
             )
             for pos in R.BG_POSITIONS:
@@ -1739,7 +1749,7 @@ def _background_windows():
                 if fit in ("width", "tile"):
                     for y in range(0, canvas.height, full.height):
                         for x in range(0, canvas.width, full.width):
-                            expected.paste(full, (x, y))
+                            expected.paste(full, (x, y), full if edition.MODERN else None)
                 else:
                     expected.paste(
                         full,
@@ -1747,6 +1757,7 @@ def _background_windows():
                             int((canvas.width - full.width) * fx),
                             int((canvas.height - full.height) * fy),
                         ),
+                        full if edition.MODERN else None,
                     )
                 actual = R._with_bg_image(canvas, source, 0, fit, pos, scale * 100)
                 diff = ImageChops.difference(expected, actual)
@@ -1781,7 +1792,12 @@ def _structured_row_layout():
         (3, "section"),
     ]
     drawn = [text for _, text, _, _ in result["text"]]
-    assert "".join(drawn[: len(card.theme)]) == card.theme
+    heading = card.theme
+    if edition.MODERN:
+        from presentation.card_render.labels import category
+
+        heading = category(card.theme)
+    assert heading and "".join(drawn[: len(heading)]) == heading
     assert set(drawn) >= {"2/3", "Name", "Qty"}, drawn
     text = R.text_card("Guide", changed, semantic=card)
     assert "第2/3页" in text

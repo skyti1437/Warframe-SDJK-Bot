@@ -99,14 +99,14 @@ class JsonStore:
                 n += 1
             self.path.rename(bak)
             logger.warning(
-                "[warframe] 存储文件 %s 损坏（%s）→ 已备份为 %s，按空数据继续",
+                "存储文件 %s 损坏（%s）→ 已备份为 %s，按空数据继续",
                 self.path,
                 reason,
                 bak,
             )
         except OSError as exc:
             logger.warning(
-                "[warframe] 存储文件 %s 损坏（%s），且备份失败：%s；按空数据继续",
+                "存储文件 %s 损坏（%s），且备份失败：%s；按空数据继续",
                 self.path,
                 reason,
                 exc,
@@ -430,7 +430,7 @@ class CommandStats(JsonStore):
             await self.save()
         except OSError:
             self._last_flush = -math.inf
-            logger.warning("[warframe] 指令统计落盘失败")
+            logger.warning("指令统计落盘失败")
         else:
             self._last_flush = time.monotonic()
             self._saved_revision = revision
@@ -648,6 +648,7 @@ class SubscriptionUpsert:
     status: str
     sid: str = ""
     hits_left: int | None = None
+    blocked_by: str | None = None
 
 
 class SubscriptionStore(JsonStore):
@@ -676,13 +677,13 @@ class SubscriptionStore(JsonStore):
                 # 日志只列字段名，避免暴露会话号等内容，去重仍按完整内容。
                 keys = sorted(d) if isinstance(d, dict) else [type(d).__name__]
                 logger.warning(
-                    "[warframe] 订阅存档含坏条目，已跳过（%s）：字段 %s",
+                    "订阅存档含坏条目，已跳过（%s）：字段 %s",
                     exc,
                     ",".join(map(str, keys)),
                 )
                 if len(self._bad_warned) == self.BAD_WARNING_LIMIT:
                     logger.warning(
-                        "[warframe] 坏订阅告警已达 %d 条，重读存档后继续报告",
+                        "坏订阅告警已达 %d 条，重读存档后继续报告",
                         self.BAD_WARNING_LIMIT,
                     )
             return None
@@ -716,7 +717,9 @@ class SubscriptionStore(JsonStore):
     OWNER_LIMIT = 5
     SCOPE_LIMIT = 60
 
-    async def upsert_chat(self, sub: Subscription, *, event=None) -> SubscriptionUpsert:
+    async def upsert_chat(
+        self, sub: Subscription, *, event=None, restriction: Callable[[], str | None] | None = None
+    ) -> SubscriptionUpsert:
         """聊天创建和等价更新与推送消费共用一把锁，磁盘替换成功后发布。"""
         if not isinstance(sub.created_by, str) or not sub.created_by.strip():
             return SubscriptionUpsert("missing_owner")
@@ -727,6 +730,9 @@ class SubscriptionStore(JsonStore):
             if scope != prefix + group:
                 legacy_parts = None
         async with self._lock:
+            # 等锁期间管理员可能停用了推送，创建和等价续订都要重新核对。
+            if restriction is not None and (block := restriction()):
+                return SubscriptionUpsert("blocked", blocked_by=block)
             condition = _subscription_condition(sub)
             scope_count = owner_count = 0
             for index, row in enumerate(self._data):

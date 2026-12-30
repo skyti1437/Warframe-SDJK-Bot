@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import asyncio
 import sqlite3
 
@@ -11,27 +12,14 @@ from .collection_request import Request, parse_request
 from .collection_store import Edit, Shelf
 from .commands import directory
 from .commands.base import Reply
-from .inline_session import is_webchat
+
 from .player_cards import localized
 from .player_storage import validate_edit
 
 KINDS = ("mastery", "foundry")
-NAME = "collection"
-EDIT = "astrbot_plugin_warframe_sdjkbot:collection_edit"
-SYNC = "astrbot_plugin_warframe_sdjkbot:collection_sync"
-LOOK = "astrbot_plugin_warframe_sdjkbot:collection_lookup"
-FIELDS = {
-    EDIT: {"revision", "field", "item", "value", "before"},
-    SYNC: {"revision"},
-    LOOK: {"revision", "part", "source", "squad"},
-}
-VIEW_SPEC = {
-    "name": NAME,
-    "target": "chat_message",
-    "version": 1,
-    "title": "缺件与精通",
-    "actions": list(FIELDS),
-}
+EDIT = "collection_edit"
+SYNC = "collection_sync"
+LOOK = "collection_lookup"
 
 
 class Collection:
@@ -39,7 +27,7 @@ class Collection:
         self.plugin = plugin
         self.shelf = Shelf(path)
 
-    async def reply(self, parsed, event, platform, lang):
+    async def reply(self, parsed, event, platform, lang, *, interactive=False):
         t = localized(lang)
         try:
             owner = checklist.identity(event)
@@ -77,7 +65,7 @@ class Collection:
             )
         doc = collection_doc(index, state, request, blocked, platform)
         reply = collection_reply(doc, parsed.page)
-        if is_webchat(event):
+        if interactive:
             reply.payload = await asyncio.to_thread(
                 view_doc, index, state, request, blocked, platform
             )

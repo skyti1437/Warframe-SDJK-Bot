@@ -23,7 +23,7 @@ from .. import i18n
 from ..ui_messages import ui
 from .. import damage_calc as dc
 from .. import damage_engine as de
-from .. import loadout_compare
+from .. import loadout_session
 from .. import formatters as fmt
 from .. import loadout_ocr as lo
 from .. import pips as pips_engine
@@ -165,7 +165,7 @@ def _scan_state(host, now: float) -> tuple[dict, dict]:
 async def _scanned_damage_result(host, weapon, spec, overrides, platform, event=None):
     port = de.portable_endpoint(host.cfg, getattr(host, "damage_engine", None))
     try:
-        lines, replay = await loadout_compare.fixed_lines_for_view(
+        lines, replay = await loadout_session.fixed_lines_for_view(
             host, event, port, weapon, spec, overrides
         )
     except de.ScanReplayUnconfirmed as exc:
@@ -201,7 +201,7 @@ class ScanCommands:
         provider = self._try_get_provider(want)
         if provider is not None:
             return [provider]
-        _route_warning(self, "[sdjk] 配卡装备文字渠道「%s」不可用，本次不补读装备文字", want)
+        _route_warning(self, "配卡装备文字渠道「%s」不可用，本次不补读装备文字", want)
         return []
 
     def _scan_vision_providers(self) -> list:
@@ -220,11 +220,11 @@ class ScanCommands:
         if prov:
             return [prov]
         if isolated:
-            _route_warning(self, "[sdjk] 隔离模式的识卡渠道「%s」不可用，请配置有效专用渠道", want)
+            _route_warning(self, "隔离模式的识卡渠道「%s」不可用，请配置有效专用渠道", want)
             return []
         _route_warning(
             self,
-            "[sdjk] 配置的 vision_provider_id_scan「%s」取不到；为免截图外发到未指定的渠道，"
+            "配置的 vision_provider_id_scan「%s」取不到；为免截图外发到未指定的渠道，"
             "本次识卡不回落其它渠道 —— 请在面板选择可用的识卡渠道，或清空该项沿用主渠道",
             want,
         )
@@ -376,7 +376,7 @@ class ScanCommands:
         if not an.get("ok"):
             lines.append(ui("scan.finish_scan.raw_scan_result") + self._ocr_echo(ocr))
 
-        from ..webpanel import _global_disabled_commands
+        from ..command_catalog import _global_disabled_commands
 
         if "scandamage" in _global_disabled_commands(self.cfg) or not de.engine_ready(
             self.cfg, getattr(self, "damage_engine", None)
@@ -636,11 +636,11 @@ class ScanCommands:
                     reply.actions.append(
                         Action(ui("scan.h_scan_damage.default_target"), original, owner_only=True)
                     )
-            return await loadout_compare.attach_compare_view(
+            return await loadout_session.attach_compare_view(
                 self, reply, event, replay, spec, "scandamage"
             )
         except Exception as exc:  # noqa: BLE001 —— 绝不静默
-            logger.error("[sdjk] 识卡伤害复算失败：%s", type(exc).__name__)
+            logger.error("识卡伤害复算失败：%s", type(exc).__name__)
             return Reply(
                 ui("scan.h_scan_damage.build_scan_damage"),
                 [
@@ -688,7 +688,7 @@ class ScanCommands:
             buf = io.BytesIO()
             img2.convert("RGB" if fmt == "JPEG" else img2.mode).save(buf, fmt)
             new_b64 = base64.b64encode(buf.getvalue()).decode()
-            logger.info("[sdjk] 配卡截图 %dx%d → %dx%d（已%s）", w, h, nw, nh, action)
+            logger.info("配卡截图 %dx%d → %dx%d（已%s）", w, h, nw, nh, action)
             return f"data:image/{fmt.lower()};base64,{new_b64}"
         except Exception:  # noqa: BLE001 —— 规整失败就用原图，别让识卡挂掉
             return image_url
@@ -716,7 +716,7 @@ class ScanCommands:
         try:
             return await _vision_thread(observe)
         except Exception as exc:  # noqa: BLE001 - 保留未知，不用异常开计算闸门
-            logger.warning("[sdjk] 配卡布局观测失败：%s", type(exc).__name__)
+            logger.warning("配卡布局观测失败：%s", type(exc).__name__)
             return {}
 
     async def _extract_loadout_validated(
@@ -781,7 +781,7 @@ class ScanCommands:
             st = an.get("pips") or {}
             if pips_rows and st:
                 logger.info(
-                    "[sdjk] 豆子对齐：采用 %s 张 / 冲突 %s 张（检测到 %s 行）",
+                    "豆子对齐：采用 %s 张 / 冲突 %s 张（检测到 %s 行）",
                     st.get("used"),
                     st.get("conflict"),
                     st.get("rows"),
@@ -790,10 +790,8 @@ class ScanCommands:
                     # 截图可能包含玩家昵称和聊天背景，仅在显式开启时留存。
                     keep = bool(self.cfg.get("scan_debug_save", False))
                     logger.warning(
-                        "[sdjk] ★ 豆子检测到了但**对齐无解**，本次退回容量反推%s",
-                        "（截图存到 scan_debug/ 便于排查）"
-                        if keep
-                        else "（未留存截图；排查时可在配置里开启 scan_debug_save）",
+                        "★ 豆子检测到了但**对齐无解**，本次退回容量反推%s",
+                        "（截图存到 scan_debug/ 便于排查）" if keep else "（未留存截图）",
                     )
             bad = 0 if an.get("weapon") or an.get("equipment_identity") else 6
             bad += 4 * len(an.get("quality", {}).get("reasons", []))
@@ -820,7 +818,7 @@ class ScanCommands:
                 pen = pips_engine.underread_penalty(pips_rows, n_mods)
                 if pen:
                     logger.warning(
-                        "[sdjk] ★ 疑似漏读：模型只读到 %d 张，但像素网格里"
+                        "★ 疑似漏读：模型只读到 %d 张，但像素网格里"
                         "已有 %d 格有豆 → 判为漏读并重罚 +%d",
                         n_mods,
                         low,
@@ -829,11 +827,25 @@ class ScanCommands:
                     bad += pen
             return bad, an
 
+        recorded = False
+
         async def _score(ocr):
+            nonlocal recorded
             bad, an = await _scan_cpu(evaluate, ocr)
             st = an.get("pips") or {}
-            if pips_rows and st and not st.get("used") and self.cfg.get("scan_debug_save", False):
-                await _vision_thread(self._dump_scan_debug, image_url)
+            if pips_rows and st and not st.get("used"):
+                history = getattr(self, "alignment_history", None)
+                if history is not None:
+                    if not recorded and not getattr(self, "_terminating", False):
+                        history.record(
+                            rows=len(pips_rows),
+                            occupied=pips_engine.expected_min_cards(pips_rows),
+                            recognized=len(an.get("mods") or []),
+                            conflicts=st.get("conflict", 0),
+                        )
+                        recorded = True
+                elif self.cfg.get("scan_debug_save", False):
+                    await _vision_thread(self._dump_scan_debug, image_url)
             return bad, an
 
         # **并行 + 边到边校验**：原实现是「串行重试同一批渠道」——
@@ -842,7 +854,7 @@ class ScanCommands:
         # 窗口内都没全过 → 取失败项最少的那个走「聚焦二读」。
         provs = [p for p in self._scan_vision_providers() if p is not None][:4]
         if not provs:
-            logger.warning("[sdjk] 识卡：没有可用视觉渠道（配置/渠道状态见上一条）")
+            logger.warning("识卡：没有可用视觉渠道（配置/渠道状态见上一条）")
             return None
         _names = []
         for _p in provs:
@@ -851,7 +863,7 @@ class ScanCommands:
             except Exception:  # noqa: BLE001
                 _names.append("?")
         logger.info(
-            "[sdjk] 识卡：并行 %d 个渠道（窗口 %.0f s）：%s",
+            "识卡：并行 %d 个渠道（窗口 %.0f s）：%s",
             len(provs),
             self.RACE_WINDOW_S,
             "、".join(_names),
@@ -872,12 +884,12 @@ class ScanCommands:
                     break
                 for t in done:
                     if t.cancelled():
-                        logger.warning("[sdjk] 配卡识别渠道任务已取消，继续等待其它渠道")
+                        logger.warning("配卡识别渠道任务已取消，继续等待其它渠道")
                         continue
                     try:
                         ocr = t.result()
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("[sdjk] 配卡识别渠道异常：%s", type(exc).__name__)
+                        logger.warning("配卡识别渠道异常：%s", type(exc).__name__)
                         continue
                     if not ocr:
                         continue
@@ -885,14 +897,12 @@ class ScanCommands:
                         budget.remember(_finish(ocr))
                     bad, an = await _score(ocr)
                     if bad == 0:
-                        logger.info(
-                            "[sdjk] 配卡识别可比数值吻合，继续核对装备区（不代表识别准确性）"
-                        )
+                        logger.info("配卡识别可比数值吻合，继续核对装备区（不代表识别准确性）")
                         best = (bad, ocr, an)
                         budget.remember(_finish(ocr))
                         pending.clear()
                         break
-                    logger.warning("[sdjk] 配卡识别一份结果有 %d 项校验不过", bad)
+                    logger.warning("配卡识别一份结果有 %d 项校验不过", bad)
                     if best is None or bad < best[0]:
                         best = (bad, ocr, an)
                         budget.remember(_finish(ocr))
@@ -980,7 +990,7 @@ class ScanCommands:
                 bad_w, title_analysis = await _score(ocr_w)
                 if bad_w < bad:
                     logger.warning(
-                        "[sdjk] 武器名单读已修正，校验失败 %d → %d",
+                        "武器名单读已修正，校验失败 %d → %d",
                         bad,
                         bad_w,
                     )
@@ -1167,7 +1177,7 @@ class ScanCommands:
                         parsed["_recognition"]["geometry_transform"] = copy.deepcopy(transform)
                     return parsed
             except Exception as exc:  # noqa: BLE001 —— 不泄露原始响应，失败保留主读结果
-                logger.warning("[sdjk] 配卡分区补读失败：%s", type(exc).__name__)
+                logger.warning("配卡分区补读失败：%s", type(exc).__name__)
         return None
 
     async def _read_scan_recovery(self, image_url: str, rows: list, layout: dict) -> Optional[dict]:
@@ -1230,7 +1240,7 @@ class ScanCommands:
                     result["_recognition"]["geometry_transform"] = transform
                     return result
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[sdjk] 配卡装备区坐标补读失败：%s", type(exc).__name__)
+            logger.warning("配卡装备区坐标补读失败：%s", type(exc).__name__)
         return None
 
     _TILES_PROMPT = (
@@ -1381,7 +1391,7 @@ class ScanCommands:
                 candidate = lo.merge_tile_read(ocr, observed, tiles)
                 return _scan_revision(candidate, ocr, observed, ["mods"], "scan_tiles")
         except Exception as exc:  # noqa: BLE001 — 复读失败保留原始结果
-            logger.warning("[sdjk] 配卡槽位复读失败：%s", type(exc).__name__)
+            logger.warning("配卡槽位复读失败：%s", type(exc).__name__)
         return ocr
 
     async def _read_unconfirmed_slots(
@@ -1446,7 +1456,7 @@ class ScanCommands:
                 "scan_slot_focus",
             )
         except Exception as exc:  # noqa: BLE001 — 补读失败保留逐槽证据
-            logger.warning("[sdjk] 配卡未确认槽位补读失败：%s", type(exc).__name__)
+            logger.warning("配卡未确认槽位补读失败：%s", type(exc).__name__)
             return ocr
 
     async def _read_slot_capacities(
@@ -1496,7 +1506,7 @@ class ScanCommands:
                     "scan_capacity",
                 )
         except Exception as exc:  # noqa: BLE001 — 数字补读失败时保留已核对的槽位
-            logger.warning("[sdjk] 配卡容量复读失败：%s", type(exc).__name__)
+            logger.warning("配卡容量复读失败：%s", type(exc).__name__)
         return ocr
 
     @staticmethod
@@ -1533,13 +1543,13 @@ class ScanCommands:
                 )
                 text = (getattr(resp, "completion_text", "") or "").strip()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[sdjk] 武器名单读 %s 失败：%s", pid, type(exc).__name__)
+                logger.warning("武器名单读 %s 失败：%s", pid, type(exc).__name__)
                 continue
             # 只要第一行、去掉引号；过长的多半是把整屏读出来了，换下一个渠道
             line = text.splitlines()[0].strip().strip("「」\"'`") if text else ""
             if line and len(line) <= 40 and lo.clean_weapon_name(line):
                 return line
-            logger.warning("[sdjk] 武器名单读 %s 返回不像标题", pid)
+            logger.warning("武器名单读 %s 返回不像标题", pid)
         return None
 
     async def _read_damage_rows(self, image_url: str) -> Optional[list]:
@@ -1564,12 +1574,12 @@ class ScanCommands:
                 )
                 text = (getattr(resp, "completion_text", "") or "").strip()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[sdjk] 聚焦读行 %s 失败：%s", pid, type(exc).__name__)
+                logger.warning("聚焦读行 %s 失败：%s", pid, type(exc).__name__)
                 continue
             out = self._parse_damage_rows(text)
             if len(out) >= 3:
                 return out
-            logger.warning("[sdjk] 聚焦读行 %s 只读到 %d 行，换下一个渠道", pid, len(out))
+            logger.warning("聚焦读行 %s 只读到 %d 行，换下一个渠道", pid, len(out))
         return None
 
     async def _extract_loadout_from_image(self, image_url: str, prov=None) -> Optional[dict]:
@@ -1601,7 +1611,7 @@ class ScanCommands:
                 raw_text = str(getattr(resp, "completion_text", "") or "")
                 text = raw_text.strip()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[sdjk] 配卡识别 %s 调用失败：%s", pid, type(exc).__name__)
+                logger.warning("配卡识别 %s 调用失败：%s", pid, type(exc).__name__)
                 return None
             ms = (_t.perf_counter() - _t0) * 1000
             ocr = await _scan_cpu(_parse_scan_main, text) if text else None
@@ -1612,9 +1622,9 @@ class ScanCommands:
                     ocr.pop(key, None)
                 ocr["_recognition"] = recognition
                 ocr = lo.normalize_scan_structure(ocr)
-                logger.info("[sdjk] 配卡识别 %s 返回结构（%.0f ms）", pid, ms)
+                logger.info("配卡识别 %s 返回结构（%.0f ms）", pid, ms)
                 return ocr
-            logger.warning("[sdjk] 配卡识别 %s 未读出有效内容（%.0f ms）", pid, ms)
+            logger.warning("配卡识别 %s 未读出有效内容（%.0f ms）", pid, ms)
             return None
 
         # targets 恒为单渠道；直接等待，让上一层竞速独占任务的取消与回收。

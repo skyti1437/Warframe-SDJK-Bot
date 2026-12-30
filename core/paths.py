@@ -133,7 +133,7 @@ def _cached_json(path, *, validate=False, share_data=True):
                 if not validate:
                     _RUN_JSON_OK.pop(key, None)
                     raise
-                logger.warning("[sdjk] 运行目录副本 JSON 损坏，已回落随包种子：%s（%s）", path, exc)
+                logger.warning("运行目录副本 JSON 损坏，已回落随包种子：%s（%s）", path, exc)
                 _RUN_JSON_OK[key] = (stamp, False)
                 return False
             if _file_stamp(os.stat(absolute)) != stamp:

@@ -175,7 +175,22 @@ jobs:
         if: steps.probe.outputs.private == 'false'
         run: |
           mkdir -p "$RUNNER_TEMP/checks"
-          python scripts/make_market_zip.py --github-archive --public-checkout --budget-bytes 9500000 --enforce-budget "$RUNNER_TEMP/market.zip" | tee "$RUNNER_TEMP/checks/market.log"
+          shell=$(python -c 'import json; print(json.load(open("profile.json"))["shell"])')
+          case "$shell" in
+            ui_orokin) limit=9500000 ;;
+            ui_modern) limit=11000000 ;;
+            *) exit 1 ;;
+          esac
+          python scripts/make_market_zip.py --github-archive --public-checkout --budget-bytes "$limit" --enforce-budget "$RUNNER_TEMP/market.zip" | tee "$RUNNER_TEMP/checks/market.log"
+          python -B tests/test_distribution.py --projected
+          mkdir "$RUNNER_TEMP/unpacked"
+          unzip -q "$RUNNER_TEMP/market.zip" -d "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked"/*/
+          test -f "$shell/bundle.py"
+          test -f pages/sdjk/index.html
+          test ! -e tests && test ! -e scripts && test ! -e .github
+          if [ "$shell" = ui_modern ]; then test -f views/loadout-studio/app.js; fi
+          python -m compileall -q .
         shell: bash
       - name: 上传日志
         if: "!cancelled() && github.event_name == 'workflow_dispatch' && inputs.upload_diagnostics"

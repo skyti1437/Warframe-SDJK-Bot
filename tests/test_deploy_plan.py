@@ -24,6 +24,7 @@ DEPLOY = ROOT / "deploy.sh"
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import tri_sync_audit as TS  # noqa: E402
+from make_market_zip import _git_environment  # noqa: E402
 
 FAILED: list[str] = []
 
@@ -88,13 +89,11 @@ def _repo() -> Path:
     for rel, body in LOCAL_FILES.items():
         _write(root, rel, body)
     env = {
-        **os.environ,
+        **_git_environment(),
         "GIT_AUTHOR_NAME": "t",
         "GIT_AUTHOR_EMAIL": "t@example.com",
         "GIT_COMMITTER_NAME": "t",
         "GIT_COMMITTER_EMAIL": "t@example.com",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
     }
     for cmd in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "init")):
         r = subprocess.run(["git", "-C", str(root), *cmd], capture_output=True, env=env)
@@ -693,6 +692,23 @@ check(
     "core/zzz_only.py" in _out,
     _out[-800:],
 )
+# 项目压缩包解到其他工作树内，外层仓库的空清单不代表本地没有文件。
+with tempfile.TemporaryDirectory() as tmp:
+    outer = Path(tmp)
+    subprocess.run(["git", "init", "-q"], cwd=outer, env=_git_environment(), check=True)
+    nested = outer / "candidate"
+    _write(outer, ".gitignore", "candidate/\n")
+    _write(nested, "main.py", "print('inside')\n")
+    check("空仓本身仍遵守 Git 跟踪范围", TS._git_tracked(outer)[:2] == (True, set()))
+    _rc, _nested, _err = _plan_json("plugin", nested, SRV_NOGIT)
+    check(
+        "外层仓库内的未跟踪副本能列出待传文件",
+        _rc == 0
+        and _nested is not None
+        and not _nested["local"]["git"]
+        and [row["path"] for row in _nested["transfer"]] == ["main.py"],
+        _err[:400],
+    )
 shutil.rmtree(NOGIT, ignore_errors=True)
 shutil.rmtree(SRV_NOGIT, ignore_errors=True)
 

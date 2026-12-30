@@ -8,12 +8,13 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core import webpanel as panel  # noqa: E402
+from host.panel import overview as panel_overview  # noqa: E402
 
 
 class PanelRegistryTests(unittest.TestCase):
     def test_overview_and_about_expose_check_failures(self):
         with (
-            patch.object(panel, "freshness", return_value=[]),
+            patch.object(panel_overview, "freshness", return_value=[]),
             patch.object(panel.data_registry, "evaluate", side_effect=OSError("fixture")),
             patch.object(panel.data_registry, "ledger", side_effect=ValueError("fixture")),
             patch.object(panel.logger, "warning") as warning,
@@ -33,7 +34,7 @@ class PanelRegistryTests(unittest.TestCase):
 
     def test_successful_empty_ledger_has_no_check_error(self):
         with (
-            patch.object(panel, "freshness", return_value=[]),
+            patch.object(panel_overview, "freshness", return_value=[]),
             patch.object(panel.data_registry, "evaluate", return_value=[{"status": "ok"}]),
             patch.object(panel.data_registry, "ledger", return_value=[]),
         ):

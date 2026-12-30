@@ -344,12 +344,15 @@ async def _bounded_image_checks():
     ):
         check("本地base64来源兼容 " + ref[:12], await host._read_scan_image(ref) == payload)
     from core import api_client
+    from core.sources import network
 
-    with patch.object(api_client, "resolve_public_url", return_value=("不允许访问该地址", ())):
+    with patch.object(
+        network, "resolve_public_url", return_value=("不允许访问该地址", ())
+    ) as resolve:
         try:
             await host._read_scan_image("https://blocked.test/image.png")
         except api_client.PublicURLRejected:
-            pass
+            resolve.assert_awaited_once()
         else:
             raise AssertionError("受限目标必须在连接前拒绝")
     from pathlib import PureWindowsPath

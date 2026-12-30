@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import edition
 import asyncio
 import copy
 import logging
@@ -590,7 +591,7 @@ class LocaleTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height)
 
     async def test_subscription_and_wr_from_message_with_legacy_disk(self):
-        host = new_plugin()
+        host = edition.enable_fixture_push(new_plugin())
         host.cfg["default_language"] = "en"
         host.groups = GroupStore(self.root / "rules-groups.json")
         host._routes = {"dun": host._h_dun, "wr": host._h_wr}

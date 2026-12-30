@@ -50,13 +50,32 @@ def t_open_world_states():
         ("扎里曼派系", {"state": "corpus", "expiry": expiry}),
     ]
     for locale, expected in (
-        ("zh", ["夜晚", "温暖", "Vome（夜晚）", "喜悦（Joy）", "Corpus"]),
+        ("zh", ["夜晚", "温暖", "Vome（夜晚）", "喜悦", "Corpus"]),
         ("en", ["Night", "Warm", "Vome (Night)", "Joy", "Corpus"]),
     ):
-        with use_lang(locale), patch.object(fmt, "_now", return_value=now):
+        with use_lang(locale), patch.object(fmt.display_time, "utc_now", return_value=now):
             _, lines = fmt.fmt_timers(data)
             states = [line.split("　")[1] for line in lines if line.startswith("· ")]
             check(f"时效显示五项实时状态（{locale}）", states == expected, str(lines))
+            if locale == "zh":
+                for seconds, wanted in (
+                    (58, "58秒"),
+                    (1662, "27分42秒"),
+                    (3600, "1小时0分"),
+                    (5232, "1小时27分"),
+                ):
+                    end = now + timedelta(seconds=seconds)
+                    ticks = {}
+                    _, clock_lines = fmt.fmt_cetus(
+                        {"_name": "duviri", "state": "joy", "expiry": end.isoformat()},
+                        ticks=ticks,
+                    )
+                    row = clock_lines[next(iter(ticks))]
+                    check("简中倒计时单次呈现并保留精度", row.endswith("喜悦　剩余 " + wanted), row)
+                    check(
+                        "交互时钟仍用上游截止时间",
+                        next(iter(ticks.values()))["at"] == int(end.timestamp() * 1000),
+                    )
             _, fallback = fmt.fmt_timers([("魔胎之境", {"expiry": expiry})])
             check(f"仅缺少状态时使用静态说明（{locale}）", "　Fass / Vome　" in fallback[1])
 
@@ -116,7 +135,7 @@ def t_no_silent_drop():
 # ---------------------------------------------------------------- 2. 全空也不崩
 def t_deal_expiries():
     now = datetime(2026, 11, 24, tzinfo=timezone.utc)
-    with patch.object(fmt, "_now", return_value=now):
+    with patch.object(fmt.display_time, "utc_now", return_value=now):
         _, lines = fmt.fmt_daily_deals(
             [
                 {"item": "无偏移", "expiry": "2026-11-24T01:00:00"},
@@ -151,38 +170,26 @@ def t_all_missing():
     )
 
 
-# ---------------------------------------------------------------- 3. 源码级守卫
+# ---------------------------------------------------------------- 3. 兼容入口
 def t_source_guards():
-    src_fmt = (ROOT / "core/formatters.py").read_text(encoding="utf-8")
-    src_main = (ROOT / "main.py").read_text(encoding="utf-8")
-    check(
-        "fmt_timers 不再有 `if not data: continue` 静默分支",
-        "if not data:\n            continue" not in src_fmt,
-    )
-    # 只在 _h_timers 函数体内断言（别处 `isinstance(r, dict)` 过滤仍是合法用法）
-    # 结构优化 D1：_h_timers 已迁 core/commands/daily.py（Mixin，方法体逐字未改）
-    src_daily = (ROOT / "core" / "commands" / "daily.py").read_text(encoding="utf-8")
-    _i = src_daily.index("async def _h_timers")
-    _body = src_daily[_i : _i + 2600]
-    check(
-        "_h_timers 把非 dict 结果透传为 None（不再 isinstance 过滤丢行）",
-        "r if isinstance(r, dict) else None" in _body and "if isinstance(r, dict)]" not in _body,
-    )
-    # 死代码清理守卫
-    check("formatters.fmt_arbitration 已清理", "def fmt_arbitration" not in src_fmt)
+    from core import de_worldstate
+    from core.ui_messages import ui
+
+    check("formatters.fmt_arbitration 已清理", not hasattr(fmt, "fmt_arbitration"))
+    from core.api_client import WarframeClient as _Client
+
     check(
         "api_client.fetch_arbseq 已清理",
-        "def fetch_arbseq" not in (ROOT / "core/api_client.py").read_text(encoding="utf-8"),
+        not hasattr(_Client, "fetch_arbseq"),
     )
-    src_dw = (ROOT / "core/de_worldstate.py").read_text(encoding="utf-8")
     check(
         "de_worldstate 锚点推算器已清理",
-        "arb_from_anchor" not in src_dw and "load_arb_slots" not in src_dw,
+        not hasattr(de_worldstate, "arb_from_anchor")
+        and not hasattr(de_worldstate, "load_arb_slots"),
     )
     check("core/data/arb_slots.json 已删除", not (ROOT / "core/data/arb_slots.json").exists())
-    check(
-        "「.锚点」废弃提示仍保留（按铁律给替代指令）", "已废弃" in src_main and "仲裁表" in src_main
-    )
+    text = ui("admin.anchor_deprecated", locale="zh-CN")
+    check("「.锚点」废弃提示引导到仲裁表", "已废弃" in text and "仲裁表" in text)
 
 
 # ---------------------------------------------------------------- 4. B11（2026-10-11）
@@ -256,16 +263,69 @@ def t_b11_arbi_and_sources():
     with use_zone("UTC-03:30"):
         check("到期提示带实际 UTC 偏移", "UTC-03:30" in arbi.expired_hint(sched))
 
-    src_daily = (ROOT / "core" / "commands" / "daily.py").read_text(encoding="utf-8")
-    _i = src_daily.index("async def _h_timers")
-    _body = src_daily[_i : _i + 4000]
-    check(
-        "时效：仲裁走 arbi.next_switch、钢铁侵袭走 steel_path_incursions（旧接口恒抛）",
-        "self._arb_timer()" in _body
-        and "steel_path_incursions(platform)" in _body
-        and "self.client.arbitration(platform)" not in _body
-        and "self.client.steel_path(platform)" not in _body,
+
+async def timer_source_alignment():
+    """逐个上游给出不同标记，验证卡片行位、故障标记及本地轮换互不挤占。"""
+    import asyncio
+    from functools import partial
+    from types import SimpleNamespace
+    from core.commands.daily import DailyCommands
+
+    fields = {
+        "cetus": "夜灵平野",
+        "vallis": "奥布山谷",
+        "cambion": "魔胎之境",
+        "duviri": "双衍王境",
+        "zariman": "扎里曼派系",
+        "arb": "仲裁",
+        "sortie": "每日突击",
+        "void_trader": "虚空奸商",
+        "archon_hunt": "执刑官猎杀",
+        "steel_path_incursions": "钢铁侵蚀",
+        "nightwave": "午夜电波",
+        "calendar": "1999日历",
+        "deep_archimedea": "深层科研",
+        "temporal_archimedea": "时光科研",
+        "descendia": "沉沦之地",
+    }
+    handler = DailyCommands()
+    handler._gather = lambda calls: asyncio.gather(*calls, return_exceptions=True)
+    handler._worldstate_source = lambda row: ""
+
+    async def request(key, platform="pc"):
+        assert platform == "pc"
+        if key == dropped:
+            if failed:
+                raise TimeoutError(key)
+            return None
+        return {"key": key, "expiry": "2099-01-01T00:00:00Z"}
+
+    async def cycle(platform, region):
+        return await request(region, platform)
+
+    handler.client = SimpleNamespace(
+        cycle=cycle, **{key: partial(request, key) for key in list(fields)[6:]}
     )
+    handler._arb_timer = partial(request, "arb")
+    for dropped, name in fields.items():
+        for failed in (False, True):
+            with patch.object(fmt, "fmt_timers", wraps=fmt.fmt_timers) as render:
+                reply = await handler._h_timers(None, None, "pc")
+            render.assert_called_once()
+            rows = render.call_args.args[0]
+            assert [label for label, _ in rows] == [
+                *fields.values(),
+                "钢铁回廊灵化",
+                "信条元素加成",
+                "终幕换批",
+                "周常重置",
+            ]
+            assert render.call_args.kwargs["failures"] == ({name} if failed else set())
+            assert dict(rows)[name] is None and any(MISSING in s for s in reply.lines)
+            for key, label in fields.items():
+                if key != dropped:
+                    assert dict(rows)[label]["key"] == key
+    check("15 个来源分别空缺、超时，未吞行或错位", True)
 
 
 async def descendia_failure():
@@ -466,6 +526,7 @@ def main():
             ):
                 assert arbi.load_measured() == expected
 
+    asyncio.run(timer_source_alignment())
     asyncio.run(descendia_failure())
     asyncio.run(t_utc_incursion_cache())
     asyncio.run(t_arbi_schedule_cache_validation())

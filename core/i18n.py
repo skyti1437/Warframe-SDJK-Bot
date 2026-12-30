@@ -423,6 +423,8 @@ def _locale_spec(metadata, protocol):
 
 # 已发行语言包不含新增功能的面板文案。只补缺项，保留语言包自己的翻译。
 TC_PANEL_ADDITIONS = {
+    "field.de_prefer_ipv6.label": "直連 DE 官方世界狀態時優先使用 IPv6",
+    "field.de_prefer_ipv6.hint": "預設關閉。開啟後，若官方位址同時提供 IPv6 和 IPv4，會先嘗試 IPv6，連線失敗或收到 HTTP 403 時改用 IPv4。僅影響此實例直連官方位址的請求，鏡像與代理維持原有行為。",
     "field.builtin_proxy_dns.label": "內建資料來源相容本機代理 Fake-IP（預設關閉）",
     "field.builtin_proxy_dns.hint": "僅在本機代理使用 198.18.0.0/15 Fake-IP 且內建來源遭拒時開啟。僅允許內建匿名 HTTPS 來源透過本機迴路代理連線，不影響自訂網址或帶驗證資訊的請求。",
     "field.riven_market_enabled.label": "wr / rm 同時查詢 Riven.Market 掛單（預設關閉）",
@@ -448,7 +450,47 @@ TC_PANEL_ADDITIONS = {
 
 
 def tc_panel_messages(rows):
-    return {**TC_PANEL_ADDITIONS, **rows}
+    import re
+
+    result = dict(TC_PANEL_ADDITIONS)
+    aliases = set()
+    for key, value in rows.items():
+        legacy = re.fullmatch(
+            r"word\.e_g_astrbot_data_plugin_data_(astrbot_plugin_[a-z0-9_]+)_riven_ocr_(models|runtime_bin_python)",
+            key,
+        )
+        if legacy:
+            from .profile import PLUGIN_ID
+
+            key = "word.ocr_example_" + legacy[2]
+            if isinstance(value, str):
+                value = value.replace("/" + legacy[1] + "/", "/" + PLUGIN_ID + "/")
+        if key in aliases:
+            raise ValueError(f"panel.json: duplicate {key}")
+        aliases.add(key)
+        result[key] = value
+    return result
+
+
+@lru_cache(maxsize=1)
+def _panel_fields():
+    from pathlib import Path
+    import json
+
+    return json.loads(Path(__file__).with_name("panel_fields.json").read_bytes())
+
+
+def validate_pack_messages(rows):
+    """校验已经发布的翻译协议。不同控制台可自行扩充显示词条。"""
+    import re
+
+    expected = _panel_fields()
+    if not {"heading", "sync_hint", "save_error", "assets.download_hint"} <= rows.keys():
+        raise ValueError("panel.json: required messages")
+    for key, value in rows.items():
+        fields = sorted(set(re.findall(r"\{(?:\d+|[a-zA-Z_]\w*)\}", value)))
+        if key not in expected or fields != expected[key]:
+            raise ValueError(f"panel.json: {key}")
 
 
 def _decode_locale(pack_id, snapshot, descriptor=None):
@@ -528,9 +570,7 @@ def _decode_locale(pack_id, snapshot, descriptor=None):
     if not _PANEL_KEYS <= panel.keys():
         raise ValueError(pack_id)
     if protocol == 3:
-        from .webpanel import validate_panel_messages
-
-        validate_panel_messages(panel)
+        validate_pack_messages(panel)
         if descriptor and display.download_hint != panel.get("assets.download_hint"):
             raise ValueError("locale download hint")
     if missing:
@@ -748,7 +788,7 @@ def required_font_pack(lang=None):
     return spec.font_profile if spec.font_fallback == "text" else None
 
 
-def language_status(saved, locales=None, *, manager=None, cards=False):
+def language_status(saved, locales=None, *, manager=None, cards=False, font_probe=None):
     """分别返回持久设置、请求语言与可执行的恢复动作。"""
     locales = locales if locales is not None else registry()
     saved = saved if isinstance(saved, str) and saved else None
@@ -762,9 +802,11 @@ def language_status(saved, locales=None, *, manager=None, cards=False):
     if saved and not actual:
         status.update(reason="pack_unavailable", recovery_action="restore_language_pack")
     if cards and actual and (spec := locales.specs[actual]).font_fallback == "text":
-        from .render import locale_fonts
-
-        if locale_fonts(manager, spec.font_profile) is None:
+        if (
+            font_probe(manager, spec.font_profile) is None
+            if font_probe is not None
+            else manager is None or manager.snapshot_state(spec.font_profile) != "installed"
+        ):
             status.update(reason="font_unavailable", recovery_action="restore_font_pack")
     return status
 

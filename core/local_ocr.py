@@ -16,7 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 MODEL_HASHES = {
@@ -663,6 +663,11 @@ class LocalRivenOCR:
         finally:
             _terminate(process, force=True)
             await process.wait()
+            if process.stdin is not None:
+                # An early structured error can break both drain() and the separate
+                # pipe-close future. Reap first so a blocked writer cannot delay stop.
+                with suppress(BrokenPipeError, ConnectionResetError):
+                    await process.stdin.wait_closed()
 
     async def _stop_active(self):
         if self._recognition is not None:

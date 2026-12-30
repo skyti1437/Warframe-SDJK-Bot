@@ -10,19 +10,30 @@ flashsales。子包纪律：不 import astrbot（事件对象鸭子类型）。
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 
 from .. import arbi as _arbi
-from .. import baro, fissure_view
+from .. import baro, fissure_snapshot
+from ..inline_session import supports_view
 from .. import formatters as fmt
 from .. import paths as core_paths
 from .. import i18n, wiki_intro
 from ..parser import fissure_tier_hint, locale_filter, parse_fissure_filter
-from ..render import CardPage, CardSemantics
+from ..card_document import CardPage, CardSemantics
 from ..ui_messages import ui
 from .base import Reply
 
 
 _BARO_PREDICT_TC = frozenset({"預測", "预測", "預测"})
+
+
+@dataclass
+class ClockReply(Reply):
+    """Original transition times keyed by the matching reply line."""
+
+    ticks: dict[int, dict] = field(default_factory=dict)
+    platform: str = ""
+    source_unavailable: bool = False
 
 
 class DailyCommands:
@@ -38,13 +49,20 @@ class DailyCommands:
         names = ("cetus", "vallis", "cambion", "earth", "duviri", "zariman")
         res = await self._gather([self.client.cycle(platform, n) for n in names])
         cycles = [
-            dict(r, _name=n) if isinstance(r, dict) else {"_name": n} for n, r in zip(names, res)
+            dict(r, _name=n)
+            if isinstance(r, dict)
+            else {"_name": n, "_unavailable": isinstance(r, Exception)}
+            for n, r in zip(names, res, strict=True)
         ]
-        title, lines = fmt.fmt_cetus(*cycles)
+        ticks = {}
+        title, lines = fmt.fmt_cetus(*cycles, ticks=ticks)
         sources = dict.fromkeys(filter(None, map(self._worldstate_source, cycles)))
-        return Reply(
+        return ClockReply(
             title,
             lines,
+            ticks=ticks,
+            platform=platform,
+            source_unavailable=not any(t.get("at") for t in ticks.values()),
             footer=fmt.fmt_platform_footer(platform, ui("common.section_separator").join(sources)),
         )
 
@@ -68,49 +86,37 @@ class DailyCommands:
 
     async def _h_timers(self, parsed, event, platform) -> Reply:
         # worldState 是整包缓存的，这里多取几个键几乎不加延迟
-        res = await self._gather(
-            [
-                self.client.cycle(platform, "cetus"),
-                self.client.cycle(platform, "vallis"),
-                self.client.cycle(platform, "cambion"),
-                self.client.cycle(platform, "duviri"),
-                self.client.cycle(platform, "zariman"),
-                self._arb_timer(),
-                self.client.sortie(platform),
-                self.client.void_trader(platform),
-                self.client.archon_hunt(platform),
-                self.client.steel_path_incursions(platform),
-                self.client.nightwave(platform),
-                self.client.calendar(platform),
-                self.client.deep_archimedea(platform),
-                self.client.temporal_archimedea(platform),
-                self.client.descendia(platform),
-            ]
+        # 将每行的显示名与请求绑定。仲裁按本地整点推算，钢铁侵蚀来自排期表。
+        requests = (
+            ("夜灵平野", self.client.cycle(platform, "cetus")),
+            ("奥布山谷", self.client.cycle(platform, "vallis")),
+            ("魔胎之境", self.client.cycle(platform, "cambion")),
+            ("双衍王境", self.client.cycle(platform, "duviri")),
+            ("扎里曼派系", self.client.cycle(platform, "zariman")),
+            ("仲裁", self._arb_timer()),
+            ("每日突击", self.client.sortie(platform)),
+            ("虚空奸商", self.client.void_trader(platform)),
+            ("执刑官猎杀", self.client.archon_hunt(platform)),
+            ("钢铁侵蚀", self.client.steel_path_incursions(platform)),
+            ("午夜电波", self.client.nightwave(platform)),
+            ("1999日历", self.client.calendar(platform)),
+            ("深层科研", self.client.deep_archimedea(platform)),
+            ("时光科研", self.client.temporal_archimedea(platform)),
+            ("沉沦之地", self.client.descendia(platform)),
         )
-        names = [
-            "夜灵平野",
-            "奥布山谷",
-            "魔胎之境",
-            "双衍王境",
-            "扎里曼派系",
-            "仲裁",
-            "每日突击",
-            "虚空奸商",
-            "执刑官猎杀",
-            "钢铁侵蚀",
-            "午夜电波",
-            "1999日历",
-            "深层科研",
-            "时光科研",
-            "沉沦之地",
-        ]
-        # ★ 不许静默丢行（2026-09-25）：源恒抛/未下发也要把 None 传给 formatter，
-        #   由它显式打「暂无时效数据（源未下发）」；旧写法 isinstance 过滤会让行
-        #   从卡面里静默消失（用户以为看全了）。
-        # ★ 2026-10-11：「仲裁」改由 core/arbi 算到下一个整点（不联网）；「钢铁侵蚀」
-        #   改读 steel_path_incursions（browse.wf 排期表，「侵袭」指令同源）的到期 ——
-        #   旧接口 client.arbitration() / client.steel_path() 在 DE 源下恒抛，两行恒「源未下发」。
-        timers = [(n, r if isinstance(r, dict) else None) for n, r in zip(names, res)]
+        res = await self._gather([call for _, call in requests])
+        # 失败与空值都保留行位，只有异常计入来源故障。
+        timers = []
+        failures = set()
+        for (name, _), value in zip(requests, res, strict=True):
+            timers.append((name, value if isinstance(value, dict) else None))
+            if isinstance(value, Exception):
+                failures.add(name)
+        no_worldstate = not any(
+            row and (row.get("expiry") or row.get("activation"))
+            for name, row in timers
+            if name not in {"仲裁", "钢铁侵蚀"}
+        )
         # 本地可推算的确定性轮换（不占网络请求）
         # ★ 数据源三层（2026-09-28 裁定）：① 运行期副本 plugin_data/<插件>/rotations.json
         #   （自动刷新回写的新数据）→ ② 包内种子 core/data/rotations.json（read_path 内置回退）
@@ -133,13 +139,16 @@ class DailyCommands:
             )
             timers.append((name, {"expiry": exp} if exp else None))
         timers.append(("周常重置", {"expiry": self._weekly_reset()}))
-        title, lines = fmt.fmt_timers(timers)
-        sources = list(
-            dict.fromkeys(self._worldstate_source(r) for r in res if self._worldstate_source(r))
-        )
-        return Reply(
+        ticks = {}
+        title, lines = fmt.fmt_timers(timers, ticks=ticks, failures=failures)
+        sources = list(dict.fromkeys(source for r in res if (source := self._worldstate_source(r))))
+        return ClockReply(
             title,
             lines,
+            ticks=ticks,
+            platform=platform,
+            source_unavailable=no_worldstate,
+            display_rows=getattr(lines, "display_rows", None),
             footer=fmt.fmt_platform_footer(platform, ui("common.section_separator").join(sources)),
         )
 
@@ -164,8 +173,8 @@ class DailyCommands:
         page_hint = (parsed.page or 1) > 1
         data = await self.client.fissures(platform)
         snapshot = None
-        if fissure_view.supports_view(event) and not (parsed.force_text or parsed.force_image):
-            snapshot = fissure_view.FissureSnapshot.capture(data, platform, content)
+        if supports_view(event) and not (parsed.force_text or parsed.force_image):
+            snapshot = fissure_snapshot.FissureSnapshot.capture(data, platform, content)
         semantic = CardPage("fissures", "fissure", "VOID FISSURES")
         title, lines = fmt.fmt_fissures(
             data,
@@ -176,6 +185,8 @@ class DailyCommands:
             reserved_lines=bool(_t_hint) + page_hint,
             semantic=semantic,
         )
+        display = getattr(lines, "display_rows", None)
+        base_count = len(lines)
         if _t_hint:
             lines.append(ui("fissure.tier_range_hint"))
         if flt and semantic.total == 0:
@@ -191,7 +202,10 @@ class DailyCommands:
             if flt
             else ""
         )
+        if display is not None:
+            display.notes.extend(lines[base_count:])
         card = dict(
+            display_rows=display,
             title=title,
             lines=lines,
             footer=fmt.fmt_platform_footer(
@@ -200,7 +214,7 @@ class DailyCommands:
             semantic=CardSemantics((semantic,)),
         )
         if snapshot is not None:
-            return fissure_view.FissureReply(**card, fissure_view=snapshot)
+            return fissure_snapshot.FissureReply(**card, fissure_view=snapshot)
         return Reply(**card)
 
     async def _h_sortie(self, parsed, event, platform) -> Reply:
@@ -257,6 +271,8 @@ class DailyCommands:
         title, lines = fmt.fmt_void_trader(data, semantic=semantic)
         if baro.visits():
             lines.append(ui("baro.forecast_hint.tc_command", value_1=f"{len(baro.visits())}"))
+            if display := getattr(lines, "display_rows", None):
+                display.notes.append(lines[-1])
         return Reply(
             title,
             lines,

@@ -151,7 +151,7 @@ def _trim_heap():
             trim.restype = ctypes.c_int
             return trim(0)
     except Exception as exc:
-        logger.debug("[sdjk] malloc_trim 跳过 %s", type(exc).__name__)
+        logger.debug("malloc_trim 跳过 %s", type(exc).__name__)
     return None
 
 
@@ -173,7 +173,7 @@ def _clear_shared():
                 ):
                     fn.cache_clear()
         except Exception as exc:
-            logger.warning("[sdjk] 缓存释放失败 %s %s", name, type(exc).__name__)
+            logger.warning("缓存释放失败 %s %s", name, type(exc).__name__)
 
 
 def release_instance(host, token):
@@ -190,7 +190,7 @@ def release_instance(host, token):
     collected = gc.collect()
     trimmed = _trim_heap()
     logger.debug(
-        "[sdjk] 卸载回收 %d，trim=%s，耗时 %.1f ms",
+        "卸载回收 %d，trim=%s，耗时 %.1f ms",
         collected,
         trimmed,
         (time.monotonic() - started) * 1000,

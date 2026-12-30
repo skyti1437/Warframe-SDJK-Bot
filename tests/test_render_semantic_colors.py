@@ -33,9 +33,12 @@ sys.path.insert(0, str(ROOT))
 
 from core import formatters as fmt  # noqa: E402
 from core import asset_packs, i18n  # noqa: E402
+import edition  # noqa: E402
 from core import render as R  # noqa: E402
 from core.webpanel import _panel_sample  # noqa: E402
 from asset_pack_cases import import_pack, offline  # noqa: E402
+
+DetailedRenderer = edition.detailed_renderer(R.ImageRenderer)
 
 FAILED: list[str] = []
 
@@ -228,7 +231,7 @@ async def check_tc_semantics(pack_dir):
             await import_pack(manager, Path(pack_dir), "fonts-tc")
             registry = await i18n.LocaleProvider(manager).request()
             await check_help_colors(manager, registry, Path(temporary))
-            renderer = R.ImageRenderer(Path(temporary) / "preview")
+            renderer = DetailedRenderer(Path(temporary) / "preview")
             renderer.asset_packs = manager
             with i18n.use_registry(registry), i18n.use_lang("tc"):
                 check_preview_chips(
@@ -376,7 +379,7 @@ async def check_help_colors(manager, registry, root):
 
 
 with tempfile.TemporaryDirectory(prefix="sdjk-preview-chips-") as temporary:
-    renderer = R.ImageRenderer(Path(temporary))
+    renderer = DetailedRenderer(Path(temporary))
     check_preview_chips(renderer, "zh", ("古纪", "前纪", "中纪", "后纪"))
     check_preview_chips(renderer, "en", ("Lith", "Meso", "Neo", "Axi"))
     # 低样本仲裁评级带全角「＊」时表格单元格仍应保留对应档位着色而非退回纯白 INK。

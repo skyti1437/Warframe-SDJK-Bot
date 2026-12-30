@@ -2,16 +2,16 @@
 """进度 / 科研 / 日历类指令（D2 自 main.py 迁入，方法体逐字未改）。
 
 覆盖路由键 6 项：calendar / deeparchimedea / temporalarchimedea /
-steelpath / descendia / incursions；另迁 _valence_note（效价快照说明行，
-消费者 _rotation_lines 仍留 main.py，经 self 跨 Mixin 调用）。
+steelpath / descendia / incursions。
 子包纪律：不 import astrbot（事件对象鸭子类型）。
 """
 
 from __future__ import annotations
 
 from .. import formatters as fmt
+from ..formatting.merchants import valence_note
 from ..game_terms import game_label
-from ..render import CardPage, CardSemantics
+from ..card_document import CardPage, CardSemantics
 from ..ui_messages import ui
 from .base import Reply
 
@@ -47,6 +47,8 @@ class ProgressCommands:
                 "/Lotus/Language/1999/ConquestSetup_Title", "时光科研", "Temporal Archimedea"
             ),
         )
+        if display := getattr(lines, "display_rows", None):
+            display.route = "temporalarchimedea"
         return Reply(
             title, lines, footer=fmt.fmt_platform_footer(platform, self._worldstate_source(data))
         )
@@ -84,37 +86,8 @@ class ProgressCommands:
             ),
         )
 
-    # 仲裁筛选关键词 -> arbi.wf.wiki 的 missionNameZh 规范值
-    # （该站中文表把 Infested Salvage 写作「INFESTED 资源回收」，比对前需去前缀）
-    @staticmethod
-    def _valence_note(data: dict, window_start) -> str:
-        """元素加成快照的说明行（快照落在上一轮时明确标「可能已变」）。"""
-        from datetime import datetime, timedelta
-        from ..api_client import WarframeClient
-
-        raw = data.get("valence_snapshot") or ""
-        _missing = ui("rotation.snapshot_unavailable")
-        if not raw:
-            return _missing
-        try:
-            snap = datetime.fromisoformat(raw)
-        except (TypeError, ValueError):
-            return _missing
-        if snap.tzinfo is None:
-            return _missing
-        stale = snap < window_start
-        if snap >= window_start + timedelta(hours=int(data.get("period_hours", 96))):
-            return _missing
-        when = fmt.format_time(snap)
-        flag = ui("rotation.snapshot_previous") if stale else ui("rotation.snapshot_current")
-        try:
-            same = WarframeClient.valence_values_stale(data, window_start)
-        except Exception:  # noqa: BLE001 - epoch 缺失等：不加标注
-            same = False
-        if not stale and same:
-            # 快照时刻在本轮、数值却与上一轮相同 ⇒ wiki 还没人更新（见 valence_values_stale）
-            flag = ui("rotation.snapshot_stale")
-        return ui("rotation.snapshot_note", v1=when, v2=flag)
+    # 保留旧调用入口，查询与订阅共用同一份快照说明。
+    _valence_note = staticmethod(valence_note)
 
     async def _h_descendia(self, parsed, event, platform) -> Reply:
         data = await self.client.descendia(platform)

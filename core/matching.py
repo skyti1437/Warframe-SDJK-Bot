@@ -514,7 +514,7 @@ def family_index_snapshot() -> tuple:
             MappingProxyType({normalize(k): v for k, v in table.items()}),
         )
         _RIVEN_SNAPSHOT = (stamp, index)
-        logger.info("[sdjk] 紫卡家族表已加载：by_name %d 条", len(table))
+        logger.info("紫卡家族表已加载：by_name %d 条", len(table))
         return index
 
 

@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-"""蹲点订阅域（D11 自 main.py 迁入，方法体逐字未改）。
-
-覆盖路由键 1 项：dun（拆解表最后一笔）。推送回调 _push_send 依赖 astrbot
-的 MessageChain，按「子包禁 import astrbot」纪律留守 main.py；本 Mixin 经
-self._push_send 跨 Mixin 调用。
-"""
+"""蹲点订阅。聊天与交互卡共用登记入口，取消和查询不依赖投递权限。"""
 
 from __future__ import annotations
 
@@ -37,11 +32,12 @@ from ..push import (
     decoded_rule,
     event_code,
     event_route,
+    push_restriction,
     subscription_event,
     subscription_rule,
 )
 from ..store import SubscriptionUpsert, group_scope, legacy_group_scope
-from ..ui_messages import ui
+from ..ui_messages import push_notice, ui
 from .base import Reply, err_card
 
 # ---------------------------------------------------------------------------
@@ -308,12 +304,23 @@ async def upsert_chat_subscription(
 ) -> Reply | ChatSubscription:
     """以当前事件的投递地址、策略及发起人原子创建或更新，成功返回实际 SID。"""
     umo = group_scope(event, plugin.groups)
-    if not plugin.groups.get(umo)["push"]:
+
+    def restriction():
+        if reason := push_restriction(plugin, event.unified_msg_origin):
+            return reason
+        return None if plugin.groups.get(umo)["push"] else "subscription.push_disabled"
+
+    def denied(reason):
+        if reason != "subscription.push_disabled":
+            return Reply(raw_text=push_notice(reason))
         return err_card(
-            ui("subscription.push_disabled"),
+            push_notice(reason),
             ui("subscription.push_disabled_fix"),
             title=ui("subscription.title"),
         )
+
+    if block := restriction():
+        return denied(block)
 
     rule_parts, duration, hits, window = split_chat_conditions(rest)
     if duration == 0:
@@ -367,7 +374,9 @@ async def upsert_chat_subscription(
         # 发起人仅用于订阅归属及命中时通知本人。
         created_by=owner,
     )
-    result = await plugin.subs.upsert_chat(sub, event=event)
+    result = await plugin.subs.upsert_chat(sub, event=event, restriction=restriction)
+    if result.blocked_by:
+        return denied(result.blocked_by)
     if result.status in ("owner_limit", "scope_limit"):
         personal = result.status == "owner_limit"
         return err_card(
@@ -381,6 +390,9 @@ async def upsert_chat_subscription(
             ),
             title=ui("subscription.title"),
         )
+    if block := restriction():
+        # 写入已经完成。保留记录并明确标为暂停，避免用户误以为通知正在发送。
+        return Reply(raw_text=ui("push.saved_paused", sid=result.sid, reason=push_notice(block)))
     return ChatSubscription(sub, result, duration, rule_parts)
 
 

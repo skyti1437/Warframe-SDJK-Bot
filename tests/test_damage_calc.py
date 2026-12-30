@@ -1265,7 +1265,12 @@ if _w_ay:
     _r_atm = reference.calculate(_s_atm, _w_ay)
     _s_aw, _ = dc.parse_args(["空战"])
     _r_aw = reference.calculate(_s_aw, _w_ay)
-    check("空战部署 note 正确", any("空战（Archwing）" in n for n in _r_aw["notes"]))
+    check(
+        "简中只标明空战部署一次",
+        "部署：空战面板；另有空战范围伤害段" in _r_aw["notes"]
+        and all("（Archwing）" not in n for n in _r_aw["notes"]),
+        str(_r_aw["notes"]),
+    )
     check(
         "空战/地面两套面板数值不同",
         _r_atm["per_trigger_health"] != _r_aw["per_trigger_health"],

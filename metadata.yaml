@@ -1,14 +1,12 @@
 name: astrbot_plugin_warframe_sdjkbot
 display_name: Warframe SDJKBOT
-short_desc: 世界状态 / 市场查价 / 伤害计算 / 配卡识别 / 紫卡分析 / 蹲点推送
+short_desc: Warframe 查询、配卡、遗物规划与订阅提醒，支持奥罗金卡片和可选皮肤
 desc: >-
-  Warframe SDJKBOT：世界状态 / 市场查价 / 伤害计算与配卡识别 / 紫卡分析 / 遗物与部件反查 / 蹲点推送，支持渲染成 Orokin 风格图片卡片。
+  Warframe SDJKBOT：查裂隙、周商店和市场行情，规划遗物路线、配卡与每日任务。保留奥罗金卡片，可导入星图、虚空或分色皮肤。
   
-  **66 个主指令**，指令为自由参数式（主指令 + 内容 + 修饰符，位置任意），发送「帮助」查看完整指令表。
+  共 **66 个主指令**。发送「帮助」或 wfhelp，试试「今日 40分钟」「裂隙」「娜塔喀萨」。
   
-  数据来自 DE 官方接口与公开社区数据源；本插件为粉丝作品，与 Digital Extremes 无关。
-  
-  识卡功能需要自行在 AstrBot 里配置一个多模态模型渠道；部分 wiki 抓取需要自建 FlareSolverr（均可在配置面板开关）。
+  伤害计算和配卡推荐需另接兼容引擎，识卡需配置视觉模型。本插件使用 DE 和社区数据，由玩家制作，与 Digital Extremes 无隶属关系。
 version: v1.5.0
 author: skyti1437
 repo: https://github.com/skyti1437/Warframe-SDJK-Bot

@@ -442,11 +442,15 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
 
 def _git_tracked(root: Path) -> tuple[bool, set[str], bool]:
     """(是否 git 仓, 跟踪文件集合, 工作树是否不干净) —— 全部只读命令。"""
-    ls = _git(root, "ls-files", "-z")
-    if ls.returncode != 0:
+    try:
+        ls = _git(root, "ls-files", "-z")
+    except FileNotFoundError:
+        return False, set(), False
+    # 外层仓库可能完全忽略此副本。独立仓库（包括 .git 文件形式的工作树）仍尊重空索引。
+    if ls.returncode != 0 or (not ls.stdout and not (root / ".git").exists()):
         return False, set(), False
     tracked = {p.decode("utf-8", "surrogateescape") for p in ls.stdout.split(b"\0") if p}
-    st = _git(root, "status", "--porcelain")
+    st = _git(root, "status", "--porcelain", "--", ".")
     return True, tracked, st.returncode == 0 and bool(st.stdout.strip())
 
 
@@ -520,7 +524,7 @@ def build_plan(profile: str, local_root: Path, server_arg: str, container_arg: s
     """生成部署计划（结构化；文本渲染见 print_plan，两模式同内容）。
 
     本地基准 = ``--local``（默认仓库根）里 **git 跟踪的文件**（``git ls-files``，只读）；
-    不在 git 仓则退回 ``scan_tree`` 全树扫描并在输出里提示。
+    没有可用的跟踪清单时退回 ``scan_tree`` 全树扫描并在输出里提示。
     """
     warnings: list[str] = []
     deployment = profile == "plugin"
@@ -530,7 +534,7 @@ def build_plan(profile: str, local_root: Path, server_arg: str, container_arg: s
     else:
         local_names = set(scan_tree(local_root, deployment=deployment))
         warnings.append(
-            "⚠ 本地基准不在 git 仓内（git ls-files 不可用）⇒ 退回全树扫描；"
+            "⚠ 本地没有可用的 Git 跟踪清单，退回全树扫描。"
             "服务器独有文件无法判定「未跟踪」，一律归「需人工审核」"
         )
     if dirty:

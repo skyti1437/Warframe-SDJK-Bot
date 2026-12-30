@@ -1,39 +1,50 @@
-# -*- coding: utf-8 -*-
-"""指令处理器子包（结构优化 D1 起自 main.py 分域迁入，Mixin 挂载）。
-
-纪律：本子包一律不 import astrbot（事件对象鸭子类型；日志统一
-``from ..logging_compat import logger``）——由 tests/test_method_contract.py
-机器断言防退化（2026-09-28 裁定 B）。
-"""
+"""Public command handlers, loaded on demand so card models can import Reply independently."""
 
 from __future__ import annotations
 
-from .base import Reply
-from .dun import DunCommands
-from .daily import DailyCommands
-from .progress import ProgressCommands
-from .arbitration import ArbitrationCommands
-from .market import MarketCommands
-from .relic import RelicCommands
-from .riven import RivenCommands
-from .scan import ScanCommands
-from .vision import VisionCommands
-from .wiki_misc import WikiMiscCommands
-from .rotations import RotationCommands
-from .player import PlayerCommands
+from importlib import import_module
+from typing import TYPE_CHECKING
 
-__all__ = [
-    "ArbitrationCommands",
-    "DailyCommands",
-    "MarketCommands",
-    "PlayerCommands",
-    "ProgressCommands",
-    "RelicCommands",
-    "Reply",
-    "RivenCommands",
-    "RotationCommands",
-    "DunCommands",
-    "ScanCommands",
-    "VisionCommands",
-    "WikiMiscCommands",
-]
+from .base import Reply as Reply
+
+if TYPE_CHECKING:
+    from .dun import DunCommands as DunCommands
+    from .daily import DailyCommands as DailyCommands
+    from .progress import ProgressCommands as ProgressCommands
+    from .arbitration import ArbitrationCommands as ArbitrationCommands
+    from .market import MarketCommands as MarketCommands
+    from .relic import RelicCommands as RelicCommands
+    from .riven import RivenCommands as RivenCommands
+    from .scan import ScanCommands as ScanCommands
+    from .vision import VisionCommands as VisionCommands
+    from .wiki_misc import WikiMiscCommands as WikiMiscCommands
+    from .rotations import RotationCommands as RotationCommands
+    from .player import PlayerCommands as PlayerCommands
+
+_HANDLERS = {
+    "DunCommands": ".dun",
+    "DailyCommands": ".daily",
+    "ProgressCommands": ".progress",
+    "ArbitrationCommands": ".arbitration",
+    "MarketCommands": ".market",
+    "RelicCommands": ".relic",
+    "RivenCommands": ".riven",
+    "ScanCommands": ".scan",
+    "VisionCommands": ".vision",
+    "WikiMiscCommands": ".wiki_misc",
+    "RotationCommands": ".rotations",
+    "PlayerCommands": ".player",
+}
+
+__all__ = ["Reply", *_HANDLERS]
+
+
+def __getattr__(name):
+    module = _HANDLERS.get(name)
+    if module is None:
+        raise AttributeError(name)
+    return getattr(import_module(module, __name__), name)
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

@@ -384,6 +384,7 @@ const assert = require("node:assert/strict");
 const commandSwitches = {busy:false, config:{revision:"old", disabled:["scan"]}, disabled:new Set(["scan","news"])};
 const commandEditCount = () => 1, updateCommandControls = () => {};
 let commandSnapshot = 0, applied, message, sent;
+const nextCommandSnapshot = () => ++commandSnapshot;
 function showCommandStatus(text){message=text;}
 function applyDisabledCommands(keys){applied=keys;}
 const bridge = {async apiPost(endpoint, body){

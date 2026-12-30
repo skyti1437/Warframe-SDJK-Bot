@@ -18,7 +18,7 @@ from .. import calculators as calc
 from .. import damage_calc as dc
 from .. import damage_engine as de
 from .. import de_worldstate, drops, i18n, matching, progenitor_replay, wiki_intro
-from .. import loadout_compare
+from .. import loadout_session
 from .. import formatters as fmt
 from .. import search as search_engine
 from ..api_client import WarframeAPIError
@@ -172,7 +172,7 @@ def _wiki_localize(
     if source == "en":
         title = en or _en_wiki_title(query, page_name, *cands, base=base)
         if not title:
-            logger.info("[sdjk] wiki：「%s」没有对上英文页面名，给英文 wiki 站内搜索", query)
+            logger.info("Wiki 未匹配英文标题，已提供站内搜索")
         return page_name, _en_wiki_url(title, query, page_name, *cands)
     return page_name, url
 
@@ -1217,7 +1217,7 @@ class WikiMiscCommands:
                 if getattr(parsed, "force_text", False) or getattr(parsed, "force_image", False)
                 else event
             )
-            lines, replay = await loadout_compare.fixed_lines_for_view(
+            lines, replay = await loadout_session.fixed_lines_for_view(
                 self, view_event, port, weapon, spec
             )
         except (de.EngineUnreachable, de.EngineVersionMismatch) as exc:
@@ -1226,7 +1226,7 @@ class WikiMiscCommands:
             return Reply(title, [str(exc)])
         footer = fmt.fmt_platform_footer(platform, ui("damage.h_damage.uses_selected_loadout"))
         reply = self._damage_result(weapon, lines, footer, can_actions)
-        return await loadout_compare.attach_compare_view(self, reply, event, replay, spec, "damage")
+        return await loadout_session.attach_compare_view(self, reply, event, replay, spec, "damage")
 
     @staticmethod
     def _damage_result(weapon, lines, footer, can_actions):
@@ -1306,7 +1306,7 @@ class WikiMiscCommands:
                 )
             return weapon, spec
         except Exception as exc:  # noqa: BLE001 - 绝不静默：群聊里没输出最难查
-            logger.error("[sdjk] 伤害计算失败：%s", type(exc).__name__)
+            logger.error("伤害计算失败：%s", type(exc).__name__)
             _mods = ui("common.list_separator").join(
                 (dc._zh_or_name(m) or "") for m in spec.get("mods") or []
             )

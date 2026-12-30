@@ -3,7 +3,7 @@
 
 覆盖：
 1. 12 月 21 日当周 8 件商品、16 个材料消耗（英文 Wiki Wares 实拍结构），不写死每周件数；
-2. Umbra Forma 为成品、赤毒 5×20,000、荧尘储藏箱角标 [5]（每包数/角标/周限购/个人剩余分离，未知留空）；
+2. Umbra Forma 为成品、赤毒 5×20,000、5 × 荧尘储藏箱（每包数/角标/周限购/个人剩余分离，未知留空）；
 3. 周一 00:00 UTC 换周、倒计时不证明已更新、跨年日期解析；
 4. 缺价 / 非法材料消耗拒收；
 5. 旧缓存过期标明上期或等待更新（不得自动顺延）、抓取失败保留旧缓存、社区快照优先策略；
@@ -132,6 +132,34 @@ check(
     booster.get("pack_qty") is None and booster.get("badge_count") is None,
     repr(booster),
 )
+
+for marker in ("3 ×", "3 x", "3X"):
+    varied = WIKI_DEC21_RAW.replace("5 X Vosfor Cache", marker + " Vosfor Cache")
+    inventory = AC.WarframeClient.parse_natahgasa_wares(varied, now=NOW_DEC26)
+    item = next(x for x in inventory["items"] if x["en"] == "Vosfor Cache")
+    check(
+        f"英文货单倍数 {marker} 单独解析，保留材料原价",
+        item["badge_count"] == 3
+        and item["pack_qty"] is None
+        and item["weekly_limit"] is None
+        and item["personal_remaining"] is None
+        and item["costs"] == vosfor["costs"],
+        repr(item),
+    )
+for original, invalid in (
+    ("5 X Vosfor Cache", "0 X Vosfor Cache"),
+    ("5 X Vosfor Cache", "5 X Kuva"),
+    ("20000 Kuva", "20,00 Kuva"),
+    ("20000 Kuva", ",, Kuva"),
+    ("cost2=214", "cost2=2,14"),
+    ("cost2=214", "cost2=214|cost2=7"),
+    ("cost2=214", "cost2=214|cost123456789=1"),
+):
+    altered = WIKI_DEC21_RAW.replace(original, invalid)
+    check(
+        f"不接受有歧义的份数或价格 {invalid}",
+        not AC.WarframeClient.parse_natahgasa_wares(altered, now=NOW_DEC26),
+    )
 
 # 核对全部 16 个材料数值精确匹配
 expected_16 = {
@@ -435,7 +463,13 @@ async def _mirror_checks():
                 urls[:2],
             )
             await attempt("强刷跳过旧镜像", good, latest, newer, "refreshed", urls[:2], False)
-            await attempt("强刷拒绝全部旧镜像", good, newer, latest, "fresh", urls, False)
+            # 比本地旧的来源无法证明当前价。界面须保留旧时间，不能展示「已核对」。
+            path = PATHS.run_dir() / AC.NATAHGASA_WEEK_NAME
+            path.write_text(json.dumps(latest), encoding="utf-8")
+            before = path.read_bytes()
+            await attempt("强刷拒绝全部旧镜像", good, newer, latest, "not-updated", urls, False)
+            check("强刷未把旧货单写回本地", path.read_bytes() == before)
+            await attempt("相同镜像确认现价", latest, latest, latest, "fresh", urls, False)
             await attempt("跨周原样重复", good, good, stale, "not-updated", urls)
             client = AC.WarframeClient()
             try:
@@ -508,13 +542,16 @@ sample_cur["next_reset"] = "2026-12-28T00:00:00+00:00"
 t_zh, l_zh = FMT.fmt_natahgasa_week(sample_cur)
 joined_zh = "\n".join([t_zh, *l_zh])
 check(
-    "中文卡面含商品、赤毒×20,000 [5]、荧尘储藏箱 [5]、更新时间与下次刷新",
+    "中文卡面含商品、5 × 赤毒 ×20,000、5 × 荧尘储藏箱、更新时间与下次刷新",
     "娜塔喀萨" in t_zh
     and "Umbra Forma" in joined_zh
-    and "赤毒 ×20,000 [5]" in joined_zh
-    and "荧尘储藏箱 [5]" in joined_zh
+    and "5 × 赤毒 ×20,000" in joined_zh
+    and "5 × 荧尘储藏箱" in joined_zh
     and "2026-12-21" in joined_zh
     and "下次刷新" in joined_zh
+    and "[5]" not in joined_zh
+    and "[N]" not in joined_zh
+    and "5 × 荧尘储藏箱 ×" not in joined_zh
     and "周限" not in joined_zh
     and " 余" not in joined_zh,
     joined_zh,
@@ -532,6 +569,15 @@ check(
 
 t_pend, l_pend = FMT.fmt_natahgasa_pending(next_reset="2027-01-04T00:00:00+00:00")
 check("无缓存卡面明确标明等待更新", "等待" in t_pend and "等待更新" in "\n".join(l_pend), t_pend)
+for _summary in (l_zh[0], l_stale[0], l_pend[0]):
+    check(
+        "本期、上期和等待更新各保留一次刷新倒计时",
+        _summary.count("下次刷新") == 1
+        and "UTC" not in _summary
+        and "01-04 " not in _summary
+        and "12-28 " not in _summary,
+        _summary,
+    )
 
 # 英文输出与分离字段渲染
 with I18N.use_lang("en"):
@@ -540,8 +586,8 @@ with I18N.use_lang("en"):
     check(
         "英文卡面正确显示英文名及分离的 limit / left 字段",
         "Natahgasa" in t_en
-        and "Kuva ×20,000 [5]" in joined_en
-        and "Vosfor Cache [5]" in joined_en
+        and "5 × Kuva ×20,000" in joined_en
+        and "5 × Vosfor Cache" in joined_en
         and "limit 1/wk" in joined_en
         and "0 left" in joined_en,
         joined_en,

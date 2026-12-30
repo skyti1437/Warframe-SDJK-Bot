@@ -44,6 +44,7 @@ from pathlib import Path, PureWindowsPath
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from scripts.check_public_material import check_file  # noqa: E402
 from scripts.lock_ocr_wheels import MANIFEST_PATH, verify_release_wheels  # noqa: E402
 
 OSS_DIR = ROOT / "dist" / "opensource" / "astrbot_plugin_warframe_sdjkbot"
@@ -212,7 +213,8 @@ MARKET_SKIP_FILES = {
 # 紫卡官繁武器名与分析显示词表新增 2 个运行文件。
 # 移除三个标准靶档位的离线配装及词条表和旧紫卡对照，市场运行文件 175 → 168。
 # 运维视图统一使用 views/00-sdjk，市场运行文件数不变。
-EXPECTED_MARKET_ENTRIES = 228
+# 共用周商店的缓存和运行目录校验。
+EXPECTED_MARKET_ENTRIES = 448
 # 固定时间戳以便逐字节重建归档，可通过 SOURCE_DATE_EPOCH 覆盖。
 ZIP_EPOCH_DEFAULT = 1767225600  # 2026-01-01T00:00:00Z
 
@@ -231,12 +233,56 @@ def _zip_datetime() -> tuple:
 # 开源 stage 的期望文件数（★ 必须与 dist/package_release.py::EXPECTED_OSS_STAGE_FILES **同步**；
 # 两处基线任一变动都要同笔改）。
 # 文件数用于初筛，GitHub 归档模式还要逐字节核对候选提交的开源投影。
-EXPECTED_STAGE_FILES = 444
+# 1.6.0 的六张中英使用示例随源码分发，市场 ZIP 仍按运行文件计数。
+EXPECTED_STAGE_FILES = 689
+EXPECTED_VOID_STAGE_FILES = 739
+EXPECTED_VOID_ENTRIES = 513
+
+MODERN_ADAPTERS = (
+    "expedition_bridge.py",
+    "expedition_card.py",
+    "expedition_panel.py",
+    "loadout_studio.py",
+    "panel_theme.py",
+    "player_views.py",
+    "query_board.py",
+    "query_document.py",
+)
 
 
-def market_files(files: dict[str, bytes]) -> dict[str, bytes]:
+def projection_limits(files: dict[str, bytes]) -> tuple[int, int]:
+    """固定提交决定使用哪套清单，调用目录和本机配置不参与。"""
+    profile = json.loads(files.get("profile.json", b"{}"))
+    shell = profile.get("shell")
+    if shell == "ui_modern":
+        return EXPECTED_VOID_STAGE_FILES, EXPECTED_VOID_ENTRIES
+    if shell == "ui_orokin" or "profile.json" not in files:
+        return EXPECTED_STAGE_FILES, EXPECTED_MARKET_ENTRIES
+    raise ValueError("未知的插件界面")
+
+
+def market_files(
+    files: dict[str, bytes], *, view_modules: tuple[str, ...] | None = None
+) -> dict[str, bytes]:
     """运行文件清单，与 Git 属性规则独立对拍，防止误排或漏排。"""
     out = {}
+    ignore = SKIP_DIRS | MARKET_SKIP_DIRS
+    if "profile.json" in files:
+        profile = json.loads(files["profile.json"])
+        shell = profile.get("shell")
+        if not re.fullmatch(r"ui_[a-z0-9_]+", shell or ""):
+            raise ValueError("Invalid presentation profile")
+        if view_modules is None:
+            view_modules = MODERN_ADAPTERS if shell == "ui_modern" else ()
+        if not all(re.fullmatch(r"[a-z][a-z0-9_]*\.py", f) for f in view_modules):
+            raise ValueError("Invalid view module name")
+        allowed = {
+            shell + "/" + f for f in ("__init__.py", "bundle.py", "render.py", *view_modules)
+        }
+        adapters = {k for k in files if k.startswith("ui_") and "/" in k}
+        if adapters != allowed:
+            raise ValueError("Incomplete or mixed view bundle")
+        ignore = ignore - {shell}
     for name, content in files.items():
         rel = Path(name)
         if any(
@@ -249,7 +295,7 @@ def market_files(files: dict[str, bytes]) -> dict[str, bytes]:
             for part in name.split("/")
         ):
             raise ValueError(f"非法归档路径：{name}")
-        if set(rel.parts) & (SKIP_DIRS | MARKET_SKIP_DIRS):
+        if set(rel.parts) & ignore:
             continue
         if rel.name in SKIP_FILES | MARKET_SKIP_FILES or rel.suffix in SKIP_SUFFIX:
             continue
@@ -302,6 +348,7 @@ def make_flat_archive(expected: dict[str, bytes], out: Path) -> None:
                 raise ValueError("平铺 ZIP 路径、内容或数量与运行文件清单不一致")
         if archive.stat().st_size > MAX_FLAT_BYTES:
             raise ValueError(f"平铺包超过 {MAX_FLAT_BYTES} 字节上限")
+        check_file(out.name, archive.read_bytes())
         archive.replace(out)
 
 
@@ -341,8 +388,8 @@ def _public_tree(root: Path) -> tuple[str, dict[str, bytes]]:
             tree[name.decode("utf-8")] = digest
     if any(name.startswith("dist/") for name in tree) or ".gitattributes" not in tree:
         raise ValueError("提交不是公开投影")
-    if len(tree) != EXPECTED_STAGE_FILES:
-        raise ValueError(f"公开提交文件数 {len(tree)} != 基线 {EXPECTED_STAGE_FILES}")
+    if len(tree) not in {EXPECTED_STAGE_FILES, EXPECTED_VOID_STAGE_FILES}:
+        raise ValueError(f"公开提交文件数 {len(tree)} 不符合基线")
     response = io.BytesIO(
         _git(root, "cat-file", "--batch", stdin=b"\n".join(tree.values()) + b"\n")
     )
@@ -355,19 +402,45 @@ def _public_tree(root: Path) -> tuple[str, dict[str, bytes]]:
         files[name] = response.read(length)
         if len(files[name]) != length or response.read(1) != b"\n":
             raise ValueError("Git blob 读取不完整")
+    expected, _ = projection_limits(files)
+    if len(tree) != expected:
+        raise ValueError(f"公开提交文件数 {len(tree)} != 基线 {expected}")
     return commit, files
 
 
 def _publish_github(
-    repo, commit, files, out, *, candidate=None, budget=None, enforce=False, top=20
+    repo,
+    commit,
+    files,
+    out,
+    *,
+    candidate=None,
+    budget=None,
+    enforce=False,
+    top=20,
+    view_modules=None,
 ):
-    expected = market_files(files)
-    prefix = f"Warframe-SDJK-Bot-{commit}/"
+    expected = market_files(files, view_modules=view_modules)
+    project = "Warframe-SDJK-Bot"
+    if "profile.json" in files:
+        project = json.loads(files["profile.json"])["repository"].rsplit("/", 1)[-1]
+        if not re.fullmatch(r"Warframe-SDJK-[A-Za-z0-9-]+", project):
+            raise ValueError("Invalid repository name")
+    prefix = f"{project}-{commit}/"
     out = out.parent.resolve() / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".market-", dir=out.parent) as tmp:
         archive = Path(tmp) / "archive.zip"
-        _git(repo, "archive", "--format=zip", f"--prefix={prefix}", f"--output={archive}", commit)
+        # Git 会按主机本地时区写入 ZIP 目录时间。只固定归档子进程以便跨时区复验。
+        _git(
+            repo,
+            "archive",
+            "--format=zip",
+            f"--prefix={prefix}",
+            f"--output={archive}",
+            commit,
+            env={**_git_environment(), "TZ": "UTC0"},
+        )
         with zipfile.ZipFile(archive) as z:
             entries = [i for i in z.infolist() if not i.is_dir()]
             actual = {
@@ -383,6 +456,7 @@ def _publish_github(
                 f"Git 归档与运行文件清单不一致：缺失={missing}，多出={extra}，内容变化={changed}"
             )
         size = archive.stat().st_size
+        check_file(out.name, archive.read_bytes())
         ledger = sorted(
             (i.filename.removeprefix(prefix), i.file_size, i.compress_size) for i in entries
         )
@@ -407,7 +481,7 @@ def _publish_github(
 
 def make_github_archive(files: dict[str, bytes], out: Path, **options) -> None:
     """由完整开源投影构建 Git 归档，对拍通过后原子写出，不访问远端。"""
-    market_files(files)
+    market_files(files, view_modules=options.get("view_modules"))
     out = out.parent.resolve() / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
     env = _git_environment()
@@ -529,9 +603,14 @@ def main() -> int:
         return 1
 
     stage_count = len(files)
-    if stage_count != EXPECTED_STAGE_FILES:
+    try:
+        stage_expected, runtime_expected = projection_limits(files)
+    except (AttributeError, ValueError) as exc:
+        print(f"✗ 版本声明不合法，{exc}")
+        return 1
+    if stage_count != stage_expected:
         print(
-            f"✗ [stage 新鲜度闸门] stage 文件数 {stage_count} != 基线 {EXPECTED_STAGE_FILES}"
+            f"✗ [stage 新鲜度闸门] stage 文件数 {stage_count} != 基线 {stage_expected}"
             " —— stage 未追平 HEAD，先重跑：python dist/package_release.py --opensource"
         )
         return 1
@@ -542,8 +621,8 @@ def main() -> int:
             for name, data in expected.items():
                 if problems := pr.public_file_problems(name, data):
                     raise ValueError("、".join(problems))
-        if len(expected) != EXPECTED_MARKET_ENTRIES:
-            raise ValueError(f"运行文件数 {len(expected)} != 基线 {EXPECTED_MARKET_ENTRIES}")
+        if len(expected) != runtime_expected:
+            raise ValueError(f"运行文件数 {len(expected)} != 基线 {runtime_expected}")
         meta = files["metadata.yaml"].decode("utf-8")
         version = re.search(r"^version:\s*v?([\d.]+)\s*$", meta, re.M)
         if not version:

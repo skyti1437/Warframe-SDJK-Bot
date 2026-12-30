@@ -130,4 +130,4 @@ async def send_queue_position(event, bridge, label: str, position: int) -> None:
     try:
         await asyncio.wait_for(deliver(), timeout=2)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[sdjk] 排位提示发送失败（%s）", type(exc).__name__)
+        logger.warning("排位提示发送失败（%s）", type(exc).__name__)

@@ -17,7 +17,7 @@ from .cache import TTLCache
 from .engine_scope import BATTERY_PRIMARIES, PLATED_ROUND, measured_picker, picker_notices
 from .game_terms import language_term, term
 from .mod_search import picker_info, picker_title
-from .tau_terms import for_picker, model_hint
+from .tau_terms import for_picker, picker_model_hint
 
 ARCHGUN_BASES = frozenset(
     {"/lotus/weapons/tenno/lotuslonggun", "/lotus/weapons/tenno/pistol/lotuspistol"}
@@ -464,7 +464,7 @@ def picker_book(cat, lang, engine=None):
     index_available = True
     for i, (path, row) in enumerate(zip(cat.paths, cat.book["items"], strict=True)):
         english = row[1] or row[0]
-        if hint := model_hint(path, english, lang, engine):
+        if hint := picker_model_hint(path, english, lang, engine):
             rules[i] = hint
         if not index_available:
             continue

@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import runpy
+import edition
 import sys
 import tempfile
 import types
@@ -497,7 +498,7 @@ async def _check_conflicts(tmp: Path) -> None:
             _FakeHandler("astrbot.builtin_stars.builtin_commands.main", [_FakeFilter("help")]),
             # 自己注册的必须被跳过（否则 /仲裁 会被自己让掉）
             _FakeHandler(
-                "data.plugins.astrbot_plugin_warframe_sdjkbot.main",
+                f"data.plugins.{edition.PLUGIN_ID}.main",
                 [_FakeFilter("仲裁"), _FakeFilter("赏金")],
             ),
             # 指令组是「父 子」两级，占用词应只取首词

@@ -11,7 +11,7 @@ from functools import lru_cache
 from .collection_catalog import STATES
 from .collection_store import Inventory
 from .player_cards import ToolReply, localized
-from .render import CardPage, CardSemantics
+from .card_document import CardPage, CardSemantics, DisplayRows
 
 PAGE = 9
 
@@ -209,6 +209,7 @@ def collection_reply(doc, page):
     card = CardPage(doc["kind"], doc["kind"], "PRIME PARTS" if foundry else "MASTERY")
     lines = []
     pos = total = 1
+    display = DisplayRows("mastery")
     if focus := doc["focus"]:
         r = next(row for row in doc["rows"] if row["id"] == focus)
         if foundry:
@@ -216,6 +217,14 @@ def collection_reply(doc, page):
         else:
             card.summary(lines, r["name"] + " · " + _stage(t, r["level"]))
             card.section(lines, doc["groups"][r["group"]])
+            display.items.append(
+                dict(
+                    name=r["name"],
+                    section=doc["groups"][r["group"]],
+                    progress=_stage(t, r["level"]),
+                )
+            )
+            end = len(lines)
             if r.get("parts"):
                 lines.append("· " + t("缺件 ", "foundry ", "缺件 ") + r["en"] + "   " + _total(r))
             for action in (
@@ -272,7 +281,16 @@ def collection_reply(doc, page):
                     t("进度", "Progress", "進度"),
                 ),
             )
+            display.intro = lines[:1]
             for r in rows[start : start + PAGE]:
+                if not foundry:
+                    display.items.append(
+                        dict(
+                            name=r["name"],
+                            section=doc["groups"].get(r["group"], "—"),
+                            progress=_stage(t, r["level"]),
+                        )
+                    )
                 table.append(
                     lines,
                     (
@@ -282,6 +300,7 @@ def collection_reply(doc, page):
                 )
         else:
             card.summary(lines, t("没有匹配项", "No matches", "沒有相符項目"))
+        end = len(lines)
         if pos < total:
             lines.append("※ " + t("原指令末尾加 ", "Append ", "原指令末尾加 ") + f"-{pos + 1}")
         if foundry:
@@ -308,9 +327,12 @@ def collection_reply(doc, page):
                     ),
                 ]
             )
+    if display.items:
+        display.notes = lines[end:]
     return ToolReply(
         title,
         lines,
+        display_rows=display if display.items else None,
         footer=t("个人记录 · 按群分开", "Manual · Per chat group", "個人紀錄 · 依群組分開"),
         semantic=CardSemantics((card,)),
         page_position=(pos, total) if total > 1 else None,

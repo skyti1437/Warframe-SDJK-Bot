@@ -221,7 +221,7 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
         before = dict(self.host.cfg)
         preview = await self.prepare()
         expires = self.panel._migration_previews[preview["token"]]["expires"]
-        with patch.object(W.time, "monotonic", return_value=expires):
+        with patch.object(self.panel, "_monotonic", return_value=expires):
             result = await self.apply(preview)
         self.assertEqual(result["code"], "token_unavailable")
         self.assertNotIn(preview["token"], self.panel._migration_previews)

@@ -656,8 +656,12 @@ async def _image_page_positions():
             with i18n.use_lang(lang), patch.object(ImageDraw.ImageDraw, "text", draw):
                 drawn.clear()
                 assert renderer.render(title, reply.lines, semantic=reply.card_page())
-                assert "1/1" in drawn and "9/9" not in drawn, drawn
-        check("简中与英文标题改写后，Pillow 仍绘制 1/1 页码芯片", True)
+                assert "1/1" not in drawn and "9/9" not in drawn, drawn
+                drawn.clear()
+                second = Reply(lines=["10"], page_position=(2, 4))
+                assert renderer.render(title, second.lines, semantic=second.card_page())
+                assert "2/4" in drawn and "9/9" not in drawn, drawn
+        check("简中与英文单页省略页码，多页仍按语义绘制 2/4", True)
 
     host = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
     host._render_card = AsyncMock(side_effect=["first.png", "second.png"])

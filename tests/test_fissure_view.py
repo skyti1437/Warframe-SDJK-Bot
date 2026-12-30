@@ -85,11 +85,18 @@ class ViewTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin.groups.set_switch(self.event.unified_msg_origin, "push", True)
         self.now = 2_000_000_000_000
         clock = NS(time=lambda: self.now / 1000)
+        from core import fissure_snapshot
+
+        snapshots = patch.object(fissure_snapshot, "time", clock)
+        snapshots.start()
+        self.addCleanup(snapshots.stop)
         patcher = patch.object(fv, "time", clock)
         patcher.start()
         self.addCleanup(patcher.stop)
         formatter_clock = patch.object(
-            fv.formatters, "_now", lambda: datetime.fromtimestamp(clock.time(), timezone.utc)
+            fv.formatters.display_time,
+            "utc_now",
+            lambda: datetime.fromtimestamp(clock.time(), timezone.utc),
         )
         formatter_clock.start()
         self.addCleanup(formatter_clock.stop)
@@ -243,6 +250,55 @@ class ViewTests(unittest.IsolatedAsyncioTestCase):
         data = (await self.click(data, fv.REFRESH))["data"]
         self.assertEqual(self.ids(data), ["fid-2"])
         self.assertEqual(self.plugin.client.fissures.await_count, 3)
+
+    async def test_settings_pending_preserves_snapshot_but_never_authorizes_actions(self):
+        reply = await self.query()
+        ready = self.watch.open(self.event, reply)["data"]
+        with patch.object(self.plugin, "groups", None):
+            pending = self.watch.open(self.event, reply)
+            data = pending["data"]
+            self.assertEqual(data["rows"], ready["rows"])
+            self.assertTrue(pending["text"])
+            self.assertIs(data["can_subscribe"], False)
+            self.assertIn("尚未就绪", data["push_blocked"])
+            with fv.i18n.use_lang("en"):
+                note = self.watch.open(self.event, reply)["data"]["push_blocked"]
+                self.assertIn("Chat settings", note)
+            for snapshot in (data, ready):
+                for action in (fv.REFRESH, fv.CONFIRM):
+                    with self.assertRaisesRegex(fv.FissureViewError, "尚未就绪"):
+                        await self.click(snapshot, action)
+            self.assertFalse(self.plugin.subs.all())
+            self.plugin.client.fissures.assert_awaited_once()
+        refreshed = (await self.click(data, fv.REFRESH))["data"]
+        self.assertIs(refreshed["can_subscribe"], True)
+        self.assertFalse(refreshed["push_blocked"])
+        self.assertTrue((await self.click(refreshed, fv.CONFIRM))["data"]["confirmed"])
+        self.assertEqual(len(self.plugin.subs.all()), 1)
+
+    async def test_display_and_authorization_use_current_push_policy(self):
+        origin = self.event.unified_msg_origin
+        data = await self.open()
+        self.assertIs(data["can_subscribe"], True)
+        self.assertFalse(data["push_blocked"])
+        await self.plugin.groups.set_switch(origin, "push", False)
+        data = (await self.click(data, fv.REFRESH, iid="switch-off"))["data"]
+        self.assertIs(data["can_subscribe"], False)
+        self.assertIn("未开启", data["push_blocked"])
+        forged = dict(data, can_subscribe=True, push_blocked="")
+        with self.assertRaises(fv.FissureViewError):
+            await self.click(forged, fv.CONFIRM)
+        self.assertFalse(self.plugin.subs.all())
+        await self.plugin.groups.set_switch(origin, "push", True)
+        self.plugin.cfg["disabled_commands"] = ["dun"]
+        data = (await self.click(data, fv.REFRESH, iid="command-off"))["data"]
+        self.assertIs(data["can_subscribe"], False)
+        self.assertIn("指令", data["push_blocked"])
+        self.plugin.cfg["disabled_commands"] = []
+        data = (await self.click(data, fv.REFRESH, iid="allowed"))["data"]
+        self.assertIs(data["can_subscribe"], True)
+        self.assertFalse(data["push_blocked"])
+        self.assertTrue((await self.click(data, fv.CONFIRM))["data"]["confirmed"])
 
     async def test_refresh_rechecks_policy_before_returning_new_data(self):
         data = await self.open()
@@ -534,11 +590,17 @@ class BridgeTests(unittest.TestCase):
 const fs = require("node:fs");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
-const {script, ids, actions} = JSON.parse(fs.readFileSync(0, "utf8"));
+const {script, ids, actions, labels} = JSON.parse(fs.readFileSync(0, "utf8"));
 const [filter, refresh, confirm] = actions;
 class Element extends EventTarget {
-  constructor() { super(); this.value = ""; this.children = []; this.style = {}; }
-  append(child) { this.children.push(child); }
+  constructor() { super(); this.value = ""; this.children = []; this.style = {setProperty(k,v){this[k]=v;}}; this.dataset = {}; }
+  setAttribute(k,v) { this[k]=v; }
+  toggleAttribute(k,visible) { if(visible)this[k]=""; else delete this[k]; }
+  parentElement = {};
+  scrollIntoView() {}
+  append(...nodes) { this.children.push(...nodes); }
+  get cells() {return this.children;}
+  get childElementCount() {return this.children.length;}
   replaceChildren(fragment) { this.children = fragment.children; }
   get lastElementChild() { return this.children.at(-1); }
   focus() {}
@@ -550,14 +612,21 @@ async function main() {
   let revision = 1, calls = [], timers = new Map(), seq = 0, resolveAction;
   const elements = Object.fromEntries(ids.map(id => [id,new Element()]));
   const get = id => elements[id];
-  const document = {getElementById:get, createElement:()=>new Element(),
+  for (const [id, value] of labels) get(id).dataset.t = value;
+  if (get("sort")) get("sort").value="tier";
+  class IntersectionObserver {
+    constructor(cb) {this.cb=cb;}
+    observe() {this.cb([{intersectionRatio:1}]);}
+    disconnect(){}
+  }
+  const document = {addEventListener(){}, querySelector:()=>new Element(), querySelectorAll:()=>[], body:new Element(), getElementById:get, createElement:()=>new Element(),
     createDocumentFragment:()=>new Element(), documentElement:new Element()};
-  const win = new Element();
+  const win = new Element(); win.IntersectionObserver=IntersectionObserver;
   const rows = [{tierLabel:"古纪", mission:"捕获", node:"节点甲", expiry:now+2000},
                 {tierLabel:"安魂", mission:"生存", node:"节点乙", isHard:true, expiry:now+95000}];
   let state = {query:"",window:"",command:"蹲 裂隙 -pc",rows,visible:[0,1],fetched_at:now,
-    refresh_at:now+45000,confirmed:null,zone:"UTC",notice:""};
-  const snap = () => ({id:"host-view",revision,data:{...state}});
+    refresh_at:now+45000,can_subscribe:true,confirmed:null,zone:"UTC",notice:""};
+  const snap = () => ({id:"host-view",revision,data:{...state,revision,token:"test-token"}});
   const context = () => ({target:"chat_message",isDark:false,view:snap()});
   const publish = patch => {
     state = {...state,...patch}; revision++;
@@ -588,19 +657,21 @@ async function main() {
     }
   };
   const navigator = {clipboard:{async writeText(text){copied=text;}}};
-  vm.runInNewContext(script,{window:win,document,navigator,AbortController,
+  vm.runInNewContext(script,{window:win,document,navigator,AbortController,IntersectionObserver,
+    matchMedia:()=>({matches:true}), performance:{now:()=>now},
     Date:class extends Date {static now(){return now;}},
     setInterval:setTimer, clearInterval:id=>timers.delete(id), setTimeout:setTimer, clearTimeout:id=>timers.delete(id)});
   const flush = () => new Promise(resolve=>setImmediate(resolve));
   await flush();
   assert.equal(calls.length,0);
   assert.equal(get("rows").children.length,2);
-  assert.equal(get("rows").children[0].lastElementChild.textContent,"0:02");
+  assert.equal(get("rows").children[0].lastElementChild.textContent,get("sort")?"00:02":"0:02");
   now+=2000; wake(1000);
   assert.equal(get("rows").children[0].hidden,true);
   assert.match(get("count").textContent,/1$/);
   contextListener({...context(),isDark:true});
-  assert.equal(document.documentElement.style.colorScheme,"dark");
+  if (get("sort")) assert.equal(document.documentElement["data-dark"],"");
+  else assert.equal(document.documentElement.style.colorScheme,"dark");
   get("shortcuts").children[4].fire("click");
   get("window").value="22到8"; get("window").fire("input");
   assert.equal(get("confirm").disabled,true);
@@ -619,6 +690,7 @@ async function main() {
   assert.match(get("status").textContent,/test-sid/);
   get("refresh").fire("click"); await flush();
   assert.equal(calls.at(-1)[0],refresh);
+  if (get("auto")) {assert.equal(get("auto").disabled,false); get("auto").checked=true;}
   now+=45000; wake(1000); await flush();
   assert.equal(calls.filter(([k]) => k===refresh).length,2);
   snapshotListener({id:"other",revision:900,data:{}});
@@ -636,7 +708,14 @@ main().catch(error => {console.error(error);process.exitCode=1;});
 """
         result = subprocess.run(
             ["node", "-e", harness],
-            input=json.dumps({"script": script, "ids": ids, "actions": fv.VIEW_SPEC["actions"]}),
+            input=json.dumps(
+                {
+                    "script": script,
+                    "ids": ids,
+                    "actions": fv.VIEW_SPEC["actions"],
+                    "labels": re.findall(r' id="([^"]+)"[^>]* data-t="([^"]+)"', html),
+                }
+            ),
             capture_output=True,
             text=True,
             timeout=15,

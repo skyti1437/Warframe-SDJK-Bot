@@ -193,6 +193,7 @@ check("★ 自动与手动同时触发只抓一份", dual_runs == 1, str(dual_ru
 
 # ⑥ 校验补抓不会推动主游标，限流间隔与退避覆盖拍卖搜索窗口。
 from core import api_client as _AC  # noqa: E402
+from core.sources import rankings  # noqa: E402
 
 
 class _CrawlClient(WarframeClient):
@@ -227,8 +228,8 @@ check(
     WarframeClient.RIVEN_RT_GAP_S >= 90 / 8 and WarframeClient.RIVEN_RT_FAIL_BACKOFF_S >= 90,
 )
 _T = [f"w{i}" for i in range(101)]
-_orig_targets = _AC.riven_realtime_targets
-_AC.riven_realtime_targets = lambda *a, **k: list(_T)
+_orig_targets = rankings.riven_realtime_targets
+rankings.riven_realtime_targets = lambda *a, **k: list(_T)
 try:
     _cc = _CrawlClient(
         {"cursor": 99, "cursor_targets": _T, "retry": _T[:72], "round_failed": _T[:72], "ts": ""}
@@ -308,7 +309,7 @@ try:
             return [{"buyout_price": 100, "owner": {"status": "ingame"}}]
 
     _small = list("abcdefg")
-    _AC.riven_realtime_targets = lambda *a, **k: list(_small)
+    rankings.riven_realtime_targets = lambda *a, **k: list(_small)
     try:
         _limited = _ResumeClient({}, invalid="a")
         asyncio.run(_limited.crawl_riven_realtime(limit=2))
@@ -382,7 +383,7 @@ try:
             str(_reordered.calls),
         )
     finally:
-        _AC.riven_realtime_targets = lambda *a, **k: list(_T)
+        rankings.riven_realtime_targets = lambda *a, **k: list(_T)
 
     # 移除退出目标集的旧行，避免已收录数量超过目标数。
     _cf = _CrawlClient({"rows": {"old_gone": {"median": 1}, "w0": {"median": 2}}, "ts": "x"})
@@ -393,7 +394,7 @@ try:
         str(len(_cf.store["rows"])),
     )
 finally:
-    _AC.riven_realtime_targets = _orig_targets
+    rankings.riven_realtime_targets = _orig_targets
 
 # ⑧ 目标集折母武器（10-25 实测 kuva_sobek / kuva_zarr / mk1-paris 被当母武器 ⇒ WM 400）：
 #    母武器取 WM 原始表真实存在的成员（game_ref 非空）、家族名不分大小写、孤儿变体剔除

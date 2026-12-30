@@ -41,6 +41,118 @@ button:disabled { opacity: .5; cursor: default }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 #status { min-height: 1.5rem }
 @media(max-width: 430px) { .edit { flex-wrap: wrap } #metrics { font-size: .82rem } }
+
+:root[data-if-view]{--iv-bg:var(--iv-light-base);--iv-fg:var(--iv-light-ink);--iv-panel:var(--iv-light-surface);--iv-dim:var(--iv-light-muted);--iv-key:var(--iv-light-accent);--iv-round:10px;--iv-gap:13px}
+:root[data-if-view]:is([data-theme=dark],[data-dark]:not([data-theme])){--iv-bg:var(--iv-dark-base);--iv-fg:var(--iv-dark-ink);--iv-panel:var(--iv-dark-surface);--iv-dim:var(--iv-dark-muted);--iv-key:var(--iv-dark-accent)}
+:root[data-if-view][data-if-corners=cut]{--iv-round:3px}
+:root[data-if-view][data-if-corners=square]{--iv-round:0px}
+:root[data-if-view][data-if-spacing=compact]{--iv-gap:8px}
+:root[data-if-view][data-if-spacing=airy]{--iv-gap:18px}
+:root[data-if-view] body{
+ --iv-edge:color-mix(in srgb,var(--iv-dim) 34%,var(--iv-panel));
+ --accent:var(--iv-key);--gold:var(--iv-key);--dim:var(--iv-dim);--muted:var(--iv-dim);--ink:var(--iv-fg);--text:var(--iv-fg);--silver:var(--iv-dim);
+ --base:var(--iv-bg);--box:var(--iv-panel);--panel:var(--iv-panel);--card:var(--iv-panel);--edge:var(--iv-edge);--line:var(--iv-edge);
+ --border:var(--iv-edge);--well:var(--iv-bg);--field:var(--iv-bg);--surface:var(--iv-bg);--input:var(--iv-bg);--on:var(--iv-bg);--rule:var(--iv-edge);
+ --tint:color-mix(in srgb,var(--iv-key) 9%,var(--iv-panel));--wash:var(--tint);color:var(--iv-fg);background:var(--iv-bg)
+}
+:root[data-if-view] .ipBoard{display:grid;align-items:start;gap:var(--iv-gap);grid-template-columns:minmax(0,1fr);min-width:0;width:100%;margin:var(--iv-gap) 0}
+:root[data-if-view] .ipSlot{box-sizing:border-box;min-width:0;max-width:100%;padding:var(--iv-gap);background:var(--iv-panel);border:1px solid var(--iv-edge);border-radius:var(--iv-round);overflow-wrap:anywhere}
+:root[data-if-view] .ipSlot:has(> :only-child[hidden]){display:none}
+:root[data-if-view] .ipSlot>:is(.box,header,.panel){background:var(--iv-panel);border:0;margin:0;border-radius:var(--iv-round);color:var(--iv-fg)}
+:root[data-if-view] .ipSlot>header{background-image:linear-gradient(108deg,var(--iv-panel) 30%,var(--tint))!important;border-inline-start:3px solid var(--iv-key)}
+:root[data-if-view] .ipSlot>header :is(h1,small,p,b,span){color:var(--iv-fg)}
+:root[data-if-view] .ipSlot button:not(:disabled):not(.primary):not(#calculate){border-color:var(--iv-edge);color:var(--iv-fg);background-color:var(--iv-bg)}
+:root[data-if-view] .ipSlot button:is(.primary,#calculate){background:var(--iv-key);border-color:var(--iv-key);color:var(--iv-bg)}
+:root[data-if-view] .ipSlot :is(button,input,textarea,select){min-width:0;max-width:100%;border-radius:min(var(--iv-round),7px)}
+:root[data-if-view] .ipSlot :is(input:not([type=checkbox]),select,textarea){background:var(--iv-bg);color:var(--iv-fg);border-color:var(--iv-edge)}
+:root[data-if-view] .ipSlot :is(button,input,select,textarea):focus-visible{outline:2px solid var(--iv-key);outline-offset:2px}
+:root[data-if-view] .ipSlot button:disabled{cursor:not-allowed;opacity:.54}
+:root[data-if-view][data-if-arrange=ledger] .ipBoard{gap:0;border-block:1px solid var(--iv-edge)}
+:root[data-if-view][data-if-arrange=ledger] .ipSlot{border:0;border-bottom:1px solid var(--iv-edge);border-radius:0;background:var(--iv-bg);padding-inline:4px}
+:root[data-if-view][data-if-arrange=ledger] .ipSlot>.box{background:transparent}
+:root[data-if-view=fissure-watch] .ipSlot>.box{padding:0}
+:root[data-if-view=fissure-watch] .ipBoard h2{margin-block:.2rem .4rem}
+:root[data-if-view=fissure-watch] .ipSlot .list{scrollbar-gutter:auto}
+:root[data-if-view=fissure-watch] .ipSlot .ipGroup th{background:var(--iv-bg);color:var(--iv-key);font-weight:650;letter-spacing:.05em;padding:7px 8px;position:static;text-align:start}
+:root[data-if-view=fissure-watch] .ipSlot .ipGroup th:before{content:"";display:inline-block;vertical-align:.12em;transform:rotate(45deg);width:.46em;height:.46em;margin:0 11px 0 2px;border:1.5px solid currentColor}
+:root[data-if-view=fissure-watch] .ipSubtotal{display:inline-block;font-weight:500;margin-inline-start:9px;border-inline-start:1px solid var(--iv-edge);padding-inline-start:9px;color:var(--iv-dim);font-size:.9em;letter-spacing:0;line-height:1.05}
+:root[data-if-view=fissure-watch] .ipSlot #ipJump{display:block;margin:0 0 8px auto;padding:5px 7px;font-size:13px}
+:root[data-if-view=fissure-watch] .ipSlot #ipJump[hidden]{display:none}
+:root[data-if-view=fissure-watch] .ipSlot .list .ipNode[aria-expanded=true]{font-weight:700;color:var(--iv-key);border-bottom:2px solid var(--iv-key)}
+:root[data-if-view=fissure-watch] .ipSlot .list tr:has(.ipNode[aria-expanded=true]){background:var(--tint)}
+:root[data-if-view=fissure-watch] .ipSlot .list tr .ipNode.ipNode:not(:disabled):not(.primary){background:transparent;border-radius:0;color:var(--iv-key)}
+:root[data-if-view=fissure-watch] .ipSlot .list tr .ipNode.ipNode:hover{border-bottom-style:solid}
+:root[data-if-view=fissure-watch] .ipSlot .list tr .ipNode.ipNode:focus-visible{outline-offset:1px}
+:root[data-if-view=fissure-watch] .ipSlot .list tr:last-child td{border-bottom-width:0}
+:root[data-if-view=fissure-watch] .ipSlot button.ipNode:not(:disabled){padding:0;min-height:27px;font:inherit;border:0;border-bottom:1px dotted var(--iv-key);background:transparent;text-align:start;color:var(--iv-fg);line-height:1.35;overflow-wrap:anywhere;white-space:normal}
+:root[data-if-view=fissure-watch] .ipFaction{display:block;color:var(--iv-dim);font-size:.84em;line-height:1.35}
+:root[data-if-view=fissure-watch] .ipDetail:not([hidden]){display:flex;flex-wrap:wrap;gap:6px 9px;align-items:center;padding:10px 12px;margin-bottom:9px;border-inline-start:2px solid var(--iv-key);background:var(--iv-bg);border-radius:var(--iv-round)}
+:root[data-if-view=fissure-watch] .ipDetail strong{font-size:14px;flex:1 0 100%;overflow-wrap:anywhere}
+:root[data-if-view=fissure-watch] .ipDetail button{font-size:13px}
+:root[data-if-view=expedition] body{--bg:var(--iv-bg);--head:var(--iv-panel);--panel2:var(--iv-panel);--jade:var(--iv-key);--active:var(--tint);--primary:var(--iv-key)}
+:root[data-if-view=expedition] button.primary{background:var(--iv-key);color:var(--iv-bg)}
+:root[data-if-view=expedition] #planner:not([hidden]){display:block}
+:root[data-if-view=expedition] .ipBoard .panel{padding:0}
+:root[data-if-view=loadout-studio] #live:not([hidden]){display:flex;gap:var(--iv-gap);flex-direction:column;min-width:0}
+:root[data-if-view=loadout-studio] #editor:not([hidden]){display:contents}
+:root[data-if-view=loadout-studio] [data-ip-order]{order:var(--ip-order);border-radius:var(--iv-round);min-width:0}
+:root[data-if-view=loadout-studio] .hero{border-inline-start:3px solid var(--iv-key);background:var(--iv-panel)}
+:root[data-if-view=loadout-studio] .hero :is(h1,span,div){color:var(--iv-fg)}
+:root[data-if-view=loadout-studio][data-if-arrange=ledger] #live .panel{background:var(--iv-bg);border-inline:0;border-radius:0}
+:root[data-if-view] .ipSlot:has(.ipBoard){min-width:0}
+@media(min-width:820px){
+ :root[data-if-view][data-if-arrange=split] .ipBoard{grid-template-columns:repeat(2,minmax(0,1fr))}
+ :root[data-if-view][data-if-arrange=split] .ipSlot[data-slot=results],
+ :root[data-if-view=loadout-compare][data-if-arrange=split] .ipSlot[data-slot=controls],
+ :root[data-if-view=collection][data-if-arrange=split] .ipSlot[data-slot=items]{grid-column:1/-1}
+ :root[data-if-view=player-tools][data-if-arrange=split] .ipBoard{grid-template-columns:minmax(0,1fr) minmax(0,1.8fr)}
+ :root[data-if-view=expedition][data-if-arrange=split] .ipBoard{grid-template-columns:minmax(260px,1fr) minmax(0,1.9fr)}
+ :root[data-if-view=expedition][data-if-arrange=split] .ipBoard:has(>.ipSlot:first-child[data-slot=plan]){grid-template-columns:minmax(0,1.9fr) minmax(260px,1fr)}
+ :root[data-if-view=loadout-studio][data-if-arrange=split] #live:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+ :root[data-if-view=loadout-studio][data-if-arrange=split] #live :is([data-ip-order=editor],#status,#warnings,#actions,#scope,#entryNotice,#castNotice){grid-column:1/-1}
+}
+@media(max-width:540px){
+ :root[data-if-view] .ipSlot{padding:min(var(--iv-gap),9px)}
+ :root[data-if-view=fissure-watch] .ipSlot table{font-size:13px;table-layout:fixed}
+ :root[data-if-view=fissure-watch] .ipSlot tr:not(.ipGroup)>:is(th,td){padding:6px 2px;overflow-wrap:anywhere}
+ :root[data-if-view=fissure-watch] .ipSlot thead th:nth-child(1){width:13%}
+ :root[data-if-view=fissure-watch] .ipSlot thead th:nth-child(2){width:16%}
+ :root[data-if-view=fissure-watch] .ipSlot thead th:nth-child(3){width:19%}
+ :root[data-if-view=fissure-watch] .ipSlot thead th:nth-child(4){width:auto}
+ :root[data-if-view=fissure-watch] .ipSlot thead th:nth-child(5){width:24%}
+ :root[data-if-view=fissure-watch] .ipSlot tr td:last-child{font-size:12px;white-space:normal}
+}
+@media(max-width:590px){
+ :root[data-if-view=fissure-watch] #resultsBox .list{max-height:min(52vh,27rem);border-radius:var(--iv-round)}
+ :root[data-if-view=fissure-watch] #resultsBox #rows tr.ipGroup:not([hidden]){display:table;width:100%;padding:0;table-layout:fixed;position:sticky;top:0;z-index:1}
+ :root[data-if-view=fissure-watch] #resultsBox #rows .ipGroup th{display:table-cell;font-size:13px;line-height:1.4;padding:6px 7px;border:0}
+ :root[data-if-view=fissure-watch] #resultsBox #rows tr:not(.ipGroup):not([hidden]){padding:8px 6px;grid-template-columns:minmax(48px,23%) minmax(0,1fr) minmax(47px,21%);gap:0 5px;align-items:center}
+ :root[data-if-view=fissure-watch] #resultsBox #rows tr:not(.ipGroup)>td{padding:0;line-height:1.45}
+ :root[data-if-view=fissure-watch] #resultsBox #rows td:nth-child(4){display:flex;align-items:center;gap:0 7px;flex-wrap:wrap}
+ :root[data-if-view=fissure-watch] #resultsBox #rows tr td .ipFaction{font-size:11px}
+ :root[data-if-view=fissure-watch] .ipSlot #resultsBox .list button.ipNode{min-height:25px}
+}
+@media(max-width:520px){
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list{max-height:min(52vh,27rem)}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list :is(table,tbody){display:block}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list #rows .ipGroup:not([hidden]){display:table;table-layout:fixed;width:100%;position:sticky;top:0;z-index:1}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list #rows tr:not(.ipGroup):not([hidden]){display:grid;grid-template-columns:minmax(48px,23%) minmax(0,1fr) minmax(48px,20%);align-items:center;gap:2px 6px;border-bottom:1px solid var(--iv-edge);padding:7px 5px}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list #rows td{border:0;padding:0;line-height:1.45}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list #rows td:nth-child(2){grid-area:2/1;color:var(--iv-dim);font-size:12px}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list #rows td:nth-child(3){grid-area:1/2;font-size:14px;font-weight:600}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list #rows td:nth-child(4){grid-area:2/2;display:flex;align-items:center;flex-wrap:wrap;gap:0 6px}
+ :root[data-if-view=fissure-watch] .ipSlot[data-slot=results]>.list #rows td:nth-child(5){grid-area:1/3/3/4;align-self:center;text-align:right;font-size:13px;font-weight:600}
+ :root[data-if-view=fissure-watch] .ipSlot #shortcuts button{min-width:32px;min-height:33px}
+ :root[data-if-view=fissure-watch] .ipSlot .list .ipNode.ipNode{min-width:28px;min-height:27px;padding-inline:2px}
+}
+@media(prefers-reduced-motion:no-preference){
+ :root[data-if-view][data-if-motion=brief] .ipBoard .ipSlot{animation:ipEnter .19s ease-out}
+ :root[data-if-view][data-if-motion=brief] .ipDetail{animation:ipEnter .16s ease-out}
+}
+@keyframes ipEnter{from{opacity:.54;transform:translateY(4px)}to{opacity:1;transform:none}}
+:root[data-if-view][data-if-motion=none] :is(.ipBoard,.ipSlot,.ipDetail,.ipBoard button){transition:none;animation:none}
+
 </style>
 <script src="/api/plugin/page/bridge-sdk.js"></script>
 </head>
@@ -64,6 +176,208 @@ button:disabled { opacity: .5; cursor: default }
 <p id="status" role="status" aria-live="polite">正在读取配装…</p>
 </main>
 <script>
+// 此处只使用宿主审查过的组件。本段不访问网络、消息桥或本地存储。
+globalThis.sdjkInterface=(()=>{
+  const $=id=>document.getElementById(id), html=document.documentElement;
+  const make=(tag,c,text)=>{const el=document.createElement(tag);el.className=c;if(text!=null)el.textContent=text;return el;};
+  const allow={
+    "fissure-watch":["filters","results","watch"],"loadout-compare":["summary","controls","results"],
+    "query-board":["summary","filters","results"],"player-tools":["summary","tools"],
+    collection:["tabs","summary","items"],"loadout-studio":["summary","metrics","editor"],expedition:["controls","plan"]
+  };
+  const themeKeys=["base","surface","ink","muted","accent"];
+  const marks=[],made=[];
+  let stamp="",grouping="none",groups=[],chosen=null,selected="";
+  const add=(el,where)=>{made.push(el);where(el);return el;};
+  function clearMissionTools(){
+    $("ipDetail")?.remove();$("ipJump")?.remove();
+    groups=[];chosen=null;
+  }
+  function restore(){
+    for(const [el,mark] of marks.splice(0).reverse())mark.replaceWith(el);
+    for(const el of made.splice(0))el.remove();
+    for(const e of document.querySelectorAll("[data-ip-order]")){
+      delete e.dataset.ipOrder;e.style.removeProperty("--ip-order");
+    }
+    for(const k of ["ifView","ifArrange","ifCorners","ifSpacing","ifMotion"])delete html.dataset[k];
+    for(const code of ["light","dark"])for(const k of themeKeys)html.style.removeProperty("--iv-"+code+"-"+k);
+    clearMissionTools();
+    stamp="";grouping="none";selected="";
+  }
+  function mount(host,before,slots,order){
+    const frame=add(make("div","ipBoard"),e=>host.insertBefore(e,before));
+    for(const name of order){
+      const block=make("div","ipSlot");block.dataset.slot=name;frame.append(block);
+      for(const el of slots[name]){
+        if(!el?.parentNode||!host.contains(el))throw Error("Unavailable control");
+        const mark=document.createComment("host");
+        el.before(mark);marks.push([el,mark]);block.append(el);
+      }
+    }
+  }
+  function arrange(view,order){
+    const main=document.querySelector("main"), live=$("live"),head=live?.querySelector(":scope>header");
+    const query=(root,selector)=>[...root.querySelectorAll(selector)];
+    if(view==="fissure-watch"){
+      if($("filterBox"))mount(main,$("filterBox"),{filters:[$("filterBox")],results:[$("resultsBox")],watch:[$("watch")]},order);
+      else{
+        const nodes=[...main.children],f=nodes.indexOf($("query"))-1,r=nodes.findIndex(e=>e.classList.contains("summary")),w=nodes.findIndex(e=>e.classList.contains("list"))+1;
+        if(f<1||r<=f||w<=r)throw Error("Missing control");
+        mount(main,nodes[f],{filters:nodes.slice(f,r),results:nodes.slice(r,w),watch:nodes.slice(w)},order);
+      }
+    }else if(view==="loadout-compare"){
+      mount(main,main.firstElementChild,{summary:[main.querySelector("header")],results:[$("metrics").closest("section")],controls:[$("slots").closest("section"),main.querySelector(".controls"),$("status")]},order);
+    }else if(view==="query-board"){
+      mount(live,head,{summary:[head,$("stampBar"),$("ranks"),$("summary")],filters:[$("filters")],results:[$("pagebar"),$("results"),$("empty"),$("local")]},order);
+    }else if(view==="collection"){
+      mount(live,$("tabs"),{tabs:[$("tabs")],summary:[head],items:[$("browse"),$("item"),$("manual")]},order);
+    }else if(view==="player-tools"){
+      mount(live,head,{summary:[head],tools:query(live,":scope>section")},order);
+    }else if(view==="expedition"){
+      const planner=$("planner");
+      mount(planner,planner.firstElementChild,{controls:[planner.querySelector("aside")],plan:[$("results")]},order);
+    }else if(view==="loadout-studio"){
+      // 保留原 fieldset 与 disabled 继承关系；只调整视觉位置。
+      const sections={summary:[head,$("entryNotice"),$("castNotice")],metrics:[live.querySelector(".metrics")],editor:[$("picker"),$("rivenEditor"),$("workspace")]};
+      for(const [i,k] of order.entries())for(const el of sections[k]){
+        el.dataset.ipOrder=k;el.style.setProperty("--ip-order",String(i-5));
+      }
+    }
+  }
+  function sync(name,data){
+    const info=data?.sdjk_layout;
+    if(!info){if(stamp)restore();return;}
+    const key=name+":"+info.revision;
+    if(stamp===key)return;
+    restore();
+    try{
+      const {layout,theme}=info,order=layout?.order,known=allow[name];
+      if(info.api!==2||layout?.view!==name||!known||!Array.isArray(order)||order.length!==known.length||
+        !known.every(k=>order.includes(k))||!["stack","split","ledger"].includes(layout.layout))return;
+      for(const mode of ["light","dark"])for(const k of themeKeys){
+        const color=theme[mode][k];
+        if(!/^#[0-9A-Fa-f]{6}$/.test(color))throw Error("color");
+        html.style.setProperty("--iv-"+mode+"-"+k,color);
+      }
+      html.dataset.ifView=name;html.dataset.ifArrange=layout.layout;
+      html.dataset.ifCorners=theme.corners;html.dataset.ifSpacing=theme.density;html.dataset.ifMotion=theme.motion;
+      grouping=layout.group_by||"none";
+      arrange(name,order);
+      stamp=key;
+    }catch{restore();}
+  }
+  function missions(data,indices){
+    if(!stamp||html.dataset.ifView!=="fissure-watch")return;
+    const holder=$("rows"),rows=[...holder.children];
+    clearMissionTools();
+    if(!indices.length||rows.length!==indices.length)return;
+    const parts=new Map();
+    const detail=make("div","ipDetail");detail.id="ipDetail";detail.hidden=true;
+    const column=holder.closest(".list")||holder.closest("table");
+    column.before(detail);
+    const lang=data.lang;
+    const T=(a,b,c)=>lang==="en"?b:lang==="tc"?c:a;
+    const place=item=>{
+      if(!item.short_node||!item.planet||item.short_node===item.node)return item.node||item.short_node||"—";
+      return lang==="en"?item.short_node+" ("+item.planet+")":item.short_node+"（"+item.planet+"）";
+    };
+    const describe=item=>[place(item),item.mission,item.faction].filter(Boolean).join(" · ");
+    let keep=null;
+    const reset=()=>{
+      chosen?.querySelector(".ipNode")?.setAttribute("aria-expanded","false");
+      detail.hidden=true;chosen=null;selected="";
+    };
+    function show(item,tr,open){
+      reset();
+      chosen=tr;selected=item.id;
+      tr.querySelector(".ipNode").setAttribute("aria-expanded","true");
+      const label=make("strong","",describe(item));
+      const apply=make("button","",T("用同类条件筛选","Filter similar","篩選同類條件"));
+      const dismiss=make("button","",T("取消选择","Clear selection","取消選取"));
+      apply.type=dismiss.type="button";
+      apply.onclick=()=>{
+        if(tr.hidden||$("query").disabled||Date.now()>=item.expiry)return;
+        const tier=["Lith","Meso","Neo","Axi","Requiem","Omnia"].indexOf(item.tier);
+        const mission=typeof item.mission==="string" && /^[\p{L}\p{N} ]{1,42}$/u.test(item.mission)?item.mission:"";
+        const text=[tier>=0?"T"+(tier+1):"",mission,item.isHard?T("钢铁","steel","鋼韌之道"):"",item.isStorm?T("九重天","storm","虛空風暴"):""].filter(Boolean).join(" ");
+        if(!text)return;
+        const input=$("query");input.value=text;input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();
+      };
+      dismiss.onclick=()=>{reset();tr.querySelector(".ipNode")?.focus();};
+      detail.onkeydown=e=>{if(e.key==="Escape"){e.stopPropagation();dismiss.click();}};
+      detail.replaceChildren(label,apply,dismiss);
+      detail.hidden=false;
+      if(open)apply.focus();
+    }
+    for(const [i,pos] of indices.entries()){
+      const item=data.rows[pos],tr=rows[i];
+      const label=grouping==="planet"?item.planet:grouping==="era"?item.tierLabel:grouping==="faction"?item.faction:"";
+      const k=label||(grouping==="none"?"":T("未标注","Unspecified","未標示"));
+      if(!parts.has(k))parts.set(k,[]);
+      parts.get(k).push(tr);
+      const cell=tr.cells[3];
+      const short=grouping==="planet"&&item.planet&&item.short_node;
+      const pick=make("button","ipNode",short||place(item));
+      pick.setAttribute("aria-controls",detail.id);pick.setAttribute("aria-expanded","false");
+      pick.setAttribute("aria-label",describe(item));
+      pick.type="button";pick.onclick=()=>show(item,tr,true);
+      cell.replaceChildren(pick);
+      if(item.faction&&grouping!=="faction")cell.append(make("small","ipFaction",item.faction));
+      if(item.id && item.id===selected)keep=[item,tr];
+    }
+    const frag=document.createDocumentFragment();
+    for(const [k,items] of parts){
+      if(k){
+        const h=make("tr","ipGroup"),th=make("th","",k);
+        th.colSpan=5;th.scope="rowgroup";h.append(th);
+        th.append(make("span","ipSubtotal",items.length));
+        frag.append(h);groups.push([h,items]);
+      }
+      frag.append(...items);
+    }
+    holder.replaceChildren(frag);
+    if(groups.length>2&&indices.length>10){
+      const jump=make("select","ipJump");jump.id="ipJump";
+      const title=T("跳到分组","Jump to group","跳到分組");
+      jump.setAttribute("aria-label",title);
+      jump.add(new Option(title,""));
+      for(const [index,[head]] of groups.entries())jump.add(new Option(head.cells[0].firstChild.textContent,String(index)));
+      jump.onchange=()=>{
+        const pair=jump.value===""?null:groups[Number(jump.value)];
+        jump.value="";
+        const row=pair?.[1].find(el=>!el.hidden);
+        if(!row)return;
+        row.querySelector(".ipNode").focus({preventScroll:true});
+        const scroller=holder.closest(".list");
+        if(scroller)scroller.scrollTop+=pair[0].getBoundingClientRect().top-scroller.getBoundingClientRect().top-
+          (holder.closest("table")?.tHead?.getBoundingClientRect().height||0);
+      };
+      detail.before(jump);
+    }
+    if(keep)show(...keep,false);else selected="";
+  }
+  function tick(){
+    if(!stamp||!groups.length&&!chosen)return;
+    const jump=$("ipJump");
+    for(const [i,[head,items]] of groups.entries()){
+      const count=items.reduce((n,tr)=>n+(!tr.hidden?1:0),0);
+      head.hidden=!count;
+      const tag=head.querySelector(".ipSubtotal");
+      if(tag.textContent!==String(count))tag.textContent=String(count);
+      if(jump)jump.options[i+1].disabled=!count;
+    }
+    if(jump)jump.hidden=groups.every(([node])=>node.hidden);
+    if(chosen?.hidden){
+      const detail=$("ipDetail");
+      if(detail)detail.hidden=true;
+      chosen.querySelector(".ipNode")?.setAttribute("aria-expanded","false");
+      chosen=null;selected="";
+    }
+  }
+  return {sync,missions,tick};
+})();
+
+
 (async () => {
   const el = id => document.getElementById(id);
   const sdk = window.AstrBotPluginView;
@@ -185,6 +499,7 @@ button:disabled { opacity: .5; cursor: default }
     generation++;
     revision = snap.revision;
     data = snap.data;
+    globalThis.sdjkInterface?.sync("loadout-compare",data);
     busy = dirty = false;
     draft = data.b.map(m => ({...m}));
     const r = data.request, d = data.defense;

@@ -703,7 +703,7 @@ async def read(provider, image_url, validate, geometry_prompt):
                 )
                 return chosen.data, ""
         except Exception as exc:
-            logger.warning("[sdjk] 紫卡单模型 OCR %s 失败：%s", view, type(exc).__name__)
+            logger.warning("紫卡单模型 OCR %s 失败：%s", view, type(exc).__name__)
             return None, "read_failed"
     return (
         None,

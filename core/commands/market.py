@@ -34,7 +34,8 @@ from ..parser import (
     tc_filter,
 )
 from ..qq_price_card import PRIVATE_HINT, PriceQuote, PriceSource
-from ..render import CardPage, CardSemantics, text_card
+from ..card_document import CardPage, CardSemantics
+from ..card_text import text_card
 from ..ui_messages import ui
 from .base import PLUGIN_DIR, Action, Reply, err_card
 from .trend import item_rank, trend_hint, trend_reply
@@ -645,11 +646,15 @@ class MarketCommands:
                 lines.append(ui("market.single_part_tip", item=q.item))
         kept = [i for i, line in enumerate(lines) if not line.startswith("※")]
         semantic.remap({old: new for new, old in enumerate(kept)})
+        display_rows = getattr(lines, "display_rows", None)
         lines = fmt.limit_notes(lines)  # 注脚收口到卡尾、最多 3 行
+        if display_rows is not None and semantic.listings:
+            display_rows.notes.extend(lines[max(semantic.listings) + 1 :])
         reply = Reply(
             title,
             lines,
             footer=fmt.fmt_platform_footer(platform, "warframe.market" + hint),
+            display_rows=display_rows,
             semantic=CardSemantics((semantic,)),
             page_position=semantic.page_position,
         )
@@ -1141,7 +1146,7 @@ class MarketCommands:
             q.negative_count == 1 or q.require_negative or bool(neg_set)
         )
         pool = [a for a in auctions if self._auction_match(a, q, neg_set, pos_set)]
-        logger.info("[sdjk] wr 挂单池：API %d 条，本地筛后 %d 条", len(auctions), len(pool))
+        logger.info("wr 挂单池：API %d 条，本地筛后 %d 条", len(auctions), len(pool))
         relaxed = ""
         if not strict_3p1 and not pool and auctions and (q.stats or q.negatives):
             strict_offline = [
@@ -1252,9 +1257,15 @@ class MarketCommands:
             lines.append("※ " + quotes.source_note(pool))
             if any(row.source == "RM" and not row.message for row in shown):
                 lines.append("※ " + riven_quotes.manual_hint())
+        packed = fmt.limit_notes(lines)
+        if display := getattr(lines, "display_rows", None):
+            display.route = "rm" if getattr(parsed, "command", None) == "rm" else "wr"
+            display.intro = packed[: semantic.tables[0].members[0][0]]
+            display.notes = [x for x in packed if x.startswith("※")]
+            packed = display.attach(packed)
         reply = _listing_reply(
             title,
-            fmt.limit_notes(lines),
+            packed,
             platform,
             source,
             semantic,
@@ -1438,7 +1449,7 @@ class MarketCommands:
         try:
             snap = await self.client.de_weekly_rivens(platform, force=refresh)
         except Exception as e:  # noqa: BLE001
-            logger.warning("[sdjk] 紫卡周报拉取失败：%s", type(e).__name__)
+            logger.warning("紫卡周报拉取失败：%s", type(e).__name__)
             return err_card(
                 ui("rank.riven_fetch_failed", error=api_client.public_error_text(e)),
                 ui("rank.riven_retry_fix"),

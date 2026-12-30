@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import importlib
 import ast
+import inspect
+from unittest.mock import patch
 import asyncio
 import re
 import sys
@@ -44,7 +46,6 @@ def check(name: str, cond: bool, detail: str = ""):
 # ---------------------------------------------------------------------------
 GUARDED = {
     "main.py": ("except ImportError as _imp_err:", "import core 相关"),
-    "core/api_client.py": None,
     "core/damage_calc.py": None,
     "core/wiki_intro.py": None,
 }
@@ -61,6 +62,24 @@ for rel in GUARDED:
         ok,
         "未找到 `if __package__: raise` 守卫",
     )
+
+# 取数包已完全使用相对导入。可选依赖缺失可以降级，但业务模块的导入错误应直接抛出。
+_client_paths = [ROOT / "core/api_client.py", *sorted((ROOT / "core/sources").glob("*.py"))]
+_hidden_imports = []
+for _path in _client_paths:
+    for _block in ast.walk(ast.parse(_path.read_text(encoding="utf-8"))):
+        if isinstance(_block, ast.Try) and any(
+            isinstance(n, ast.ImportFrom) and n.level
+            for statement in _block.body
+            for n in ast.walk(statement)
+        ):
+            for handler in _block.handlers:
+                if handler.type is None or any(
+                    isinstance(n, ast.Name) and n.id in {"ImportError", "ModuleNotFoundError"}
+                    for n in ast.walk(handler.type)
+                ):
+                    _hidden_imports.append((_path.name, _block.lineno))
+check("客户端和各来源不掩盖业务模块的导入错误", not _hidden_imports, str(_hidden_imports))
 
 # 行为验证：一个模拟「包内导入失败」的临时包，必须抛出**真错误**
 with tempfile.TemporaryDirectory() as tmp:
@@ -102,9 +121,12 @@ check(
 # ---------------------------------------------------------------------------
 # 2. 检查点对齐 XX:05 UTC（换轮 00:00 UTC → 最坏 6h 变 ~5min）
 # ---------------------------------------------------------------------------
+sys.path.insert(0, str(ROOT))
+from host.tasks import SourceTasks, runtime, snapshots  # noqa: E402
+
 _functions = {
     n.name: n
-    for n in ast.walk(ast.parse(MAIN))
+    for n in ast.walk(ast.parse(inspect.getsource(snapshots)))
     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
 }
 _valence = _functions["_valence_autoloop"]
@@ -145,7 +167,6 @@ check(
 # ---------------------------------------------------------------------------
 # 3. 社区快照独立轻轮询（所有传输配置均可更新）
 # ---------------------------------------------------------------------------
-_community = _functions["_community_autoloop"]
 check(
     "★ 它是被 create_task 起的（否则永不运行）",
     "asyncio.create_task(self._community_autoloop())" in MAIN,
@@ -154,11 +175,7 @@ check(
 
 async def _poll_behavior():
     logs = []
-    ns = {
-        "asyncio": asyncio,
-        "logger": SimpleNamespace(warning=lambda *a: logs.append(a), info=lambda *a: None),
-    }
-    exec(compile(ast.Module(body=[_community], type_ignores=[]), str(ROOT / "main.py"), "exec"), ns)
+    recorder = SimpleNamespace(warning=lambda *a: logs.append(a), info=lambda *a: None)
 
     class Harness:
         def __init__(self, phase, rounds=1, fail=False):
@@ -192,7 +209,8 @@ async def _poll_behavior():
     async def run(phase, rounds=1, fail=False):
         obj = Harness(phase, rounds, fail)
         try:
-            await ns["_community_autoloop"](obj)
+            with patch.object(snapshots, "logger", recorder):
+                await SourceTasks._community_autoloop(obj)
         except asyncio.CancelledError:
             pass
         return obj
@@ -221,17 +239,9 @@ async def _poll_behavior():
     async def sleep(seconds):
         delegated.append(seconds)
 
-    wrapper_ns = {"asyncio": SimpleNamespace(sleep=sleep)}
-    exec(
-        compile(
-            ast.Module(body=[_functions["_background_sleep"]], type_ignores=[]),
-            str(ROOT / "main.py"),
-            "exec",
-        ),
-        wrapper_ns,
-    )
     obj = SimpleNamespace(_note_background=lambda *a, **kw: states.append((a, kw)))
-    await wrapper_ns["_background_sleep"](obj, "valence", 731.5)
+    with patch.object(runtime, "asyncio", SimpleNamespace(sleep=sleep)):
+        await SourceTasks._background_sleep(obj, "valence", 731.5)
     check(
         "状态包装保留对齐助手传入的真实间隔",
         delegated == [731.5] and states == [(("valence", "waiting"), {"delay": 731.5})],
@@ -240,15 +250,34 @@ async def _poll_behavior():
 
 asyncio.run(_poll_behavior())
 
+
 # ---------------------------------------------------------------------------
 # 4. 一致性：三个 refresh 出口名对得上（消费侧/发布侧共用词表）
 # ---------------------------------------------------------------------------
-api = (ROOT / "core" / "api_client.py").read_text(encoding="utf-8")
-check("refresh_valence 会返回 no-community（取不到就静默跳过）", 'return "no-community"' in api)
-check(
-    "_refresh_from_community 只认 refreshed* 为成功（其余静默）",
-    'st.startswith("refreshed")' in MAIN,
-)
+async def check_community_missing():
+    from unittest.mock import AsyncMock
+    from core import paths
+    from core.api_client import WarframeClient
+
+    old = paths._RUN
+    with tempfile.TemporaryDirectory() as folder:
+        client = WarframeClient(flare_enabled=False)
+        try:
+            paths.set_run_dir(folder)
+            client._community_json = AsyncMock(return_value=None)
+            client.fetch_wiki_source = AsyncMock(side_effect=AssertionError("no wiki"))
+            result = await client.refresh_valence(community_only=True, force=True)
+            check("社区源缺失时返回 no-community", result == "no-community", repr(result))
+            client._community_json.assert_awaited_once()
+            client.fetch_wiki_source.assert_not_awaited()
+        finally:
+            await client.close()
+            paths.set_run_dir(old)
+
+
+sys.path.insert(0, str(ROOT))
+asyncio.run(check_community_missing())
+# 刷新状态和日志由 test_community_snapshot.py 驱动真实任务验证。
 
 print()
 # ---------------------------------------------------------------------------
@@ -265,8 +294,8 @@ _bad2: list[str] = []
 _FUNCS = (_ast2.FunctionDef, _ast2.AsyncFunctionDef)
 for _f in (
     [ROOT / "main.py"]
-    + sorted((ROOT / "core").glob("*.py"))
-    + sorted((ROOT / "core" / "commands").glob("*.py"))
+    + sorted((ROOT / "core").rglob("*.py"))
+    + sorted((ROOT / "host").rglob("*.py"))
 ):
     try:
         _tree = _ast2.parse(_f.read_text(encoding="utf-8"))

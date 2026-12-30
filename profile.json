@@ -1,0 +1,42 @@
+{
+  "plugin_id": "astrbot_plugin_warframe_sdjkbot",
+  "author": "skyti1437",
+  "brand": "Warframe SDJKBOT",
+  "card_brand": "SDJKBOT",
+  "log_prefix": "sdjk",
+  "repository": "https://github.com/skyti1437/Warframe-SDJK-Bot",
+  "icon_credit": "Warframe 官方 Fan Kit",
+  "shell": "ui_orokin",
+  "prefixes": [],
+  "default_skin": "orokin",
+  "views": [
+    {
+      "name": "00-sdjk",
+      "target": "plugin_page",
+      "title": "SDJKBOT 运维面板"
+    },
+    {
+      "name": "fissure-watch",
+      "target": "chat_message",
+      "version": 1,
+      "title": "裂隙与蹲点",
+      "actions": [
+        "fissure_filter",
+        "fissure_refresh",
+        "fissure_confirm"
+      ]
+    },
+    {
+      "name": "loadout-compare",
+      "target": "chat_workbench",
+      "version": 1,
+      "title": "配卡对比",
+      "actions": [
+        "loadout_compare",
+        "loadout_explain",
+        "loadout_cancel"
+      ]
+    }
+  ],
+  "config_aliases": {}
+}

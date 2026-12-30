@@ -500,9 +500,30 @@ def build_terms(source, data):
     return output, ledger
 
 
+# 两版共用语言包。虚空不提供截图留存选项与奥罗金预设。
+CLASSIC_PANEL_ONLY = frozenset(
+    {
+        "word.below_select_orokin_default_to_restore_the_default_palette",
+        "word.orokin_default",
+        "word.select_save_theme_to_apply_changes_choose_orokin_default_to_restore_the_default_palette",
+        "word.keep_loadout_screenshots_when_alignment_fails_for_debugging",
+        "field.scan_debug_save.hint",
+        "field.scan_debug_save.label",
+    }
+)
+
+
+def visible_panel_rows(rows, page):
+    profile = json.loads((page.parents[2] / "profile.json").read_bytes())
+    if profile["shell"] == "ui_modern":
+        return {k: v for k, v in rows.items() if k not in CLASSIC_PANEL_ONLY}
+    return rows
+
+
 def validate_panel(rows, page):
     from core.webpanel import panel_catalog, panel_template_fields
 
+    rows = visible_panel_rows(rows, page)
     catalog = panel_catalog(page)
     expected_ids = {key for category in catalog.values() for key in category}
     missing, extra = expected_ids - rows.keys(), rows.keys() - expected_ids

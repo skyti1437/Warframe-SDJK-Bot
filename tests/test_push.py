@@ -513,14 +513,14 @@ async def steel_scenario():
     data = _steel_shop()
     rot = data["rotation"]
     boundary = datetime.fromisoformat(rot["epoch"]) + timedelta(hours=int(rot["period_hours"]) * 8)
-    orig = fmt_mod._now
-    fmt_mod._now = lambda: boundary - timedelta(minutes=30)
+    orig = fmt_mod.display_time.utc_now
+    fmt_mod.display_time.utc_now = lambda: boundary - timedelta(minutes=30)
     await d.tick()
     check("A2 首轮只建基线不推", sent_s == [], str(sent_s))
-    fmt_mod._now = lambda: boundary + timedelta(minutes=30)
+    fmt_mod.display_time.utc_now = lambda: boundary + timedelta(minutes=30)
     await d.tick()
     idx2, _ = _sri(data)
-    fmt_mod._now = orig
+    fmt_mod.display_time.utc_now = orig
     check(
         "A2 跨换轮点推送且带新轮换项名",
         len(sent_s) == 1
@@ -529,9 +529,9 @@ async def steel_scenario():
         str(sent_s),
     )
     # 不跨点不推：同轮内再 tick 一次
-    fmt_mod._now = lambda: boundary + timedelta(hours=1)
+    fmt_mod.display_time.utc_now = lambda: boundary + timedelta(hours=1)
     await d.tick()
-    fmt_mod._now = orig
+    fmt_mod.display_time.utc_now = orig
     check("A2 同轮内不重复推送", len(sent_s) == 1, str(sent_s))
 
 
@@ -567,17 +567,20 @@ async def sliver_scenario():
     )
     rot = _pshop()["rotation"]
     boundary = datetime.fromisoformat(rot["epoch"]) + timedelta(hours=int(rot["period_hours"]) * 8)
-    orig = fmt_mod._now
-    fmt_mod._now = lambda: boundary - timedelta(minutes=30)
+    orig = fmt_mod.display_time.utc_now
+    fmt_mod.display_time.utc_now = lambda: boundary - timedelta(minutes=30)
     await d.tick()
     check("A3 首轮只建基线不推", sent_l == [], str(sent_l))
-    with patch("core.push.palladino_shop", return_value={"rotation": {"epoch": "invalid"}}):
+    with patch(
+        "core.notifications.merchants.palladino_shop",
+        return_value={"rotation": {"epoch": "invalid"}},
+    ):
         await d.tick()
     await d.tick()
     check("A3 坏缓存与同轮恢复均不触发重置", sent_l == [], str(sent_l))
-    fmt_mod._now = lambda: boundary + timedelta(minutes=30)
+    fmt_mod.display_time.utc_now = lambda: boundary + timedelta(minutes=30)
     await d.tick()
-    fmt_mod._now = orig
+    fmt_mod.display_time.utc_now = orig
     check(
         "A3 跨周重置点推送（含 Palladino）",
         len(sent_l) == 1 and "碎银兑换已重置" in sent_l[0][1] and "Palladino" in sent_l[0][1],
@@ -739,24 +742,24 @@ async def rotation_scenario():
     inc = rot["incarnon"]
     epoch = datetime.fromisoformat(inc["epoch"])
     boundary = epoch + timedelta(hours=int(inc["period_hours"]) * 8)
-    orig = fmt_mod._now
-    fmt_mod._now = lambda: boundary - timedelta(minutes=30)
+    orig = fmt_mod.display_time.utc_now
+    fmt_mod.display_time.utc_now = lambda: boundary - timedelta(minutes=30)
     await d.tick()
     check("C4 首轮只建基线不推", sent_r == [], str(sent_r))
-    fmt_mod._now = lambda: boundary + timedelta(minutes=30)
+    fmt_mod.display_time.utc_now = lambda: boundary + timedelta(minutes=30)
     await d.tick()
     passed, _ = F2.rotation_window(inc)
     pos = (int(inc.get("anchor_week", 1)) - 1 + passed) % len(inc["weeks"])
     want = inc["weeks"][pos][0].get("cn") or ""
-    fmt_mod._now = orig
+    fmt_mod.display_time.utc_now = orig
     check(
         "C4 跨周换轮推送且含新一批武器名",
         len(sent_r) == 1 and "灵化轮换" in sent_r[0][1] and want and want in sent_r[0][1],
         f"{sent_r} want={want}",
     )
-    fmt_mod._now = lambda: boundary + timedelta(hours=1)
+    fmt_mod.display_time.utc_now = lambda: boundary + timedelta(hours=1)
     await d.tick()
-    fmt_mod._now = orig
+    fmt_mod.display_time.utc_now = orig
     check("C4 同窗口不重复推送", len(sent_r) == 1, str(sent_r))
 
 
@@ -777,7 +780,7 @@ class C5Client(FakeClient):
         return {"expiry": "e1", "items": [{"name": "Banshee Prime 组合包"}]}
 
     async def calendar(self, platform, *, raise_on_error=False):
-        today = fmt_mod._now().astimezone(timezone.utc).date().isoformat()
+        today = fmt_mod.display_time.utc_now().astimezone(timezone.utc).date().isoformat()
         evs = [] if self.stage == 0 else [{"name": "敲山震虎"}]
         return {"season": "S1", "yearIteration": 1, "days": [{"date": today, "events": evs}]}
 
@@ -2744,10 +2747,12 @@ def t_log_masks_session_id():
     )
     import ast as _ast
 
-    _src = (Path(__file__).resolve().parent.parent / "core" / "push.py").read_text(encoding="utf-8")
+    base = Path(__file__).resolve().parent.parent / "core"
+    modules = [base / "push.py", *(base / "notifications").glob("*.py")]
     raw = [
-        n.lineno
-        for n in _ast.walk(_ast.parse(_src))
+        (module.name, n.lineno)
+        for module in modules
+        for n in _ast.walk(_ast.parse(module.read_bytes()))
         if isinstance(n, _ast.Call)
         and isinstance(n.func, _ast.Attribute)
         and n.func.attr in ("info", "warning", "error", "exception", "debug")
@@ -2778,10 +2783,12 @@ def t_exception_text_masked():
     )
     import ast as _ast
 
-    src = (Path(__file__).resolve().parent.parent / "core" / "push.py").read_text(encoding="utf-8")
+    base = Path(__file__).resolve().parent.parent / "core"
+    modules = [base / "push.py", *(base / "notifications").glob("*.py")]
     bare = [
-        n.lineno
-        for n in _ast.walk(_ast.parse(src))
+        (module.name, n.lineno)
+        for module in modules
+        for n in _ast.walk(_ast.parse(module.read_bytes()))
         if isinstance(n, _ast.Call)
         and getattr(n.func, "attr", "") in ("warning", "error", "info")
         and any(isinstance(a, _ast.Name) and a.id in ("err", "exc") for a in n.args[1:])
@@ -3129,7 +3136,7 @@ async def t_terminate_cancellation():
                 and not obj._boot_task.done()
                 and not obj._terminate_pending
                 and any("资源仍在后台收尾" in line for line in log.lines[log_start:])
-                and not any(line == "[sdjk] 插件已卸载" for line in log.lines[log_start:]),
+                and not any(line.endswith("插件已卸载") for line in log.lines[log_start:]),
             )
         finally:
             background_release.set()
@@ -4245,7 +4252,7 @@ async def t_shared_bounty_poll():
             fetching.cancel()
             await asyncio.gather(fetching, return_exceptions=True)
 
-    with patch.object(api_client, "_wait_with_timeout", player_deadline):
+    with patch("core.sources.missions._wait_with_timeout", player_deadline):
         player = asyncio.create_task(client.bounty_cycle())
         await asyncio.wait_for(started.wait(), 10)
     try:

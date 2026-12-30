@@ -26,6 +26,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from source_cases import market_data  # noqa: E402
+
 
 def _install_astrbot_stub() -> None:
     if "astrbot" in sys.modules:
@@ -838,7 +840,7 @@ _c6._aliases = _FakeClient6._aliases
 _c6.wm_items = _FakeClient6().wm_items
 # 倾向表用固定 fixture 放进临时运行目录（read_path 运行目录优先）：wiki_disp.json 是运行期
 # 刷新件，开源包不带（OSS_EXCLUDE_FILES），且随包快照会随刷新变 ⇒ 解析回归不依赖它。
-from core import api_client as _AC6  # noqa: E402
+from core.sources import market_search as _AC6  # noqa: E402
 from core import paths as _core_paths  # noqa: E402
 
 _run6 = Path(tempfile.mkdtemp())
@@ -3007,7 +3009,7 @@ async def _wr_hot_files():
 
         try:
             with (
-                patch.object(api_client, "DATA_DIR", root),
+                market_data(root),
                 patch.object(paths, "read_path", local),
                 patch.object(Path, "read_text", read),
                 patch.object(paths, "load_json", wraps=paths.load_json) as load_table,

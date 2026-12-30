@@ -16,6 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from source_cases import market_clock  # noqa: E402
+
 import httpx  # noqa: E402
 
 from core.api_client import (
@@ -545,7 +547,7 @@ async def virtual_wm_test(test):
             clock.value += 0.001
 
     with (
-        patch("core.api_client.time", SimpleNamespace(monotonic=clock.monotonic, time=time.time)),
+        market_clock(SimpleNamespace(monotonic=clock.monotonic, time=time.time)),
         patch("core.api_client.asyncio.sleep", clock.sleep),
         patch.object(httpx.AsyncClient, "stream", virtual_http_stream),
     ):
@@ -1239,7 +1241,7 @@ async def t_custom_de_generation():
     try:
         with (
             patch(
-                "core.api_client.public_url_transport", return_value=httpx.MockTransport(respond)
+                "core.sources.http.public_url_transport", return_value=httpx.MockTransport(respond)
             ),
             patch.object(
                 de_worldstate, "parse_worldstate", wraps=de_worldstate.parse_worldstate
@@ -1958,9 +1960,8 @@ async def t_manual_crawl_round_results():
                             c.crawl_riven_realtime = partial(c.crawl_riven_realtime, limit=0)
                     panel = WebPanel(SimpleNamespace(client=c), "probe")
                     try:
-                        with patch.object(
-                            api,
-                            "riven_realtime_targets",
+                        with patch(
+                            "core.sources.rankings.riven_realtime_targets",
                             return_value=[] if mode == "empty" else ["probe"],
                         ):
                             if kind == "rank":
@@ -2828,7 +2829,7 @@ async def t_de_mirror_failover():
             with (
                 patch("time.time", return_value=raw["Time"]),
                 patch(
-                    "core.api_client.public_url_transport",
+                    "core.sources.http.public_url_transport",
                     return_value=httpx.MockTransport(respond),
                 ) as guard,
             ):
@@ -2870,7 +2871,7 @@ async def t_de_mirror_failover():
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     try:
         with patch(
-            "core.api_client.public_url_transport",
+            "core.sources.http.public_url_transport",
             side_effect=lambda *_: httpx.MockTransport(respond),
         ):
             bundle = await c._resilient_de_bundle("pc")
@@ -2934,8 +2935,8 @@ async def t_de_mirror_failover():
             c.allow_private_urls = allow
             c._http = private_http if allow else source_http
             calls.clear()
-            with patch.object(
-                api, "public_url_transport", return_value=httpx.MockTransport(guarded)
+            with patch(
+                "core.sources.http.public_url_transport", return_value=httpx.MockTransport(guarded)
             ):
                 bundle = await c._resilient_de_bundle("pc")
             check(
@@ -2957,7 +2958,7 @@ async def t_de_mirror_failover():
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(redirect), follow_redirects=True)
     try:
         with patch(
-            "core.api_client.public_url_transport", return_value=httpx.MockTransport(redirect)
+            "core.sources.http.public_url_transport", return_value=httpx.MockTransport(redirect)
         ):
             try:
                 await c._de_raw()
@@ -3155,7 +3156,7 @@ async def t_wm_auction_cooldown():
         c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
         try:
             with (
-                patch("core.api_client.time", SimpleNamespace(monotonic=lambda: clock[0])),
+                market_clock(SimpleNamespace(monotonic=lambda: clock[0])),
                 patch("core.api_client.asyncio.sleep", no_sleep),
             ):
                 cached = await c.wm_riven_auctions("cached", sorts=("price_asc",), retries=0)
@@ -3215,7 +3216,7 @@ async def t_wm_auction_cooldown():
 
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(late_429))
     try:
-        with patch("core.api_client.time", SimpleNamespace(monotonic=lambda: 100.0)):
+        with market_clock(SimpleNamespace(monotonic=lambda: 100.0)):
             result = (
                 await asyncio.gather(
                     c.wm_riven_auctions("late", sorts=("price_asc",), retries=0),
@@ -3250,7 +3251,7 @@ async def t_wm_auction_cooldown():
     tasks = []
     try:
         with (
-            patch("core.api_client.time", SimpleNamespace(monotonic=lambda: 100.0)),
+            market_clock(SimpleNamespace(monotonic=lambda: 100.0)),
             patch("core.api_client.asyncio.sleep", queued_sleep),
         ):
             tasks.append(
@@ -3281,7 +3282,6 @@ async def t_wm_auction_cooldown():
 async def t_wm_bounded_gate():
     """从公开请求入口验证额度和槽的超时、取消、关闭及归还。"""
     from types import SimpleNamespace
-    from core import api_client
     from unittest.mock import patch
     from test_messaging import deadline_after
 
@@ -3330,7 +3330,7 @@ async def t_wm_bounded_gate():
 
     local = SimpleNamespace(**(vars(asyncio) | {"sleep": wait_quota}))
     try:
-        with patch.object(api_client, "time", clock), patch.object(api_client, "asyncio", local):
+        with market_clock(clock, local):
             for action in ("timeout", "cancel", "close"):
                 result = await exercise(
                     c.wm_riven_auctions(action, sorts=("price_asc",), retries=0, timeout=0.25),
@@ -3375,8 +3375,7 @@ async def t_wm_bounded_gate():
         )
         with (
             patch.object(c._wm_slots, "acquire", acquire_slot),
-            patch.object(api_client, "asyncio", local),
-            patch.object(api_client, "time", clock),
+            market_clock(clock, local),
         ):
             for action in ("timeout", "cancel", "close"):
                 result = await exercise(c.wm_orders(action, "pc"), action)
@@ -3707,9 +3706,8 @@ async def t_data_source_probe():
         calls.clear()
         with (
             patch.object(c, "_http", source_http),
-            patch.object(
-                api_client,
-                "public_url_transport",
+            patch(
+                "core.sources.http.public_url_transport",
                 side_effect=lambda *_: httpx.MockTransport(public_fixture),
             ),
         ):
@@ -4199,7 +4197,10 @@ async def t_weekly_fallback_and_completion_clock():
         with (
             TemporaryDirectory() as folder,
             patch.object(paths, "_RUN", Path(folder)),
-            patch.object(api, "time", SimpleNamespace(time=time.time, monotonic=clock.monotonic)),
+            patch(
+                "core.sources.riven_reports.time",
+                SimpleNamespace(time=time.time, monotonic=clock.monotonic),
+            ),
         ):
             pc = asyncio.create_task(c.de_weekly_rivens("pc", force=True))
             await asyncio.wait_for(entered.wait(), 1)
@@ -4306,7 +4307,7 @@ async def t_rank_snapshot_io():
             seed.write_bytes(b"{}\n")
             assert await c.crawl_wm_ranks() == 1
             await c.de_weekly_rivens()
-            with patch.object(api, "riven_realtime_targets", return_value=["vectis"]):
+            with patch("core.sources.rankings.riven_realtime_targets", return_value=["vectis"]):
                 assert await c.crawl_riven_realtime() == 1
             check("从种子启动紫卡排行时只写运行副本", seed.read_bytes() == b"{}\n")
             assert all(
@@ -4377,7 +4378,7 @@ async def t_rank_checkpoint_recovery():
         with (
             TemporaryDirectory() as folder,
             patch.object(paths, "_RUN", Path(folder)),
-            patch.object(api, "riven_realtime_targets", return_value=["vectis"]),
+            patch("core.sources.rankings.riven_realtime_targets", return_value=["vectis"]),
         ):
             for name, crawl in (
                 (api.RANKS_NAME, c.crawl_wm_ranks),
@@ -4513,7 +4514,7 @@ async def t_de_mirror_history_follows_configuration():
     c._http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     try:
         with patch(
-            "core.api_client.public_url_transport",
+            "core.sources.http.public_url_transport",
             side_effect=lambda *_: httpx.MockTransport(respond),
         ):
             for i in range(6):
@@ -4645,7 +4646,7 @@ async def t_public_source_transport():
     try:
         with (
             patch.object(asyncio.get_running_loop(), "getaddrinfo", dns),
-            patch.object(api_client, "public_url_transport", test_transport),
+            patch("core.sources.http.public_url_transport", test_transport),
             patch.object(riven_sale, "public_url_transport", test_transport),
         ):
             assert await client._de_raw() == {"WorldSeed": 1}
@@ -4818,6 +4819,51 @@ async def t_public_source_transport():
         await tr.aclose()
     check("双栈公网固定传输默认优先 IPv4、403/建连失败回退并保持当前连通协议族", True)
 
+    v4, v6 = "93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"
+    official = api_client.DEFAULT_DE_WORLDSTATE
+    fail_family.update(v4_403=False, v6_403=False)
+
+    def dual_transport(_proxy, **kw):
+        return original_transport("", network_backend=DualBackend(), **kw)
+
+    opted = make_client(de_prefer_ipv6=True)
+    other = make_client()
+    malformed = make_client(de_prefer_ipv6="false")
+    try:
+        with (
+            patch.object(asyncio.get_running_loop(), "getaddrinfo", dual_dns),
+            patch("core.sources.http.public_url_transport", dual_transport),
+        ):
+            dual_attempts.clear()
+            # 真实取数和面板探测分别新建传输，不依赖连接池中的上次成功记录。
+            assert (await opted._de_raw())["WorldSeed"] == 2
+            probe = await opted.probe_data_source("worldstate")
+            assert probe["attempts"][0]["ip_families"] == [6]
+            assert dual_attempts == [v6, v6]
+            await other._de_raw()
+            await malformed._de_raw()
+            assert dual_attempts == [v6, v6, v4, v4]
+            dual_attempts.clear()
+            async with opted._public_source_client() as hc:
+                for url in (
+                    official,
+                    official + ".bak",
+                    "https://mirror.example/cdn/worldState.php",
+                ):
+                    await hc.get(url)
+            assert dual_attempts == [v6, v4, v4]
+            for fault in ("v6", "v6_403"):
+                dual_attempts.clear()
+                fail_family[fault] = True
+                probe = await opted.probe_data_source("worldstate")
+                fail_family[fault] = False
+                assert probe["ok"] and probe["attempts"][0]["ip_families"] == [6, 4]
+                await opted.probe_data_source("worldstate")
+                assert dual_attempts == [v6, v4, v6]
+    finally:
+        await asyncio.gather(opted.close(), other.close(), malformed.close())
+    check("DE 官方直连独立优先 IPv6，保留故障回退，其他实例与镜像不受影响", True)
+
 
 async def t_builtin_public_hops():
     from unittest.mock import patch
@@ -4843,7 +4889,7 @@ async def t_builtin_public_hops():
     with (
         patch.object(asyncio.get_running_loop(), "getaddrinfo", dns),
         patch.object(httpcore.AsyncConnectionPool, "handle_async_request", exchange),
-        patch.object(api, "public_url_transport", side_effect=lambda proxy: original("")),
+        patch("core.sources.http.public_url_transport", side_effect=lambda proxy: original("")),
     ):
         try:
             url = "https://source.example/first"
@@ -4942,8 +4988,6 @@ async def t_bounded_json_response():
 
     import anyio
 
-    from core import api_client
-
     class Body(httpx.AsyncByteStream):
         def __init__(self, blocks):
             self.blocks = blocks
@@ -5002,7 +5046,7 @@ async def t_bounded_json_response():
     await client._http.aclose()
     client._http = httpx.AsyncClient(transport=httpx.MockTransport(respond), follow_redirects=True)
     try:
-        with patch.object(api_client, "_MAX_JSON_RESPONSE_BYTES", 10):
+        with patch("core.sources.http._MAX_JSON_RESPONSE_BYTES", 10):
             for path in ("stream", "length", "encoding"):
                 result = await asyncio.gather(
                     client._fetch_json(f"https://source.example/{path}", ttl=0),
@@ -5020,7 +5064,7 @@ async def t_bounded_json_response():
         assert all(body.closed for body in (too_large, promised, encoded, redirect, good))
         client.de_worldstate_url = "https://fixture.example/drip"
         client.allow_private_urls = True
-        with patch.object(api_client, "anyio", SimpleNamespace(fail_after=observe_deadline)):
+        with patch("core.sources.http.anyio", SimpleNamespace(fail_after=observe_deadline)):
             result = await asyncio.wait_for(
                 asyncio.gather(
                     client._fetch_json(client.de_worldstate_url, ttl=0, timeout=8, retries=0),
@@ -5038,8 +5082,6 @@ async def t_bounded_json_response():
 async def t_public_source_shutdown():
     from unittest.mock import AsyncMock, patch
 
-    from core import api_client
-
     entered, stopped = asyncio.Event(), asyncio.Event()
     client = make_client(de_worldstate_url="https://mirror.example/state", proxy=None)
 
@@ -5050,7 +5092,7 @@ async def t_public_source_shutdown():
         finally:
             stopped.set()
 
-    with patch.object(api_client, "resolve_public_url", pending_dns):
+    with patch("core.sources.network.resolve_public_url", pending_dns):
         request = asyncio.create_task(client._de_raw())
         await asyncio.wait_for(entered.wait(), 1)
         await asyncio.wait_for(client.close(), 1)
@@ -5069,7 +5111,7 @@ async def t_public_source_shutdown():
 
     transport = httpx.MockTransport(late_response)
     transport.aclose = AsyncMock()
-    with patch.object(api_client, "public_url_transport", return_value=transport):
+    with patch("core.sources.http.public_url_transport", return_value=transport):
         request = asyncio.create_task(client._de_raw())
         await asyncio.wait_for(entered.wait(), 1)
         await asyncio.wait_for(client.close(), 1)
@@ -5087,7 +5129,7 @@ async def t_httpx_request_log_isolation():
     from unittest import TestCase
     from unittest.mock import patch
 
-    from core import api_client, riven_sale
+    from core import riven_sale
     from core.logging_compat import suppress_httpx_request_log
 
     public = "https://mirror.example/state?signature=SIGNED_PUBLIC_FIXTURE"
@@ -5141,9 +5183,8 @@ async def t_httpx_request_log_isolation():
 
         try:
             with (
-                patch.object(
-                    api_client,
-                    "public_url_transport",
+                patch(
+                    "core.sources.http.public_url_transport",
                     side_effect=lambda *_: httpx.MockTransport(respond),
                 ),
                 TestCase().assertLogs("httpx", level="INFO") as records,

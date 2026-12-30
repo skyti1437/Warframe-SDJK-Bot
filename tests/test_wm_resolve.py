@@ -200,26 +200,34 @@ check(
 check("错映射「AMP」已删（原指向 Octavia）", "AMP" not in WM, f"实际指向 {WM.get('AMP')}")
 
 # ---------------------------------------------------------------------------
-# 5. 源码级：官方名必须排在别名词典之前
+# 5. 用真实冲突验证优先级，避免把注释或模块位置当成行为。
 # ---------------------------------------------------------------------------
-src = (ROOT / "core" / "api_client.py").read_text(encoding="utf-8")
-i_official = src.index("match_official_name(query, items)")
-i_alias = src.index("# 别名词典**精确**键")
-check("★ 官方名匹配位于别名词典之前", i_official < i_alias, f"{i_official} vs {i_alias}")
-check(
-    "别名词典模糊已降级（_alias_fuzzy 调用在归一化之后）",
-    src.index("match_wm_normalized(query, items)") < src.index("self._alias_fuzzy(query)"),
-)
-check(
-    "_aliases 访问都有 getattr 兜底（测试用 __new__ 造实例时不炸）",
-    src.count('getattr(self, "_aliases", None)') >= 2,
-)
-
-# ★ 2026-11-10：族名后置写法（中文 wiki 常见「收割赋能」「侵染近战」）→ 官方「族·名」，只认精确命中
 import asyncio  # noqa: E402
+from unittest.mock import AsyncMock, Mock  # noqa: E402
+from core.api_client import WarframeClient as _WC  # noqa: E402
+
+
+async def lookup_priority():
+    client = _WC.__new__(_WC)
+    client.wm_items = AsyncMock(return_value=FAKE)
+    client._alias_fuzzy = Mock(return_value=FAKE[-1])
+    # 旧调用方可能在别名载入前开始解析。此时仍可命中官方名称。
+    plain = await client.resolve_wm_item("压 迫 点")
+    check("未初始化别名时归一化仍有效", plain == FAKE[0], str(plain))
+    check("模糊别名不得抢在归一化前面", not client._alias_fuzzy.called)
+    client._aliases = {"wm_items": {"压迫点": "serration", "词典专用键": "serration"}}
+    exact = await client.resolve_wm_item("压迫点")
+    alias = await client.resolve_wm_item("词典专用键")
+    check("官方名优先于冲突的精确别名", exact == FAKE[0], str(exact))
+    check("官方名未命中时保留精确别名", alias == FAKE[-1], str(alias))
+    client._alias_fuzzy.assert_not_called()
+
+
+asyncio.run(lookup_priority())
+
+# 族名后置写法只认精确命中。
 
 from core import matching as _mt  # noqa: E402
-from core.api_client import WarframeClient as _WC  # noqa: E402
 
 _fam_items = [
     {"zh": "赋能·收割", "en": "Arcane Reaper", "url_name": "arcane_reaper"},

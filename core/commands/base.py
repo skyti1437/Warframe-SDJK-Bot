@@ -16,7 +16,7 @@ from ..logging_compat import logger
 from ..ui_messages import ui
 
 if TYPE_CHECKING:
-    from ..render import CardPage, CardSemantics
+    from ..card_document import CardPage, CardSemantics, DisplayRows
 
 # 插件根目录（= main.py 所在目录）。commands 域方法体逐字迁自 main.py，其中
 # `PLUGIN_DIR / "core" / "data" / ...` 等引用名保持不变；本常量与
@@ -55,6 +55,13 @@ class Reply:
     riven_splice: Optional[dict] = None  # 紫卡融合预测契约；展示层按 schema_version 读取
     semantic: CardSemantics | None = None
     page_position: tuple[int, int] | None = None  # 指令翻页（从 1 开始）
+    rotation_status: str = ""  # 本次轮换查询的实际读取结果
+
+    display_rows: DisplayRows | None = field(default=None, kw_only=True, repr=False)
+
+    def __post_init__(self):
+        if self.display_rows is None:
+            self.display_rows = getattr(self.lines, "display_rows", None)
 
     def card_page(self, index: int = 0) -> CardPage | None:
         page = self.semantic.at(index) if self.semantic else None
@@ -62,7 +69,7 @@ class Reply:
         if position is None:
             return page
         if page is None:
-            from ..render import CardPage
+            from ..card_document import CardPage
 
             return CardPage("", "", "", page_position=position)
         if page.page_position != position:
@@ -118,5 +125,5 @@ def _num(cfg: dict, key: str, default: float, cast=float) -> float:
         validate_numeric_setting(key, value)
         return value
     except (TypeError, ValueError, OverflowError):
-        logger.warning("[sdjk] 配置项 %s=%r 非法，回退默认值 %s", key, raw, default)
+        logger.warning("配置项 %s=%r 非法，回退默认值 %s", key, raw, default)
         return default

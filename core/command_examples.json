@@ -1,0 +1,266 @@
+{
+  "today": [
+    "今日",
+    "today"
+  ],
+  "foundry": [
+    "缺件 电男P",
+    "foundry Volt Prime"
+  ],
+  "mastery": [
+    "精通",
+    "mastery"
+  ],
+  "checklist": [
+    "清单",
+    "checklist"
+  ],
+  "drops": [
+    "掉落 重锤射击",
+    "drops Hammer Shot"
+  ],
+  "wfplan": [
+    "远征 刀哥 4人 6轮 300光体",
+    "wfplan Wisp"
+  ],
+  "help": [
+    "帮助",
+    "wfhelp"
+  ],
+  "status": [
+    "状态",
+    "wfstatus"
+  ],
+  "cetus": [
+    "夜灵",
+    "cetus"
+  ],
+  "timers": [
+    "时效",
+    "timers"
+  ],
+  "bounty": [
+    "赏金 地球",
+    "bounty cetus"
+  ],
+  "fissures": [
+    "裂隙",
+    "fissures"
+  ],
+  "sortie": [
+    "突击",
+    "sortie"
+  ],
+  "archon": [
+    "执刑官",
+    "archon"
+  ],
+  "voidtrader": [
+    "奸商",
+    "baro"
+  ],
+  "dailydeals": [
+    "达沃",
+    "darvo"
+  ],
+  "calendar": [
+    "日历",
+    "calendar"
+  ],
+  "deeparchimedea": [
+    "深层",
+    "deeparchimedea"
+  ],
+  "temporalarchimedea": [
+    "时光",
+    "temporalarchimedea"
+  ],
+  "steelpath": [
+    "钢精",
+    "steelpath"
+  ],
+  "translate": [
+    "翻译 膛线",
+    "translate Serration"
+  ],
+  "slivershop": [
+    "碎银",
+    "slivers"
+  ],
+  "arbitration": [
+    "仲裁 生存",
+    "arbi survival"
+  ],
+  "arbtable": [
+    "仲裁表",
+    "arbtable"
+  ],
+  "alerts": [
+    "警报",
+    "alerts"
+  ],
+  "invasions": [
+    "入侵",
+    "invasions"
+  ],
+  "nightwave": [
+    "电波",
+    "nightwave"
+  ],
+  "news": [
+    "新闻",
+    "news"
+  ],
+  "synthtargets": [
+    "结合目标",
+    "synthesis"
+  ],
+  "construction": [
+    "舰队进度",
+    "construction"
+  ],
+  "voidstorms": [
+    "九重天",
+    "voidstorms"
+  ],
+  "events": [
+    "活动",
+    "events"
+  ],
+  "conclave": [
+    "武形",
+    "conclave"
+  ],
+  "primevault": [
+    "阿耶",
+    "varzia"
+  ],
+  "clanrewards": [
+    "氏族奖励",
+    "clanrewards"
+  ],
+  "flashsales": [
+    "商城折扣",
+    "flashsales"
+  ],
+  "incarnon": [
+    "本周灵化",
+    "incarnon"
+  ],
+  "tenet": [
+    "信条",
+    "tenet"
+  ],
+  "coda": [
+    "终幕",
+    "coda"
+  ],
+  "acrichis": [
+    "言录使",
+    "acrithis"
+  ],
+  "descendia": [
+    "沉沦之地",
+    "descendia"
+  ],
+  "incursions": [
+    "侵袭",
+    "incursions"
+  ],
+  "wiki": [
+    "wiki 膛线",
+    "wiki Serration"
+  ],
+  "valence": [
+    "武器融合 电45 火52",
+    "valence electricity45 heat52"
+  ],
+  "damage": [
+    "伤害 卡拉克",
+    "damage Karak"
+  ],
+  "scan": [
+    "识卡",
+    "scan"
+  ],
+  "scandamage": [
+    "识卡伤害",
+    "scandamage"
+  ],
+  "loadoutrecommend": [
+    "配卡推荐 凤殁",
+    "loadoutrecommend Phenmor"
+  ],
+  "wm": [
+    "wm 膛线",
+    "wm Serration"
+  ],
+  "wr": [
+    "wr 绝路",
+    "wr Rubico"
+  ],
+  "rm": [
+    "rm 绝路",
+    "rm Rubico"
+  ],
+  "rank": [
+    "排行 卡",
+    "rank mod"
+  ],
+  "trend": [
+    "趋势 重锤射击",
+    "trend Hammer Shot"
+  ],
+  "openrelic": [
+    "开核桃 前纪",
+    "openrelic meso"
+  ],
+  "xh": [
+    "xh 赤毒海克",
+    "xh Kuva Hek"
+  ],
+  "disposition": [
+    "倾向 绝路Prime",
+    "dispo Rubico Prime"
+  ],
+  "analysis": [
+    "紫卡分析 绝路Prime 暴击225 暴伤178 负变焦36",
+    "rivenanalysis Rubico Prime CriticalChance225 CriticalDamage178 -Zoom36"
+  ],
+  "riventraits": [
+    "词条推荐 凤殁",
+    "riventraits Phenmor"
+  ],
+  "ranges": [
+    "词条范围 绝路Prime 3+1-",
+    "rivenranges Rubico Prime 3+1-"
+  ],
+  "splice": [
+    "紫卡融合 步枪",
+    "splice rifle"
+  ],
+  "relic": [
+    "遗物 前纪 A1",
+    "relic Meso A1"
+  ],
+  "parts": [
+    "部件 Wisp Prime 系统",
+    "parts Wisp Prime Systems Blueprint"
+  ],
+  "farm": [
+    "刷 Gyre Prime",
+    "farm Gyre Prime"
+  ],
+  "ducats": [
+    "金垃圾",
+    "ducats gold"
+  ],
+  "dun": [
+    "蹲 帮助",
+    "subscribe help"
+  ],
+  "natahgasa": [
+    "娜塔喀萨",
+    "natahgasa"
+  ]
+}

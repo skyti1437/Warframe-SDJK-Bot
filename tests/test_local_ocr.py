@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -63,13 +64,48 @@ print(json.dumps({'status':'ok','recognition_state':state,'structured':{'weapon'
 def alive(pid):
     try:
         os.kill(pid, 0)
-        # Linux 未被 init 收割的僵尸已不持有模型或内存，不算运行进程。
-        path = Path(f"/proc/{pid}/stat")
-        if path.exists() and path.read_text().split()[2] == "Z":
-            return False
+        if sys.platform.startswith("linux"):
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+            except FileNotFoundError:
+                # 子进程可能刚退出。再次确认，避免在无 procfs 时误判活进程已回收。
+                os.kill(pid, 0)
+            else:
+                # 进程名允许含空格和右括号。僵尸已退出，无需等待 init 收割。
+                return stat.rsplit(") ", 1)[1].split()[0] != "Z"
         return True
     except ProcessLookupError:
         return False
+
+
+class ProcessProbeTests(unittest.TestCase):
+    def test_exit_between_probe_and_stat_read(self):
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(os, "kill", side_effect=[None, ProcessLookupError()]) as probe,
+            patch.object(Path, "read_text", side_effect=FileNotFoundError),
+        ):
+            self.assertFalse(alive(23))
+            self.assertEqual(probe.call_count, 2)
+
+    def test_missing_procfs_does_not_hide_a_live_child(self):
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(os, "kill") as probe,
+            patch.object(Path, "read_text", side_effect=FileNotFoundError),
+        ):
+            self.assertTrue(alive(23))
+            self.assertEqual(probe.call_count, 2)
+
+    def test_state_follows_the_complete_process_name(self):
+        for state in ("Z", "S"):
+            with (
+                self.subTest(state=state),
+                patch.object(sys, "platform", "linux"),
+                patch.object(os, "kill"),
+                patch.object(Path, "read_text", return_value=f"23 (stub ) worker) {state} 1"),
+            ):
+                self.assertEqual(alive(23), state != "Z")
 
 
 class ConfigTests(unittest.IsolatedAsyncioTestCase):
@@ -210,14 +246,24 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((await task)["check_persisted"])
         self.assertIsNone(self.manager.status()["check_ok"])
 
-    async def test_metadata_check_missing_hash_version_and_no_model_import(self):
-        probe = self.root / "probe"
+    def metadata_probe(self, name, source):
+        # 内核按空格截断 shebang 中的解释器路径。用 exec 保留被测进程的 PID 和信号语义。
+        probe = self.root / name
+        probe.with_suffix(".py").write_text(source, encoding="utf-8")
         probe.write_text(
-            f"#!{sys.executable}\nimport sys,json\nfrom pathlib import Path\n"
-            f"Path({str(self.root / 'probe_code')!r}).write_text(sys.argv[-1])\n"
-            "print(json.dumps({'python':[3,12,1],'versions':{'rapidocr':'3.10.0','onnxruntime':'1.31.1'}}))\n"
+            f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -B "$0.py" "$@"\n',
+            encoding="utf-8",
         )
         probe.chmod(0o700)
+        return probe
+
+    async def test_metadata_check_missing_hash_version_and_no_model_import(self):
+        probe = self.metadata_probe(
+            "metadata probe",
+            "import sys,json\nfrom pathlib import Path\n"
+            f"Path({str(self.root / 'probe_code')!r}).write_text(sys.argv[-1])\n"
+            "print(json.dumps({'python':[3,12,1],'versions':{'rapidocr':'3.10.0','onnxruntime':'1.31.1'}}))\n",
+        )
         payload = {**self.payload, "python": str(probe)}
         await self.manager.save(payload)
         result = await self.manager.check("rapidocr", str(probe), str(self.models))
@@ -237,7 +283,8 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             result = await self.manager.check("rapidocr", str(probe), str(self.models))
             self.assertFalse(result["ok"])
             self.assertIn("SHA-256", result["message"])
-        probe.write_text(probe.read_text().replace("'3.10.0'", "'0.0.0'"))
+        script = probe.with_suffix(".py")
+        script.write_text(script.read_text().replace("'3.10.0'", "'0.0.0'"))
         result = await self.manager.check("rapidocr", str(probe), str(self.models))
         self.assertIn("依赖版本", result["message"])
 
@@ -638,6 +685,16 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(alive(await self.wait_pid()))
                 self.assertFalse(self.manager.status()["busy"])
 
+    async def test_pipe_close_failure_is_collected_after_process_exit(self):
+        from unittest.mock import AsyncMock, MagicMock
+
+        process = MagicMock()
+        process.wait = AsyncMock(return_value=0)
+        process.stdin.wait_closed = AsyncMock(side_effect=BrokenPipeError)
+        with patch.object(ocr, "_terminate"):
+            await self.manager._finish_process(process)
+        process.stdin.wait_closed.assert_awaited_once()
+
     async def test_stop_reaps_group_when_leader_exits_before_inherited_pipes_close(self):
         await self.ready()
         (self.models / "mode").write_text("orphaned-pipe")
@@ -683,16 +740,15 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(task, 10)
 
     async def test_check_timeout_and_cancel_reap_metadata_process(self):
-        probe = self.root / "slow-python"
         pid_path = self.root / "metadata-pid"
-        probe.write_text(
-            f"#!{sys.executable}\nimport os,time,signal\nfrom pathlib import Path\n"
+        probe = self.metadata_probe(
+            "slow-python",
+            "import os,time,signal\nfrom pathlib import Path\n"
             "signal.signal(signal.SIGTERM,signal.SIG_IGN)\n"
             f"p=Path({str(pid_path)!r}); tmp=p.with_suffix('.ready')\n"
             "tmp.write_text(str(os.getpid())); os.replace(tmp,p)\n"
-            "time.sleep(30)\n"
+            "time.sleep(30)\n",
         )
-        probe.chmod(0o700)
         await self.manager.save({**self.payload, "python": str(probe)})
         real_wait = asyncio.wait
         real_wait_for = asyncio.wait_for
@@ -791,13 +847,10 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.manager._check_cancelled)
 
     def slow_metadata_probe(self):
-        probe = self.root / "spawn-slow-python"
-        probe.write_text(
-            f"#!{sys.executable}\nimport time,signal\n"
-            "signal.signal(signal.SIGTERM,signal.SIG_IGN)\ntime.sleep(30)\n"
+        return self.metadata_probe(
+            "spawn-slow-python",
+            "import time,signal\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\ntime.sleep(30)\n",
         )
-        probe.chmod(0o700)
-        return probe
 
     async def test_metadata_spawn_cancel_still_waits_for_handle_and_reaps(self):
         probe = self.slow_metadata_probe()
@@ -822,11 +875,13 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             patch.object(self.manager, "_finish_check", new=finishing),
         ):
             task = asyncio.create_task(self.manager.check("rapidocr", str(probe), str(self.models)))
-            await spawned.wait()
-            task.cancel()
-            await cleanup.wait()
-            task.cancel()
-            release.set()
+            try:
+                await asyncio.wait_for(spawned.wait(), 10)
+                task.cancel()
+                await asyncio.wait_for(cleanup.wait(), 10)
+                task.cancel()
+            finally:
+                release.set()
             with self.assertRaises(asyncio.CancelledError):
                 await task
         self.assertEqual(len(processes), 1)
@@ -859,11 +914,13 @@ class ConfigTests(unittest.IsolatedAsyncioTestCase):
             checking = asyncio.create_task(
                 self.manager.check("rapidocr", str(probe), str(self.models))
             )
-            await spawned.wait()
-            closing = asyncio.create_task(self.manager.close())
-            await cancelling.wait()
-            self.assertFalse(closing.done())
-            release.set()
+            try:
+                await asyncio.wait_for(spawned.wait(), 10)
+                closing = asyncio.create_task(self.manager.close())
+                await asyncio.wait_for(cancelling.wait(), 10)
+                self.assertFalse(closing.done())
+            finally:
+                release.set()
             await closing
             with self.assertRaises(asyncio.CancelledError):
                 await checking

@@ -1253,8 +1253,9 @@ class AssetPackTests(unittest.IsolatedAsyncioTestCase):
             transport=lambda _: api_client.font_url_transport(proxy="", network_backend=Backend())
         )
         with (
-            patch.object(
-                api_client, "resolve_public_url", new=AsyncMock(return_value=("", ("8.8.8.8",)))
+            patch(
+                "core.sources.network.resolve_public_url",
+                new=AsyncMock(return_value=("", ("8.8.8.8",))),
             ),
             self.assertLogs("httpcore", level="DEBUG") as core_records,
             self.assertLogs("httpx", level="DEBUG") as client_records,
@@ -1539,7 +1540,6 @@ class AssetPackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(f.calls[-1], target)
 
     async def test_official_proxy_connect_and_tls_use_original_domains(self):
-        from core import api_client
 
         f = self.f
         f.add(self.one)
@@ -1601,7 +1601,7 @@ class AssetPackTests(unittest.IsolatedAsyncioTestCase):
                 manager = f.make_manager(transport=None)
                 with (
                     patch.object(httpcore.AnyIOBackend, "connect_tcp", connect),
-                    patch.object(api_client, "resolve_public_url", new_callable=AsyncMock) as dns,
+                    patch("core.sources.network.resolve_public_url", new_callable=AsyncMock) as dns,
                     self.assertLogs("httpcore", level="DEBUG") as core_logs,
                     (
                         self.assertNoLogs("httpx", level="DEBUG")
@@ -1634,7 +1634,6 @@ class AssetPackTests(unittest.IsolatedAsyncioTestCase):
                     )
 
     async def test_official_fake_ip_and_wrong_proxy_do_not_connect_to_target(self):
-        from core import api_client
 
         f = self.f
         f.add(self.one)
@@ -1652,7 +1651,7 @@ class AssetPackTests(unittest.IsolatedAsyncioTestCase):
 
         f.settings["proxy"] = "ftp://user:proxy-secret@127.0.0.1:7897"
         manager = f.make_manager(transport=None)
-        with patch.object(api_client, "resolve_public_url", new_callable=AsyncMock) as dns:
+        with patch("core.sources.network.resolve_public_url", new_callable=AsyncMock) as dns:
             response = await manager.install_pack(PACK)
         self.assertEqual(response["error"], "network_error")
         self.assertNotIn("proxy-secret", repr(response))

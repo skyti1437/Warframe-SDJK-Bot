@@ -27,7 +27,7 @@ from ..parser import (
     tc_filter,
     tc_filter_tokens,
 )
-from ..render import CARD_DEFAULT_THEME, CardPage, CardSemantics
+from ..card_document import CardPage, CardSemantics, DisplayRows
 from .base import Reply, err_card
 
 
@@ -103,7 +103,7 @@ def _relic_tier_en() -> dict:
     """
     # TIER_CN 走**模块级**导入（顶部 try 双分支）—— 2026-09-26 修：
     #   原先这里是函数内裸 `from core.parser import TIER_CN`，服务器以包成员加载
-    #   （`data.plugins.astrbot_plugin_warframe_sdjkbot.main`）时 `core` 不可解析 ⇒
+    #   （`data.plugins.<plugin>.main`）时 `core` 不可解析 ⇒
     #   遗物全套指令（出库/入库/列表/单查）直接 `No module named 'core'`。
     return {k: v.lower() for k, v in TIER_CN.items() if not k.isascii()}
 
@@ -224,7 +224,7 @@ class RelicCommands:
                     unidentified += 1
             return _VarziaRelicKeys(keys, unidentified)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[sdjk] 阿耶商店库存待确认：%s", type(exc).__name__)
+            logger.warning("阿耶商店库存待确认：%s", type(exc).__name__)
             return None
 
     async def _h_relic(self, parsed, event, platform) -> Reply:
@@ -698,6 +698,8 @@ class RelicCommands:
         S = "　"
         lines = []
 
+        display = DisplayRows("openrelic")
+
         def _row_line(r: dict) -> str:
             tag = f"[{r['tier_cn']}]"
             mtype = r["type"] if r["type"] and r["type"] != "?" else ""
@@ -710,9 +712,22 @@ class RelicCommands:
                 )
                 if x
             )
-            return f"· {tag}{S}{mtype}{S}{r['node']}{S}{r['faction']}{S}{marks}{S}" + fmt._left(
-                fmt.countdown(r["expiry"])
+            remaining = fmt._left(fmt.countdown(r["expiry"]))
+            section = ui("relic_open.storms" if r["storm"] else "relic_open.list").removeprefix(
+                "◆ "
             )
+            display.items.append(
+                dict(
+                    section=section,
+                    era=r["tier_cn"],
+                    mission=mtype,
+                    node=r["node"],
+                    faction=r["faction"],
+                    tags=marks,
+                    remaining=remaining,
+                )
+            )
+            return f"· {tag}{S}{mtype}{S}{r['node']}{S}{r['faction']}{S}{marks}{S}" + remaining
 
         if chunk:
             # ★ 2026-10-11 第二步改版：单张对齐表「纪元　类型　节点　派系　标记　剩余」，与裂隙卡同形；
@@ -746,6 +761,7 @@ class RelicCommands:
                 ui("relic_open.columns"),
                 *(_row_line(r) for r in storm_shown),
             ]
+        end = len(lines)
         if not lines:
             lines = [ui("relic_open.empty")]
         if ground_shown or not storm_shown:
@@ -769,7 +785,9 @@ class RelicCommands:
         title = ui("relic_open.title", count=total)
         if flt:
             title += ui("relic_open.filter", filters=flt)
-        return Reply(title, lines, footer=fmt.fmt_platform_footer(platform))
+        return Reply(
+            title, display.with_context(lines, 2, end), footer=fmt.fmt_platform_footer(platform)
+        )
 
     async def _h_farm(self, parsed, event, platform) -> Reply:
         """刷取规划：Prime 物品 → 各部件的遗物 → 最少开哪几把 → 遗物去哪刷 → 现在能开的裂隙。"""
@@ -836,7 +854,7 @@ class RelicCommands:
             try:
                 fissures = await self.client.fissures(platform)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[sdjk] 刷取规划取裂隙失败，本次不列裂隙：%s", type(exc).__name__)
+                logger.warning("刷取规划取裂隙失败，本次不列裂隙：%s", type(exc).__name__)
                 fissures, fissure_error = [], True
             now = datetime.now(timezone.utc)
             for f in fissures or []:
@@ -858,7 +876,7 @@ class RelicCommands:
                         "expiry": f.get("expiry", ""),
                     }
                 )
-        semantic = CardPage("farm", "farming", CARD_DEFAULT_THEME)
+        semantic = CardPage("farm", "farming", "")
         title, lines = fmt.fmt_farm_plan(
             _item_en(base),
             plan,

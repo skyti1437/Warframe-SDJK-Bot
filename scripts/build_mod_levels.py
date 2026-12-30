@@ -8,7 +8,10 @@ Module:Mods/data 用于按 InternalName 定位；PEP 513105d（MIT）
 用于核验资产身份。没有 wiki 单页明确精确值时采用 DE 显示值，不插值。
 names 是历史识别名表，只移除三项专精节点，不宣称重新核验。
 
-    python scripts/build_mod_levels.py --official DIR --pep DIR --wiki DIR [--check]
+    python scripts/build_mod_levels.py --official DIR --pep DIR --wiki DIR [--legacy FILE] [--check]
+
+先重建并核对原 439 张兼容表，再解析 45.0.2 的 367 档记录。--legacy 可指定升级前
+的独立兼容表。重建时会先移除后来增加的 23 张和改版 40 张的原有数值。
 
 产物自身保存需要兼容的旧字段，不另存整份旧数据库；每次从本轮实际重建路径重新
 计算 _legacy_fields，并沿用旧字段的历史出处，重复生成不会将历史值洗成已验证值。
@@ -27,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _lua_table import loads  # noqa: E402
+import _mod_sync_4502 as update  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "core/data/mods_stats.json"
@@ -253,6 +257,12 @@ def match(old: dict, wiki: dict, by_path: dict, by_name: dict) -> tuple | None:
 
 
 def build(official: Path, pep_dir: Path, wiki_dir: Path, old: dict) -> dict:
+    snapshot = update.inputs()
+    base = build_base(official, pep_dir, wiki_dir, update.prepare(old, snapshot))
+    return update.levels(base, snapshot)
+
+
+def build_base(official: Path, pep_dir: Path, wiki_dir: Path, old: dict) -> dict:
     op = official / "ExportUpgrades_en.json" if official.is_dir() else official
     official_data = json.loads(op.read_text(encoding="utf-8"))
     pep = json.loads((pep_dir / "ExportUpgrades.json").read_text(encoding="utf-8"))
@@ -482,12 +492,18 @@ def build(official: Path, pep_dir: Path, wiki_dir: Path, old: dict) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--legacy", type=Path, help="439 张兼容表或已升级的 462 张表")
     ap.add_argument("--official", type=Path, required=True)
     ap.add_argument("--pep", type=Path, required=True)
     ap.add_argument("--wiki", type=Path, required=True)
     ap.add_argument("--check", action="store_true", help="只比对，不写盘；不同则退出 1")
     args = ap.parse_args()
-    data = build(args.official, args.pep, args.wiki, json.loads(OUT.read_text(encoding="utf-8")))
+    data = build(
+        args.official,
+        args.pep,
+        args.wiki,
+        json.loads((args.legacy or OUT).read_text(encoding="utf-8")),
+    )
     text = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
     if args.check:
         same = OUT.read_bytes() == text.encode("utf-8")

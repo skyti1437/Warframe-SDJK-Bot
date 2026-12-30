@@ -251,9 +251,7 @@ def weapon_class(riven_type: str = "", group: str = "") -> Optional[str]:
     #   但记一条 INFO 日志留痕，并由调用方在卡面注明「按步枪基值估算」
     #   （判据见 class_estimated()）—— 此前是彻底静默的，13 把变体/形态条目
     #   就这么被按步枪列算了很久（详见 2026-10-19 的回执）。
-    logger.info(
-        "[sdjk] 紫卡基值列推不出类别（group=%r riven_type=%r）⇒ 按步枪列估算", group, riven_type
-    )
+    logger.info("紫卡基值列推不出类别（group=%r riven_type=%r）⇒ 按步枪列估算", group, riven_type)
     return "rifle"
 
 

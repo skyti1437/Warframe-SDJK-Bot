@@ -428,6 +428,118 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
                 state = await self.action(lc.CALCULATE, state=cancelled, slots=self.edited)
             run.cancel.assert_awaited_once()
 
+    async def test_explanation_admission_deadlines_keep_pair_and_allow_retry(self):
+        state = await self.action(lc.CALCULATE, slots=self.edited)
+        ctx = self.host.context
+        blocked = asyncio.Event()
+        with (
+            patch.dict(
+                sys.modules, {"astrbot.api.agents": SimpleNamespace(PlainInput=SimpleNamespace)}
+            ),
+            patch.object(lc, "CONVERSATION_TIMEOUT", 0.03),
+            patch.object(lc, "SUBMIT_TIMEOUT", 0.03),
+        ):
+
+            async def wait(*args, **kwargs):
+                await blocked.wait()
+
+            with patch.object(ctx.conversation_manager, "get_curr_conversation_id", wait):
+                first = await asyncio.wait_for(self.action(lc.EXPLAIN, state=state), 1)
+            ctx.agent.run_turn.assert_not_awaited()
+            ctx.agent.run_turn.side_effect = wait
+            second = await asyncio.wait_for(self.action(lc.EXPLAIN, state=first), 1)
+            for attempt in (first, second):
+                self.assertIn("超时", attempt["status"])
+                self.assertEqual(attempt["comparison"], state["comparison"])
+                self.assertFalse(attempt["cancellable"] or attempt["explained"])
+            ctx.agent.run_turn.side_effect = None
+            ctx.agent.run_turn.return_value = SimpleNamespace(
+                result=AsyncMock(side_effect=blocked.wait), cancel=AsyncMock()
+            )
+            again = await self.action(lc.EXPLAIN, state=second)
+            self.assertTrue(again["cancellable"])
+            self.assertEqual(ctx.agent.run_turn.await_count, 2)
+            await self.action(lc.CANCEL, state=again)
+            self.assertFalse(lc._actions(self.host).busy)
+
+    async def test_execution_deadline_stops_real_turn_and_ignores_duplicate(self):
+        state = await self.action(lc.CALCULATE, slots=self.edited)
+        stop, running = asyncio.Event(), asyncio.Event()
+        run = SimpleNamespace(
+            result=AsyncMock(side_effect=running.wait), cancel=AsyncMock(side_effect=stop.set)
+        )
+        agent = self.host.context.agent
+        agent.run_turn.return_value = run
+        with (
+            patch.dict(
+                sys.modules, {"astrbot.api.agents": SimpleNamespace(PlainInput=SimpleNamespace)}
+            ),
+            patch.object(lc, "EXPLANATION_TIMEOUT", 0.03),
+        ):
+            opened = await self.action(lc.EXPLAIN, state=state)
+            _, watcher = next(iter(lc._actions(self.host).runs.values()))
+            await asyncio.wait_for(stop.wait(), 1)
+            await asyncio.wait_for(watcher, 1)
+            late = await self.action(lc.CANCEL, state=opened)
+            self.assertIn("超时", late["status"])
+            self.assertFalse(late["cancellable"])
+            self.assertEqual(late["comparison"], state["comparison"])
+            retry = await self.action(lc.EXPLAIN, state=state)
+            self.assertIn("超时", retry["status"])
+            agent.run_turn.assert_awaited_once()
+            run.cancel.assert_awaited_once()
+            self.assertFalse(lc._actions(self.host).stopping)
+
+    async def test_cancel_timeout_keeps_button_until_a_confirmed_stop(self):
+        state = await self.action(lc.CALCULATE, slots=self.edited)
+        block = asyncio.Event()
+        run = SimpleNamespace(
+            result=AsyncMock(side_effect=block.wait), cancel=AsyncMock(side_effect=block.wait)
+        )
+        self.host.context.agent.run_turn.return_value = run
+        with (
+            patch.dict(
+                sys.modules, {"astrbot.api.agents": SimpleNamespace(PlainInput=SimpleNamespace)}
+            ),
+            patch.object(lc, "CANCEL_TIMEOUT", 0.03),
+        ):
+            opened = await self.action(lc.EXPLAIN, state=state)
+            retry = await asyncio.wait_for(self.action(lc.CANCEL, state=opened), 1)
+            self.assertTrue(retry["cancellable"])
+            self.assertIn("未获确认", retry["status"])
+            run.cancel.side_effect = block.set
+            done = await self.action(lc.CANCEL, state=retry)
+            self.assertFalse(done["cancellable"])
+            self.assertEqual(run.cancel.await_count, 2)
+            self.assertFalse(lc._actions(self.host).runs)
+
+    async def test_cancel_and_shutdown_share_one_request(self):
+        state = await self.action(lc.CALCULATE, slots=self.edited)
+        entered, done = asyncio.Event(), asyncio.Event()
+
+        async def stop():
+            entered.set()
+            await done.wait()
+
+        run = SimpleNamespace(
+            result=AsyncMock(side_effect=done.wait), cancel=AsyncMock(side_effect=stop)
+        )
+        self.host.context.agent.run_turn.return_value = run
+        with patch.dict(
+            sys.modules, {"astrbot.api.agents": SimpleNamespace(PlainInput=SimpleNamespace)}
+        ):
+            opened = await self.action(lc.EXPLAIN, state=state)
+        click = asyncio.create_task(self.action(lc.CANCEL, state=opened))
+        await asyncio.wait_for(entered.wait(), 1)
+        shutdown = asyncio.create_task(lc.close_compare(self.host))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        done.set()
+        await asyncio.wait_for(asyncio.gather(shutdown, click), 1)
+        run.cancel.assert_awaited_once()
+        actions = lc._actions(self.host)
+        self.assertFalse(actions.busy or actions.runs or actions.stopping)
+
     async def test_model_offline_and_dialog_switch_keep_numbers(self):
         state = await self.action(lc.CALCULATE, slots=self.edited)
         with patch.dict(
@@ -468,7 +580,8 @@ class Element {
   }
 }
 const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element('div')]));
-const document = {getElementById: id => elements[id], createElement: tag => new Element(tag)};
+const document = {getElementById: id => elements[id], createElement: tag => new Element(tag),
+  body:new Element("body"),documentElement:{lang:"zh-CN",style:{}, toggleAttribute(){}},addEventListener(){}};
 let onContext, onSnapshot, unload, stops = 0, pending, calls = [];
 const a = {slot: 0, path: '/A', rank: 2};
 const pair = {metrics: Object.fromEntries(['windowDps','perShot','totalWindowDamage'].map(
@@ -479,11 +592,12 @@ const snap = (id, revision, changes = {}) => ({id, revision, data: {
   request: {mods: [a], level: 100, headshotChance: 0, windowSeconds: 5},
   pending: [], warningsA: [], explained: false, cancellable: false, initial: {windowDps: 0}, comparison: null, status: '', ...changes
 }});
+const initialView = snap('one', 1);
 const sdk = {
-  ready: async () => ({view: snap('one', 1)}),
+  ready: async () => ({view: initialView}),
   onContext: fn => { onContext = fn; return () => stops++; },
   view: {
-    subscribe: fn => { onSnapshot = fn; fn(snap('one', 1)); return () => stops++; },
+    subscribe: fn => { onSnapshot = fn; fn(initialView); return () => stops++; },
     action: (name, data) => {
       calls.push([name, JSON.parse(JSON.stringify(data))]);
       return new Promise((resolve,reject) => pending = {resolve,reject});
@@ -493,7 +607,8 @@ const sdk = {
 const window = {AstrBotPluginView: sdk, addEventListener: (_, fn) => unload = fn};
 const next = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
-  await vm.runInNewContext(script, {window, document, Option: class extends Element {
+  await vm.runInNewContext(script, {window, document, performance, matchMedia:()=>({matches:true}),
+    setTimeout,clearTimeout,setInterval,clearInterval, Option: class extends Element {
     constructor(label, value) { super('option'); this.textContent = label; this.value = value; }
   }});
   assert.equal(calls.length, 0);
@@ -509,10 +624,16 @@ const next = () => new Promise(resolve => setImmediate(resolve));
   select.value = ''; select.onchange();
   assert.equal(sibling(other).disabled, false);
   select.value = '/B'; select.onchange(); rank.value = '1'; rank.oninput();
+  const original = initialView.data.catalog['/B'];
+  delete initialView.data.catalog['/B'];
+  elements.calculate.onclick();
+  assert.equal(calls.length, 0);
+  assert.match(elements.status.textContent, /目录范围/);
+  initialView.data.catalog['/B'] = original;
   const old = elements.calculate.onclick();
   const waiting = pending;
   assert.equal(elements.calculate.disabled, true);
-  assert.deepEqual(calls[0], ['astrbot_plugin_warframe_sdjkbot:loadout_compare', {revision: 1, slots: [{slot:0,path:'/B',rank:1}]}]);
+  assert.deepEqual(calls[0], [process.argv[2] + ':loadout_compare', {revision: 1, slots: [{slot:0,path:'/B',rank:1}]}]);
   onSnapshot(snap('one', 2, {comparison: pair, status:'fresh'}));
   assert.equal(elements.numbers.children[0].children[4].textContent, '—');
   assert.equal(elements.numbers.children[0].children[3].textContent, '+10');
@@ -521,13 +642,13 @@ const next = () => new Promise(resolve => setImmediate(resolve));
   onSnapshot(snap('one', 1)); assert.equal(elements.status.textContent, 'fresh');
   assert.equal(elements.explain.disabled, false);
   const explain = elements.explain.onclick();
-  assert.deepEqual(calls[1], ['astrbot_plugin_warframe_sdjkbot:loadout_explain', {revision:2}]);
+  assert.deepEqual(calls[1], [process.argv[2] + ':loadout_explain', {revision:2}]);
   await elements.explain.onclick(); assert.equal(calls.length, 2);
   pending.resolve(); await explain;
   onSnapshot(snap('one', 3, {comparison:pair, explained:true, cancellable:true}));
   assert.equal(elements.cancel.disabled, false);
   const cancel = elements.cancel.onclick();
-  assert.deepEqual(calls[2], ['astrbot_plugin_warframe_sdjkbot:loadout_cancel', {revision:3}]);
+  assert.deepEqual(calls[2], [process.argv[2] + ':loadout_cancel', {revision:3}]);
   onContext({view: snap('two', 1, {status:'current'})});
   onSnapshot(snap('one', 4, {status:'wrong session'}));
   pending.reject(new Error('old error')); await cancel;
@@ -540,7 +661,10 @@ const next = () => new Promise(resolve => setImmediate(resolve));
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """
         finished = subprocess.run(
-            ["node", "-e", js, str(page)], capture_output=True, text=True, timeout=10
+            ["node", "-e", js, str(page), lc.CALCULATE.rsplit(":", 1)[0]],
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         self.assertEqual(finished.returncode, 0, finished.stderr)
         self.assertEqual(finished.stdout.strip(), "bridge completed")

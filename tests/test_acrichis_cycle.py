@@ -163,7 +163,7 @@ wk2["next_reset"] = NR(datetime.now(timezone.utc), weekday=0, hour_utc=0)
 with use_zone("UTC+05:30"):
     title, lines = fmt_acrichis_week(wk2)
 check("本周货单卡面带下次刷新倒计时", any("距下次刷新" in ln for ln in lines), str(lines))
-check("卡面标注固定半小时时区", "05:30 UTC+05:30" in lines[0], str(lines))
+check("倒计时后不附重复时间或时区", "UTC+" not in lines[0] and "05:30" not in lines[0], str(lines))
 check(
     "★ 卡面说明轮换是周一 00:00 UTC", any("周一" in ln and "UTC" in ln for ln in lines), str(lines)
 )

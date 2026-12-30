@@ -30,7 +30,7 @@ _GROUP_PROTECTED_COMMANDS = frozenset({"help", "status"})
 
 
 def disabled_for(host, event) -> frozenset[str]:
-    from ..webpanel import _global_disabled_commands
+    from ..command_catalog import _global_disabled_commands
 
     blocked = set(_global_disabled_commands(getattr(host, "cfg", None)))
     groups = getattr(host, "groups", None)

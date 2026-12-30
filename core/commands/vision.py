@@ -590,7 +590,7 @@ class VisionCommands:
         try:
             return self.context.get_provider_by_id(pid)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[sdjk] 取渠道 %s 失败：%s", pid, type(exc).__name__)
+            logger.warning("取渠道 %s 失败：%s", pid, type(exc).__name__)
             return None
 
     def _riven_vision_providers(self) -> list:
@@ -609,13 +609,11 @@ class VisionCommands:
         if prov:
             return [prov]
         if isolated:
-            _route_warning(
-                self, "[sdjk] 隔离模式的紫卡主读渠道「%s」不可用，请配置有效专用渠道", want
-            )
+            _route_warning(self, "隔离模式的紫卡主读渠道「%s」不可用，请配置有效专用渠道", want)
             return []
         _route_warning(
             self,
-            "[sdjk] 配置的 vision_provider_id_riven「%s」取不到；为免紫卡截图外发到未指定的渠道，"
+            "配置的 vision_provider_id_riven「%s」取不到；为免紫卡截图外发到未指定的渠道，"
             "本次紫卡主读不回落其它渠道 —— 请在面板选择可用渠道，或清空该项沿用兼容主渠道",
             want,
         )
@@ -643,10 +641,10 @@ class VisionCommands:
         if prov:
             return [prov]
         if isolated:
-            _route_warning(self, "[sdjk] 隔离模式的紫卡窄读渠道「%s」不可用，本次窄读不回落", want)
+            _route_warning(self, "隔离模式的紫卡窄读渠道「%s」不可用，本次窄读不回落", want)
             return []
         _route_warning(
-            self, "[sdjk] 配置的 vision_provider_id_line「%s」取不到，窄读路回落紫卡主读渠道", want
+            self, "配置的 vision_provider_id_line「%s」取不到，窄读路回落紫卡主读渠道", want
         )
         return self._riven_vision_providers()
 
@@ -670,7 +668,7 @@ class VisionCommands:
                 return [prov]
             _route_warning(
                 self,
-                "[sdjk] 配置的 vision_provider_id「%s」取不到；为免截图外发到未指定的渠道，"
+                "配置的 vision_provider_id「%s」取不到；为免截图外发到未指定的渠道，"
                 "本次不回落其它渠道 —— 请在面板改成可用的渠道 ID，或清空该项改用内置候选",
                 want,
             )
@@ -688,7 +686,7 @@ class VisionCommands:
                 else self.context.get_all_providers() or []
             )
         except Exception as exc:  # noqa: BLE001
-            _route_warning(self, "[sdjk] 枚举渠道失败：%s", type(exc).__name__)
+            _route_warning(self, "枚举渠道失败：%s", type(exc).__name__)
             allp = []
         for prov in allp:
             try:
@@ -709,7 +707,7 @@ class VisionCommands:
                     ids.append("?")
             _route_warning(
                 self,
-                "[sdjk] 没有可用的视觉渠道！现有渠道 %d 个：%s",
+                "没有可用的视觉渠道！现有渠道 %d 个：%s",
                 len(ids),
                 "、".join(ids[:20]) or "（空）",
             )
@@ -965,17 +963,15 @@ class VisionCommands:
                 )
                 for t in done:
                     if t.cancelled():
-                        logger.warning("[sdjk] %s渠道任务已取消，继续等待其它渠道", tag)
+                        logger.warning("%s渠道任务已取消，继续等待其它渠道", tag)
                         continue
                     try:
                         prov, text, ms, sent_prompt, raw_text = t.result()
                     except Exception as exc:  # noqa: BLE001
-                        logger.warning("[sdjk] %s渠道异常：%s", tag, type(exc).__name__)
+                        logger.warning("%s渠道异常：%s", tag, type(exc).__name__)
                         continue
                     if not text:
-                        logger.warning(
-                            "[sdjk] %s渠道返回空（%.0f ms，渠道 %s）", tag, ms, _prov_id(prov)
-                        )
+                        logger.warning("%s渠道返回空（%.0f ms，渠道 %s）", tag, ms, _prov_id(prov))
                         continue
                     data = (parse or lo.parse_vision_json)(text)
                     raw_parsed = copy.deepcopy(data)
@@ -1015,7 +1011,7 @@ class VisionCommands:
                         for k in ("weapon", "mods", "panel", "positive", "negative", "lines")
                     ):
                         logger.info(
-                            "[sdjk] %s命中渠道（%.0f ms，渠道 %s）：解析有效",
+                            "%s命中渠道（%.0f ms，渠道 %s）：解析有效",
                             tag,
                             ms,
                             _prov_id(prov),
@@ -1036,7 +1032,7 @@ class VisionCommands:
                         winner = data
                         break
                     logger.warning(
-                        "[sdjk] %s JSON 解析失败（%.0f ms，渠道 %s）",
+                        "%s JSON 解析失败（%.0f ms，渠道 %s）",
                         tag,
                         ms,
                         _prov_id(prov),
@@ -1256,9 +1252,9 @@ class VisionCommands:
         _all_provs = self._riven_vision_providers()
         provs = _all_provs[:1]
         if not provs:
-            logger.warning("[sdjk] 紫卡识别：没有可用视觉渠道（配置/渠道状态见上一条）")
+            logger.warning("紫卡识别：没有可用视觉渠道（配置/渠道状态见上一条）")
         if provs:
-            logger.info("[sdjk] 紫卡识别渠道（不竞速）：%s", _prov_id(provs[0]))
+            logger.info("紫卡识别渠道（不竞速）：%s", _prov_id(provs[0]))
         # ★ 2026-10-15：窄读路可用**独立渠道**（`vision_provider_id_line`）。
         #   窄读按现有提示逐行返回词条，并保留正负号、小数与百分号。
         #   未配置时与紫卡主读同源；独立配置取不到时也沿用紫卡主读渠道。
@@ -1269,7 +1265,7 @@ class VisionCommands:
             else provs
         )
         if line_provs and (not provs or line_provs[0] is not provs[0]):
-            logger.info("[sdjk] 紫卡窄读渠道（独立配置）：%s", _prov_id(line_provs[0]))
+            logger.info("紫卡窄读渠道（独立配置）：%s", _prov_id(line_provs[0]))
         try:
             # 并行竞速（原来串行试渠道，实测要 13 s）；窗口 60s（2026-09-23 补：
             # 渠道级超时可达 240s，不能让用户干等）
@@ -1297,15 +1293,15 @@ class VisionCommands:
                 return_exceptions=True,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[sdjk] 紫卡识别失败：%s", type(exc).__name__)
+            logger.warning("紫卡识别失败：%s", type(exc).__name__)
             return None
         for name, val in (("识别", data), ("行读", lines)):
             if isinstance(val, BaseException):
-                logger.warning("[sdjk] 紫卡%s异常：%s", name, type(val).__name__)
+                logger.warning("紫卡%s异常：%s", name, type(val).__name__)
         data = None if isinstance(data, BaseException) else data
         lines = None if isinstance(lines, BaseException) else lines
         if not data and not lines:
-            logger.warning("[sdjk] 紫卡识别：两路都没给出可用结果")
+            logger.warning("紫卡识别：两路都没给出可用结果")
             return None
         recheck_evidence = None
         recheck_id = self._cfg_str("vision_provider_id_line_recheck")
@@ -1442,13 +1438,11 @@ class VisionCommands:
         try:
             rows = await _vision_thread(_run)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[sdjk] 豆子检测失败（不影响识卡）：%s", type(exc).__name__)
+            logger.warning("豆子检测失败（不影响识卡）：%s", type(exc).__name__)
             return []
         if rows:
             eq = [r for r in rows if not r.get("is_inventory")]
-            logger.info(
-                "[sdjk] 豆子检测：装备区 %d 行，豆数 %s", len(eq), [r.get("counts") for r in eq]
-            )
+            logger.info("豆子检测：装备区 %d 行，豆数 %s", len(eq), [r.get("counts") for r in eq])
         return rows
 
     @staticmethod
@@ -1488,9 +1482,9 @@ class VisionCommands:
             files = sorted(directory.glob("*.jpg"), key=lambda path: path.lstat().st_mtime_ns)
             for old in files[:-keep]:
                 old.unlink(missing_ok=True)
-            logger.info("[sdjk] 已存排查用截图")
+            logger.info("已存排查用截图")
         except Exception as exc:  # noqa: BLE001 —— 排查辅助，绝不能影响识卡
-            logger.debug("[sdjk] 存排查图失败：%s", type(exc).__name__)
+            logger.debug("存排查图失败：%s", type(exc).__name__)
 
     # LLM 可能输出词条全称，先归一到缩写
     # ★ 2026-10-03：只做「全称 → 缩写」归一，**不得做语义相反的跨词条改写**。
@@ -1603,7 +1597,7 @@ class VisionCommands:
                     near.setdefault(pool[alias], alias)
             if len(near) == 1:
                 sid, alias = next(iter(near.items()))
-                logger.info("[sdjk] 紫卡词条名容错：状态=已归一，类别=单字差异")
+                logger.info("紫卡词条名容错：状态=已归一，类别=单字差异")
                 return finish(sid, "one_edit", alias)
             if near:
                 return finish(None, "ambiguous_one_edit", candidates=near)

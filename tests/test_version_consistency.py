@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import edition
 import json
 import re
 import sys
@@ -24,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 from core import __version__ as CORE_VERSION  # noqa: E402
 from core import __brand__ as BRAND  # noqa: E402
 from core import __brand_card__ as BRAND_CARD  # noqa: E402
-from core import fissure_view, loadout_compare  # noqa: E402
+from host.views import select  # noqa: E402
 from core import render as R  # noqa: E402
 from core.ui_messages import ui  # noqa: E402
 
@@ -59,8 +60,10 @@ check(
     f"{R.WATERMARK} 不含 {BRAND_CARD}",
 )
 check(
-    "卡片短品牌与展示名一致（改名只需改 core/__init__.py 两个常量）",
-    BRAND_CARD in BRAND.replace(" ", ""),
+    "卡片短品牌与当前版本的水印约定一致",
+    (BRAND_CARD == "SDJK VOID" and BRAND == "SDJK · 虚空")
+    if edition.MODERN
+    else BRAND_CARD in BRAND.replace(" ", ""),
     f"{BRAND} / {BRAND_CARD}",
 )
 check(
@@ -120,25 +123,37 @@ check("显示名放 display_name，不占用 name 字段", "display_name:" in me
 
 def check_panel_metadata(text, root):
     data = yaml.safe_load(text)
-    repo = "https://github.com/skyti1437/Warframe-SDJK-Bot"
-    check("宿主最低版本范围", data.get("astrbot_version") == ">=4.0.0")
+    profile = json.loads((root / "profile.json").read_bytes())
+    repo = profile["repository"]
+    modern = profile["shell"] == "ui_modern"
+    check(
+        "宿主最低版本范围", data.get("astrbot_version") == (">=4.30.0,<5" if modern else ">=4.0.0")
+    )
     check("市场分类为游戏 slug", data["category"] == "game")
-    specs = [
-        {"name": "00-sdjk", "target": "plugin_page", "title": "SDJKBOT 运维面板"},
-        fissure_view.VIEW_SPEC,
-        loadout_compare.VIEW_SPEC,
+    check("入口声明和当前插件标识一致", data["name"] == profile["plugin_id"] == edition.PLUGIN_ID)
+    pages = [
+        {
+            "name": "00-sdjk",
+            "target": "plugin_page",
+            "title": "SDJK · 虚空运维面板" if modern else "SDJKBOT 运维面板",
+        }
     ]
+    if modern:
+        pages.append({"name": "expedition", "target": "plugin_page", "title": "遗物远征"})
+    specs = pages + [spec for spec, _ in select().bindings()]
     check("视图目标、标题、版本和动作与处理器契约一致", data["views"] == specs)
     entries = sorted(entry.parent.name for entry in (root / "views").glob("*/index.html"))
     declarations = {spec["name"]: spec["target"] for spec in specs}
     check(
-        "旧宿主分组中只有一个运维入口且排第一",
-        entries == ["00-sdjk", "fissure-watch", "loadout-compare"],
+        "旧宿主分组运维入口排第一，视图无遗漏",
+        entries == sorted(declarations)
+        and entries[0] == "00-sdjk"
+        and len(entries) == (8 if modern else 3),
     )
     check(
-        "新版侧栏只列运维面板",
+        "新版侧栏只列当前版本的独立页面",
         [name for name in entries if declarations.get(name, "plugin_page") == "plugin_page"]
-        == ["00-sdjk"],
+        == [row["name"] for row in pages],
     )
     for spec in specs:
         check(
@@ -168,7 +183,7 @@ def check_panel_metadata(text, root):
     check(
         "更新日志指向公开原始 Markdown",
         data["changelog_url"]
-        == "https://raw.githubusercontent.com/skyti1437/Warframe-SDJK-Bot/main/CHANGELOG.md",
+        == repo.replace("github.com", "raw.githubusercontent.com") + "/main/CHANGELOG.md",
     )
 
 
@@ -258,7 +273,7 @@ if changelog_en.exists():
         f"首条 {_first_ver_en.group(1) if _first_ver_en else '无版本标题'} vs v{CORE_VERSION}",
     )
 
-# 私有树的 README 和两份发行模板首行都包含版本号，分别核对以免打包沿用旧版。
+# 中英文 README 和发行模板首行都包含版本号，分别核对以免打包沿用旧版。
 # 开源树（无 dist/）：README.md 本身就是 OPENSOURCE_README 模板的产物，两份门面模板不随包
 # ⇒ 只查真实 README；私有树有 dist/ 时模板缺失照常判失败。
 _HAS_DIST = (ROOT / "dist").is_dir()
@@ -266,6 +281,7 @@ if not _HAS_DIST:
     print("[SKIP] dist/ 门面模板（OPENSOURCE_README / SDJKwfbot_README）不在开源树，改查 README.md")
 for _rd, _tag in (
     (ROOT / "README.md", "工作树 README"),
+    (ROOT / "README.en.md", "README.en"),
     *(
         (
             (ROOT / "dist" / "OPENSOURCE_README.md", "dist/OPENSOURCE_README"),
@@ -276,13 +292,13 @@ for _rd, _tag in (
     ),
 ):
     if not _rd.exists():
-        check(f"★ {_tag} 存在（版本标题第五处）", False, str(_rd))
+        check(f"★ {_tag} 存在", False, str(_rd))
         continue
     _first_line = _rd.read_text(encoding="utf-8").splitlines()[:1]
     _first_line = _first_line[0] if _first_line else ""
     check(
         f"★ {_tag} 首行标题含当前版本",
-        f"v{CORE_VERSION}" in _first_line,
+        bool(re.search(rf"(?<!\w)v{re.escape(str(CORE_VERSION))}(?![\d.])", _first_line)),
         f"{_first_line!r} 不含 v{CORE_VERSION}",
     )
 
@@ -305,7 +321,7 @@ check(
 # 2026-10-04 版式无关化：ruff format 会把 Reply(...) 拆行，只认标题 f-string 本体。
 check(
     "状态卡标题版本引用派生常量（不写死）",
-    'f"{BRAND} {WATERMARK_VERSION}"' in main_src,
+    'f"{PROFILE.display_brand(i18n.current_lang())} {WATERMARK_VERSION}"' in main_src,
     "状态卡标题未引用 core.render.WATERMARK_VERSION",
 )
 check(
@@ -315,7 +331,7 @@ check(
 )
 check(
     "帮助卡标题用品牌常量",
-    'i18n.format_ui("help.title", brand=BRAND)' in main_src
+    'i18n.format_ui("help.title", brand=PROFILE.display_brand(i18n.current_lang()))' in main_src
     and ui("help.title", "zh", brand=BRAND) == f"{BRAND} 指令一览",
     "帮助卡标题应从品牌常量和语言模板生成",
 )
@@ -328,7 +344,11 @@ check(
     ),
     f"display_name 与 {BRAND!r} 不一致",
 )
-check("★ metadata.yaml 的 desc 以品牌名开头", f"{BRAND}：" in meta, "desc 首词未跟随品牌")
+check(
+    "★ metadata.yaml 的 desc 以品牌名开头",
+    yaml.safe_load(meta)["desc"].startswith(BRAND + (" · " if edition.MODERN else "：")),
+    "desc 首词未跟随品牌",
+)
 
 # ---------------------------------------------------------------------------
 # 主指令数校验

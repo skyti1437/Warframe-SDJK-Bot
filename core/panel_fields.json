@@ -1,0 +1,3585 @@
+{
+ "about.link.copied": [],
+ "about.link.manual_copy": [],
+ "about.link.no_tab": [],
+ "about.source.drops.kind": [],
+ "about.source.enemies.kind": [],
+ "about.source.enemies.name": [],
+ "about.source.extra_weapons.kind": [],
+ "about.source.extra_weapons.name": [],
+ "about.source.font.kind": [],
+ "about.source.font.name": [],
+ "about.source.icon.kind": [],
+ "about.source.icon.name": [],
+ "about.source.market.kind": [],
+ "about.source.mod_ranks.kind": [],
+ "about.source.mod_ranks.name": [],
+ "about.source.mod_rules.kind": [],
+ "about.source.mod_rules.name": [],
+ "about.source.riven_rules.kind": [],
+ "about.source.translations.kind": [],
+ "about.source.translations.name": [],
+ "about.source.weapon_mechanics.kind": [],
+ "about.source.weapon_mechanics.name": [],
+ "about.source.worldstate.kind": [],
+ "about.source.worldstate.name": [],
+ "appearance.locator.hidden": [
+  "{label}"
+ ],
+ "appearance.locator.highlighted": [
+  "{color}",
+  "{label}"
+ ],
+ "appearance.slot.accent": [],
+ "appearance.slot.amber": [],
+ "appearance.slot.bg": [],
+ "appearance.slot.blue": [],
+ "appearance.slot.blueprint": [],
+ "appearance.slot.cyan": [],
+ "appearance.slot.green": [],
+ "appearance.slot.highlight": [],
+ "appearance.slot.ink": [],
+ "appearance.slot.ink_dim": [],
+ "appearance.slot.line": [],
+ "appearance.slot.magenta": [],
+ "appearance.slot.panel": [],
+ "appearance.slot.rarity_bronze": [],
+ "appearance.slot.rarity_gold": [],
+ "appearance.slot.rarity_silver": [],
+ "appearance.slot.red": [],
+ "appearance.slot.steel": [],
+ "appearance.slot.teal": [],
+ "appearance.slot.violet": [],
+ "appearance.slot.warn": [],
+ "assets.absent": [],
+ "assets.cancel": [],
+ "assets.confirm_body": [
+  "{size}"
+ ],
+ "assets.confirm_font": [
+  "{size}"
+ ],
+ "assets.confirm_title": [
+  "{name}"
+ ],
+ "assets.cooldown": [
+  "{seconds}"
+ ],
+ "assets.cooling_down": [],
+ "assets.download_hint": [
+  "{size}"
+ ],
+ "assets.enhanced_font": [
+  "{status}"
+ ],
+ "assets.failed": [],
+ "assets.font": [
+  "{status}"
+ ],
+ "assets.font_failed": [],
+ "assets.help": [],
+ "assets.install": [],
+ "assets.install_switch": [],
+ "assets.installable": [],
+ "assets.language": [
+  "{status}"
+ ],
+ "assets.option": [
+  "{name}"
+ ],
+ "assets.retry": [],
+ "assets.running": [],
+ "assets.snapshot_invalid": [],
+ "assets.title": [],
+ "assets.verified": [],
+ "assets.wiki": [
+  "{status}"
+ ],
+ "background.label.boot": [],
+ "background.label.community": [],
+ "background.label.font": [],
+ "background.label.manual_rank": [],
+ "background.label.manual_riven": [],
+ "background.label.rank": [],
+ "background.label.revision": [],
+ "background.label.valence": [],
+ "background.label.warmup": [],
+ "background.needs_review": [],
+ "background.result.degraded": [],
+ "background.result.error": [],
+ "background.result.ok": [],
+ "background.result.skipped": [],
+ "background.state.cancelled": [],
+ "background.state.completed": [],
+ "background.state.failed": [],
+ "background.state.idle": [],
+ "background.state.running": [],
+ "background.state.unknown": [],
+ "background.state.waiting": [],
+ "command.acrichis.summary": [],
+ "command.alerts.summary": [],
+ "command.analysis.summary": [],
+ "command.arbitration.summary": [],
+ "command.arbtable.summary": [],
+ "command.archon.summary": [],
+ "command.bounty.summary": [],
+ "command.calendar.summary": [],
+ "command.cetus.summary": [],
+ "command.checklist.summary": [],
+ "command.clanrewards.summary": [],
+ "command.coda.summary": [],
+ "command.conclave.summary": [],
+ "command.construction.summary": [],
+ "command.dailydeals.summary": [],
+ "command.damage.summary": [],
+ "command.deeparchimedea.summary": [],
+ "command.descendia.summary": [],
+ "command.disposition.summary": [],
+ "command.drops.summary": [],
+ "command.ducats.summary": [],
+ "command.dun.summary": [],
+ "command.events.summary": [],
+ "command.farm.summary": [],
+ "command.fissures.summary": [],
+ "command.flashsales.summary": [],
+ "command.foundry.summary": [],
+ "command.help.summary": [],
+ "command.incarnon.summary": [],
+ "command.incursions.summary": [],
+ "command.invasions.summary": [],
+ "command.loadoutrecommend.summary": [],
+ "command.mastery.summary": [],
+ "command.natahgasa.summary": [],
+ "command.news.summary": [],
+ "command.nightwave.summary": [],
+ "command.openrelic.summary": [],
+ "command.parts.summary": [],
+ "command.primevault.summary": [],
+ "command.ranges.summary": [],
+ "command.rank.summary": [],
+ "command.relic.summary": [],
+ "command.riventraits.summary": [],
+ "command.rm.summary": [],
+ "command.scan.summary": [],
+ "command.scandamage.summary": [],
+ "command.slivershop.summary": [],
+ "command.sortie.summary": [],
+ "command.splice.summary": [],
+ "command.status.summary": [],
+ "command.steelpath.summary": [],
+ "command.synthtargets.summary": [],
+ "command.temporalarchimedea.summary": [],
+ "command.tenet.summary": [],
+ "command.timers.summary": [],
+ "command.today.summary": [],
+ "command.translate.summary": [],
+ "command.trend.summary": [],
+ "command.valence.summary": [],
+ "command.voidstorms.summary": [],
+ "command.voidtrader.summary": [],
+ "command.wfplan.summary": [],
+ "command.wiki.summary": [],
+ "command.wm.summary": [],
+ "command.wr.summary": [],
+ "command.xh.summary": [],
+ "commands.group.builds": [],
+ "commands.group.core": [],
+ "commands.group.market": [],
+ "commands.group.reference": [],
+ "commands.group.relics": [],
+ "commands.group.shops": [],
+ "commands.group.weekly": [],
+ "commands.group.world": [],
+ "community.label.acrithis_week.json": [],
+ "community.label.arb_ratings.json": [],
+ "community.label.baro_history.json": [],
+ "community.label.natahgasa_week.json": [],
+ "community.label.valence.json": [],
+ "community.reason.local_stamp": [
+  "{local_stamp}"
+ ],
+ "community.snapshot": [
+  "{label}",
+  "{status}"
+ ],
+ "community.status.adopted": [],
+ "community.status.fresh": [],
+ "community.status.invalid": [],
+ "community.status.local_ok": [],
+ "community.status.stale": [],
+ "community.status.unavailable": [],
+ "community.status.unchecked": [],
+ "connection.error.connection_or_response": [],
+ "connection.error.timeout": [],
+ "connection.reload.de_urls": [],
+ "connection.reload.worldsource": [
+  "{running}",
+  "{saved}"
+ ],
+ "connection.skip.budget_exhausted": [],
+ "connection.skip.disabled": [],
+ "connection.skip.private_url": [],
+ "connection.skip.unknown": [],
+ "connection.skip.wm_quota_busy": [],
+ "connection.source.de": [],
+ "crawl.error": [
+  "{label}"
+ ],
+ "crawl.label.riven_rt": [],
+ "crawl.label.wm_ranks": [],
+ "crawl.request": [
+  "{label}"
+ ],
+ "crawl.running": [
+  "{done}",
+  "{label}",
+  "{total}"
+ ],
+ "crawl.started": [
+  "{done}",
+  "{label}",
+  "{total}"
+ ],
+ "data.used_by": [],
+ "dependencies.elapsed": [
+  "{seconds}"
+ ],
+ "document.title": [],
+ "engine.action.import_install": [],
+ "engine.action.import_upgrade": [],
+ "engine.action.install": [],
+ "engine.action.upgrade": [],
+ "engine.checking": [],
+ "engine.connected": [
+  "{revision}",
+  "{version}"
+ ],
+ "engine.install.detail.archive_entries_invalid": [],
+ "engine.install.detail.archive_member_digest": [],
+ "engine.install.detail.archive_member_invalid": [],
+ "engine.install.detail.build_rejected": [],
+ "engine.install.detail.bundle_digest_mismatch": [],
+ "engine.install.detail.bundle_digest_required": [],
+ "engine.install.detail.bundle_size_limit": [],
+ "engine.install.detail.bundle_size_mismatch": [
+  "{actual}",
+  "{expected}"
+ ],
+ "engine.install.detail.data_size_limit": [],
+ "engine.install.detail.download_digest": [
+  "{file}"
+ ],
+ "engine.install.detail.download_size_limit": [],
+ "engine.install.detail.engine_failed": [],
+ "engine.install.detail.executable_invalid": [],
+ "engine.install.detail.file_list_invalid": [],
+ "engine.install.detail.http_failed": [
+  "{error_type}"
+ ],
+ "engine.install.detail.http_status": [
+  "{status}"
+ ],
+ "engine.install.detail.invalid_data": [],
+ "engine.install.detail.io_failed": [],
+ "engine.install.detail.manager_closing": [],
+ "engine.install.detail.manifest_incomplete": [],
+ "engine.install.detail.manifest_invalid": [],
+ "engine.install.detail.platform_unsupported": [],
+ "engine.install.detail.probe_invalid": [],
+ "engine.install.detail.probe_version_mismatch": [
+  "{build}",
+  "{fingerprint}"
+ ],
+ "engine.install.detail.process_failed": [
+  "{returncode}"
+ ],
+ "engine.install.detail.python_manifest_mismatch": [],
+ "engine.install.detail.request_timeout": [],
+ "engine.install.detail.request_token_rejected": [],
+ "engine.install.detail.request_unavailable": [],
+ "engine.install.detail.request_unreachable": [],
+ "engine.install.detail.restart_pending": [],
+ "engine.install.detail.runtime_unknown": [],
+ "engine.install.detail.rust_bundle_required": [],
+ "engine.install.detail.rust_manifest_mismatch": [],
+ "engine.install.detail.service_version_invalid": [],
+ "engine.install.detail.settings_changed": [],
+ "engine.install.detail.start_failed": [],
+ "engine.install.detail.startup_check_failed": [],
+ "engine.install.detail.timeout": [],
+ "engine.install.detail.upstream_list_invalid": [],
+ "engine.install.detail.upstream_list_mismatch": [],
+ "engine.state.available": [],
+ "engine.state.choose_port": [],
+ "engine.state.installed": [],
+ "engine.state.running": [],
+ "engine.state.started": [],
+ "engine.state.unavailable": [],
+ "engine.state.upgrade": [],
+ "error.appearance.image_too_large": [],
+ "error.appearance.invalid_draft": [],
+ "error.appearance.invalid_image": [],
+ "error.appearance.invalid_image_kind": [],
+ "error.appearance.preview_failed": [],
+ "error.appearance.renderer_unavailable": [],
+ "error.appearance.renderer_unavailable_short": [],
+ "error.appearance.save_failed": [],
+ "error.assets.archive_sha_mismatch": [],
+ "error.assets.base_mismatch": [],
+ "error.assets.catalog_unavailable": [],
+ "error.assets.failure": [],
+ "error.assets.http_error": [],
+ "error.assets.http_unavailable": [],
+ "error.assets.invalid_manifest": [],
+ "error.assets.manager_unavailable": [],
+ "error.assets.manifest_unavailable": [],
+ "error.assets.member_sha_mismatch": [],
+ "error.assets.not_installed": [],
+ "error.assets.plugin_incompatible": [],
+ "error.assets.redirect_denied": [],
+ "error.assets.snapshot_unavailable": [],
+ "error.assets.storage_error": [],
+ "error.commands.config_unavailable": [],
+ "error.commands.invalid_delta": [],
+ "error.commands.invalid_list": [],
+ "error.commands.legacy_revision_required": [],
+ "error.commands.protected": [],
+ "error.commands.revision_conflict": [
+  "{commands}"
+ ],
+ "error.commands.revision_unavailable": [],
+ "error.commands.save_failed": [],
+ "error.comparison.busy": [],
+ "error.comparison.cancelled": [],
+ "error.comparison.closed": [],
+ "error.comparison.comparison_failed": [],
+ "error.comparison.confirmation_required": [],
+ "error.comparison.discarded": [],
+ "error.comparison.empty_draft": [],
+ "error.comparison.identical_prompts": [],
+ "error.comparison.invalid_input": [],
+ "error.comparison.invalid_selection": [],
+ "error.comparison.invalid_source": [],
+ "error.comparison.prepare_capacity": [],
+ "error.comparison.provider_changed": [],
+ "error.comparison.provider_unavailable": [],
+ "error.comparison.revision_conflict": [],
+ "error.comparison.token_unavailable": [],
+ "error.connection.busy": [],
+ "error.connection.flare_connected": [
+  "{url}"
+ ],
+ "error.connection.flare_disabled": [],
+ "error.connection.flare_unreachable": [
+  "{urls}"
+ ],
+ "error.connection.invalid_route": [],
+ "error.connection.invalid_target": [
+  "{target}"
+ ],
+ "error.connection.market_cooldown": [],
+ "error.connection.market_wm_quota_busy": [],
+ "error.connection.probe_failed": [],
+ "error.connection.reachable": [],
+ "error.connection.solved": [],
+ "error.connection.unreachable": [],
+ "error.connection.vision_inherited": [
+  "{main}"
+ ],
+ "error.connection.vision_resolve_failed": [
+  "{error_type}"
+ ],
+ "error.connection.vision_resolved": [
+  "{line}",
+  "{main}"
+ ],
+ "error.connection.vision_unavailable": [
+  "{field}"
+ ],
+ "error.connection.wiki_disabled": [],
+ "error.crawl.cooldown": [],
+ "error.crawl.failed": [],
+ "error.crawl.invalid_target": [
+  "{target}"
+ ],
+ "error.dependencies.busy": [],
+ "error.dependencies.install_failed": [],
+ "error.dependencies.installed": [],
+ "error.dependencies.manual_install": [],
+ "error.engine.check_failed": [],
+ "error.engine.install.build": [],
+ "error.engine.install.download": [],
+ "error.engine.install.portable": [],
+ "error.engine.install.prerequisites": [],
+ "error.engine.install.start": [],
+ "error.engine.install.verify": [],
+ "error.engine.invalid_action": [],
+ "error.engine.unavailable": [],
+ "error.field.command_switch_only": [],
+ "error.field.community_url": [],
+ "error.field.community_url_not_public": [],
+ "error.field.de_url": [],
+ "error.field.de_url_list": [],
+ "error.field.engine_url": [],
+ "error.field.expected_integer": [],
+ "error.field.expected_list": [],
+ "error.field.expected_number": [],
+ "error.field.initial_language_only": [],
+ "error.field.invalid_boolean": [],
+ "error.field.invalid_choice": [
+  "{choices}"
+ ],
+ "error.field.migration_only": [],
+ "error.field.mirror_url": [],
+ "error.field.negative": [],
+ "error.field.out_of_range": [],
+ "error.field.sale_url": [],
+ "error.field.token_ascii": [],
+ "error.field.too_long": [],
+ "error.field.unknown": [],
+ "error.fonts.address_unavailable": [],
+ "error.fonts.cancelled": [],
+ "error.fonts.delete_forbidden": [],
+ "error.fonts.download_busy": [],
+ "error.fonts.duplicate_import": [
+  "{name}"
+ ],
+ "error.fonts.duplicate_upload": [
+  "{name}"
+ ],
+ "error.fonts.fetch_failed": [
+  "{file}"
+ ],
+ "error.fonts.file_too_large": [],
+ "error.fonts.file_too_small": [],
+ "error.fonts.invalid_extension": [],
+ "error.fonts.invalid_file_extension": [],
+ "error.fonts.invalid_font": [],
+ "error.fonts.invalid_slot": [],
+ "error.fonts.invalid_url": [],
+ "error.fonts.not_found": [],
+ "error.invalid_language": [],
+ "error.locale.card_pack_unavailable": [
+  "{language}"
+ ],
+ "error.locale.pack_unavailable": [
+  "{language}"
+ ],
+ "error.migration.busy": [],
+ "error.migration.closed": [],
+ "error.migration.confirmation_required": [],
+ "error.migration.invalid_config": [],
+ "error.migration.limit": [],
+ "error.migration.revision_conflict": [],
+ "error.migration.save_failed": [],
+ "error.migration.selection_required": [],
+ "error.migration.token_unavailable": [],
+ "error.ocr.busy": [],
+ "error.ocr.check_failed": [],
+ "error.ocr.check_io": [],
+ "error.ocr.check_timeout": [],
+ "error.ocr.checked": [],
+ "error.ocr.closed": [],
+ "error.ocr.confirmation_required": [],
+ "error.ocr.dependency_versions": [
+  "{required}"
+ ],
+ "error.ocr.disabled": [],
+ "error.ocr.enabled": [],
+ "error.ocr.install.cancelled": [],
+ "error.ocr.install.creating_venv": [],
+ "error.ocr.install.downloading": [
+  "{file}"
+ ],
+ "error.ocr.install.failed": [],
+ "error.ocr.install.idle": [],
+ "error.ocr.install.installing": [],
+ "error.ocr.install.invalid_manifest": [],
+ "error.ocr.install.queued": [],
+ "error.ocr.install.succeeded": [],
+ "error.ocr.install.unsupported": [],
+ "error.ocr.invalid_config": [],
+ "error.ocr.invalid_engine": [
+  "{engine}"
+ ],
+ "error.ocr.invalid_image": [],
+ "error.ocr.invalid_revision": [],
+ "error.ocr.metadata_failed": [],
+ "error.ocr.metadata_invalid": [],
+ "error.ocr.model_digest": [
+  "{model}"
+ ],
+ "error.ocr.model_dir_absolute_path": [],
+ "error.ocr.model_in_source": [],
+ "error.ocr.model_missing": [
+  "{model}"
+ ],
+ "error.ocr.output_limit": [],
+ "error.ocr.python_absolute_path": [],
+ "error.ocr.python_unavailable": [],
+ "error.ocr.python_version": [
+  "{minimum}"
+ ],
+ "error.ocr.resource_floor": [
+  "{min_ram}",
+  "{min_total}"
+ ],
+ "error.ocr.resources": [],
+ "error.ocr.revision_conflict": [],
+ "error.ocr.saved": [],
+ "error.ocr.timeout": [],
+ "error.ocr.unavailable": [],
+ "error.ocr.unchecked": [],
+ "error.ocr.worker_error": [],
+ "error.panel.closed": [],
+ "error.panel.interrupted": [],
+ "error.panel.request_failed": [],
+ "error.panel.unconfirmed": [],
+ "error.read_failed": [],
+ "error.refresh.community": [],
+ "error.refresh.failed": [],
+ "error.refresh.fresh": [],
+ "error.refresh.invalid": [],
+ "error.refresh.no_community": [],
+ "error.refresh.refresh_busy": [],
+ "error.refresh.unavailable": [],
+ "error.refresh.unchanged": [],
+ "error.refresh.unconfirmed": [],
+ "error.refresh.updated": [],
+ "error.refresh.wfhelper": [],
+ "error.refresh.wiki": [],
+ "error.riven_mode.busy": [],
+ "error.riven_mode.closed": [],
+ "error.riven_mode.confirmation_required": [],
+ "error.riven_mode.invalid_config": [],
+ "error.riven_mode.invalid_mode": [],
+ "error.riven_mode.invalid_revision": [],
+ "error.riven_mode.revision_conflict": [],
+ "error.riven_mode.route_unavailable": [],
+ "error.save_busy": [],
+ "error.save_failed": [],
+ "error.settings.config_unavailable": [],
+ "error.settings.empty": [],
+ "error.settings.initial_language_invalid": [],
+ "error.settings.invalid": [],
+ "error.settings.invalid_language": [],
+ "error.settings.save_busy": [],
+ "error.settings.save_failed": [],
+ "error.subscriptions.groups_unavailable": [],
+ "error.subscriptions.invalid_id": [],
+ "error.subscriptions.invalid_session": [],
+ "error.subscriptions.invalid_session_toggle": [],
+ "error.subscriptions.not_found": [],
+ "error.subscriptions.read_failed": [],
+ "error.upload.missing_file": [],
+ "error.vision.invalid_preset": [],
+ "error.vision.invalid_prompt_config": [],
+ "error.vision.invalid_prompt_selection": [],
+ "error.vision.invalid_prompt_update": [],
+ "error.vision.invalid_task": [],
+ "error.vision.prompt_read_failed": [],
+ "error.vision.prompt_write_failed": [],
+ "error.vision.provider_unloaded": [],
+ "error.vision.revision_conflict": [],
+ "field.allow_private_urls.hint": [],
+ "field.allow_private_urls.label": [],
+ "field.asset_auto_download.hint": [],
+ "field.asset_auto_download.label": [],
+ "field.asset_mirror_base_url.hint": [],
+ "field.asset_mirror_base_url.label": [],
+ "field.builtin_proxy_dns.hint": [],
+ "field.builtin_proxy_dns.label": [],
+ "field.community_data_url.hint": [],
+ "field.community_data_url.label": [],
+ "field.damage_engine_mode.hint": [],
+ "field.damage_engine_mode.label": [],
+ "field.damage_engine_mode.option.builtin": [],
+ "field.damage_engine_mode.option.simulation": [],
+ "field.damage_engine_portable_bundle_sha256.hint": [],
+ "field.damage_engine_portable_bundle_sha256.label": [],
+ "field.damage_engine_portable_port.hint": [],
+ "field.damage_engine_portable_port.label": [],
+ "field.damage_engine_token.hint": [],
+ "field.damage_engine_token.label": [],
+ "field.damage_engine_url.hint": [],
+ "field.damage_engine_url.label": [],
+ "field.de_prefer_ipv6.hint": [],
+ "field.de_prefer_ipv6.label": [],
+ "field.de_worldstate_url.hint": [],
+ "field.de_worldstate_url.label": [],
+ "field.default_language.hint": [],
+ "field.default_language.label": [],
+ "field.default_platform.hint": [],
+ "field.default_platform.label": [],
+ "field.digest_timezone.hint": [],
+ "field.digest_timezone.label": [],
+ "field.disabled_commands.label": [],
+ "field.display_timezone.hint": [],
+ "field.display_timezone.label": [],
+ "field.display_timezone.option.system": [],
+ "field.flaresolverr_enabled.hint": [],
+ "field.flaresolverr_enabled.label": [],
+ "field.flaresolverr_urls.hint": [],
+ "field.flaresolverr_urls.label": [],
+ "field.http_timeout.hint": [],
+ "field.http_timeout.label": [],
+ "field.page_size.label": [],
+ "field.panel_language.label": [],
+ "field.panel_language_initialized.label": [],
+ "field.panel_platforms.hint": [],
+ "field.panel_platforms.label": [],
+ "field.proxy.hint": [],
+ "field.proxy.label": [],
+ "field.push_interval.hint": [],
+ "field.push_interval.label": [],
+ "field.qq_markdown_cards.hint": [],
+ "field.qq_markdown_cards.label": [],
+ "field.qq_merge_image_actions.hint": [],
+ "field.qq_merge_image_actions.label": [],
+ "field.render_mode.hint": [],
+ "field.render_mode.label": [],
+ "field.render_mode.option.auto": [],
+ "field.render_mode.option.image": [],
+ "field.render_mode.option.text": [],
+ "field.riven_market_enabled.hint": [],
+ "field.riven_market_enabled.label": [],
+ "field.riven_sale_sheet_url.hint": [],
+ "field.riven_sale_sheet_url.label": [],
+ "field.riven_single_ocr.hint": [],
+ "field.riven_single_ocr.label": [],
+ "field.scan_cooldown.hint": [],
+ "field.scan_cooldown.label": [],
+ "field.scan_debug_save.hint": [],
+ "field.scan_debug_save.label": [],
+ "field.scan_detail_mode.hint": [],
+ "field.scan_detail_mode.label": [],
+ "field.scan_detail_mode.option.auto": [],
+ "field.scan_detail_mode.option.eager": [],
+ "field.scan_detail_mode.option.lazy": [],
+ "field.scan_max_concurrent.hint": [],
+ "field.scan_max_concurrent.label": [],
+ "field.super_admins.hint": [],
+ "field.super_admins.label": [],
+ "field.text_chunk_limit.hint": [],
+ "field.text_chunk_limit.label": [],
+ "field.vision_provider_id.hint": [],
+ "field.vision_provider_id.label": [],
+ "field.vision_provider_id_line.hint": [],
+ "field.vision_provider_id_line.label": [],
+ "field.vision_provider_id_line_recheck.hint": [],
+ "field.vision_provider_id_line_recheck.label": [],
+ "field.vision_provider_id_riven.hint": [],
+ "field.vision_provider_id_riven.label": [],
+ "field.vision_provider_id_scan.hint": [],
+ "field.vision_provider_id_scan.label": [],
+ "field.vision_provider_id_scan_equipment.hint": [],
+ "field.vision_provider_id_scan_equipment.label": [],
+ "field.vision_routes_isolated.hint": [],
+ "field.vision_routes_isolated.label": [],
+ "field.wfhelper_valence.hint": [],
+ "field.wfhelper_valence.label": [],
+ "field.wiki_intro.hint": [],
+ "field.wiki_intro.label": [],
+ "field.wiki_link_source.hint": [],
+ "field.wiki_link_source.label": [],
+ "field.wiki_link_source.option.en": [],
+ "field.wiki_link_source.option.huiji": [],
+ "field.worldsource.hint": [],
+ "field.worldsource.label": [],
+ "field.worldsource.option.de": [],
+ "font.sample.caption": [],
+ "font_state.coverage": [],
+ "font_state.not_installed": [],
+ "font_state.snapshot_invalid": [],
+ "format.0": [
+  "{arg0}"
+ ],
+ "format.0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_1_2": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_1_2_3_collected_see_progress_below_reload_manually_or_wait_for_the_30_second_refresh": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}",
+  "{arg3}"
+ ],
+ "format.0_1_2_s": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.0_1_calls_2_3": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}",
+  "{arg3}"
+ ],
+ "format.0_1_characters": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_1_have_dedicated_prompts": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_1_steps": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_1_weapons_collected": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_2": [
+  "{arg0}"
+ ],
+ "format.0_active_custom_prompts": [
+  "{arg0}"
+ ],
+ "format.0_all_presets_inherit_the_original": [
+  "{arg0}"
+ ],
+ "format.0_backend_did_not_confirm_the_start_1_the_page_will_not_retry_automatically": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_candidates_uses_the_first_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_channel_specific_custom_prompts_remaining_steps_use_the_original": [
+  "{arg0}"
+ ],
+ "format.0_characters": [
+  "{arg0}"
+ ],
+ "format.0_characters_sha256_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_could_not_confirm_release_1_select_retry_release_under_pending_release": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_d_1_h": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_d_ago": [
+  "{arg0}"
+ ],
+ "format.0_dedicated": [
+  "{arg0}"
+ ],
+ "format.0_did_not_run_1_retry_manually": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_did_not_start_1_retry_manually_after_the_cooldown": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_due_for_refresh": [
+  "{arg0}"
+ ],
+ "format.0_expired": [
+  "{arg0}"
+ ],
+ "format.0_expired_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_expired_2": [
+  "{arg0}"
+ ],
+ "format.0_failed": [
+  "{arg0}"
+ ],
+ "format.0_failed_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_failed_1_retry_manually_cloud_channels_were_not_used": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_files_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_for_section_recovery": [
+  "{arg0}"
+ ],
+ "format.0_h_1_min": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_h_ago": [
+  "{arg0}"
+ ],
+ "format.0_has_a_1_snapshot_2_3_switch_to_its_task_to_view_it": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}",
+  "{arg3}"
+ ],
+ "format.0_has_a_saved_comparison_result_1_2_switch_to_that_task_to_view_it": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.0_http_requests": [
+  "{arg0}"
+ ],
+ "format.0_inherits_the_original_for_this_step_the_prompts_are_identical": [
+  "{arg0}"
+ ],
+ "format.0_invalid_choose_again": [
+  "{arg0}"
+ ],
+ "format.0_invalid_stats_were_omitted": [
+  "{arg0}"
+ ],
+ "format.0_invalidated_preparation_the_late_snapshot_will_be_released_without_a_model_call": [
+  "{arg0}"
+ ],
+ "format.0_is_blank_and_currently_inherits_the_legacy_shared_channel_editing_that_channel_affects_both_blank_tasks_to_isolate_them_preview_and_confirm_migration": [
+  "{arg0}"
+ ],
+ "format.0_is_blank_in_isolated_mode_this_route_stops_choose_and_save_a_dedicated_channel_above": [
+  "{arg0}"
+ ],
+ "format.0_is_blank_in_isolated_mode_this_task_stops_choose_and_save_a_dedicated_channel_above": [
+  "{arg0}"
+ ],
+ "format.0_is_not_loaded_equipment_text_recovery_stops": [
+  "{arg0}"
+ ],
+ "format.0_is_not_loaded_isolated_line_reading_stops": [
+  "{arg0}"
+ ],
+ "format.0_is_not_loaded_loadout_reading_fails_without_the_configured_channel": [
+  "{arg0}"
+ ],
+ "format.0_is_not_loaded_primary_riven_reading_stops_a_dedicated_line_reader_can_still_run": [
+  "{arg0}"
+ ],
+ "format.0_is_not_loaded_the_legacy_path_requires_the_configured_channel": [
+  "{arg0}"
+ ],
+ "format.0_is_not_loaded_the_primary_riven_task_stops": [
+  "{arg0}"
+ ],
+ "format.0_is_not_loaded_uses_the_primary_riven_channel": [
+  "{arg0}"
+ ],
+ "format.0_isolated_riven_and_loadout_tasks_do_not_use_this_kept_for_rollback": [
+  "{arg0}"
+ ],
+ "format.0_loading": [
+  "{arg0}"
+ ],
+ "format.0_matches_in_1_groups": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_min": [
+  "{arg0}"
+ ],
+ "format.0_min_ago": [
+  "{arg0}"
+ ],
+ "format.0_missing": [
+  "{arg0}"
+ ],
+ "format.0_mode_does_not_use_them": [
+  "{arg0}"
+ ],
+ "format.0_other_files_use_bundled_snapshots": [
+  "{arg0}"
+ ],
+ "format.0_over_limit": [
+  "{arg0}"
+ ],
+ "format.0_pending_retried_first_next_time": [
+  "{arg0}"
+ ],
+ "format.0_prepare_again_no_model_called": [
+  "{arg0}"
+ ],
+ "format.0_preset_text": [
+  "{arg0}"
+ ],
+ "format.0_preview": [
+  "{arg0}"
+ ],
+ "format.0_preview_failed_1_retry_manually": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_reading_will_stop": [
+  "{arg0}"
+ ],
+ "format.0_reason_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_regular_1_bold_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.0_released_the_unused_snapshot_prepare_again_if_needed": [
+  "{arg0}"
+ ],
+ "format.0_remaining": [
+  "{arg0}"
+ ],
+ "format.0_requesting_background_job": [
+  "{arg0}"
+ ],
+ "format.0_s": [
+  "{arg0}"
+ ],
+ "format.0_s_ago": [
+  "{arg0}"
+ ],
+ "format.0_saved_1_drafts_are_inactive": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_saved_channel_is_not_loaded": [
+  "{arg0}"
+ ],
+ "format.0_settings_for_other_platforms_are_hidden_their_saved_values_still_apply": [
+  "{arg0}"
+ ],
+ "format.0_skipped_another_window_changed_the_profile_revision_conflict": [
+  "{arg0}"
+ ],
+ "format.0_stops_because_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_subscriptions": [
+  "{arg0}"
+ ],
+ "format.0_subscriptions_1_groups": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_subscriptions_2": [
+  "{arg0}"
+ ],
+ "format.0_succeeded_1_failed": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_the_token_was_used_prepare_a_new_comparison_to_run_again": [
+  "{arg0}"
+ ],
+ "format.0_this_snapshot_is_invalid_prepare_again": [
+  "{arg0}"
+ ],
+ "format.0_times": [
+  "{arg0}"
+ ],
+ "format.0_truncated_1_characters_total": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_unavailable": [
+  "{arg0}"
+ ],
+ "format.0_unconfirmed_1_state_was_read_again_check_it_before_retrying": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_under_advanced_controls": [
+  "{arg0}"
+ ],
+ "format.0_unloaded": [
+  "{arg0}"
+ ],
+ "format.0_unsaved_changes": [
+  "{arg0}"
+ ],
+ "format.0_unsaved_changes_1_under_advanced_controls": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_unsaved_changes_1_under_advanced_controls_fix_2_first": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.0_unsaved_changes_fix_1_first": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.0_unused_comparison_snapshots_could_not_be_released_they_may_still_occupy_slots_until_they_expire": [
+  "{arg0}"
+ ],
+ "format.0_vision_settings": [
+  "{arg0}"
+ ],
+ "format.0_visits_since_the_snapshot_remain_unrecorded_after_three_days": [
+  "{arg0}"
+ ],
+ "format.0_your_edits_are_preserved_review_them_then_save_again_or_discard": [
+  "{arg0}"
+ ],
+ "format.acrithis_s_wares_0": [
+  "{arg0}"
+ ],
+ "format.active_data_ledger_0_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.advanced_controls_have_unsaved_prompt_edits_0_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.affects_0": [
+  "{arg0}"
+ ],
+ "format.another_window_changed_the_same_command_0": [
+  "{arg0}"
+ ],
+ "format.at_most_0_channel_method_calls_at_least_3_seconds_apart_up_to_about_75_seconds_each_holds_the_test_lock_during_execution": [
+  "{arg0}"
+ ],
+ "format.attempts_0": [
+  "{arg0}"
+ ],
+ "format.backend_confirmed_0_and_saved_1_the_legacy_value_is_kept_status_and_routes_were_refreshed": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.backend_details_0": [
+  "{arg0}"
+ ],
+ "format.backend_reported_0_success_with_an_incomplete_response_see_the_refreshed_state_and_routes": [
+  "{arg0}"
+ ],
+ "format.backend_returned_0_another_test_or_comparison_may_be_running_this_token_is_still_valid_try_again_later": [
+  "{arg0}"
+ ],
+ "format.backend_revision_0": [
+  "{arg0}"
+ ],
+ "format.blank_inherits_the_legacy_shared_channel_0": [
+  "{arg0}"
+ ],
+ "format.built_in_original_read_only_0_characters": [
+  "{arg0}"
+ ],
+ "format.candidate_0": [
+  "{arg0}"
+ ],
+ "format.candidate_0_2": [
+  "{arg0}"
+ ],
+ "format.candidate_compare_with_the_built_in_original_for_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.candidate_prompt_0": [
+  "{arg0}"
+ ],
+ "format.cannot_confirm_0": [
+  "{arg0}"
+ ],
+ "format.cannot_confirm_this_preview_0": [
+  "{arg0}"
+ ],
+ "format.cannot_proceed_0": [
+  "{arg0}"
+ ],
+ "format.cannot_save_exceeds_the_0_character_limit": [
+  "{arg0}"
+ ],
+ "format.cannot_set_up_0": [
+  "{arg0}"
+ ],
+ "format.cannot_test_ocr_0": [
+  "{arg0}"
+ ],
+ "format.channel_calls_0_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.channel_isolation_status_unknown_0_read_again_before_migrating_or_rolling_back": [
+  "{arg0}"
+ ],
+ "format.channel_method_calls_0_limit_1_2_3": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}",
+  "{arg3}"
+ ],
+ "format.channel_refresh_failed_0_showing_the_previous_list": [
+  "{arg0}"
+ ],
+ "format.community_snapshot_0_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.confirm_0_send_once": [
+  "{arg0}"
+ ],
+ "format.content_timestamp_0_is_over_1_days_old": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.copy_as_0": [
+  "{arg0}"
+ ],
+ "format.could_not_load_preset_list_0": [
+  "{arg0}"
+ ],
+ "format.could_not_load_presets_0": [
+  "{arg0}"
+ ],
+ "format.could_not_load_prompt_profiles_0": [
+  "{arg0}"
+ ],
+ "format.could_not_prepare_0": [
+  "{arg0}"
+ ],
+ "format.could_not_prepare_0_select_read_again_for_the_latest_draft": [
+  "{arg0}"
+ ],
+ "format.could_not_read_profile_0": [
+  "{arg0}"
+ ],
+ "format.could_not_read_setup_status_0_setup_is_paused_until_status_is_confirmed": [
+  "{arg0}"
+ ],
+ "format.could_not_read_subscriptions_0": [
+  "{arg0}"
+ ],
+ "format.could_not_read_the_image_locally_0_no_request_sent": [
+  "{arg0}"
+ ],
+ "format.could_not_resolve_routes_0": [
+  "{arg0}"
+ ],
+ "format.could_not_save_configuration_0": [
+  "{arg0}"
+ ],
+ "format.covers_0_remaining_steps_use_the_original": [
+  "{arg0}"
+ ],
+ "format.current_mode_is_0_these_custom_prompts_only_apply_in_dual_model_mode": [
+  "{arg0}"
+ ],
+ "format.current_rotation_bonuses_are_incomplete_for_0_and_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.custom_community_url_failed_for_0_snapshots_check_the_address_and_its_availability_or_restore_the_default_the_plugin_only_uses_the_custom_address_while_it_is_configured": [
+  "{arg0}"
+ ],
+ "format.custom_community_url_failed_for_0_snapshots_check_the_url_or_restore_the_default_on_the_data_page": [
+  "{arg0}"
+ ],
+ "format.custom_prompt_status_unknown_0_select_read_again": [
+  "{arg0}"
+ ],
+ "format.custom_prompts_are_active_0_they_apply_to_this_channel_and_step_other_steps_use_the_original": [
+  "{arg0}"
+ ],
+ "format.data_registry_0_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.dependency_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.disabled_0": [
+  "{arg0}"
+ ],
+ "format.downloading_0_1_2_mb": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.draft_routing_includes_0_unsaved_changes_see_saved_routing_after_saving": [
+  "{arg0}"
+ ],
+ "format.draft_saved_revision_0_the_active_prompt_is_1_to_apply_the_draft_select_enable_saved_draft": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.each_task_resolves_independently_an_unavailable_route_affects_only_its_own_step_resolved_at_0": [
+  "{arg0}"
+ ],
+ "format.editor_source_0": [
+  "{arg0}"
+ ],
+ "format.elapsed_0_ms_usage_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.enable_0": [
+  "{arg0}"
+ ],
+ "format.enabled_0": [
+  "{arg0}"
+ ],
+ "format.enabled_0_2": [
+  "{arg0}"
+ ],
+ "format.enabled_0_uses_the_saved_draft_revision_1_other_channels_and_steps_keep_their_prompts": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.enabled_riven_prompts_0_only_apply_in_dual_model_mode": [
+  "{arg0}"
+ ],
+ "format.error_0": [
+  "{arg0}"
+ ],
+ "format.evaluation_0": [
+  "{arg0}"
+ ],
+ "format.execution_result_unconfirmed_0_check_the_previous_task_status_checking_makes_no_provider_calls": [
+  "{arg0}"
+ ],
+ "format.existing_profiles_unconfirmed_refresh_failed_0": [
+  "{arg0}"
+ ],
+ "format.expires_in_0_s_at_1_confirm_once": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.file_is_0_mb_limit_is_8_mb": [
+  "{arg0}"
+ ],
+ "format.fix_0_first": [
+  "{arg0}"
+ ],
+ "format.image_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.image_is_0_1_limit_is_24_million_pixels": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.image_is_0_1_limits_are_10_000_px_per_edge_and_36_million_pixels": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.image_is_0_mib_limit_is_10_mib": [
+  "{arg0}"
+ ],
+ "format.image_sent_to_model_0_1_sha256_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.image_sha256_original_0_processed_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.imported_0_select_it_in_the_font_library": [
+  "{arg0}"
+ ],
+ "format.imported_0_select_it_in_the_font_library_2": [
+  "{arg0}"
+ ],
+ "format.inactive_0": [
+  "{arg0}"
+ ],
+ "format.inactive_in_0_mode": [
+  "{arg0}"
+ ],
+ "format.inactive_in_0_mode_saved_setting_kept": [
+  "{arg0}"
+ ],
+ "format.inactive_in_0_mode_saved_setting_kept_2": [
+  "{arg0}"
+ ],
+ "format.incomplete_0": [
+  "{arg0}"
+ ],
+ "format.inherits_the_first_legacy_candidate_0": [
+  "{arg0}"
+ ],
+ "format.inherits_the_legacy_shared_channel_0": [
+  "{arg0}"
+ ],
+ "format.keep_0": [
+  "{arg0}"
+ ],
+ "format.last_read_0": [
+  "{arg0}"
+ ],
+ "format.last_run_covered_0": [
+  "{arg0}"
+ ],
+ "format.last_run_covered_0_80_showing_previous_data_and_timestamp": [
+  "{arg0}"
+ ],
+ "format.last_run_covered_0_below_80_the_timestamp_is_kept": [
+  "{arg0}"
+ ],
+ "format.last_setup_0_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.legacy_fallback_inactive_0": [
+  "{arg0}"
+ ],
+ "format.limited_evaluation_0_models_1_2_images_each_3_reads_per_image_and_preset": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}",
+  "{arg3}"
+ ],
+ "format.limited_evaluation_0_models_1_images_each": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.loadout_primary_reading_up_to_0_channels_concurrently_1_resolved": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.local_ocr_status_unconfirmed_0_actions_are_paused_select_read_again": [
+  "{arg0}"
+ ],
+ "format.migration_state_unknown_0_migration_and_rollback_are_paused": [
+  "{arg0}"
+ ],
+ "format.negative_0": [
+  "{arg0}"
+ ],
+ "format.no_candidate_address_reachable_0": [
+  "{arg0}"
+ ],
+ "format.no_channel_available_0": [
+  "{arg0}"
+ ],
+ "format.no_completed_run_0_weapons_collected": [
+  "{arg0}"
+ ],
+ "format.no_preset_covers_0_the_original_profile_uses_the_built_in_prompt": [
+  "{arg0}"
+ ],
+ "format.no_recognizable_status_or_result_0": [
+  "{arg0}"
+ ],
+ "format.not_selected_0_no_request_sent": [
+  "{arg0}"
+ ],
+ "format.not_started_0": [
+  "{arg0}"
+ ],
+ "format.not_tested_0": [
+  "{arg0}"
+ ],
+ "format.observed_at_0": [
+  "{arg0}"
+ ],
+ "format.offline_check_0": [
+  "{arg0}"
+ ],
+ "format.only_0": [
+  "{arg0}"
+ ],
+ "format.original_image_0_1_sha256_2_3": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}",
+  "{arg3}"
+ ],
+ "format.parse_0": [
+  "{arg0}"
+ ],
+ "format.paused_since_0_next_retry_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.pending_release_unused_snapshot_0_1_it_will_expire_automatically_you_can_retry_release": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.positive_0": [
+  "{arg0}"
+ ],
+ "format.prepare_0": [
+  "{arg0}"
+ ],
+ "format.preset_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.preset_0_1_sha256_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.preview_0_ms_including_unsaved_changes": [
+  "{arg0}"
+ ],
+ "format.preview_failed_0": [
+  "{arg0}"
+ ],
+ "format.preview_invalidated_0_no_changes_applied_preview_again_if_needed": [
+  "{arg0}"
+ ],
+ "format.preview_update_failed_0": [
+  "{arg0}"
+ ],
+ "format.primary_riven_and_loadout_use_0_they_keep_separate_prompts_diagnostics_and_comparisons": [
+  "{arg0}"
+ ],
+ "format.probe_failed_0": [
+  "{arg0}"
+ ],
+ "format.probe_failed_0_try_again_later": [
+  "{arg0}"
+ ],
+ "format.progenitor_bonus_snapshot_is_outside_the_current_window_0": [
+  "{arg0}"
+ ],
+ "format.progenitor_bonuses_0": [
+  "{arg0}"
+ ],
+ "format.progenitor_bonuses_0_acrithis_s_wares_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.progress_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.prompt_sha256_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.push_paused_for_0_groups_after_repeated_failures_wait_for_automatic_retry_or_resume_manually": [
+  "{arg0}"
+ ],
+ "format.reachable_0": [
+  "{arg0}"
+ ],
+ "format.read_again_revision_0": [
+  "{arg0}"
+ ],
+ "format.read_failed_0": [
+  "{arg0}"
+ ],
+ "format.read_failed_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.read_failed_0_retry": [
+  "{arg0}"
+ ],
+ "format.read_failed_0_showing_data_from_the_last_successful_read_at_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.read_from_backend_at_0": [
+  "{arg0}"
+ ],
+ "format.reading_mode_unconfirmed_0_has_a_blank_channel_in_isolated_mode_this_route_stops_if_selected": [
+  "{arg0}"
+ ],
+ "format.reading_status_unconfirmed_0": [
+  "{arg0}"
+ ],
+ "format.reload_the_plugin_in_astrbot_to_apply_0": [
+  "{arg0}"
+ ],
+ "format.resolved_at_0": [
+  "{arg0}"
+ ],
+ "format.restore_default_0": [
+  "{arg0}"
+ ],
+ "format.restore_default_0_2": [
+  "{arg0}"
+ ],
+ "format.restore_original_0": [
+  "{arg0}"
+ ],
+ "format.restored_built_in_original_for_0_revision_1_the_draft_stays_saved": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.revision_0": [
+  "{arg0}"
+ ],
+ "format.riven_analysis_has_unsaved_changes_0_1_2": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.riven_mode_unconfirmed_if_selected_0_in_dual_model_mode_inherits_the_legacy_shared_channel": [
+  "{arg0}"
+ ],
+ "format.riven_reading_mode_unconfirmed_0": [
+  "{arg0}"
+ ],
+ "format.run_0": [
+  "{arg0}"
+ ],
+ "format.run_comparison_one_call_per_prompt": [],
+ "format.sample_0": [
+  "{arg0}"
+ ],
+ "format.save_0": [
+  "{arg0}"
+ ],
+ "format.saved_0_but_it_is_unavailable": [
+  "{arg0}"
+ ],
+ "format.saved_0_settings": [
+  "{arg0}"
+ ],
+ "format.saved_0_settings_effective_immediately": [
+  "{arg0}"
+ ],
+ "format.saved_0_settings_reload_the_plugin_to_apply_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.saved_cloud_preference_0": [
+  "{arg0}"
+ ],
+ "format.saved_draft_revision_0": [
+  "{arg0}"
+ ],
+ "format.saved_value_0": [
+  "{arg0}"
+ ],
+ "format.saved_value_kept_0": [
+  "{arg0}"
+ ],
+ "format.select_again_to_send_a_small_image_to_0": [
+  "{arg0}"
+ ],
+ "format.select_again_to_send_this_image_to_0_twice": [
+  "{arg0}"
+ ],
+ "format.select_manually_first_0": [
+  "{arg0}"
+ ],
+ "format.select_valid_dedicated_channels_for_0_before_migration_choose_and_save_them_above_then_preview": [
+  "{arg0}"
+ ],
+ "format.send_failed_for_0_groups_check_whether_the_bot_was_removed_or_muted": [
+  "{arg0}"
+ ],
+ "format.sent_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.settings_has_0_unsaved_changes": [
+  "{arg0}"
+ ],
+ "format.setup_request_unconfirmed_0_the_backend_may_have_queued_it_select_refresh_setup_status": [
+  "{arg0}"
+ ],
+ "format.showing_1_of_0_files": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.showing_2_of_1_files_the_other_0_use_bundled_snapshots": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}"
+ ],
+ "format.showing_data_from_0": [
+  "{arg0}"
+ ],
+ "format.showing_the_previous_status_current_state_unconfirmed_0": [
+  "{arg0}"
+ ],
+ "format.skipped_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.skipped_reason_0": [
+  "{arg0}"
+ ],
+ "format.source_0": [
+  "{arg0}"
+ ],
+ "format.status_query_failed_0": [
+  "{arg0}"
+ ],
+ "format.subscription_id_0": [
+  "{arg0}"
+ ],
+ "format.switch_to_0": [
+  "{arg0}"
+ ],
+ "format.switch_to_0_2": [
+  "{arg0}"
+ ],
+ "format.switch_unconfirmed_0_see_the_saved_state_above": [
+  "{arg0}"
+ ],
+ "format.switched_to_0": [
+  "{arg0}"
+ ],
+ "format.task_0": [
+  "{arg0}"
+ ],
+ "format.task_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.test_failed_0_retry_manually_the_host_may_still_be_processing_the_image": [
+  "{arg0}"
+ ],
+ "format.testing_0": [
+  "{arg0}"
+ ],
+ "format.the_other_0_files_use_bundled_snapshots": [
+  "{arg0}"
+ ],
+ "format.theme_save_failed_0": [
+  "{arg0}"
+ ],
+ "format.this_preset_does_not_cover_0_this_step_uses_the_built_in_original": [
+  "{arg0}"
+ ],
+ "format.this_test_tries_up_to_0_channels_in_order_with_at_most_1_channel_method_calls_provider_billing_may_vary": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.token_0": [
+  "{arg0}"
+ ],
+ "format.token_expires_in_0_1": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.unknown_0": [
+  "{arg0}"
+ ],
+ "format.unknown_backend_source_0": [
+  "{arg0}"
+ ],
+ "format.unsaved_changes_in_0_1_before_switching_to_2_3_choose_what_to_do": [
+  "{arg0}",
+  "{arg1}",
+  "{arg2}",
+  "{arg3}"
+ ],
+ "format.unsaved_cloud_mode_set_to_0_save_at_the_bottom_and_read_the_status_again": [
+  "{arg0}"
+ ],
+ "format.unused_snapshot_0_released_no_model_called": [
+  "{arg0}"
+ ],
+ "format.up_to_0_for_damage_line_recovery": [
+  "{arg0}"
+ ],
+ "format.up_to_0_for_title_recovery": [
+  "{arg0}"
+ ],
+ "format.updated_0": [
+  "{arg0}"
+ ],
+ "format.uploaded_0_1_and_enabled_in_the_draft_save_theme_to_apply": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.uploading_0_mb": [
+  "{arg0}"
+ ],
+ "format.url_0_custom": [
+  "{arg0}"
+ ],
+ "format.usable_missing_symbols_0": [
+  "{arg0}"
+ ],
+ "format.uses_0_falls_back_to_primary_riven_if_unavailable": [
+  "{arg0}"
+ ],
+ "format.uses_0_for_equipment_text_text_location_still_uses_the_primary_loadout_reader": [
+  "{arg0}"
+ ],
+ "format.uses_only_0": [
+  "{arg0}"
+ ],
+ "format.uses_only_0_2": [
+  "{arg0}"
+ ],
+ "format.uses_only_0_stops_if_unavailable": [
+  "{arg0}"
+ ],
+ "format.uses_the_first_0_channels_in_order_1_resolved": [
+  "{arg0}",
+  "{arg1}"
+ ],
+ "format.validity_period_of_0_seconds_exceeded": [
+  "{arg0}"
+ ],
+ "format.verification_scope_0": [
+  "{arg0}"
+ ],
+ "format.verification_scope_0_2": [
+  "{arg0}"
+ ],
+ "format.waiting_0_s": [
+  "{arg0}"
+ ],
+ "format.will_test_0_in_order": [
+  "{arg0}"
+ ],
+ "format.window_0": [
+  "{arg0}"
+ ],
+ "freshness.impact": [],
+ "freshness.item.acrithis": [],
+ "freshness.item.arbitration": [],
+ "freshness.item.baro": [],
+ "freshness.item.coda": [],
+ "freshness.item.drops": [],
+ "freshness.item.natahgasa": [],
+ "freshness.item.overview": [],
+ "freshness.item.riven_rt": [],
+ "freshness.item.riven_weekly": [],
+ "freshness.item.tenet": [],
+ "freshness.item.wm_ranks": [],
+ "freshness.overview": [
+  "{item}",
+  "{status}"
+ ],
+ "freshness.reason.acrichis_current": [],
+ "freshness.reason.acrichis_expired": [],
+ "freshness.reason.age_day": [
+  "{count}"
+ ],
+ "freshness.reason.age_hour": [
+  "{count}"
+ ],
+ "freshness.reason.age_minute": [
+  "{count}"
+ ],
+ "freshness.reason.age_now": [],
+ "freshness.reason.baro_current": [],
+ "freshness.reason.baro_missed": [
+  "{count}"
+ ],
+ "freshness.reason.baro_recent": [],
+ "freshness.reason.baro_unknown": [],
+ "freshness.reason.community_refresh": [],
+ "freshness.reason.drops_release": [],
+ "freshness.reason.invalid_fields": [
+  "{fields}",
+  "{file}"
+ ],
+ "freshness.reason.invalid_object": [
+  "{file}",
+  "{section}"
+ ],
+ "freshness.reason.natahgasa_current": [],
+ "freshness.reason.natahgasa_expired": [],
+ "freshness.reason.observed": [
+  "{time}"
+ ],
+ "freshness.reason.origin_unknown": [],
+ "freshness.reason.overview_unavailable": [],
+ "freshness.reason.rank_coverage": [
+  "{coverage}"
+ ],
+ "freshness.reason.rank_incomplete": [],
+ "freshness.reason.rank_low_coverage": [
+  "{coverage}"
+ ],
+ "freshness.reason.rank_progress": [
+  "{done}",
+  "{total}"
+ ],
+ "freshness.reason.rank_refresh": [],
+ "freshness.reason.rank_retry": [
+  "{count}"
+ ],
+ "freshness.reason.riven_coverage": [
+  "{coverage}"
+ ],
+ "freshness.reason.riven_incomplete": [
+  "{done}"
+ ],
+ "freshness.reason.riven_progress": [
+  "{done}",
+  "{total}"
+ ],
+ "freshness.reason.riven_refresh": [],
+ "freshness.reason.root": [],
+ "freshness.reason.seed": [],
+ "freshness.reason.snapshot": [],
+ "freshness.reason.source": [
+  "{source}"
+ ],
+ "freshness.reason.source_unknown": [],
+ "freshness.reason.valence_current": [],
+ "freshness.reason.valence_expired": [],
+ "freshness.reason.valence_previous": [],
+ "freshness.reason.weekly_new": [],
+ "freshness.reason.weekly_refresh": [],
+ "freshness.status.info": [],
+ "freshness.status.ok": [],
+ "freshness.status.stale": [],
+ "freshness.status.warn": [],
+ "freshness.used.acrithis": [],
+ "freshness.used.arbitration": [],
+ "freshness.used.baro": [],
+ "freshness.used.coda": [],
+ "freshness.used.drops": [],
+ "freshness.used.natahgasa": [],
+ "freshness.used.overview": [],
+ "freshness.used.riven_rt": [],
+ "freshness.used.riven_weekly": [],
+ "freshness.used.tenet": [],
+ "freshness.used.wm_ranks": [],
+ "group.collapse": [],
+ "group.expand": [],
+ "heading": [],
+ "ledger.action.check_logs": [],
+ "ledger.action.check_runtime_copy": [],
+ "ledger.action.refresh_or_remove": [],
+ "ledger.action.restore_seed": [],
+ "ledger.detail.empty_content": [],
+ "ledger.detail.invalid_json": [],
+ "ledger.detail.invalid_root": [],
+ "ledger.detail.root_type_mismatch": [
+  "{actual}",
+  "{expected}"
+ ],
+ "ledger.detail.seed_invalid_root": [
+  "{type}"
+ ],
+ "ledger.detail.snapshot_items_short": [],
+ "ledger.detail.snapshot_nodes_short": [],
+ "ledger.detail.snapshot_not_object": [],
+ "ledger.detail.snapshot_sample_missing": [],
+ "ledger.detail.snapshot_schema_invalid": [],
+ "ledger.detail.snapshot_schema_newer": [
+  "{maximum}",
+  "{version}"
+ ],
+ "ledger.detail.snapshot_stamp_future": [
+  "{timestamp}"
+ ],
+ "ledger.detail.snapshot_stamp_missing": [
+  "{field}"
+ ],
+ "ledger.detail.snapshot_tier_invalid": [],
+ "ledger.detail.snapshot_unknown": [],
+ "ledger.detail.snapshot_visits_short": [],
+ "ledger.overview": [
+  "{file}",
+  "{status}"
+ ],
+ "ledger.reason.manifest_override_ignored": [],
+ "ledger.reason.none": [],
+ "ledger.reason.row_unavailable": [],
+ "ledger.reason.run_bad": [],
+ "ledger.reason.run_json_fallback": [],
+ "ledger.reason.run_older": [
+  "{run_time}",
+  "{seed_time}"
+ ],
+ "ledger.reason.run_unexpected": [],
+ "ledger.reason.runtime_generate": [],
+ "ledger.reason.seed_invalid": [],
+ "ledger.verdict.none": [],
+ "ledger.verdict.not_yet": [],
+ "ledger.verdict.run_bad": [],
+ "ledger.verdict.run_ok": [],
+ "ledger.verdict.run_older": [],
+ "ledger.verdict.run_only": [],
+ "ledger.verdict.run_unexpected": [],
+ "ledger.verdict.seed_in_use": [],
+ "ledger.verdict.seed_invalid": [],
+ "ocr.check.not_persisted": [],
+ "ocr.check.passed": [],
+ "ocr.check.rejected": [],
+ "ocr.confirm_try.hint": [],
+ "overview.action.check": [],
+ "overview.action.font": [],
+ "overview.action.install": [],
+ "overview.action.refresh": [],
+ "overview.action.resume": [],
+ "overview.action.view": [],
+ "refresh.label.acrithis": [],
+ "refresh.label.arb_ratings.json": [],
+ "refresh.label.baro_history.json": [],
+ "refresh.label.natahgasa": [],
+ "refresh.label.valence": [],
+ "registry.overview": [
+  "{file}",
+  "{status}"
+ ],
+ "registry.reason.acrithis_current": [
+  "{expiry}"
+ ],
+ "registry.reason.acrithis_invalid": [],
+ "registry.reason.acrithis_seed": [],
+ "registry.reason.acrithis_seed_invalid": [],
+ "registry.reason.baro_check_failed": [],
+ "registry.reason.baro_current": [],
+ "registry.reason.baro_missed": [
+  "{count}"
+ ],
+ "registry.reason.baro_recent": [],
+ "registry.reason.baro_unknown": [],
+ "registry.reason.content_current": [
+  "{days}",
+  "{time}"
+ ],
+ "registry.reason.content_expired": [
+  "{days}",
+  "{time}"
+ ],
+ "registry.reason.empty_static_data": [],
+ "registry.reason.external_engine": [],
+ "registry.reason.file_unreadable": [],
+ "registry.reason.invalid_mod_rows": [],
+ "registry.reason.invalid_rotation": [],
+ "registry.reason.invalid_timed_data": [],
+ "registry.reason.missing": [
+  "{file}",
+  "{path}"
+ ],
+ "registry.reason.missing_objects": [
+  "{fields}"
+ ],
+ "registry.reason.missing_weapon_names": [],
+ "registry.reason.natahgasa_current": [
+  "{expiry}"
+ ],
+ "registry.reason.natahgasa_invalid": [],
+ "registry.reason.natahgasa_seed": [],
+ "registry.reason.natahgasa_seed_invalid": [],
+ "registry.reason.no_content_time": [],
+ "registry.reason.runtime_fetch": [],
+ "registry.reason.source_incomplete": [],
+ "registry.reason.unregistered": [
+  "{file}"
+ ],
+ "registry.reason.upstream_revision": [],
+ "registry.reason.valence_current": [],
+ "registry.reason.valence_expired": [],
+ "registry.reason.valence_seed": [],
+ "registry.reason.valence_seed_invalid": [],
+ "registry.status.invalid": [],
+ "registry.status.missing": [],
+ "registry.status.no_ttl": [],
+ "registry.status.not_bundled": [],
+ "registry.status.ok": [],
+ "registry.status.stale": [],
+ "registry.status.unknown": [],
+ "registry.status.unregistered": [],
+ "registry.status.warn": [],
+ "save_error": [],
+ "settings.list_placeholder": [],
+ "settings.option.unavailable": [
+  "{value}"
+ ],
+ "settings.option.unloaded": [
+  "{value}"
+ ],
+ "settings.option.value": [
+  "{label}",
+  "{value}"
+ ],
+ "settings.saved": [
+  "{count}"
+ ],
+ "settings.saved_live": [],
+ "settings.saved_reload": [
+  "{fields}"
+ ],
+ "subscriptions.event.1999日历": [],
+ "subscriptions.event.仲裁": [],
+ "subscriptions.event.信条": [],
+ "subscriptions.event.入侵": [],
+ "subscriptions.event.双衍": [],
+ "subscriptions.event.地球": [],
+ "subscriptions.event.夜灵": [],
+ "subscriptions.event.奸商": [],
+ "subscriptions.event.山谷": [],
+ "subscriptions.event.执刑官": [],
+ "subscriptions.event.新闻": [],
+ "subscriptions.event.每日特惠": [],
+ "subscriptions.event.活动": [],
+ "subscriptions.event.灵化武器": [],
+ "subscriptions.event.电波": [],
+ "subscriptions.event.碎银兑换": [],
+ "subscriptions.event.突击": [],
+ "subscriptions.event.终幕": [],
+ "subscriptions.event.裂隙": [],
+ "subscriptions.event.警报": [],
+ "subscriptions.event.赏金": [],
+ "subscriptions.event.钢精兑换": [],
+ "subscriptions.event.钢路侵袭": [],
+ "subscriptions.event.阿耶兑换": [],
+ "subscriptions.event.魔胎": [],
+ "subscriptions.filtered": [
+  "{count}",
+  "{groups}"
+ ],
+ "subscriptions.paused": [
+  "{next_try}",
+  "{since}"
+ ],
+ "subscriptions.summary": [
+  "{count}",
+  "{events}"
+ ],
+ "subscriptions.total": [
+  "{count}"
+ ],
+ "subscriptions.window": [
+  "{window}"
+ ],
+ "subscriptions.window.always": [],
+ "subscriptions.window.daily": [
+  "{hour}"
+ ],
+ "subscriptions.window.overnight": [
+  "{end}",
+  "{start}"
+ ],
+ "subscriptions.window.weekdays": [
+  "{days}"
+ ],
+ "sync_hint": [],
+ "vision.draft.cloud": [
+  "{mode}"
+ ],
+ "vision.draft.local_priority": [],
+ "vision.editor.label": [],
+ "vision.editor.placeholder": [],
+ "vision.limit.as_needed": [],
+ "vision.limit.damage": [
+  "{cap}"
+ ],
+ "vision.limit.live": [
+  "{calls}",
+  "{steps}"
+ ],
+ "vision.limit.no_live": [],
+ "vision.limit.runtime": [
+  "{cap}",
+  "{selected}"
+ ],
+ "vision.limit.scan": [
+  "{cap}",
+  "{selected}"
+ ],
+ "vision.limit.section": [
+  "{cap}"
+ ],
+ "vision.limit.shared": [],
+ "vision.limit.title": [
+  "{cap}"
+ ],
+ "vision.migration.required": [
+  "{labels}"
+ ],
+ "vision.mode.blocked": [],
+ "vision.mode.dual": [],
+ "vision.mode.local": [],
+ "vision.mode.single": [],
+ "vision.output_format": [],
+ "vision.output_format_missing": [],
+ "vision.preset.boundary_label": [
+  "{boundary}"
+ ],
+ "vision.preset.editor_source": [
+  "{hash}",
+  "{label}",
+  "{status}"
+ ],
+ "vision.preset.eval.baseline": [],
+ "vision.preset.eval.limited": [
+  "{count}",
+  "{date}",
+  "{models}",
+  "{repeats}",
+  "{samples}"
+ ],
+ "vision.preset.eval.unknown": [],
+ "vision.preset.inherited": [
+  "{task}"
+ ],
+ "vision.preset.legacy_v1.boundary": [],
+ "vision.preset.legacy_v1.description": [],
+ "vision.preset.legacy_v1.label": [],
+ "vision.preset.no_override": [
+  "{task}"
+ ],
+ "vision.preset.offline.parser_protocol": [],
+ "vision.preset.offline_label": [
+  "{check}"
+ ],
+ "vision.preset.option": [
+  "{label}",
+  "{status}"
+ ],
+ "vision.preset.raw_title": [
+  "{task}"
+ ],
+ "vision.preset.scan_panel_json_v2_draft.boundary": [],
+ "vision.preset.scan_panel_json_v2_draft.description": [],
+ "vision.preset.scan_panel_json_v2_draft.label": [],
+ "vision.preset.status.baseline": [],
+ "vision.preset.status.experimental": [],
+ "vision.preset.task": [
+  "{source}",
+  "{task}"
+ ],
+ "vision.preset.task_inherited": [],
+ "vision.preset.task_override": [],
+ "vision.preset.with_overrides": [
+  "{presets}",
+  "{task}"
+ ],
+ "vision.reason.channel_unavailable": [],
+ "vision.reason.local_config_invalid": [],
+ "vision.reason.local_invalid": [],
+ "vision.reason.local_unavailable": [],
+ "vision.reason.local_unreadable": [],
+ "vision.reason.mode_config_invalid": [],
+ "vision.reason.pending": [
+  "{reason}"
+ ],
+ "vision.reason.selected": [],
+ "vision.reason.snapshot_changed": [],
+ "vision.reason.unavailable": [],
+ "vision.route.available": [],
+ "vision.route.candidates": [],
+ "vision.route.compat": [],
+ "vision.route.dual_candidates": [],
+ "vision.route.fallback": [],
+ "vision.route.line": [],
+ "vision.route.line_recheck": [],
+ "vision.route.more": [
+  "{count}",
+  "{selected}"
+ ],
+ "vision.route.no_provider": [],
+ "vision.route.pending": [],
+ "vision.route.riven": [],
+ "vision.route.scan": [],
+ "vision.route.scan_equipment": [],
+ "vision.route.scan_inherits_auto": [],
+ "vision.route.test_unavailable": [],
+ "vision.routes.inherited": [
+  "{labels}"
+ ],
+ "vision.routes.inherited_pending": [
+  "{labels}"
+ ],
+ "vision.saved_value": [],
+ "vision.source.automatic": [],
+ "vision.source.disabled": [],
+ "vision.source.explainer": [],
+ "vision.source.explicit": [],
+ "vision.source.explicit_unavailable": [],
+ "vision.source.fallback_riven": [],
+ "vision.source.inherit_compat": [],
+ "vision.source.inherit_riven": [],
+ "vision.source.inherit_scan": [],
+ "vision.source.unconfigured": [],
+ "vision.source.unknown": [],
+ "vision.task": [
+  "{source}",
+  "{task}"
+ ],
+ "vision.task.riven_json.contract": [],
+ "vision.task.riven_json.label": [],
+ "vision.task.riven_lines.contract": [],
+ "vision.task.riven_lines.label": [],
+ "vision.task.scan_arcanes.contract": [],
+ "vision.task.scan_arcanes.label": [],
+ "vision.task.scan_main.contract": [],
+ "vision.task.scan_main.label": [],
+ "vision.task.scan_mods.contract": [],
+ "vision.task.scan_mods.label": [],
+ "vision.task.scan_panel.contract": [],
+ "vision.task.scan_panel.label": [],
+ "vision.task.scan_tiles.contract": [],
+ "vision.task.scan_tiles.label": [],
+ "vision.task.scan_title.contract": [],
+ "vision.task.scan_title.label": [],
+ "vision.task_prefix": [
+  "{task}"
+ ],
+ "vision.test_order": [],
+ "word.100_ducat_parts_and_themed_lith_or_omni_chips": [],
+ "word.15_or_25_ducat_parts": [],
+ "word.45_or_65_ducat_parts": [],
+ "word.a_setup_job_is_already_running_see_progress_above_this_request_was_skipped": [],
+ "word.about": [],
+ "word.accent": [],
+ "word.acrithis": [],
+ "word.acrithis_s_card_omits_expired_wares": [],
+ "word.acrithis_s_wares": [],
+ "word.acrithis_s_weekly_wares": [],
+ "word.action_needed": [],
+ "word.active": [],
+ "word.active_copy": [],
+ "word.active_data_ledger": [],
+ "word.active_mode": [],
+ "word.active_mode_snapshot_unavailable_update_the_backend_and_read_again": [],
+ "word.active_platforms_only": [],
+ "word.active_prompt": [],
+ "word.add_fonts": [],
+ "word.advanced_category_colors": [],
+ "word.advanced_colors_identify_categories_such_as_void_fissures_steel_path_and_mods_keep_categories_distinguishable_when_editing_them": [],
+ "word.advanced_controls": [],
+ "word.advanced_controls_closed": [],
+ "word.advanced_controls_for_legacy_settings_routing_prompts_image_comparison_and_diagnostics": [],
+ "word.advanced_controls_toggled": [],
+ "word.after_confirmation": [],
+ "word.after_copying_save_the_draft_and_enable_it_to_apply_browsing_or_copying_makes_no_model_calls": [],
+ "word.all": [],
+ "word.all_healthy": [],
+ "word.all_satisfied": [],
+ "word.already_enabled": [],
+ "word.already_in_the_requested_state": [],
+ "word.already_running": [],
+ "word.already_up_to_date": [],
+ "word.always_send_both_pages": [],
+ "word.always_show_details_on_demand": [],
+ "word.amber": [],
+ "word.an_earlier_channel_succeeded_remaining_calls_were_skipped": [],
+ "word.and": [],
+ "word.api_errors": [],
+ "word.appearance": [],
+ "word.appears_in_the_footer_next_to_the_watermark_a_transparent_png_around_256_256_px_works_well_larger_logos_are_scaled_to_at_most_512_px": [],
+ "word.applies_to_the_loadout_panel_other_tasks_use_the_original_tests_with_three_images_per_omni_model_still_found_omissions_and_misplaced_extra_fields_this_preset_remains_experimental": [],
+ "word.applies_with_a_background_image_1_is_opaque": [],
+ "word.arbitration_cards_timers_and_watch_filters": [],
+ "word.arbitration_ratings": [],
+ "word.arbitration_ratings_community": [],
+ "word.astrbot_has_no_loaded_model_channels_add_a_channel_in_astrbot_and_refresh_the_list": [],
+ "word.astrbot_page_bridge_unavailable_open_this_page_from_the_plugin_details_in_astrbot": [],
+ "word.at_least_15_seconds": [],
+ "word.at_least_1_item": [],
+ "word.at_least_1_second": [],
+ "word.at_least_one_call_failed_timed_out_or_was_skipped_see_both_results_below": [],
+ "word.author": [],
+ "word.auto": [],
+ "word.auto_details_on_demand_when_buttons_are_available": [],
+ "word.auto_platforms_enabled_in_astrbot": [],
+ "word.auto_refresh_stopped_after_about_20_minutes_select_refresh_setup_status_to_continue": [],
+ "word.auto_select_from_built_in_candidates_then_channels_with_vision_keywords_see_saved_routing_for_the_resolved_channels": [],
+ "word.auto_selection_uses_at_most_4_primary_channels_concurrently_tries_up_to_2_for_title_recovery_and_uses_the_first_for_section_recovery": [],
+ "word.auto_uses_the_first_available_font_full_cjk_imported_bundled_subset_then_system": [],
+ "word.automatic_copying_is_unavailable_press_ctrl_c_c_or_long_press_to_copy_the_selected_url": [],
+ "word.automatic_price_rankings": [],
+ "word.automatic_setup_is_unavailable_on_this_platform": [],
+ "word.automatic_setup_is_unavailable_on_this_platform_enter_environment_paths_manually": [],
+ "word.available": [],
+ "word.average": [],
+ "word.axi_steel_path_s_rank_and_alert_or_kuva_sections": [],
+ "word.backend_could_not_resolve_the_source": [],
+ "word.backend_did_not_confirm_the_switch": [],
+ "word.backend_did_not_specify": [],
+ "word.backend_did_not_specify_2": [],
+ "word.backend_gave_no_reason": [],
+ "word.backend_omitted_the_confirmation_token": [],
+ "word.backend_omitted_this_result": [],
+ "word.backend_returned_an_older_ocr_revision_refresh_status": [],
+ "word.backend_returned_no_suggested_paths": [],
+ "word.backend_returned_no_usable_local_ocr_status": [],
+ "word.backend_returned_no_usable_migration_status": [],
+ "word.backend_revision_unconfirmed": [],
+ "word.backend_state_differs_from_the_requested_state_refresh_status_to_confirm_the_result": [],
+ "word.backend_status_missing": [],
+ "word.backend_status_unavailable_activation_unconfirmed": [],
+ "word.backend_unavailable_check_save_and_enable_actions_are_paused": [],
+ "word.backend_used_a_fallback": [],
+ "word.background": [],
+ "word.background_dimming": [],
+ "word.background_logo": [],
+ "word.background_tasks": [],
+ "word.background_worker_exited": [],
+ "word.background_worker_is_stopped": [],
+ "word.baro_s_previous_visits_and_predictions": [],
+ "word.baro_visit_history": [],
+ "word.before_migration_blank_riven_and_loadout_channels_inherit_the_legacy_shared_channel_after_you_preview_and_confirm_migration_each_task_uses_its_own_channel_a_blank_channel_stops_that_task_reading_state_and_previewing_neither_choose_models_nor_save_settings_or_call_a_model_cooldowns_and_failure_refunds_are_tracked_separately_after_migration_both_tasks_share_the_overall_concurrency_limit": [],
+ "word.before_migration_legacy_mode": [],
+ "word.below_select_orokin_default_to_restore_the_default_palette": [],
+ "word.blank": [],
+ "word.blank_2": [],
+ "word.blank_auto_select_built_in_candidates_then_channels_with_vl_vision_4v_or_4o_in_the_id": [],
+ "word.blank_auto_select_isolated_riven_and_loadout_tasks_do_not_use_this": [],
+ "word.blank_auto_selected": [],
+ "word.blank_in_isolated_mode_loadout_reading_stops": [],
+ "word.blank_in_isolated_mode_riven_reading_stops": [],
+ "word.blank_in_isolated_mode_this_task_stops": [],
+ "word.blank_inherit_the_legacy_shared_channel": [],
+ "word.blank_inherits_legacy_shared_channel_before_migration": [],
+ "word.blank_inherits_primary_loadout_channel": [],
+ "word.blank_inherits_primary_riven_channel": [],
+ "word.blank_isolated_mode_loadout_reading_stops": [],
+ "word.blank_isolated_mode_riven_reading_stops": [],
+ "word.blank_use_the_dedicated_primary_loadout_channel": [],
+ "word.blank_use_the_dedicated_primary_riven_channel": [],
+ "word.blank_use_the_primary_loadout_channel": [],
+ "word.blank_use_the_primary_riven_channel": [],
+ "word.blue": [],
+ "word.blueprint_gold": [],
+ "word.blueprints": [],
+ "word.bold": [],
+ "word.bold_titles_and_section_headings": [],
+ "word.border": [],
+ "word.bot_status_and_items_that_need_attention": [],
+ "word.both_calls_completed": [],
+ "word.both_prompts_are_identical": [],
+ "word.bottom": [],
+ "word.bottom_left": [],
+ "word.bottom_right": [],
+ "word.bounty_challenges_mods_night_and_requiem": [],
+ "word.bronze": [],
+ "word.browser_hash_unavailable": [],
+ "word.browser_hash_unavailable_showing_backend_hash": [],
+ "word.browser_hashing_requires_a_secure_context": [],
+ "word.build_scan": [],
+ "word.build_scan_2": [],
+ "word.build_scan_arcanes": [],
+ "word.build_scan_is_experimental_and_disabled_by_default_it_can_take_time_and_custom_weapon_names_or_obscured_slots_can_affect_recognition_enable_build_scan_and_build_scan_damage_under_command_switches": [],
+ "word.build_scan_mods": [],
+ "word.build_scan_slot_recheck": [],
+ "word.build_scan_title": [],
+ "word.builds_traits_and_rivens": [],
+ "word.built_in_damage_formulas_and_modifiers_were_cross_checked_against_wfsim_magenie33_wfsim_the_standalone_engine_and_bundled_build_trait_matrices_are_built_on_warframe_weapon_loadout_build": [],
+ "word.built_in_estimate": [],
+ "word.built_in_estimate_default": [],
+ "word.built_in_original": [],
+ "word.built_in_original_already_active": [],
+ "word.built_in_original_read_only": [],
+ "word.built_in_presets": [],
+ "word.built_in_presets_2": [],
+ "word.bundled": [],
+ "word.bundled_fonts": [],
+ "word.bundled_no_riven_builds_and_full_trait_comparisons_open_instantly_for_covered_weapons_on_the_default_benchmark_trait_comparisons_default_to_3_1_and_can_switch_to_2_1": [],
+ "word.bundled_results_load_directly": [],
+ "word.bundled_snapshot": [],
+ "word.bundled_subset": [],
+ "word.bundled_timestamp": [],
+ "word.busy": [],
+ "word.by_content_age": [],
+ "word.by_rotation": [],
+ "word.cached_result_no_new_model_call": [],
+ "word.cached_result_reused_within_30_seconds": [],
+ "word.calculation_mode_and_service": [],
+ "word.call_timed_out": [],
+ "word.called": [],
+ "word.called_no_result": [],
+ "word.calls": [],
+ "word.cancel": [],
+ "word.cancel_editing": [],
+ "word.cancelled": [],
+ "word.cancelling_and_releasing_resources": [],
+ "word.cannot_enable_because_the_channel_is_unloaded": [],
+ "word.cannot_save_because_the_channel_is_unloaded": [],
+ "word.cannot_serialize": [],
+ "word.card_background_gradient_darker_at_the_bottom": [],
+ "word.card_colors_background_logo_and_fonts_saved_themes_apply_to_new_cards_immediately": [],
+ "word.card_renderer_unavailable": [],
+ "word.card_renderer_unavailable_check_the_pillow_dependency": [],
+ "word.card_rendering_failed": [],
+ "word.card_stats_are_checked_against_de_s_base_values_and_disposition_ranges_the_standalone_engine_can_compare_damage_with_and_without_a_riven_against_the_same_target_selling_advice_uses_the_weekly_snapshot_configured_in_settings": [],
+ "word.center": [],
+ "word.change_fonts": [],
+ "word.channel_and_reading_step": [],
+ "word.channel_call_attempted": [],
+ "word.channel_call_failed": [],
+ "word.channel_called": [],
+ "word.channel_inputs_changed": [],
+ "word.channel_isolation": [],
+ "word.channel_loaded": [],
+ "word.channel_method_attempts": [],
+ "word.channel_not_loaded": [],
+ "word.channel_route": [],
+ "word.channel_specific_riven_prompts_apply_to_the_primary_json_read_and_line_reading_steps": [],
+ "word.channel_unloaded": [],
+ "word.channels_are_resolved_from_saved_settings_without_calling_models_check_that_each_selected_model_supports_images": [],
+ "word.channels_available": [],
+ "word.chat_platform_save_was_not_confirmed": [],
+ "word.chat_platforms": [],
+ "word.check": [],
+ "word.check_failed": [],
+ "word.check_passed_no_model_loaded_or_image_read": [],
+ "word.check_previous_task": [],
+ "word.check_saved_service": [],
+ "word.check_saved_settings": [],
+ "word.check_the_previous_task_before_preparing_again": [],
+ "word.checked_at": [],
+ "word.checked_at_2": [],
+ "word.checks_community_snapshots_every_three_hours": [],
+ "word.chinese": [],
+ "word.chinese_names": [],
+ "word.chinese_names_riven_stat_templates_weapon_stats": [],
+ "word.choose_a": [],
+ "word.choose_a_built_in_preset_first": [],
+ "word.choose_a_font_file_first": [],
+ "word.choose_a_png_jpeg_or_webp_image_the_file_content_determines_the_format": [],
+ "word.choose_a_png_or_jpeg_and_compare_with_a_saved_draft_or_a_preset_for_this_step": [],
+ "word.choose_a_png_or_jpeg_first": [],
+ "word.choose_a_png_or_jpeg_the_file_content_determines_the_format": [],
+ "word.choose_a_preset_or_edit_individual_colors_the_preview_refreshes_after_about_half_a_second": [],
+ "word.choose_a_primary_riven_channel_before_isolation_a_blank_value_uses_the_legacy_shared_channel_a_blank_line_reading_channel_uses_the_primary_riven_channel": [],
+ "word.choose_a_riven_screenshot_first": [],
+ "word.choose_an_image_first": [],
+ "word.choose_channels_for_the_legacy_path_primary_riven_reading_individual_riven_lines_primary_loadout_reading_and_text_location_and_equipment_text_tasks_can_use_the_same_model_route_resolution_reads_settings_without_sending_an_image": [],
+ "word.choose_comparison_image": [],
+ "word.choose_manually": [],
+ "word.choose_riven_screenshot": [],
+ "word.clear_locator": [],
+ "word.clear_the_custom_community_data_url_and_fetch_from_the_default": [],
+ "word.clear_token": [],
+ "word.close": [],
+ "word.coda_elements_and_bonuses_stale_cards_warn_that_the_values_may_have_changed_the_rotation_time_follows_the_fixed_schedule": [],
+ "word.coda_progenitor_bonuses": [],
+ "word.colored_spans_locations_and_news": [],
+ "word.colors": [],
+ "word.command": [],
+ "word.command_overview": [],
+ "word.command_statistics_table": [],
+ "word.command_stats": [],
+ "word.command_switch_save_was_not_confirmed": [],
+ "word.command_switches": [],
+ "word.command_switches_saved_and_active": [],
+ "word.commands": [],
+ "word.commands_disabled": [],
+ "word.common_chinese_glyphs_missing": [],
+ "word.common_enemies": [],
+ "word.community_check": [],
+ "word.community_data": [],
+ "word.community_route": [],
+ "word.community_snapshot_routes": [],
+ "word.community_snapshots": [],
+ "word.compare_calculation_modes": [],
+ "word.compare_on_one_image": [],
+ "word.compare_runtime_copies_with_bundled_snapshots_to_see_what_the_plugin_uses_the_read_only_ledger_lists_active_files_and_files_that_need_attention": [],
+ "word.comparison_image_preview": [],
+ "word.comparison_incomplete": [],
+ "word.comparison_running_wait_for_it_to_finish": [],
+ "word.complete_local_read_accepted": [],
+ "word.completed": [],
+ "word.configuration_operation_running": [],
+ "word.configure_model_channels_prompts_and_diagnostics_separately_for_riven_analysis_and_loadout_reading": [],
+ "word.configure_riven_reading_and_model_channels": [],
+ "word.configured_channel_unavailable": [],
+ "word.configured_leave_blank_to_keep_it": [],
+ "word.configured_line_reading_channel_unavailable_using_the_primary_riven_channel": [],
+ "word.confirm": [],
+ "word.confirm_switch": [],
+ "word.confirm_to_send_the_image_to_the_selected_channel_once_per_prompt_original_first_each_token_runs_once_and_later_requests_return_cached_results_sdk_retries_and_provider_billing_may_count_requests_differently": [],
+ "word.connected": [],
+ "word.connecting": [],
+ "word.connection_or_response_error": [],
+ "word.connectivity": [],
+ "word.consecutive_failures": [],
+ "word.contain_keep_the_whole_image_and_align_it_at_the_selected_position": [],
+ "word.content_timestamp": [],
+ "word.continue_editing": [],
+ "word.cooldown_and_concurrency_are_configured_for_both_tasks_before_migration_a_sender_shares_one_cooldown_across_both_after_migration_each_task_has_its_own_cooldown_the_concurrency_limit_always_applies_to_both_combined": [],
+ "word.cooldowns_and_failure_refunds_are_tracked_separately_the_tasks_share_the_host_s_concurrency_limit": [],
+ "word.copied_paste_into_your_browser_address_bar": [],
+ "word.copies_the_available_legacy_channel_into_blank_primary_channels_and_the_primary_riven_channel_into_the_blank_line_reading_channel_auto_selected_or_unavailable_channels_are_left_blank": [],
+ "word.copy": [],
+ "word.copy_into_editor": [],
+ "word.copy_original_into_editor": [],
+ "word.core_commands_cannot_be_disabled": [],
+ "word.core_locked": [],
+ "word.corner_ornaments_section_headings_indices_stars_max_rank_and_100_ducat_accents": [],
+ "word.could_not_confirm_the_final_task_state": [],
+ "word.could_not_confirm_the_query_result": [],
+ "word.could_not_decode_the_preview_image": [],
+ "word.could_not_load_command_switches": [],
+ "word.could_not_read_channels": [],
+ "word.could_not_read_file": [],
+ "word.could_not_read_local_ocr_settings_refresh_status_and_check_the_configuration_file": [],
+ "word.could_not_read_settings": [],
+ "word.could_not_read_settings_no_changes_applied": [],
+ "word.could_not_read_the_active_mode_select_read_again": [],
+ "word.could_not_read_the_panel_language": [],
+ "word.could_not_read_theme": [],
+ "word.could_not_save_command_switches_check_the_plugin_config": [],
+ "word.could_not_save_configuration": [],
+ "word.could_not_save_settings_check_the_stored_configuration_and_preview_again": [],
+ "word.countdowns_day_and_plains_bounty_sortie_or_invasion_sections": [],
+ "word.counts_toward_the_plugin_s_warframe_market_quota_and_skips_testing_while_the_quota_is_busy": [],
+ "word.counts_unicode_characters_including_line_breaks_saving_preserves_whitespace_and_line_breaks": [],
+ "word.cover_scale_to_fill_then_crop_at_the_selected_position": [],
+ "word.covered_steps": [],
+ "word.covers_3_500_common_han_characters_and_card_vocabulary_both_slots_use_regular": [],
+ "word.created": [],
+ "word.creating_the_dedicated_environment": [],
+ "word.current_mode": [],
+ "word.current_or_recent_visit_the_wiki_typically_records_it_within_one_to_three_days": [],
+ "word.current_rotation": [],
+ "word.current_rotation_bonuses_are_incomplete": [],
+ "word.currently_disabled": [],
+ "word.custom_choose_scale_and_position": [],
+ "word.custom_prompt_enabled": [],
+ "word.custom_prompts_stay_active_when_advanced_controls_are_hidden": [],
+ "word.custom_url": [],
+ "word.custom_url_points_to_a_restricted_network_request_skipped": [],
+ "word.cyan": [],
+ "word.damage_and_build_scan": [],
+ "word.damage_backend": [],
+ "word.damage_data_wiki_snapshot": [],
+ "word.damage_elements_vanguard_tier_and_daily_deal": [],
+ "word.damage_engine": [],
+ "word.damage_values": [],
+ "word.damaged_runtime_copy": [],
+ "word.data": [],
+ "word.data_freshness": [],
+ "word.data_is_up_to_date": [],
+ "word.data_registry": [],
+ "word.data_registry_2": [],
+ "word.data_sources": [],
+ "word.data_sources_licenses": [],
+ "word.data_sources_network": [],
+ "word.data_timestamp": [],
+ "word.data_versions": [],
+ "word.de_official_api": [],
+ "word.dedicated_channel": [],
+ "word.default": [],
+ "word.default_switches_restored_in_the_draft": [],
+ "word.default_to_plugin_setting": [],
+ "word.delete": [],
+ "word.dependencies": [],
+ "word.details": [],
+ "word.diagnostic_call_limit_reached_remaining_calls_were_skipped": [],
+ "word.diagnostics_raw_trace": [],
+ "word.differs_from_browser_hash": [],
+ "word.differs_from_displayed_text": [],
+ "word.differs_from_snapshot": [],
+ "word.differs_from_the_current_selection_above": [],
+ "word.disable_group": [],
+ "word.disable_local_ocr_and_explicitly_select_a_primary_riven_channel_with_image_chat_support": [],
+ "word.disabled": [],
+ "word.disabled_save_and_check_the_configuration_then_select_enable_and_confirm": [],
+ "word.disagreement_recheck": [],
+ "word.discard_changes": [],
+ "word.discard_changes_switch": [],
+ "word.documentation_update_check": [],
+ "word.download": [],
+ "word.download_and_connection": [],
+ "word.download_and_deploy": [],
+ "word.download_incomplete_retrying_uses_another_source": [],
+ "word.download_set_up_local_ocr": [],
+ "word.download_set_up_optional": [],
+ "word.downloading_and_verifying_pinned_assets": [],
+ "word.downloads_and_verifies_the_pinned_dependencies_and_models_then_creates_a_dedicated_python_environment_on_the_plugin_host_the_backend_checks_for_linux_x86_64_and_cpython_3_12": [],
+ "word.draft": [],
+ "word.draft_already_active": [],
+ "word.draft_and_original_are_identical": [],
+ "word.draft_release_was_not_confirmed": [],
+ "word.draft_revision_changed": [],
+ "word.draft_routing_matches_the_saved_settings": [],
+ "word.draft_routing_preview": [],
+ "word.draft_saved": [],
+ "word.drop_tables": [],
+ "word.drop_tables_and_weapon_stats": [],
+ "word.drops_relics": [],
+ "word.dual_model_candidates_active_reading_mode_unconfirmed": [],
+ "word.dual_model_configuration_active_reading_mode_unconfirmed": [],
+ "word.dual_model_reading_selected": [],
+ "word.dual_models": [],
+ "word.ocr_example_models": [],
+ "word.ocr_example_runtime_bin_python": [],
+ "word.edit": [],
+ "word.edited": [],
+ "word.editor_matches_saved_draft": [],
+ "word.editor_text_kept": [],
+ "word.editor_unsaved_changes": [],
+ "word.effective_immediately": [],
+ "word.empty": [],
+ "word.empty_or_invalid_ocr_response_result_unconfirmed": [],
+ "word.empty_or_invalid_setup_status_response": [],
+ "word.empty_response": [],
+ "word.empty_response_2": [],
+ "word.enable": [],
+ "word.enable_group": [],
+ "word.enable_saved_draft": [],
+ "word.enable_the_configured_local_ocr_and_keep_the_saved_cloud_preference": [],
+ "word.enabled": [],
+ "word.enabled_chat_riven_screenshots_use_local_ocr_if_setup_is_incomplete_or_a_read_fails_the_plugin_reports_the_issue_and_stops": [],
+ "word.enabled_custom_prompt": [],
+ "word.enabled_matches_active_prompt": [],
+ "word.enabling_applies_the_draft_to_this_step_and_channel_immediately_restoring_the_original_keeps_the_draft": [],
+ "word.engine": [],
+ "word.engine_and_paths_saved_local_ocr_was_disabled_and_the_previous_check_cleared_check_the_saved_settings_before_enabling": [],
+ "word.engine_paths": [],
+ "word.engine_platform_requirements": [],
+ "word.english": [],
+ "word.english_wiki_de_public_export": [],
+ "word.english_wiki_de_public_export_warframe_public_export_plus": [],
+ "word.english_wiki_warframe_public_export_plus": [],
+ "word.english_wiki_wiki_warframe_com": [],
+ "word.enter_0_platform_default_or_200_or_greater": [],
+ "word.enter_a_direct_font_file_link_beginning_with_http_or_https": [],
+ "word.enter_a_prompt": [],
+ "word.enter_a_six_digit_hexadecimal_color": [],
+ "word.enter_an_integer": [],
+ "word.enter_an_integer_of_0_or_greater": [],
+ "word.equipment_text": [],
+ "word.equipment_text_channel": [],
+ "word.error": [],
+ "word.estimates_damage_per_hit_and_dps_using_basic_formulas": [],
+ "word.event": [],
+ "word.excluded_from_package": [],
+ "word.execution_status_unconfirmed": [],
+ "word.existing_profiles": [],
+ "word.existing_profiles_unconfirmed_refresh_channels": [],
+ "word.existing_profiles_unconfirmed_refresh_failed_retry": [],
+ "word.existing_profiles_unconfirmed_refresh_or_check_the_backend_version": [],
+ "word.experimental": [],
+ "word.experimental_incomplete": [],
+ "word.expired": [],
+ "word.expired_2": [],
+ "word.expired_3": [],
+ "word.expired_4": [],
+ "word.expires": [],
+ "word.failed": [],
+ "word.failed_see_logs": [],
+ "word.failure_rate": [],
+ "word.fetch_live_riven_prices": [],
+ "word.fetch_live_riven_prices_and_fetch_price_rankings_run_in_the_background_through_warframe_market_fetch_riven_prices_manually_after_a_major_update_to_add_two_price_comparison_columns_to_the_weekly_riven_ranking_card_see_the_rows_below_for_progress_duration_depends_on_the_item_count_network_and_shared_quota": [],
+ "word.fetch_manually_after_major_updates_using_the_chat_refresh_command_or_the_button_above": [],
+ "word.fetch_manually_after_major_updates_using_the_chat_refresh_command_or_the_button_above_10_minute_cooldown": [],
+ "word.fetch_price_rankings": [],
+ "word.fetches_share_the_warframe_market_quota_with_wm_wr_xh_and_riven_price_checks_auction_searches_have_a_tighter_limit_fetches_may_slow_those_commands_or_produce_quota_busy_responses_price_rankings_have_a_30_minute_cooldown_and_live_riven_prices_have_a_10_minute_cooldown_both_start_and_finish_times_count_including_automatic_failed_and_cancelled_runs_buttons_and_the_chat_refresh_commands_share_these_limits_during_cooldown_the_panel_explains_why_the_job_did_not_start_retry_manually_once_the_cooldown_ends": [],
+ "word.fetching_from_the_wiki_may_take_a_minute_or_two": [],
+ "word.file": [],
+ "word.file_missing": [],
+ "word.fill_suggested_paths_draft": [],
+ "word.filter_by_group_event_rule_or_subscriber": [],
+ "word.filter_subscriptions": [],
+ "word.first_select_a": [],
+ "word.fit_width_top_aligned_and_repeated_on_tall_cards": [],
+ "word.follow_the_astrbot_system_time_zone": [],
+ "word.font_download_import": [],
+ "word.font_download_or_import_failed_see_appearance": [],
+ "word.font_library": [],
+ "word.font_name": [],
+ "word.font_sample": [],
+ "word.fonts": [],
+ "word.fonts_icons": [],
+ "word.for_a_single_channel_that_reads_text_well_and_accepts_images_in_chat_requests": [],
+ "word.for_existing_dual_model_settings_or_separate_whole_card_and_line_reading_models_both_channels_can_point_to_the_same_model": [],
+ "word.for_keeping_screenshots_on_the_plugin_host_or_saving_model_quota_requires_a_local_ocr_engine_and_models": [],
+ "word.for_that_color": [],
+ "word.freezes_the_image_and_both_prompts_the_token_lasts_10_minutes_preparation_uses_no_model_calls_and_saves_no_profiles": [],
+ "word.freshness_policy": [],
+ "word.full_cjk_fonts": [],
+ "word.full_cjk_fonts_are_ready_and_apply_to_new_cards": [],
+ "word.full_noto_sans_cjk_with_rare_characters": [],
+ "word.full_routing": [],
+ "word.full_simulation": [],
+ "word.full_simulation_averages_dps_over_the_selected_duration_built_in_practical_dps_assumes_status_effects_are_already_stacked_it_excludes_ramp_up_stack_decay_kill_cutoff_and_boss_damage_attenuation": [],
+ "word.full_simulation_standalone_engine": [],
+ "word.generating_preview": [],
+ "word.generating_sample": [],
+ "word.go_to_local_riven_ocr": [],
+ "word.go_to_settings": [],
+ "word.gold": [],
+ "word.good_for": [],
+ "word.green": [],
+ "word.group": [],
+ "word.groups_with_send_failures": [],
+ "word.health_check_only": [],
+ "word.healthy": [],
+ "word.higher_values_darken_the_background_for_clearer_text": [],
+ "word.highest_failure_rate": [],
+ "word.highest_p95_latency": [],
+ "word.highlight": [],
+ "word.host_channel": [],
+ "word.how_results_are_calculated": [],
+ "word.http_count_unavailable_sdk_calls_and_costs_unknown": [],
+ "word.http_reachable_this_checks_connectivity_only": [],
+ "word.http_request_count_unavailable": [],
+ "word.https_font_ttf_direct_ttf_otf_or_ttc_link": [],
+ "word.huiji_chinese_wiki": [],
+ "word.idle": [],
+ "word.ids_are_masked_by_default_official_qq_bots_show_group_and_member_openids_when_group_push_is_off_existing_subscriptions_pause_repeated_send_failures_pause_delivery_until_the_next_retry_or_until_you_select_resume_push_select_delete_twice_to_confirm": [],
+ "word.image": [],
+ "word.image_cards": [],
+ "word.image_cards_fall_back_to_text_install_pillow_first": [],
+ "word.image_comparison_is_running_results_will_appear_under_advanced_controls": [],
+ "word.image_deletion_was_not_confirmed": [],
+ "word.image_digest_mismatch_choose_the_image_again_and_prepare": [],
+ "word.image_file_is_empty": [],
+ "word.image_fit": [],
+ "word.image_width_as_a_percentage_of_card_width": [],
+ "word.images_for_long_replies": [],
+ "word.import_failed_see_details_below": [],
+ "word.import_from_link": [],
+ "word.imported": [],
+ "word.imported_font": [],
+ "word.imported_fonts_stay_in_the_plugin_data_directory_plugin_data_fonts_across_updates_import_fonts_you_have_permission_to_use": [],
+ "word.in_isolated_mode_the_legacy_shared_channel_is_kept_for_rollback_see_full_routing_for_the_channels_in_use": [],
+ "word.inactive": [],
+ "word.inactive_2": [],
+ "word.inactive_built_in_original_active": [],
+ "word.inactive_differs_from_the_active_custom_prompt": [],
+ "word.inactive_saved_value_kept": [],
+ "word.inactive_the_first_two_reads_have_no_text_prompt_region_rereads_use_the_built_in_prompt": [],
+ "word.includes_profiles_for_unloaded_channels_to_turn_off_a_customization_view_its_details_select_restore_original_and_confirm_the_draft_stays_saved": [],
+ "word.includes_the_latest_visit": [],
+ "word.incomplete_backend_response": [],
+ "word.incomplete_check_response_refresh_status_to_confirm": [],
+ "word.incomplete_response_success_unconfirmed": [],
+ "word.incomplete_snapshot_or_snapshot_mismatched_the_selection": [],
+ "word.inherits_built_in_original": [],
+ "word.inherits_original": [],
+ "word.inputs_changed_during_preparation_the_unused_snapshot_could_not_be_released_select_retry_release_below": [],
+ "word.inputs_changed_during_preparation_the_unused_snapshot_was_released_prepare_again": [],
+ "word.inputs_changed_prepare_again": [],
+ "word.inputs_changed_prepare_again_with_the_current_inputs": [],
+ "word.inputs_changed_this_snapshot_is_invalid": [],
+ "word.install": [],
+ "word.install_enhanced_sc_fonts_about_33_4_mb": [],
+ "word.install_or_repair_dependencies": [],
+ "word.installation_has_not_started": [],
+ "word.installed": [],
+ "word.installing_dependencies": [],
+ "word.installing_may_take_a_minute_or_two": [],
+ "word.installs_dependencies_from_requirements_txt_using_astrbot_s_pip_settings_reload_the_plugin_afterward_set_up_local_ocr_separately_under_riven_analysis_riven_recognition": [],
+ "word.internal_errors": [],
+ "word.invalid_backend_response": [],
+ "word.invalid_bundled_snapshot": [],
+ "word.invalid_configuration_revision_refresh_the_page_and_confirm_again": [],
+ "word.invalid_data": [],
+ "word.invalid_image_choose_a_png_jpeg_or_webp_original_up_to_10_mib_and_24_million_pixels": [],
+ "word.invalid_image_draft_version": [],
+ "word.invalid_local_configuration": [],
+ "word.invalid_panel_language": [],
+ "word.invalid_statistics_response": [],
+ "word.invalidated": [],
+ "word.isolated": [],
+ "word.isolated_mode_a_blank_dedicated_primary_channel_stops_that_task_blank_line_reading_still_inherits_the_dedicated_primary_riven_channel_the_legacy_shared_channel_is_kept_for_rollback": [],
+ "word.isolated_routing_riven_and_loadout_tasks_use_their_own_channels_and_share_the_host_s_concurrency_budget": [],
+ "word.isolation_flag": [],
+ "word.isolation_unconfirmed_help_reflects_legacy_mode": [],
+ "word.issue_recorded": [],
+ "word.item": [],
+ "word.ivory_light": [],
+ "word.job_id": [],
+ "word.just_now": [],
+ "word.keep_blank": [],
+ "word.keep_blank_inherit_the_dedicated_primary_riven_channel": [],
+ "word.keep_blank_isolated_riven_and_loadout_tasks_do_not_use_this": [],
+ "word.keep_blank_loadout_reading_will_stop": [],
+ "word.keep_blank_riven_reading_will_stop": [],
+ "word.keep_editing_here": [],
+ "word.keep_loadout_screenshots_when_alignment_fails_for_debugging": [],
+ "word.keep_the_environment_and_models_in_a_persistent_location_such_as_plugin_data_plugin_updates_replace_the_source_directory": [],
+ "word.keeps_the_saved_legacy_channel_and_existing_dedicated_settings_for_rollback": [],
+ "word.kuva": [],
+ "word.last_30_days": [],
+ "word.last_7_days": [],
+ "word.last_attempt": [],
+ "word.last_check_failed": [],
+ "word.last_check_healthy": [],
+ "word.last_check_skipped": [],
+ "word.last_check_used_a_fallback": [],
+ "word.last_finished": [],
+ "word.last_healthy_check": [],
+ "word.last_issue": [],
+ "word.last_poll": [],
+ "word.last_round_s_data_source": [],
+ "word.latest_local_check_for_each_snapshot_including_the_route_whether_it_was_used_and_why_the_record_resets_when_the_plugin_restarts_and_is_populated_on_the_next_check": [],
+ "word.left": [],
+ "word.left_riven_analysis": [],
+ "word.left_riven_analysis_2": [],
+ "word.legacy_mode_blank_riven_and_loadout_channels_inherit_the_legacy_shared_channel_changing_it_affects_both_blank_entries": [],
+ "word.legacy_routing_blank_entries_inherit_the_shared_channel_to_isolate_riven_and_loadout_channels_preview_and_confirm_migration_in_channel_isolation": [],
+ "word.legacy_settings": [],
+ "word.legacy_shared_channel": [],
+ "word.legacy_shared_channel_2": [],
+ "word.legacy_shared_channel_fallback_for_both_tasks_before_migration": [],
+ "word.license": [],
+ "word.license_2": [],
+ "word.line_reading_and_disagreement_rechecks_are_inactive_the_first_two_views_use_no_text_prompt_region_rereads_use_the_built_in_prompt": [],
+ "word.live_reference_builds_trait_suggestions_and_mod_removal_comparisons_are_saved_to_disk_automatically_locked_riven_searches_and_full_simulation_results_are_cached_locally_for_a_short_time": [],
+ "word.live_riven_prices": [],
+ "word.live_wm_riven_prices_manual": [],
+ "word.load_failed": [],
+ "word.load_saved_draft": [],
+ "word.load_the_original_or_a_draft_into_the_editor_first": [],
+ "word.loading": [],
+ "word.loading_2": [],
+ "word.loading_command_switches": [],
+ "word.loading_preset_prompt": [],
+ "word.loadout_damage_detail_generation": [],
+ "word.loadout_equipment_text": [],
+ "word.loadout_panel": [],
+ "word.loadout_panel_json_draft": [],
+ "word.local_cache": [],
+ "word.local_copy_still_valid": [],
+ "word.local_data_loaded": [],
+ "word.local_ocr": [],
+ "word.local_ocr_engine": [],
+ "word.local_ocr_engine_image_stays_on_the_plugin_host": [],
+ "word.local_ocr_has_priority_in_the_snapshot_read_again_after_saving_to_confirm_the_active_mode": [],
+ "word.local_ocr_is_busy_with_another_image_try_again_later": [],
+ "word.local_ocr_is_off_or_settings_changed_during_the_read_save_check_and_enable_ocr_before_retrying": [],
+ "word.local_ocr_is_off_save_check_and_enable_it_first": [],
+ "word.local_ocr_is_selected_but_cannot_read": [],
+ "word.local_ocr_is_unavailable_or_reloading_refresh_status_later": [],
+ "word.local_ocr_selected": [],
+ "word.local_ocr_settings_unavailable": [],
+ "word.local_ocr_setup_service_unavailable": [],
+ "word.local_ocr_starts_off_set_up_a_dedicated_environment_here_or_provide_existing_paths_then_save_check_and_enable_it": [],
+ "word.local_ocr_status_response_is_incomplete_refresh_status": [],
+ "word.local_ocr_status_unavailable": [],
+ "word.local_ocr_stopped_while_the_plugin_was_shutting_down_or_reloading_refresh_later": [],
+ "word.local_ocr_timed_out_retry_later_or_verify_the_stats_and_enter_them_as_text": [],
+ "word.local_riven_ocr": [],
+ "word.local_riven_ocr_is_enabled_for_chat_screenshots_you_can_try_a_screenshot_below": [],
+ "word.local_riven_ocr_is_off_riven_reading_uses_the_saved_cloud_mode_read_again_to_confirm": [],
+ "word.local_status_unavailable": [],
+ "word.local_warmup": [],
+ "word.locate": [],
+ "word.locator_result_was_not_confirmed": [],
+ "word.magenta": [],
+ "word.maintenance": [],
+ "word.manage_plugin_dependencies_and_check_service_connectivity_fonts_are_under_appearance_vision_diagnostics_are_under_riven_analysis_advanced_controls": [],
+ "word.manage_replies_push_notifications_chat_platforms_and_permissions_screenshot_recognition_is_configured_in_damage_engine_and_riven_analysis_these_settings_are_shared_with_astrbot_fields_marked_reload_required_take_effect_after_a_plugin_reload": [],
+ "word.manual_live_riven_prices": [],
+ "word.manual_price_rankings": [],
+ "word.manually_curated": [],
+ "word.market_prices_lich_auctions_and_riven_stat_sampling": [],
+ "word.market_rivens": [],
+ "word.matches_browser_hash": [],
+ "word.matches_displayed_text": [],
+ "word.matches_saved_settings": [],
+ "word.matches_snapshot": [],
+ "word.matches_the_saved_draft": [],
+ "word.matches_the_snapshot_both_received_the_same_image": [],
+ "word.meso_uncommon_or_permanent_tags_and_page_numbers": [],
+ "word.migration": [],
+ "word.migration_preserves_local_ocr_settings_and_does_not_call_models": [],
+ "word.migration_state_or_channel_availability_changed": [],
+ "word.migration_state_unconfirmed": [],
+ "word.migration_state_unknown_read_again": [],
+ "word.migration_status_response_is_incomplete_read_again": [],
+ "word.missing": [],
+ "word.missing_2": [],
+ "word.missing_or_invalid_expiry": [],
+ "word.mission_types_fissures_and_arbitration_sections_and_the_cold_state": [],
+ "word.mod_exclusions_conditional_stacking_and_incompatible_weapons": [],
+ "word.mod_ranks_and_per_rank_stats": [],
+ "word.model_channels": [],
+ "word.model_directory": [],
+ "word.most_calls": [],
+ "word.needs_attention": [],
+ "word.never": [],
+ "word.new_snapshot_adopted": [],
+ "word.next_delay": [],
+ "word.next_run": [],
+ "word.next_to_it_the_preview_temporarily_uses": [],
+ "word.nightwave_and_dialogue_sections_cosmetics_and_elite_tags": [],
+ "word.no_active_chat_platforms_detected_showing_shared_settings": [],
+ "word.no_active_subscriptions_fetch_skipped": [],
+ "word.no_available_channel": [],
+ "word.no_available_channel_nothing_sent": [],
+ "word.no_available_channels": [],
+ "word.no_available_channels_the_live_test_will_not_send_anything": [],
+ "word.no_background_tasks": [],
+ "word.no_call": [],
+ "word.no_call_statistics_returned_call_count_unconfirmed": [],
+ "word.no_changes_to_save": [],
+ "word.no_channel_available_to_test": [],
+ "word.no_channel_called": [],
+ "word.no_channel_called_2": [],
+ "word.no_channels_loaded": [],
+ "word.no_commands_recorded_for_this_period": [],
+ "word.no_completed_run_yet": [],
+ "word.no_confirmed_stats": [],
+ "word.no_data_yet": [],
+ "word.no_draft": [],
+ "word.no_draft_has_been_saved": [],
+ "word.no_image_draft_version_received": [],
+ "word.no_image_selected_png_jpeg_up_to_8_mb_10_000_px_per_edge_and_36_million_pixels": [],
+ "word.no_image_uploaded": [],
+ "word.no_items_need_attention": [],
+ "word.no_local_ocr_manager": [],
+ "word.no_matching_commands": [],
+ "word.no_matching_subscriptions_try_a_different_filter_or_clear_it": [],
+ "word.no_notices_need_attention": [],
+ "word.no_output_because_the_call_failed_or_timed_out": [],
+ "word.no_parsed_fields": [],
+ "word.no_preset_covers_this_step": [],
+ "word.no_presets_returned": [],
+ "word.no_preview_to_confirm": [],
+ "word.no_queries_yet": [],
+ "word.no_reason_given": [],
+ "word.no_record": [],
+ "word.no_records": [],
+ "word.no_reply": [],
+ "word.no_saved_draft_yet": [],
+ "word.no_saved_drafts_or_active_custom_prompts": [],
+ "word.no_subscriptions_yet_send_watch_in_chat_to_add_one": [],
+ "word.no_tested_channels_connected": [],
+ "word.no_usable_font": [],
+ "word.none": [],
+ "word.none_2": [],
+ "word.none_under_this_step_s_structural_checks": [],
+ "word.not_called": [],
+ "word.not_generated_yet": [],
+ "word.not_installed": [],
+ "word.not_parsed_call_incomplete": [],
+ "word.not_parsed_raw_output_truncated": [],
+ "word.not_returned": [],
+ "word.not_returned_2": [],
+ "word.not_started": [],
+ "word.not_tested": [],
+ "word.not_tested_all_listed_routes_skipped_their_requests": [],
+ "word.not_tested_all_sources_skipped": [],
+ "word.not_tested_community_probe_time_budget_exhausted": [],
+ "word.not_tested_flaresolverr_is_disabled": [],
+ "word.not_tested_flaresolverr_is_disabled_in_settings": [],
+ "word.not_tested_previous_test_still_running_try_again_later": [],
+ "word.not_tested_update_the_plugin_backend_to_use_this_test": [],
+ "word.not_tested_wm_is_in_cooldown": [],
+ "word.not_tested_wm_quota_is_busy": [],
+ "word.notice": [],
+ "word.noto_sans_cjk_sc_subset": [],
+ "word.now": [],
+ "word.off": [],
+ "word.off_blank": [],
+ "word.off_legacy_fallback": [],
+ "word.official_de_api_warframe_com": [],
+ "word.official_de_public_export": [],
+ "word.official_drop_table_snapshot_updated_with_plugin_releases": [],
+ "word.official_english_wiki_default": [],
+ "word.official_warframe_fan_kit": [],
+ "word.on": [],
+ "word.on_failure_the_cache_and_diagnostics_are_kept_after_addressing_the_issue_select_and_confirm_setup_again": [],
+ "word.on_isolated": [],
+ "word.on_upstream_change": [],
+ "word.once_confirmed_primary_riven_and_loadout_tasks_use_dedicated_channels_and_stop_if_blank_blank_line_reading_inherits_primary_riven_a_configured_but_unavailable_line_reader_stops": [],
+ "word.one_per_line": [],
+ "word.one_read_covers_the_whole_card_and_the_other_transcribes_stats_line_by_line_the_plugin_cross_checks_them_an_optional_third_read_resolves_disagreements": [],
+ "word.one_time": [],
+ "word.online_a_rank_and_arrived": [],
+ "word.only": [],
+ "word.open": [],
+ "word.open_riven_analysis": [],
+ "word.opened_in_a_new_tab": [],
+ "word.optional": [],
+ "word.or_edit_individual_colors_the": [],
+ "word.original": [],
+ "word.original_prompt": [],
+ "word.orokin_default": [],
+ "word.other": [],
+ "word.other_2": [],
+ "word.outer_frame_table_dividers_key_value_labels_and_fallback_section_accents_also_drives_the_watermark_and_note_stripe": [],
+ "word.output": [],
+ "word.output_format": [],
+ "word.overall_and_category_price_rankings": [],
+ "word.overview": [],
+ "word.overview_unavailable": [],
+ "word.package": [],
+ "word.page_hidden": [],
+ "word.page_or_route_state_changed_after_confirmation_confirm_again_to_send": [],
+ "word.page_state_changed": [],
+ "word.page_state_changed_while_preparing_the_preview_preview_again_to_continue": [],
+ "word.panel": [],
+ "word.panel_border_and_section_heading_rules": [],
+ "word.panel_fill_also_drives_zebra_stripes_note_panels_and_tier_frames": [],
+ "word.panel_language": [],
+ "word.panel_language_save_was_not_confirmed": [],
+ "word.panel_opacity": [],
+ "word.parsed_fields": [],
+ "word.parsed_positive_and_negative_stats_for_manual_review": [],
+ "word.part_of_the_image_to_keep": [],
+ "word.partial_or_rejected_reads_are_for_review_only_and_are_excluded_from_pricing_see_local_riven_ocr_in_the_readme": [],
+ "word.partial_read_verify_manually_partial": [],
+ "word.pass_the_configuration_check_first": [],
+ "word.paused_groups": [],
+ "word.pending": [],
+ "word.pending_retries": [],
+ "word.pending_save": [],
+ "word.permissions": [],
+ "word.pinned_asset_manifest_unavailable_setup_did_not_start": [],
+ "word.plain_text": [],
+ "word.plugin": [],
+ "word.plugin_config_is_unavailable_command_switches_were_not_saved": [],
+ "word.plugin_disabled_remaining_calls_were_skipped": [],
+ "word.plugin_icon": [],
+ "word.plugin_runtime": [],
+ "word.png_jpeg_webp_up_to_10_mib": [],
+ "word.png_jpg_or_webp_up_to_15_mb_for_a_full_background_use_a_landscape_image_2000_2400_px_wide_larger_images_are_resized_to_a_longest_edge_of_2400_px_for_tiles_use_a_seamless_256_512_px_texture_dark_low_contrast_images_keep_text_readable": [],
+ "word.poll_interval": [],
+ "word.polls": [],
+ "word.polls_since_startup": [],
+ "word.position": [],
+ "word.possibly_unused": [],
+ "word.preparation_uses_no_model_calls_up_to_four_snapshots_can_await_execution_completed_results_are_cached_separately_releasing_or_preparing_again_frees_the_old_slot": [],
+ "word.prepare_a_new_snapshot": [],
+ "word.prepare_snapshot": [],
+ "word.preparing": [],
+ "word.preparing_or_releasing_a_snapshot": [],
+ "word.preset": [],
+ "word.preset_2": [],
+ "word.preset_prompt": [],
+ "word.preset_specific_prompt": [],
+ "word.presets": [],
+ "word.preview": [],
+ "word.preview_cancelled_no_changes_applied": [],
+ "word.preview_failed": [],
+ "word.preview_migration": [],
+ "word.preview_response_is_missing_its_image": [],
+ "word.preview_rollback": [],
+ "word.previous_operation_still_running": [],
+ "word.previous_rotation": [],
+ "word.previous_save_is_still_running": [],
+ "word.previous_test_still_running": [],
+ "word.previous_test_still_running_nothing_sent": [],
+ "word.previously_enabled_version": [],
+ "word.price_rankings": [],
+ "word.primary_build_scan_read": [],
+ "word.primary_channel": [],
+ "word.primary_commands": [],
+ "word.primary_line_reading_disagreement_recheck": [],
+ "word.primary_loadout_and_text_location": [],
+ "word.primary_loadout_and_text_location_channel": [],
+ "word.primary_reader": [],
+ "word.primary_reader_text_location": [],
+ "word.primary_riven": [],
+ "word.primary_riven_channel": [],
+ "word.probe_time_budget_exhausted_request_skipped": [],
+ "word.progenitor_bonuses": [],
+ "word.progress": [],
+ "word.prompt": [],
+ "word.prompt_digest_mismatch_read_the_prompts_again_and_prepare": [],
+ "word.prompt_digests_differ_both_use_the_same_image": [],
+ "word.prompt_digests_match": [],
+ "word.prompt_editor": [],
+ "word.prompt_profile_list_is_incomplete": [],
+ "word.prompt_profiles": [],
+ "word.prompts_image_comparison_and_diagnostics_apply_to_the_selected_task_other_tasks_keep_their_drafts_confirmations_and_results": [],
+ "word.public_repository": [],
+ "word.push": [],
+ "word.push_off_subscriptions_paused": [],
+ "word.push_on": [],
+ "word.push_subscriptions": [],
+ "word.push_worker": [],
+ "word.push_worker_status_and_per_group_subscriptions": [],
+ "word.python_dependencies": [],
+ "word.qq_official_bot": [],
+ "word.queued": [],
+ "word.rapidocr_is_unavailable_in_the_backend_engine_list": [],
+ "word.raw_model_output": [],
+ "word.raw_output_exceeded_20_000_characters_and_was_truncated_before_parsing": [],
+ "word.reachable_through_flaresolverr_the_solver_may_send_multiple_requests_this_checks_connectivity_only": [],
+ "word.read_again": [],
+ "word.read_again_to_check_the_latest_content_before_retrying": [],
+ "word.read_failed": [],
+ "word.read_migration_state_again": [],
+ "word.read_not_accepted_verify_manually_rejected": [],
+ "word.read_the_official_weapon_or_modular_part_name_on_the_first_line_the_latin_riven_affix_after_the_name_is_separate": [],
+ "word.reader": [],
+ "word.reading": [],
+ "word.reading_and_editing_here_use_no_model_calls_save_vision_settings_applies_to_the_separate_channel_and_behavior_settings": [],
+ "word.reading_channel": [],
+ "word.reading_mode": [],
+ "word.reading_mode_unconfirmed": [],
+ "word.reading_mode_unconfirmed_inheritance_unknown": [],
+ "word.reading_setup_status": [],
+ "word.reading_step": [],
+ "word.reading_the_image_locally": [],
+ "word.reading_uses_the_active_prompt_above_while_you_edit_or_save_a_draft": [],
+ "word.reads_images_through_the_model_api_including_ocr_models_the_list_shows_all_loaded_channels_check_that_the_chosen_model_supports_images": [],
+ "word.reads_images_through_the_model_api_the_list_shows_loaded_channels_check_that_the_chosen_model_supports_images": [],
+ "word.reason": [],
+ "word.reasons_and_notes": [],
+ "word.red": [],
+ "word.refetch_from_source": [],
+ "word.refetch_from_source_fetches_the_progenitor_bonuses_and_acrithis_s_wares_from_the_wiki_immediately_it_requires_flaresolverr_and_falls_back_to_community_snapshots_if_the_wiki_still_has_the_previous_rotation_the_result_will_say_so_and_keep_the_local_copy": [],
+ "word.refetches_about_every_two_days_between_02_00_and_07_00_or_use_the_button_above": [],
+ "word.refresh": [],
+ "word.refresh_2": [],
+ "word.refresh_channels": [],
+ "word.refresh_community_snapshots": [],
+ "word.refresh_community_snapshots_fetches_progenitor_bonuses_acrithis_s_wares_arbitration_ratings_and_baro_s_visit_history_the_default_is_this_project_s_public_bot_data_repository_to_use_your_own_change_the_community_data_url_in_settings_only_newer_snapshots_replace_local_copies": [],
+ "word.refresh_due": [],
+ "word.refresh_setup_status": [],
+ "word.refresh_setup_status_to_confirm": [],
+ "word.refreshes_after_about_half_a_second_using_the_bot_s_card_renderer": [],
+ "word.refreshes_on_the_next_query_after_six_hours": [],
+ "word.refreshing": [],
+ "word.regular": [],
+ "word.release_current_snapshot": [],
+ "word.release_that_snapshot": [],
+ "word.release_this_snapshot_only": [],
+ "word.release_unconfirmed": [],
+ "word.releasing_snapshot": [],
+ "word.relic_and_part_drops_vault_status_and_wiki_acquisition_summaries": [],
+ "word.reload": [],
+ "word.reload_required": [],
+ "word.reload_theme": [],
+ "word.remote_is_no_newer_than_local": [],
+ "word.remove_image": [],
+ "word.reports_issues_and_stops_on_missing_files_version_mismatch_resource_limits_timeout_or_incomplete_reading_disabling_local_ocr_preserves_cloud_channel_settings": [],
+ "word.request_timed_out": [],
+ "word.required": [],
+ "word.requires": [],
+ "word.resolution_only_nothing_sent": [],
+ "word.resolve_routes_again": [],
+ "word.resolve_vision_routes": [],
+ "word.resolved_by_the_backend_from_saved_settings": [],
+ "word.resolving": [],
+ "word.response_marked_complete_without_backend_success_confirmation": [],
+ "word.restore_default": [],
+ "word.restore_default_2": [],
+ "word.restore_default_url": [],
+ "word.restore_defaults": [],
+ "word.restore_original": [],
+ "word.restore_the_default_switches_in_the_draft_save_to_apply": [],
+ "word.result": [],
+ "word.result_2": [],
+ "word.results_describe_these_samples_only": [],
+ "word.resume": [],
+ "word.resume_a_group_paused_after_repeated_send_failures": [],
+ "word.resume_push": [],
+ "word.retrieve_cached_result": [],
+ "word.retry": [],
+ "word.retry_2": [],
+ "word.retry_release": [],
+ "word.retry_release_or_wait_for_expiry": [],
+ "word.returned_profile_did_not_match_the_selected_channel_and_step": [],
+ "word.returned_prompt_did_not_match_the_selected_preset": [],
+ "word.reveal_the_original_session_and_user_ids_from_the_chat_platform": [],
+ "word.review": [],
+ "word.review_the_latest_state_and_save_the_editor_text_again_if_needed": [],
+ "word.right": [],
+ "word.riven_analysis": [],
+ "word.riven_disagreement_recheck_channel_optional": [],
+ "word.riven_line_reading": [],
+ "word.riven_line_transcription": [],
+ "word.riven_market_sample_date": [],
+ "word.riven_mode_unconfirmed_these_riven_prompts_apply_only_in_dual_model_mode": [],
+ "word.riven_prompts": [],
+ "word.riven_reading": [],
+ "word.riven_reading_mode_is_switching": [],
+ "word.riven_screenshot_preview": [],
+ "word.riven_selling_reference": [],
+ "word.riven_selling_reference_url": [],
+ "word.riven_stat_line_channel": [],
+ "word.riven_stat_line_reading": [],
+ "word.riven_stat_pool_generated": [],
+ "word.riven_stat_rules_and_weapon_compatibility_tags": [],
+ "word.rollback": [],
+ "word.rollback_preserves_local_ocr_settings_and_does_not_call_models": [],
+ "word.rollback_restores_legacy_fallback_for_blank_primary_channels_an_unavailable_configured_line_reader_falls_back_to_the_primary_riven_channel": [],
+ "word.rotation_changed_values_may_still_be_from_the_previous_round": [],
+ "word.rotation_check": [],
+ "word.rotation_ended_current_wares_are_omitted": [],
+ "word.rotation_expiry": [],
+ "word.rotation_window_ended_the_card_will_show_a_warning": [],
+ "word.route": [],
+ "word.rule": [],
+ "word.run_comparison": [],
+ "word.running": [],
+ "word.running_2": [],
+ "word.running_3": [],
+ "word.running_4": [],
+ "word.runs_ocr_on_the_plugin_host_to_read_the_weapon_and_stats_market_and_reference_lookups_can_still_use_the_network": [],
+ "word.runtime_cache": [],
+ "word.runtime_cache_pending_the_plugin_generates_it_on_demand": [],
+ "word.runtime_copy": [],
+ "word.runtime_copy_older_than_bundled": [],
+ "word.runtime_python_interpreter": [],
+ "word.runtime_timestamp": [],
+ "word.s": [],
+ "word.same_image_for_both_prompts": [],
+ "word.same_text_as_built_in_original": [],
+ "word.sample": [],
+ "word.satisfied": [],
+ "word.save": [],
+ "word.save_and_check_a_configuration_in_local_riven_ocr_below_then_confirm_the_switch_here_or_enable_it_there_the_administrator_provides_the_engine_dependencies_and_models": [],
+ "word.save_and_check_your_settings_even_when_the_model_files_already_exist": [],
+ "word.save_changes": [],
+ "word.save_check_and_enable_local_ocr_first_then_choose_and_confirm_an_image_to_read_its_weapon_and_stats_on_the_plugin_host": [],
+ "word.save_check_saved_settings_then_confirm_enable_saving_turns_ocr_off_and_clears_the_previous_check_checking_does_not_load_models_or_read_an_image": [],
+ "word.save_draft": [],
+ "word.save_draft_switch": [],
+ "word.save_dual_model_mode_and_turn_off_local_ocr_if_it_is_enabled": [],
+ "word.save_engine_and_paths_first": [],
+ "word.save_engine_settings": [],
+ "word.save_first_then_check_the_saved_settings": [],
+ "word.save_or_discard_draft_channel_changes_then_preview_again": [],
+ "word.save_or_discard_editor_changes_comparisons_use_saved_drafts": [],
+ "word.save_or_discard_path_drafts_before_testing_the_test_uses_saved_settings": [],
+ "word.save_settings": [],
+ "word.save_single_model_mode_and_turn_off_local_ocr_if_it_is_enabled": [],
+ "word.save_the_unsaved_edits_as_a_draft_before_enabling": [],
+ "word.save_theme": [],
+ "word.save_vision_settings": [],
+ "word.saved_draft": [],
+ "word.saved_draft_none": [],
+ "word.saved_local_ocr_takes_priority": [],
+ "word.saved_routing": [],
+ "word.saved_settings_have_not_passed_the_check": [],
+ "word.saving_a_draft_keeps_the_active_prompt_as_is": [],
+ "word.saving_chat_platforms": [],
+ "word.saving_command_switches": [],
+ "word.saving_settings": [],
+ "word.saving_theme": [],
+ "word.scale": [],
+ "word.sdjkbot_operations": [],
+ "word.search_command_names_aliases_or_dependencies": [],
+ "word.search_commands": [],
+ "word.secondary_rows_factions_secondary_columns_and_footer_also_drives_note_text_and_thin_rules": [],
+ "word.secondary_text": [],
+ "word.select_a_damage_backend_and_configure_build_scan_channels": [],
+ "word.select_again_to_disable": [],
+ "word.select_again_to_discard_changes": [],
+ "word.select_again_to_discard_changes_and_switch": [],
+ "word.select_again_to_download_and_set_up_on_the_plugin_host": [],
+ "word.select_again_to_enable": [],
+ "word.select_again_to_enable_local_riven_ocr": [],
+ "word.select_again_to_replace_the_editor_text": [],
+ "word.select_again_to_restore_original": [],
+ "word.select_again_to_run_one_local_read_on_the_plugin_host": [],
+ "word.select_again_to_save_and_disable_local_ocr": [],
+ "word.select_an_engine_and_enter_both_paths": [],
+ "word.select_locate_to_highlight_where_a_color_appears_on_the_sample_card_the_panel_indicates_when_the_card_has_no_visible_example": [],
+ "word.select_read_again_for_the_latest_content": [],
+ "word.select_resolve_vision_routes_to_see_which_channels_the_selected_task_will_test": [],
+ "word.select_save_theme_to_apply_changes_choose_orokin_default_to_restore_the_default_palette": [],
+ "word.select_valid_dedicated_channels_first_no_changes_applied": [],
+ "word.selected_but_reading_will_stop": [],
+ "word.sends_one_32_32_image_to_each_channel_on_this_route_in_order_and_stops_at_the_first_success_checks_connectivity_and_uses_a_small_number_of_tokens_select_twice_to_confirm": [],
+ "word.set_up_an_environment_here_or_enter_paths_manually_below_save_paths_check_and_enable_separately": [],
+ "word.settings": [],
+ "word.settings_or_channel_availability_changed_after_preview_preview_again": [],
+ "word.settings_save_invalidated_pending_previews": [],
+ "word.settings_save_was_not_confirmed": [],
+ "word.settings_the_image_or_the_page_changed_while_reading_the_file_confirm_again_to_send_it": [],
+ "word.settings_unavailable": [],
+ "word.settings_vision_or_diagnostics_may_be_busy_or_there_may_be_too_many_pending_previews_preview_again_later": [],
+ "word.setup_progress": [],
+ "word.setup_response_is_missing_acceptance_status": [],
+ "word.setup_returned_the_previous_job_id_a_new_job_could_not_be_confirmed": [],
+ "word.setup_running": [],
+ "word.setup_status_response_incomplete_or_unknown_refresh_setup_status": [],
+ "word.setup_status_unavailable": [],
+ "word.shared_limits": [],
+ "word.show_all": [],
+ "word.show_full_ids": [],
+ "word.show_or_hide_advanced_controls_customizations_and_drafts_stay_in_place": [],
+ "word.showing_settings_for_all_platforms": [],
+ "word.shows_presets_that_cover_loadout_tasks_browsing_or_selecting_a_preset_leaves_the_active_prompt_as_is": [],
+ "word.shows_presets_that_cover_riven_tasks_browsing_or_selecting_a_preset_leaves_the_active_prompt_as_is": [],
+ "word.shows_the_fields_from_this_local_test_the_test_skips_pricing_market_lookups_chat_delivery_and_model_apis": [],
+ "word.silver": [],
+ "word.simulates_shots_reloads_and_status_effects_to_calculate_average_dps_over_the_selected_duration_build_scan_uses_formulas_for_the_first_card_its_damage_details_can_use_full_simulation_once_slots_ranks_and_equipment_are_verified": [],
+ "word.simulation_service_url": [],
+ "word.simulation_token_optional": [],
+ "word.single_model": [],
+ "word.single_model_mode_needs_an_explicit_primary_riven_channel_a_blank_channel_stops_riven_reading": [],
+ "word.single_model_ocr_selected": [],
+ "word.size": [],
+ "word.skipped": [],
+ "word.snapshot": [],
+ "word.snapshot_freshness_expired_data_may_be_marked_or_omitted_from_cards": [],
+ "word.snapshot_image_original": [],
+ "word.snapshot_invalid": [],
+ "word.snapshot_release_unconfirmed": [],
+ "word.snapshot_time": [],
+ "word.sort_command_stats": [],
+ "word.source": [],
+ "word.source_and_installation_guide": [],
+ "word.source_and_manual_setup": [],
+ "word.source_not_recorded": [],
+ "word.source_unconfirmed": [],
+ "word.source_url": [],
+ "word.sources_builders_and_freshness_policy_for_bundled_data_stable_tables_are_rebuilt_on_upstream_changes_source_unconfirmed_means_the_registry_has_no_source": [],
+ "word.stable": [],
+ "word.stable_table_rebuild_when_the_upstream_source_changes": [],
+ "word.stages_run_as_needed": [],
+ "word.standalone_engine": [],
+ "word.started_in_background": [],
+ "word.startup_warmup": [],
+ "word.stat_line_reading": [],
+ "word.static_asset": [],
+ "word.static_data_no_expiry": [],
+ "word.static_snapshot": [],
+ "word.stats": [],
+ "word.stats_are_unavailable": [],
+ "word.status": [],
+ "word.status_notices": [],
+ "word.status_unavailable": [],
+ "word.steel_blue": [],
+ "word.stopped": [],
+ "word.stopped_2": [],
+ "word.structural_validation_checks_whether_the_output_can_be_parsed_verify_the_read_against_the_original_image": [],
+ "word.structure_failed": [],
+ "word.structure_passed": [],
+ "word.structure_passed_means_the_output_matched_the_parser_s_format_check_field_values_against_the_original_image_before_drawing_conclusions_or_enabling_a_prompt": [],
+ "word.submit_the_configuration_revision_and_changed_command_states": [],
+ "word.submitted_by": [],
+ "word.submitting": [],
+ "word.subscriber": [],
+ "word.subscription_id": [],
+ "word.subscriptions": [],
+ "word.succeeded": [],
+ "word.suggested_action": [],
+ "word.suggested_interpreter": [],
+ "word.suggested_paths_are_in_the_draft_saving_disables_local_ocr_and_clears_the_last_check_after_saving_check_the_configuration_and_confirm_activation": [],
+ "word.switch_riven_reading_mode": [],
+ "word.switches_apply_to_all_chats_as_soon_as_you_save": [],
+ "word.switching_and_checking_the_saved_state": [],
+ "word.synthetic_demo": [],
+ "word.synthetic_demonstration_data": [],
+ "word.system": [],
+ "word.system_font": [],
+ "word.system_time_zone": [],
+ "word.takes_effect_immediately": [],
+ "word.task": [],
+ "word.task_2": [],
+ "word.task_category": [],
+ "word.task_specific_controls": [],
+ "word.task_status_and_the_latest_check_result_see_data_for_snapshot_timestamps_and_freshness": [],
+ "word.teal": [],
+ "word.tenet_elements_and_bonuses_stale_cards_warn_that_the_values_may_have_changed_the_rotation_time_follows_the_fixed_schedule": [],
+ "word.tenet_progenitor_bonuses": [],
+ "word.test_ocr": [],
+ "word.test_read_running": [],
+ "word.test_vision_channel": [],
+ "word.tested_routes_were_unreachable": [],
+ "word.testing": [],
+ "word.tests_the_custom_url_when_set_otherwise_tests_the_default_routes_in_order": [],
+ "word.tests_the_de_or_warframestat_us_source_selected_in_settings": [],
+ "word.tests_the_source_page_used_for_refetching_through_flaresolverr_may_briefly_use_its_browser": [],
+ "word.tests_whether_the_plugin_host_can_reach_each_source_check_data_for_freshness_repeating_a_test_within_30_seconds_shows_the_previous_result": [],
+ "word.the_active_job_changed_check_the_job_id_to_confirm_which_request_it_belongs_to": [],
+ "word.the_active_mode_could_not_be_confirmed_read_again_to_check_legacy_fallback": [],
+ "word.the_active_mode_response_is_incomplete_read_again_to_confirm": [],
+ "word.the_backend_accepted_the_switch_but_the_new_mode_could_not_be_verified_read_again": [],
+ "word.the_backend_did_not_receive_confirmation_no_changes_applied": [],
+ "word.the_backend_did_not_receive_confirmation_setup_did_not_start": [],
+ "word.the_backend_did_not_receive_confirmation_the_read_was_skipped": [],
+ "word.the_backend_flagged_this_preview_as_unavailable_for_confirmation": [],
+ "word.the_backend_queued_this_request_see_the_job_status_for_the_result_local_ocr_settings_are_unchanged": [],
+ "word.the_backend_reports_that_local_ocr_is_closed_the_plugin_may_be_reloading_read_again_later": [],
+ "word.the_browser_could_not_decode_the_image": [],
+ "word.the_built_in_estimate_pairs_heat_cold_electricity_and_toxin_in_that_order_in_game_combinations_also_depend_on_mod_slot_order_and_innate_elements": [],
+ "word.the_built_in_estimate_uses_90_armor_2700_capped_at_90_base_damage_multishot_and_critical_stats_add_within_their_groups_faction_damage_is_multiplicative_weak_point_multipliers_use_target_specific_hit_zones_when_available": [],
+ "word.the_bundled_regular_covers_3_500_common_han_characters_and_card_vocabulary_install_the_enhanced_pack_for_full_sc_coverage": [],
+ "word.the_bundled_regular_covers_3_500_common_han_characters_and_card_vocabulary_the_enhanced_pack_adds_full_sc_regular_and_bold": [],
+ "word.the_channel_is_no_longer_loaded_in_astrbot": [],
+ "word.the_check_was_not_recorded_because_the_saved_settings_changed_or_differed_check_again_before_enabling": [],
+ "word.the_cloud_mode_setting_is_missing_from_the_form_read_again_or_update_the_backend_see_the_snapshot_above_for_the_active_mode": [],
+ "word.the_configuration_revision_changed_status_was_refreshed_review_and_confirm_again": [],
+ "word.the_content_may_be_stale_read_again": [],
+ "word.the_default_benchmark_uses_body_hits_against_a_level_170_steel_path_thrax_centurion_without_overguard_or_shields_over_30_seconds": [],
+ "word.the_default_reads_the_weekly_snapshot_from_the_valence_repository_switch_to_a_compatible_csv_or_json_url_custom_sources_use_weapon_positive_negative_and_optional_notes_fields_json_supports_a_row_list_under_weapons_changes_apply_to_the_next_lookup": [],
+ "word.the_disabled_list_must_contain_valid_command_keys": [],
+ "word.the_fetch_has_a_10_minute_cooldown_see_progress_in_the_table": [],
+ "word.the_form_differs_from_the_active_snapshot_read_settings_again_before_saving_drafts_are_kept_and_the_snapshot_above_shows_the_current_mode": [],
+ "word.the_image_changed_during_the_read_the_previous_image_s_result_was_discarded": [],
+ "word.the_image_draft_is_no_longer_available_upload_it_again": [],
+ "word.the_job_id_changed_or_could_not_be_verified_refresh_and_confirm_again": [],
+ "word.the_job_is_no_longer_running_and_did_not_reach_a_final_state_refresh_status_or_check_the_plugin_logs": [],
+ "word.the_legacy_route_has_no_limit_of_its_own_riven_and_loadout_tasks_apply_their_individual_limits_when_inheriting_it": [],
+ "word.the_legacy_shared_channel_is_the_fallback_for_blank_settings_listed_below_see_full_routing_for_the_resolved_channels": [],
+ "word.the_legacy_shared_channel_supplies_blank_loadout_and_dual_model_riven_settings_before_migration_single_model_riven_reading_requires_a_dedicated_channel_local_ocr_uses_the_local_engine_to_isolate_the_routes_preview_and_confirm_migration_in_channel_isolation": [],
+ "word.the_loadout_step_uses_the_production_resize_and_crop_for_both_prompts_the_original_is_shown_here": [],
+ "word.the_local_ocr_process_failed_check_the_environment_and_models_and_see_the_reason_below": [],
+ "word.the_original_settings_could_not_be_identified_review_the_current_settings": [],
+ "word.the_plugin_host_has_insufficient_memory_free_memory_or_add_swap_then_retry": [],
+ "word.the_plugin_host_is_reading_the_image_locally_backend_limit_about_45_seconds": [],
+ "word.the_plugin_is_stopped_or_reloading_read_again_later": [],
+ "word.the_plugin_is_stopping_or_reloading_refresh_setup_status_later": [],
+ "word.the_preview_disagrees_with_the_current_migration_state_the_state_was_read_again_request_a_new_preview": [],
+ "word.the_preview_had_already_expired_when_it_arrived_preview_again": [],
+ "word.the_previous_task_has_not_started_prepare_a_new_snapshot_and_confirm_to_run": [],
+ "word.the_previous_task_is_running_check_again_later": [],
+ "word.the_profile_may_be_stale_select_read_again": [],
+ "word.the_push_worker_is_stopped_subscriptions_cannot_send": [],
+ "word.the_sample_card_uses_the_saved_default_chat_language_in_settings": [],
+ "word.the_saved_settings_have_not_passed_the_check_check_them_and_confirm_activation": [],
+ "word.the_standalone_engine_handles_custom_targets_scenarios_outside_the_bundled_tables_searches_with_a_locked_riven_and_full_damage_simulations": [],
+ "word.the_suggested_paths_already_match_the_saved_settings": [],
+ "word.the_title_at_the_top_left_can_be_a_player_s_custom_weapon_name_read_it_as_written_keep_mod_and_riven_names_separate_from_the_weapon_name": [],
+ "word.theme_preview": [],
+ "word.theme_save_was_not_confirmed": [],
+ "word.theme_saved_and_applied_to_new_cards": [],
+ "word.then_a_riven_or_loadout_reading_step_the_list_contains_all_loaded_channels_check_the_model_s_image_support": [],
+ "word.this_page": [],
+ "word.this_preview_has_expired_was_used_or_was_invalidated_by_a_save_preview_again_to_continue": [],
+ "word.this_sets_the_cloud_mode_local_ocr_and_channel_selections_keep_their_own_settings": [],
+ "word.this_step_has_no_saved_draft": [],
+ "word.this_step_uses_the_built_in_original_select_copy_original_into_editor": [],
+ "word.tile_repeat_at_original_size": [],
+ "word.timed_out_after_30_seconds": [],
+ "word.times_cover_command_handling_only_and_exclude_message_delivery_p50_and_p95_are_estimated_from_the_latency_distribution_a_command_s_average_is_unavailable_if_the_period_includes_older_records_without_timing_totals_the_failure_rate_includes_api_and_internal_errors": [],
+ "word.title_and_body_text": [],
+ "word.to_edit_the_prompt_then_select": [],
+ "word.to_return_to_the_built_in_prompt_and_keep_the_draft": [],
+ "word.to_see_where_a_color_is_used_select": [],
+ "word.to_use_the_saved_draft_for_this_channel_and_step_select": [],
+ "word.token_expired": [],
+ "word.token_expired_or_invalid": [],
+ "word.token_expired_prepare_again": [],
+ "word.token_used_see_result_below": [],
+ "word.top": [],
+ "word.top_left": [],
+ "word.top_right": [],
+ "word.total_vision_concurrency_limit": [],
+ "word.trade_rankings_in_the_weekly_riven_report": [],
+ "word.try_a_riven_screenshot": [],
+ "word.try_a_small_qwen_vision_model_first_qwen_ocr_can_help_with_individual_riven_lines_and_locating_loadout_text_the_plugin_validates_stats_and_ranks_and_performs_the_analysis": [],
+ "word.turn_off_group_push": [],
+ "word.turn_on_group_push": [],
+ "word.turns_off_the_isolation_flag_and_keeps_the_legacy_and_dedicated_channel_choices": [],
+ "word.unavailable": [],
+ "word.unavailable_2": [],
+ "word.unavailable_3": [],
+ "word.unchanged": [],
+ "word.unchecked": [],
+ "word.unconfirmed": [],
+ "word.unconfirmed_2": [],
+ "word.unconfirmed_possibly_another_tab_or_a_prior_action": [],
+ "word.unexpected_runtime_copy": [],
+ "word.unknown": [],
+ "word.unknown_2": [],
+ "word.unknown_backend_omitted_the_primary_riven_route": [],
+ "word.unknown_backend_omitted_this_route": [],
+ "word.unknown_prompt_overview_unavailable": [],
+ "word.unknown_reason": [],
+ "word.unknown_task_nothing_sent": [],
+ "word.unknown_test": [],
+ "word.unlimited": [],
+ "word.unread_or_unconfirmed": [],
+ "word.unrecognized_backend_response": [],
+ "word.unregistered": [],
+ "word.unsaved_path_changes": [],
+ "word.unsaved_prompt_edits": [],
+ "word.unsaved_prompt_edits_2": [],
+ "word.unsaved_theme_changes": [],
+ "word.unselected": [],
+ "word.unspecified": [],
+ "word.unspecified_single_model_reading_stops_without_a_dedicated_channel": [],
+ "word.unused_snapshot_released_without_calling_the_model": [],
+ "word.up_to_64_mb_the_font_must_cover_common_chinese_characters_to_be_imported": [],
+ "word.updated_from_the_wiki": [],
+ "word.upload": [],
+ "word.upload_font_file": [],
+ "word.uploaded": [],
+ "word.uploading": [],
+ "word.uptime": [],
+ "word.url_this_project_s_public_bot_data_repository": [],
+ "word.usable": [],
+ "word.usable_missing_symbols": [],
+ "word.use_a_local_ocr_engine_on_the_plugin_host_to_read_riven_weapons_and_stats_cloud_vision_channels_are_configured_separately_above": [],
+ "word.use_absolute_paths_astrbot_can_access_for_containers_use_paths_inside_the_container": [],
+ "word.use_background": [],
+ "word.use_cases_requirements": [],
+ "word.use_logo": [],
+ "word.use_the_dedicated_primary_riven_channel_both_stop_if_it_is_blank": [],
+ "word.use_the_first_primary_loadout_channel": [],
+ "word.use_the_primary_riven_channel": [],
+ "word.use_the_selected": [],
+ "word.use_this_font": [],
+ "word.used_by": [],
+ "word.uses_a_32_32_test_image_to_check_connectivity": [],
+ "word.uses_a_system_chinese_font_glyphs_may_vary_by_host": [],
+ "word.uses_existing_per_step_verification_no_cross_model_evaluation": [],
+ "word.uses_local_ocr_only_for_reading_incomplete_results_stop_with_a_reason_market_and_reference_lookups_and_chat_image_retrieval_follow_the_plugin_s_network_settings": [],
+ "word.uses_saved_settings_you_can_still_save_or_discard_your_drafts": [],
+ "word.uses_the_existing_verification_for_each_step": [],
+ "word.uses_the_primary_riven_channel_it_reads_the_original_first_then_an_enhanced_image_if_validation_fails_if_needed_it_reads_the_relevant_region_once_more_stops_when_validation_passes": [],
+ "word.uses_your_imported_font": [],
+ "word.using_built_in_original": [],
+ "word.using_bundled_snapshot": [],
+ "word.using_bundled_snapshot_2": [],
+ "word.using_refreshed_snapshot": [],
+ "word.using_runtime_copy": [],
+ "word.utc_calendar_dates_including_today": [],
+ "word.validation_failed": [],
+ "word.verify_the_stats_manually_use_a_clearer_original_or_enter_the_weapon_and_verified_stats_with_rivenanalysis_in_chat": [],
+ "word.verifying_prompt_digests": [],
+ "word.version": [],
+ "word.version_runtime_data_versions_and_sources": [],
+ "word.version_too_old": [],
+ "word.version_too_old_2": [],
+ "word.view": [],
+ "word.view_2": [],
+ "word.view_manage": [],
+ "word.view_prompt_and_verification_scope": [],
+ "word.violet": [],
+ "word.vision": [],
+ "word.vision_cooldown_seconds": [],
+ "word.vision_diagnostics": [],
+ "word.vision_model": [],
+ "word.vision_models_riven_reading": [],
+ "word.void": [],
+ "word.wait_for_route_resolution_to_finish_before_confirming": [],
+ "word.wait_for_settings_ocr_migration_or_diagnostics_to_finish_before_switching": [],
+ "word.wait_for_the_preset_to_load": [],
+ "word.wait_for_the_read_or_save_above_to_finish": [],
+ "word.wait_for_the_riven_reading_mode_switch_to_finish_before_saving": [],
+ "word.waiting_for_next_run": [],
+ "word.waiting_for_stats": [],
+ "word.waiting_for_the_overnight_window_in_beijing_time": [],
+ "word.warning": [],
+ "word.warning_stripe_also_drives_warning_panel_fill": [],
+ "word.watch_subscriptions": [],
+ "word.weapon": [],
+ "word.weapon_attacks_incarnon_forms_and_evolutions_condition_overload_behavior_archguns_echoes_bonuses_and_riven_disposition": [],
+ "word.weapons_missing_from_wfcd_new_weapons_archguns_and_sentinel_weapons": [],
+ "word.weekly_riven_report_de": [],
+ "word.what_these_buttons_do": [],
+ "word.when_active": [],
+ "word.when_heat_keeps_refreshing_average_stacks_equal_procs_per_second_multiplied_by_attack_duration_in_seconds_and_divided_by_two_if_the_gap_exceeds_six_seconds_stacks_expire_individually": [],
+ "word.when_local_ocr_is_off": [],
+ "word.when_ready_select": [],
+ "word.where_to_place_the_image_on_the_card": [],
+ "word.wiki_and_community_snapshot_unavailable": [],
+ "word.wiki_source": [],
+ "word.wiki_source_flaresolverr": [],
+ "word.wiki_still_has_the_previous_rotation_kept_the_local_copy_the_background_task_will_retry": [],
+ "word.wiki_unavailable_used_community_snapshot": [],
+ "word.wiki_unavailable_used_wfhelper": [],
+ "word.will_stop": [],
+ "word.will_use": [],
+ "word.window_count": [],
+ "word.within_the_current_rotation_window": [],
+ "word.wm_listings_and_price_changes_in_the_riven_ranking_card_pc_only": [],
+ "word.wm_price_rankings": [],
+ "word.wm_quota_is_busy_request_skipped": [],
+ "word.worker": [],
+ "word.world_state": []
+}

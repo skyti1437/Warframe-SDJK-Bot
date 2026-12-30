@@ -391,27 +391,57 @@ if P is not None:
 # 7. 接线：**没部署 FS 的用户**（面板关闭 / 不可达）也要走社区快照
 #    —— 否则最需要它的那批人永远用不上（v1.0.8 三态分流原本整段跳过）
 # ---------------------------------------------------------------------------
-MAIN_SRC = (ROOT / "main.py").read_text(encoding="utf-8")
-API_SRC = (ROOT / "core" / "api_client.py").read_text(encoding="utf-8")
-# 实际后台调度由 test_valence_autorefresh 的循环入口用例覆盖。
-check(
-    "★ 接线：两个刷新都支持 community_only（跳过 HTTP/FS 的社区专用路径）",
-    # 2026-10-18 起两者另带 force（面板「从源头重抓」），只核对 community_only 仍是第一个参数
-    "async def refresh_valence(self, community_only: bool = False" in API_SRC
-    and "async def refresh_acrichis_week(self, community_only: bool = False" in API_SRC,
-)
-check(
-    "接线：取不到社区快照 → 返回 no-community 静默跳过（不告警）",
-    'return "no-community"' in API_SRC and "no-community" in API_SRC,
-)
-check(
-    "接线：社区快照刷新只在成功时记 INFO（其余沉默）",
-    'if isinstance(st, str) and st.startswith("refreshed")' in MAIN_SRC,
-)
-check(
-    "文案：FS 缺失提示使用社区快照或已有运行缓存",
-    "社区快照或已有运行缓存" in MAIN_SRC and "将沿用随包快照、不再自动刷新" not in MAIN_SRC,
-)
+from inspect import signature as _signature  # noqa: E402
+from core.api_client import WarframeClient as _CommunityClient  # noqa: E402
+
+for _method in (
+    _CommunityClient.refresh_valence,
+    _CommunityClient.refresh_acrichis_week,
+    _CommunityClient.refresh_natahgasa_week,
+):
+    _args = list(_signature(_method).parameters.values())
+    check(
+        f"{_method.__name__} 兼容以 community_only 为第一个选项的调用",
+        [arg.name for arg in _args] == ["self", "community_only", "force"]
+        and all(arg.default is False for arg in _args[1:]),
+    )
+
+
+def _check_community_receipts():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    from host.tasks import snapshots
+
+    service = snapshots.SnapshotTasks()
+    service.client = SimpleNamespace(
+        refresh_valence=AsyncMock(return_value="fresh"),
+        refresh_acrichis_week=AsyncMock(side_effect=TimeoutError("private-error-marker")),
+        refresh_natahgasa_week=AsyncMock(return_value="refreshed week"),
+    )
+    with patch.object(snapshots, "logger") as record:
+        results = asyncio.run(service._refresh_from_community())
+        for call in vars(service.client).values():
+            call.assert_awaited_once_with(community_only=True)
+        check(
+            "只记录实际采用的货单，超时不会吞掉后续刷新或泄露异常正文",
+            list(results.values()) == ["fresh", "failed", "refreshed week"]
+            and record.info.call_count == 1
+            and "娜塔喀萨货单" in record.info.call_args.args
+            and not record.warning.called
+            and "private-error-marker" not in str(record.mock_calls),
+        )
+        service._warn_flare_absent_once()
+        service._warn_flare_absent_once()
+        record.warning.assert_called_once()
+        text = record.warning.call_args.args[0]
+        check(
+            "FS 缺失时正确提示社区快照或已有运行缓存",
+            "社区快照或已有运行缓存" in text and "将沿用随包快照、不再自动刷新" not in text,
+        )
+
+
+_check_community_receipts()
 
 # ---------------------------------------------------------------------------
 # 8. 可达性：效价增加 Contents API 独立候选，其它快照保留三条通道
@@ -786,8 +816,10 @@ async def _slow(url, **kw):
 
 _cc3 = _AC.WarframeClient()
 _cc3._fetch_json = _slow
-_old_budget = _AC.COMMUNITY_BUDGET
-_AC.COMMUNITY_BUDGET = 1.5
+from core.sources import community as community_source  # noqa: E402
+
+_old_budget = community_source.COMMUNITY_BUDGET
+community_source.COMMUNITY_BUDGET = 1.5
 try:
     t0 = _time.monotonic()
     r = _aio.run(_cc3._community_json(_AC.community_static_urls("arb_ratings.json")))
@@ -797,7 +829,7 @@ try:
         f"{_time.monotonic() - t0:.1f}s",
     )
 finally:
-    _AC.COMMUNITY_BUDGET = _old_budget
+    community_source.COMMUNITY_BUDGET = _old_budget
 
 
 async def _hang_raw(url, **kw):
@@ -808,8 +840,8 @@ async def _hang_raw(url, **kw):
 
 _cc4 = _AC.WarframeClient()
 _cc4._fetch_json = _hang_raw
-_old_pc = _AC.COMMUNITY_PER_CHANNEL
-_AC.COMMUNITY_PER_CHANNEL = 0.3
+_old_pc = community_source.COMMUNITY_PER_CHANNEL
+community_source.COMMUNITY_PER_CHANNEL = 0.3
 try:
     r = _aio.run(_cc4._community_json(_AC.community_static_urls("arb_ratings.json")))
     check(
@@ -819,8 +851,24 @@ try:
     )
     check("卡死的主机进入冷却", "raw.githubusercontent.com" in _cc4._comm_cool)
 finally:
-    _AC.COMMUNITY_PER_CHANNEL = _old_pc
-check("失败日志带异常类型（超时类异常 str 为空）", "str(exc) or type(exc).__name__" in API_SRC)
+    community_source.COMMUNITY_PER_CHANNEL = _old_pc
+
+
+async def _timeout_log():
+    from unittest.mock import AsyncMock, patch
+
+    client = _CommunityClient(flare_enabled=False)
+    client._fetch_json = AsyncMock(side_effect=TimeoutError())
+    try:
+        with patch.object(community_source.logger, "info") as log:
+            await client._community_json(COMMUNITY_ACRITHIS_URLS)
+        notes = [call.args[0] % call.args[1:] for call in log.call_args_list]
+        check("无文本的超时仍在日志中保留类型", any("TimeoutError" in msg for msg in notes))
+    finally:
+        await client.close()
+
+
+_aio.run(_timeout_log())
 
 
 # 模拟连接清理无法被及时取消的 raw 请求。单次请求自身的超时应让备用镜像赶上总预算。
@@ -841,8 +889,8 @@ async def _uncancellable_raw(url, **kw):
 
 _cc5 = _AC.WarframeClient()
 _cc5._fetch_json = _uncancellable_raw
-_old_pc, _old_budget = _AC.COMMUNITY_PER_CHANNEL, _AC.COMMUNITY_BUDGET
-_AC.COMMUNITY_PER_CHANNEL, _AC.COMMUNITY_BUDGET = 0.3, 1.5
+_old_pc, _old_budget = community_source.COMMUNITY_PER_CHANNEL, community_source.COMMUNITY_BUDGET
+community_source.COMMUNITY_PER_CHANNEL, community_source.COMMUNITY_BUDGET = 0.3, 1.5
 try:
     t0 = _time.monotonic()
     r = _aio.run(_cc5._community_json(_AC.community_static_urls("arb_ratings.json")))
@@ -852,7 +900,7 @@ try:
         f"{r} {_time.monotonic() - t0:.1f}s",
     )
 finally:
-    _AC.COMMUNITY_PER_CHANNEL, _AC.COMMUNITY_BUDGET = _old_pc, _old_budget
+    community_source.COMMUNITY_PER_CHANNEL, community_source.COMMUNITY_BUDGET = _old_pc, _old_budget
 
 
 class _RecHttp:
@@ -927,10 +975,20 @@ for _k in ("tenet", "coda"):
 
 
 def _payload(ts):
+    # Match the real fixture (percentage points, exact inventory and the currently sold group).
+    coda = _rot["coda"]
+    index = (
+        coda["anchor_idx"]
+        + (_now - _dt.fromisoformat(coda["epoch"])) // _td(hours=coda["period_hours"])
+    ) % len(coda["batches"])
+
+    def wares(rows):
+        return [{"en": r["en"], "element": "Heat", "bonus": 60.0} for r in rows]
+
     return {
         "published_at": ts,
-        "tenet": {"items": [{"en": "x", "element": "Heat", "bonus": 0.6}]},
-        "coda": {"batch": "A", "items": [{"en": "y", "element": "Heat", "bonus": 0.6}]},
+        "tenet": {"items": wares(_rot["tenet"]["items"])},
+        "coda": {"batch": coda["batch_label"][index], "items": wares(coda["batches"][index])},
     }
 
 
@@ -955,7 +1013,7 @@ check(
     _res is not None and _res.get("snapshot") == _cur,
     str(_res)[:120],
 )
-check("V01：社区路径写回数据源时刻而非 now", 'snap = str(raw["snapshot"])' in API_SRC)
+
 
 # ★ 2026-10-19 分段时间戳：信条 / 终幕各自换轮。10-19 实况：published_at = 信条时刻（10-18，早于终幕
 #   本轮起点 10-19），终幕段自己的快照在本轮 ⇒ 旧逻辑整份拒用，新逻辑按段判应采用。
@@ -1000,6 +1058,12 @@ check(
     _r2 is not None and _r2["snapshots"] == _seg,
     str(_r2 and _r2.get("snapshots")),
 )
+_broken = _payload(_cur)
+_broken["tenet"]["items"][0]["bonus"] = 0.6
+check("拒收把比例当成百分点的效价", _aio.run(_serve2(_broken, _rot)) is None)
+_broken = _payload(_cur)
+_broken["coda"]["items"].pop()
+check("当前终幕货单缺项不可采用", _aio.run(_serve2(_broken, _rot)) is None)
 _r3 = _aio.run(_serve2(_payload2(_e_ts), _rot))
 check(
     "旧发布器（无分段时间戳）：回退 published_at，较晚那段判上一轮 ⇒ 仍拒用（行为不变）",
@@ -1010,11 +1074,48 @@ _rot_new = json.loads(json.dumps(_rot))
 _rot_new[_late_key]["valence_snapshot"] = (_late + _td(hours=2)).isoformat()  # 本地这段比快照还新
 _r4 = _aio.run(_serve2(_payload2(_l_ts, t_snap=_seg["tenet"], c_snap=_seg["coda"]), _rot_new))
 check("分段时间戳：任一段比本地同段旧 ⇒ 拒用（防拿旧的覆盖新的）", _r4 is None, str(_r4))
-check(
-    "社区路径按段写回 valence_snapshot（不再两段同写一个时刻）",
-    'tenet_data["valence_snapshot"] = sect_snap["tenet"]' in API_SRC
-    and 'coda_data["valence_snapshot"] = sect_snap["coda"]' in API_SRC,
-)
+
+
+async def _check_stored_times():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import AsyncMock, patch
+
+    old = _paths._RUN
+    with TemporaryDirectory() as folder:
+        client = _CommunityClient(flare_enabled=False)
+        client.fetch_wiki_source = AsyncMock(
+            side_effect=AssertionError("no wiki in community-only lookup")
+        )
+        try:
+            _paths.set_run_dir(folder)
+            path = Path(folder) / "rotations.json"
+            path.write_text(_json.dumps(_rot), encoding="utf-8")
+            client._community_json = AsyncMock(return_value=None)
+            with patch("datetime.datetime", _V01Clock):
+                missing = await client.refresh_valence(community_only=True, force=True)
+            check("社区货单缺失时效价静默跳过", missing == "no-community", repr(missing))
+            for labeled, payload, stamps in [
+                ("旧格式", _payload(_cur), {"tenet": _cur, "coda": _cur}),
+                ("分段时间戳", _payload2(_l_ts, t_snap=_seg["tenet"], c_snap=_seg["coda"]), _seg),
+            ]:
+                path.write_text(_json.dumps(_rot), encoding="utf-8")
+                client._community_json = AsyncMock(return_value=payload)
+                with patch("datetime.datetime", _V01Clock):
+                    state = await client.refresh_valence(community_only=True, force=True)
+                stored = _json.loads(path.read_bytes())
+                actual = {key: stored[key]["valence_snapshot"] for key in ("tenet", "coda")}
+                check(
+                    "社区路径按来源时间落盘：" + labeled,
+                    state.startswith("refreshed") and actual == stamps,
+                    repr((state, actual, stamps)),
+                )
+            client.fetch_wiki_source.assert_not_awaited()
+        finally:
+            await client.close()
+            _paths.set_run_dir(old)
+
+
+_aio.run(_check_stored_times())
 _aio.run(_cv.close())
 
 
@@ -2704,7 +2805,7 @@ async def _community_other_file_shapes():
             )
         finally:
             await client.close()
-    # 合法但过期货单仍交给外层业务门禁；不是内容结构或网络错误。
+    # 合法但过期的货单由逐源校验拒绝，继续检查镜像，不冷却主机或进入缓存。
     expired = {"expiry": "2000-01-01T00:00:00+00:00", "items": [{"name": "probe-item"}]}
     client = _AC.WarframeClient(flare_enabled=False)
     await client._http.aclose()
@@ -2717,9 +2818,11 @@ async def _community_other_file_shapes():
     try:
         result = await client._community_acrithis_week({})
         check(
-            "社区合法过期货单仍由外层拒绝且不冷却网络主机",
-            result == "failed"
-            and await client.cache.get("community:acrithis_week.json") == expired
+            "言录使旧货单继续尝试镜像，不缓存或冷却主机",
+            result == "not-updated"
+            and await client.cache.get("community:acrithis_week.json") is None
+            and len(client.community_log["acrithis_week.json"]["failures"])
+            == len(_AC.COMMUNITY_ACRITHIS_URLS)
             and not client._comm_cool,
         )
     finally:
@@ -3112,7 +3215,7 @@ async def _v149_resilience_checks():
             with (
                 _patch.object(_ac.paths, "read_path", lambda name: _td_p / name),
                 _patch.object(_ac.paths, "write_path", lambda name: _td_p / name),
-                _patch.object(_ac, "community_static_ok", lambda _n, _p: (True, "")),
+                _patch.object(community_source, "community_static_ok", lambda _n, _p: (True, "")),
             ):
                 _res = await _c.refresh_community_static(("arb_ratings.json",))
             check(

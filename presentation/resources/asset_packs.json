@@ -1,0 +1,457 @@
+{
+  "packs": [
+    {
+      "archive_max_bytes": 352533,
+      "archive_sha256": "a14b4960c592d38ee6ec5c4e1c5842fd2b14330d65fe962e7cb823c4c4b452e2",
+      "base_fingerprints": {},
+      "download_urls": [
+        "https://github.com/skyti1437/Warframe-SDJK-Skins/releases/download/skin-atlas-v1.0.0/skin-atlas-1.0.0.zip"
+      ],
+      "extracted_max_bytes": 349841,
+      "files": [
+        {
+          "path": "CREDITS.md",
+          "sha256": "4f34bf26e6e019a11aac4ede98ecb2f363037cc250eaa3fc280cd76428216232"
+        },
+        {
+          "path": "menu/IconBlueprint.png",
+          "sha256": "170bbc3b6b2ee2934bd9279c00c21c3df3ea33723afd56d63aabe23ad4ff9532"
+        },
+        {
+          "path": "menu/IconCommand.png",
+          "sha256": "ef8189fdd46dff492a1f792109d5525a3b8db182f1daa3404b1aad9d2d987264"
+        },
+        {
+          "path": "menu/IconFavorite.png",
+          "sha256": "ad904d4e2b901524981960b461f0ccb025093083e33ad867821ee44128cefef4"
+        },
+        {
+          "path": "menu/IconGear.png",
+          "sha256": "1edf9b0c1a2124e1ef077db3c50ac1b84510ad1843bed67fe487305ece6f74d7"
+        },
+        {
+          "path": "menu/IconGift.png",
+          "sha256": "0d91ee4d4da28805371d1c8d105a8edc2528ca9b4e399f6b5ebd07bd44b80558"
+        },
+        {
+          "path": "menu/IconLab.png",
+          "sha256": "394284dab95ae14e46ea587d882779faedcdb6dab499020dfc370de6dbadad9a"
+        },
+        {
+          "path": "menu/IconLimitedTime.png",
+          "sha256": "a705c1a16edfd753387b09f63fd7276cd690cbd92eff7e35ff18b5cbe0693354"
+        },
+        {
+          "path": "menu/IconMaterials.png",
+          "sha256": "15b1153ea2c597e14adea33b418f7ae80dde8af6abc9866802c15feb3de4ea4f"
+        },
+        {
+          "path": "menu/IconMods.png",
+          "sha256": "4388702327bfd129296110718cd5aa59bf784eb72f023fd14b59b93797a25df4"
+        },
+        {
+          "path": "menu/IconPrimeParts.png",
+          "sha256": "a96227c5c05c63caf6987b340d667436a8112dda056fb940d60b5b08f4838a83"
+        },
+        {
+          "path": "menu/IconPurchase.png",
+          "sha256": "9af5637f3d93551e3f57599159429e178e63e23a15a26c2250ce62faae6f76f8"
+        },
+        {
+          "path": "menu/IconRelatedItems.png",
+          "sha256": "0f458335840458ce0cfa94fea80d4490acac95fa59f06d838c8c6dd77fe4f322"
+        },
+        {
+          "path": "menu/IconRelic.png",
+          "sha256": "3d8be261f6279a521bade6a3f33a39f2b8b21d4f95b0a8b9913b6237e0362a45"
+        },
+        {
+          "path": "menu/IconRelicAxi.png",
+          "sha256": "0168292445e7def01efef7952e51b624a06f54bfb19d6a1f75045394478b7f6d"
+        },
+        {
+          "path": "menu/IconRelicLith.png",
+          "sha256": "eec7ab69e83ec1b3710d4784084cd6dc04989b89c1c5581fcbc3f2073b74c3d8"
+        },
+        {
+          "path": "menu/IconRelicMeso.png",
+          "sha256": "9fc7ee019e733bb19115f8b4cf68047fa7a94bc49d3efab4f51b463c77bb7d89"
+        },
+        {
+          "path": "menu/IconRelicNeo.png",
+          "sha256": "4e2d25c90f0b4d5abe56689b9f63c40f930885e463b3f53a6b976d2787ba86a6"
+        },
+        {
+          "path": "menu/IconRivenMod.png",
+          "sha256": "60c81a83df12c60838209a759d41db168477258cad8de56ebc1ab76ebb4e92af"
+        },
+        {
+          "path": "menu/IconTactical.png",
+          "sha256": "cbae43efc74d8753a255864056516b9e84bf500492299e9d61cd24029167e552"
+        },
+        {
+          "path": "menu/QuestPickerActive.png",
+          "sha256": "2245f8bbefd37a00d2768174c5dc917d62476519c16a66b531f7a16696ae6c00"
+        },
+        {
+          "path": "menu/RequiemRelicIcon.png",
+          "sha256": "9e4c692e2b452761f1aedc7950157cede23ed7bcc26ee05005ed778732614c74"
+        },
+        {
+          "path": "skin.json",
+          "sha256": "362a97010f141f2b517bc4d6b4665f5eeacc36cd68439881840614115790a6f0"
+        }
+      ],
+      "kind": "skin",
+      "min_plugin_version": "1.6.0",
+      "pack_id": "skin-atlas",
+      "schema": 1,
+      "version": "1.0.0"
+    },
+    {
+      "archive_max_bytes": 542699,
+      "archive_sha256": "fdf6f7176272538976c11d351079b9e6b3a455fb5f16416f65ba5c6e8ae731da",
+      "base_fingerprints": {},
+      "download_urls": [
+        "https://github.com/skyti1437/Warframe-SDJK-Skins/releases/download/skin-prism-v1.0.0/skin-prism-1.0.0.zip"
+      ],
+      "extracted_max_bytes": 537959,
+      "files": [
+        {
+          "path": "CREDITS.md",
+          "sha256": "4f34bf26e6e019a11aac4ede98ecb2f363037cc250eaa3fc280cd76428216232"
+        },
+        {
+          "path": "factions/IconCorpus.png",
+          "sha256": "935f03d414653119d7d75d275c22fd85410de81bc62e26d4102bfa423c234d4a"
+        },
+        {
+          "path": "factions/IconGrineer.png",
+          "sha256": "78b7aad5fb5c4b2c3b45996eb87ec2f73f18581b45db8b520cc7665e0c6792bd"
+        },
+        {
+          "path": "factions/IconInfested.png",
+          "sha256": "687acf5bb57b4d9ae52aeb2494b179f58c373691e08e260fc04f73852d88f6ef"
+        },
+        {
+          "path": "factions/IconOrokinOn.png",
+          "sha256": "cb41636ab504befb81112ffd9aa05853d71ec0601f05b11b95b87ff6e564e284"
+        },
+        {
+          "path": "menu/IconBlueprint.png",
+          "sha256": "170bbc3b6b2ee2934bd9279c00c21c3df3ea33723afd56d63aabe23ad4ff9532"
+        },
+        {
+          "path": "menu/IconCommand.png",
+          "sha256": "ef8189fdd46dff492a1f792109d5525a3b8db182f1daa3404b1aad9d2d987264"
+        },
+        {
+          "path": "menu/IconFavorite.png",
+          "sha256": "ad904d4e2b901524981960b461f0ccb025093083e33ad867821ee44128cefef4"
+        },
+        {
+          "path": "menu/IconGear.png",
+          "sha256": "1edf9b0c1a2124e1ef077db3c50ac1b84510ad1843bed67fe487305ece6f74d7"
+        },
+        {
+          "path": "menu/IconGift.png",
+          "sha256": "0d91ee4d4da28805371d1c8d105a8edc2528ca9b4e399f6b5ebd07bd44b80558"
+        },
+        {
+          "path": "menu/IconLab.png",
+          "sha256": "394284dab95ae14e46ea587d882779faedcdb6dab499020dfc370de6dbadad9a"
+        },
+        {
+          "path": "menu/IconLimitedTime.png",
+          "sha256": "a705c1a16edfd753387b09f63fd7276cd690cbd92eff7e35ff18b5cbe0693354"
+        },
+        {
+          "path": "menu/IconMaterials.png",
+          "sha256": "15b1153ea2c597e14adea33b418f7ae80dde8af6abc9866802c15feb3de4ea4f"
+        },
+        {
+          "path": "menu/IconMods.png",
+          "sha256": "4388702327bfd129296110718cd5aa59bf784eb72f023fd14b59b93797a25df4"
+        },
+        {
+          "path": "menu/IconPrimeParts.png",
+          "sha256": "a96227c5c05c63caf6987b340d667436a8112dda056fb940d60b5b08f4838a83"
+        },
+        {
+          "path": "menu/IconPurchase.png",
+          "sha256": "9af5637f3d93551e3f57599159429e178e63e23a15a26c2250ce62faae6f76f8"
+        },
+        {
+          "path": "menu/IconRelatedItems.png",
+          "sha256": "0f458335840458ce0cfa94fea80d4490acac95fa59f06d838c8c6dd77fe4f322"
+        },
+        {
+          "path": "menu/IconRelic.png",
+          "sha256": "3d8be261f6279a521bade6a3f33a39f2b8b21d4f95b0a8b9913b6237e0362a45"
+        },
+        {
+          "path": "menu/IconRelicAxi.png",
+          "sha256": "0168292445e7def01efef7952e51b624a06f54bfb19d6a1f75045394478b7f6d"
+        },
+        {
+          "path": "menu/IconRelicLith.png",
+          "sha256": "eec7ab69e83ec1b3710d4784084cd6dc04989b89c1c5581fcbc3f2073b74c3d8"
+        },
+        {
+          "path": "menu/IconRelicMeso.png",
+          "sha256": "9fc7ee019e733bb19115f8b4cf68047fa7a94bc49d3efab4f51b463c77bb7d89"
+        },
+        {
+          "path": "menu/IconRelicNeo.png",
+          "sha256": "4e2d25c90f0b4d5abe56689b9f63c40f930885e463b3f53a6b976d2787ba86a6"
+        },
+        {
+          "path": "menu/IconRivenMod.png",
+          "sha256": "60c81a83df12c60838209a759d41db168477258cad8de56ebc1ab76ebb4e92af"
+        },
+        {
+          "path": "menu/IconTactical.png",
+          "sha256": "cbae43efc74d8753a255864056516b9e84bf500492299e9d61cd24029167e552"
+        },
+        {
+          "path": "menu/QuestPickerActive.png",
+          "sha256": "2245f8bbefd37a00d2768174c5dc917d62476519c16a66b531f7a16696ae6c00"
+        },
+        {
+          "path": "menu/RequiemRelicIcon.png",
+          "sha256": "9e4c692e2b452761f1aedc7950157cede23ed7bcc26ee05005ed778732614c74"
+        },
+        {
+          "path": "skin.json",
+          "sha256": "c83cf905eb5ed9133b4a322fc3b0417a78944ebf57a71d548f5d4d9da204f2c9"
+        },
+        {
+          "path": "void_icons/IconBuild.png",
+          "sha256": "66f4fbd89ca083bd14406dde41dd3358bfc61abeb4410d623001f7d22634701f"
+        },
+        {
+          "path": "void_icons/IconCephalon.png",
+          "sha256": "efa7f50061113bf3d0fb3e3733ac9e10374feb5d043846cc46f214d8e6a9aba7"
+        },
+        {
+          "path": "void_icons/IconCetusElder.png",
+          "sha256": "a01bf9fdae35d84a56a087a18660b582940685f0c5bf3d56691162b0f696996c"
+        },
+        {
+          "path": "void_icons/IconEnergy.png",
+          "sha256": "d8e612fd3355be4b7bef1f94f2769ab05bb3a9d07c98ea63c5d4f7ad6256593b"
+        },
+        {
+          "path": "void_icons/IconEntrati.png",
+          "sha256": "69b60aef7e6a50421b52035c7d9985bac3f448d3b5994babe8757771626aa9ee"
+        },
+        {
+          "path": "void_icons/IconFusion.png",
+          "sha256": "ebfbe1a51a493bf7f21432cd0fbc48d8027231a33ee3757ec79867141fde8c43"
+        },
+        {
+          "path": "void_icons/IconKuvaLichTraded.png",
+          "sha256": "665da835ea34e3f394cb68dd46c9315702d5d95d146c7fc0cf7e03fa5df0ac6b"
+        },
+        {
+          "path": "void_icons/IconRailjack.png",
+          "sha256": "4bfef6554f535ae5a1d653417a385e3211a1ab92b0f92f9a7ca648f6e1ae14f4"
+        },
+        {
+          "path": "void_icons/IconSimaris.png",
+          "sha256": "5da7533380de1ab8092fc279fbdec6a7a92c6f67f56eb219eb55ba5a5082fa89"
+        },
+        {
+          "path": "void_icons/IconSolaris.png",
+          "sha256": "d79fcb89f9e6f0da4cf66235e54a19631f8a3111a2d884a664b929f181f6ae16"
+        },
+        {
+          "path": "void_icons/IconTenets.png",
+          "sha256": "14d024909233370c6b308d832f9d56b02a57c6e8f2b509b15979ba0fa3b7cc0a"
+        },
+        {
+          "path": "void_icons/IconWeapons.png",
+          "sha256": "67300214d73f712dff738d618ece4fd866ca700966558e40f1eeb71c464036f0"
+        }
+      ],
+      "kind": "skin",
+      "min_plugin_version": "1.6.0",
+      "pack_id": "skin-prism",
+      "schema": 1,
+      "version": "1.0.0"
+    },
+    {
+      "archive_max_bytes": 542692,
+      "archive_sha256": "69f051282eeabee64808365dc81c956c4a3a5c6632e1bd7a09cf3ca4deae1156",
+      "base_fingerprints": {},
+      "download_urls": [
+        "https://github.com/skyti1437/Warframe-SDJK-Skins/releases/download/skin-void-v1.0.0/skin-void-1.0.0.zip"
+      ],
+      "extracted_max_bytes": 537952,
+      "files": [
+        {
+          "path": "CREDITS.md",
+          "sha256": "4f34bf26e6e019a11aac4ede98ecb2f363037cc250eaa3fc280cd76428216232"
+        },
+        {
+          "path": "factions/IconCorpus.png",
+          "sha256": "935f03d414653119d7d75d275c22fd85410de81bc62e26d4102bfa423c234d4a"
+        },
+        {
+          "path": "factions/IconGrineer.png",
+          "sha256": "78b7aad5fb5c4b2c3b45996eb87ec2f73f18581b45db8b520cc7665e0c6792bd"
+        },
+        {
+          "path": "factions/IconInfested.png",
+          "sha256": "687acf5bb57b4d9ae52aeb2494b179f58c373691e08e260fc04f73852d88f6ef"
+        },
+        {
+          "path": "factions/IconOrokinOn.png",
+          "sha256": "cb41636ab504befb81112ffd9aa05853d71ec0601f05b11b95b87ff6e564e284"
+        },
+        {
+          "path": "menu/IconBlueprint.png",
+          "sha256": "170bbc3b6b2ee2934bd9279c00c21c3df3ea33723afd56d63aabe23ad4ff9532"
+        },
+        {
+          "path": "menu/IconCommand.png",
+          "sha256": "ef8189fdd46dff492a1f792109d5525a3b8db182f1daa3404b1aad9d2d987264"
+        },
+        {
+          "path": "menu/IconFavorite.png",
+          "sha256": "ad904d4e2b901524981960b461f0ccb025093083e33ad867821ee44128cefef4"
+        },
+        {
+          "path": "menu/IconGear.png",
+          "sha256": "1edf9b0c1a2124e1ef077db3c50ac1b84510ad1843bed67fe487305ece6f74d7"
+        },
+        {
+          "path": "menu/IconGift.png",
+          "sha256": "0d91ee4d4da28805371d1c8d105a8edc2528ca9b4e399f6b5ebd07bd44b80558"
+        },
+        {
+          "path": "menu/IconLab.png",
+          "sha256": "394284dab95ae14e46ea587d882779faedcdb6dab499020dfc370de6dbadad9a"
+        },
+        {
+          "path": "menu/IconLimitedTime.png",
+          "sha256": "a705c1a16edfd753387b09f63fd7276cd690cbd92eff7e35ff18b5cbe0693354"
+        },
+        {
+          "path": "menu/IconMaterials.png",
+          "sha256": "15b1153ea2c597e14adea33b418f7ae80dde8af6abc9866802c15feb3de4ea4f"
+        },
+        {
+          "path": "menu/IconMods.png",
+          "sha256": "4388702327bfd129296110718cd5aa59bf784eb72f023fd14b59b93797a25df4"
+        },
+        {
+          "path": "menu/IconPrimeParts.png",
+          "sha256": "a96227c5c05c63caf6987b340d667436a8112dda056fb940d60b5b08f4838a83"
+        },
+        {
+          "path": "menu/IconPurchase.png",
+          "sha256": "9af5637f3d93551e3f57599159429e178e63e23a15a26c2250ce62faae6f76f8"
+        },
+        {
+          "path": "menu/IconRelatedItems.png",
+          "sha256": "0f458335840458ce0cfa94fea80d4490acac95fa59f06d838c8c6dd77fe4f322"
+        },
+        {
+          "path": "menu/IconRelic.png",
+          "sha256": "3d8be261f6279a521bade6a3f33a39f2b8b21d4f95b0a8b9913b6237e0362a45"
+        },
+        {
+          "path": "menu/IconRelicAxi.png",
+          "sha256": "0168292445e7def01efef7952e51b624a06f54bfb19d6a1f75045394478b7f6d"
+        },
+        {
+          "path": "menu/IconRelicLith.png",
+          "sha256": "eec7ab69e83ec1b3710d4784084cd6dc04989b89c1c5581fcbc3f2073b74c3d8"
+        },
+        {
+          "path": "menu/IconRelicMeso.png",
+          "sha256": "9fc7ee019e733bb19115f8b4cf68047fa7a94bc49d3efab4f51b463c77bb7d89"
+        },
+        {
+          "path": "menu/IconRelicNeo.png",
+          "sha256": "4e2d25c90f0b4d5abe56689b9f63c40f930885e463b3f53a6b976d2787ba86a6"
+        },
+        {
+          "path": "menu/IconRivenMod.png",
+          "sha256": "60c81a83df12c60838209a759d41db168477258cad8de56ebc1ab76ebb4e92af"
+        },
+        {
+          "path": "menu/IconTactical.png",
+          "sha256": "cbae43efc74d8753a255864056516b9e84bf500492299e9d61cd24029167e552"
+        },
+        {
+          "path": "menu/QuestPickerActive.png",
+          "sha256": "2245f8bbefd37a00d2768174c5dc917d62476519c16a66b531f7a16696ae6c00"
+        },
+        {
+          "path": "menu/RequiemRelicIcon.png",
+          "sha256": "9e4c692e2b452761f1aedc7950157cede23ed7bcc26ee05005ed778732614c74"
+        },
+        {
+          "path": "skin.json",
+          "sha256": "a0405d20877f61482ece5751016cb01bc628f0a0e620558e2dae18267f3e6a6e"
+        },
+        {
+          "path": "void_icons/IconBuild.png",
+          "sha256": "66f4fbd89ca083bd14406dde41dd3358bfc61abeb4410d623001f7d22634701f"
+        },
+        {
+          "path": "void_icons/IconCephalon.png",
+          "sha256": "efa7f50061113bf3d0fb3e3733ac9e10374feb5d043846cc46f214d8e6a9aba7"
+        },
+        {
+          "path": "void_icons/IconCetusElder.png",
+          "sha256": "a01bf9fdae35d84a56a087a18660b582940685f0c5bf3d56691162b0f696996c"
+        },
+        {
+          "path": "void_icons/IconEnergy.png",
+          "sha256": "d8e612fd3355be4b7bef1f94f2769ab05bb3a9d07c98ea63c5d4f7ad6256593b"
+        },
+        {
+          "path": "void_icons/IconEntrati.png",
+          "sha256": "69b60aef7e6a50421b52035c7d9985bac3f448d3b5994babe8757771626aa9ee"
+        },
+        {
+          "path": "void_icons/IconFusion.png",
+          "sha256": "ebfbe1a51a493bf7f21432cd0fbc48d8027231a33ee3757ec79867141fde8c43"
+        },
+        {
+          "path": "void_icons/IconKuvaLichTraded.png",
+          "sha256": "665da835ea34e3f394cb68dd46c9315702d5d95d146c7fc0cf7e03fa5df0ac6b"
+        },
+        {
+          "path": "void_icons/IconRailjack.png",
+          "sha256": "4bfef6554f535ae5a1d653417a385e3211a1ab92b0f92f9a7ca648f6e1ae14f4"
+        },
+        {
+          "path": "void_icons/IconSimaris.png",
+          "sha256": "5da7533380de1ab8092fc279fbdec6a7a92c6f67f56eb219eb55ba5a5082fa89"
+        },
+        {
+          "path": "void_icons/IconSolaris.png",
+          "sha256": "d79fcb89f9e6f0da4cf66235e54a19631f8a3111a2d884a664b929f181f6ae16"
+        },
+        {
+          "path": "void_icons/IconTenets.png",
+          "sha256": "14d024909233370c6b308d832f9d56b02a57c6e8f2b509b15979ba0fa3b7cc0a"
+        },
+        {
+          "path": "void_icons/IconWeapons.png",
+          "sha256": "67300214d73f712dff738d618ece4fd866ca700966558e40f1eeb71c464036f0"
+        }
+      ],
+      "kind": "skin",
+      "min_plugin_version": "1.6.0",
+      "pack_id": "skin-void",
+      "schema": 1,
+      "version": "1.0.0"
+    }
+  ],
+  "schema": 1
+}

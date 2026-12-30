@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""六项玩家工具指令（掉落/MOD检索、远征、清单、今日、缺件、精通）与奥罗金卡片渲染回归测试。"""
+"""六项玩家工具指令（掉落/MOD检索、远征、清单、今日、缺件、精通）与卡片渲染回归测试。"""
 
 import asyncio
 import sys
@@ -112,7 +112,7 @@ class PlayerToolsTests(unittest.TestCase):
         self.assertIn(mod_doc["outcome"], ("choices", "matches"))
         self.assertTrue(mod_doc["rows"])
 
-    def test_six_commands_end_to_end_and_orokin_card_render(self):
+    def test_six_commands_end_to_end_and_card_render(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             host = _FakeHost(root)
@@ -129,7 +129,7 @@ class PlayerToolsTests(unittest.TestCase):
                 rep_mod = await host._h_drops(parse("mod 技能强度"), ev1, "pc")
                 self.assertTrue(rep_mod.title and rep_mod.lines)
 
-                # 2. 远征规划（含实时裂隙与查价扩展 + 奥罗金卡片渲染）
+                # 2. 远征规划（含实时裂隙与查价扩展 + 卡片渲染）
                 rep_wf = await host._h_wfplan(parse("远征 伏特P 4人 4轮 300光体"), ev1, "pc")
                 self.assertIn("远征规划", rep_wf.title)
                 self.assertIn("未命中续刷路线", "\n".join(rep_wf.lines))
@@ -158,7 +158,7 @@ class PlayerToolsTests(unittest.TestCase):
                 self.assertTrue(rep_m1.title and rep_m1.lines)
                 self.assertIn("已练满", "\n".join(rep_m1.lines))
 
-                # 验证全部 6 类新卡片都能经原版奥罗金渲染器正常出图
+                # 验证全部 6 类新卡片都能经当前渲染器正常出图
                 if rr.available:
                     for rep in (rep_drop, rep_mod, rep_wf, rep_cl1, rep_today, rep_f1, rep_m1):
                         png = rr.render(

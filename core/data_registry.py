@@ -31,6 +31,7 @@ import json
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from time import time_ns
 
 from . import asset_packs, paths
 
@@ -852,7 +853,7 @@ def _registered(name: str) -> bool:
 def _discover_tracked(data_dir: Path):
     """列出 data_dir 下仍存在的 Git 跟踪文件（相对 data_dir）。
 
-    不在 git 仓 / git 不可用 ⇒ 返回 ``None``，调用方退回 ``rglob`` 扫 ``*.json``。
+    没有可用的跟踪清单时返回 ``None``，调用方退回 ``rglob`` 扫 ``*.json``。
     只读命令，不改工作树。
     """
     try:
@@ -864,7 +865,8 @@ def _discover_tracked(data_dir: Path):
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    if p.returncode != 0:
+    # 解压在其他仓库的忽略目录时，Git 会成功返回空清单。仍需检查包内 JSON。
+    if p.returncode != 0 or not p.stdout:
         return None
     return [
         name
@@ -1202,6 +1204,13 @@ def _judge_timed(meta: dict, data, now: datetime) -> tuple[str, str, str, dict]:
 _FIELD_CACHE: dict[str, tuple[tuple, dict]] = {}
 
 
+def _cacheable_stat(st) -> bool:
+    """小文件直接核对内容，大表跨过文件系统时间戳的同一秒后再复用。"""
+    # 低精度文件系统原位等长写入时，设备、inode、mtime、ctime 和长度可能全部不变。
+    # 8 KiB 以下的表读取很便宜。其余文件刚更新时既不命中旧结果，也不留下过渡结果。
+    return st.st_size >= 8192 and time_ns() - max(st.st_mtime_ns, st.st_ctime_ns) >= 1_000_000_000
+
+
 def _check_ocr_asset_counts(data):
     from packaging.utils import parse_wheel_filename
 
@@ -1242,12 +1251,17 @@ def _fields(path: Path, meta: dict) -> dict:
     except OSError as exc:
         return {"error": repr(exc), "diagnostic": repr(exc), "reason_code": "file_unreadable"}
     key = str(path)
-    hit = _FIELD_CACHE.get(key)
-    if hit is not None and hit[0] == stamp:
-        return hit[1]
+    cacheable = _cacheable_stat(st)
+    if cacheable:
+        hit = _FIELD_CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+    _FIELD_CACHE.pop(key, None)
     try:
         # 与面板时效栏及掉落查询共享随包掉落表。空值仍走原读取以保留诊断。
-        data = paths.load_json(path) if path == paths.PKG_DATA / "drops.json" else None
+        data = (
+            paths.load_json(path) if cacheable and path == paths.PKG_DATA / "drops.json" else None
+        )
         if path.name == asset_packs.MANIFEST:
             asset_packs.load_manifest(path.parent)
             data = {"schema": 1}
@@ -1255,7 +1269,8 @@ def _fields(path: Path, meta: dict) -> dict:
             if _packed_rows(path) is None:
                 raise ValueError("检索索引无效或与源表不符")
             out = {"type": "search_index"}
-            _FIELD_CACHE[key] = (stamp, out)
+            if cacheable:
+                _FIELD_CACHE[key] = (stamp, out)
             return out
         elif not data:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -1297,7 +1312,8 @@ def _fields(path: Path, meta: dict) -> dict:
         for f in ("observed", "source_rev"):
             if meta.get(f):
                 out[f] = _dig(data, meta[f])
-    _FIELD_CACHE[key] = (stamp, out)
+    if cacheable:
+        _FIELD_CACHE[key] = (stamp, out)
     return out
 
 
@@ -1442,7 +1458,7 @@ def evaluate(
       runtime 保持运行期新鲜度判据，不把缺值当正常。
     * ``data_dir`` 默认 ``paths.PKG_DATA``（只读包内种子）；
     * ``tracked_files`` 给出「应有」的相对路径清单（测试用）；缺省先试 ``git ls-files``，
-      不可用则 ``rglob`` 扫 ``*.json``（排除 ``_cache/`` 与 tracked=False 项）；
+      不可用或结果为空则 ``rglob`` 扫 ``*.json``（排除 ``_cache/`` 与 tracked=False 项）；
     * ``resolve``：可选 ``name -> Path``（面板传 ``paths.read_path``）——override 为
       ``community_snapshot`` / ``runtime_refresh`` 的文件改看实际生效的那份，免得把已刷新的
       运行期副本按旧种子报「过期」；其余文件仍读 ``data_dir``；
@@ -1632,6 +1648,9 @@ def _run_side(path: Path, meta: dict, key: str, seed_type: str | None) -> dict:
     except OSError:
         return _blank_side()
     ck = str(path)
+    if not _cacheable_stat(st):
+        _RUN_CACHE.pop(ck, None)
+        return _run_side_parse(path, meta, key, seed_type, st)
     stamp = (paths._file_stamp(st), seed_type)
     hit = _RUN_CACHE.get(ck)
     if hit is not None and hit[0] == stamp:

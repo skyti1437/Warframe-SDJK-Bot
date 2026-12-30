@@ -1,0 +1,119 @@
+"""One stateless router per package. All request and session state lives on the instance."""
+
+from __future__ import annotations
+
+from importlib import import_module
+
+if "." in __package__:
+    from ..core.profile import PROFILE
+else:
+    from core.profile import PROFILE
+
+from . import fissure_view, loadout_compare
+from .contracts import BackgroundPolicy
+from .skins import SkinLibrary, SkinPort
+
+
+class BaseViews:
+    manifest = PROFILE.views
+    image_port = SkinPort
+
+    def __init__(self):
+        self.routes = {}
+        for spec, handler in self.bindings():
+            binding = next((v for v in self.manifest if v.name == spec["name"]), None)
+            if (
+                binding is None
+                or binding.target != spec["target"]
+                or binding.version != spec["version"]
+                or list(map(PROFILE.action_id, binding.actions)) != spec["actions"]
+            ):
+                raise ValueError("View declaration differs from its registered actions")
+            for key in spec["actions"]:
+                if key in self.routes:
+                    raise ValueError("Repeated view action")
+                self.routes[key] = (binding, handler)
+        declared = {PROFILE.action_id(key) for v in self.manifest for key in v.actions}
+        if declared != self.routes.keys():
+            raise ValueError("Unbound view action")
+
+    def bindings(self):
+        return (
+            (fissure_view.VIEW_SPEC, lambda host, event: host._fissure_watch.handle(event)),
+            (
+                loadout_compare.VIEW_SPEC,
+                lambda host, event: loadout_compare.handle_compare_action(host, event),
+            ),
+        )
+
+    def attach(self, host, actions_supported):
+        host.skin_library = SkinLibrary(host)
+        host.renderer.skin_library = host.skin_library
+        host._card_renderer = self.image_port(host.renderer)
+        host._fissure_watch = fissure_view.FissureWatch(host) if actions_supported else None
+
+    def web_routes(self, host):
+        endpoints = []
+        used = set()
+        for path, handler, methods, description in host._panel.routes():
+            keys = {(path, method) for method in methods}
+            if (
+                not path.startswith(PROFILE.api_path(""))
+                or not callable(handler)
+                or not keys
+                or len(keys) != len(methods)
+                or used.intersection(keys)
+            ):
+                raise ValueError("Repeated or foreign panel endpoint")
+            used.update(keys)
+            endpoints.append((path, handler, methods, description))
+        return endpoints
+
+    async def start(self, host):
+        return BackgroundPolicy(data=True, push=True)
+
+    def message(self, host, event, message):
+        return message
+
+    async def open(self, host, event, reply, parsed):
+        watch = getattr(host, "_fissure_watch", None)
+        if watch is None:
+            return None
+        view = watch.open(event, reply)
+        if view is None:
+            view = loadout_compare.compare_view_result(event, reply)
+        return (view, False) if view is not None else None
+
+    async def dispatch(self, host, event, action):
+        target = self.routes.get(action.action_id)
+        if target is None:
+            return None
+        spec, handler = target
+        view = getattr(action, "view", None)
+        if (
+            getattr(action, "source", None) != "view"
+            or not view
+            or view.name != spec.name
+            or view.version != spec.version
+        ):
+            raise ValueError("Invalid view or version")
+        return await handler(host, event)
+
+    async def close(self, host):
+        if getattr(host, "skin_library", None) is not None:
+            await host.skin_library.manager.close()
+        if getattr(host, "_fissure_watch", None) is not None:
+            await loadout_compare.close_compare(host)
+
+    def push_restriction(self, host, umo: str) -> str | None:
+        """返回当前投递地址被拦截的文案键。经典版沿用群级策略。"""
+        return None
+
+    def allow_push(self, host, umo):
+        return self.push_restriction(host, umo) is None
+
+
+def select():
+    root = __package__.rpartition(".")[0]
+    module = ".".join(part for part in (root, PROFILE.shell, "bundle") if part)
+    return import_module(module).Bundle()

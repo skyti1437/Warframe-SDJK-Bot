@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import edition
 import json
 import pathlib
 import sys
@@ -132,7 +133,7 @@ class LoadoutCompareAndStudioTests(unittest.TestCase):
     def test_view_spec_keeps_main_plugin_action_prefix(self):
         self.assertEqual(loadout_compare.VIEW_SPEC["name"], "loadout-compare")
         for action in loadout_compare.VIEW_SPEC["actions"]:
-            self.assertTrue(action.startswith("astrbot_plugin_warframe_sdjkbot:loadout_"))
+            self.assertTrue(action.startswith(f"{edition.PLUGIN_ID}:loadout_"))
 
     def test_slots_rejects_same_mod_family_across_slots(self):
         catalog = {

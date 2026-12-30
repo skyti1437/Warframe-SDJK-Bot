@@ -4,7 +4,7 @@
 不联网；临时仓夹具只在 tempfile 目录里做 git 写操作，**本仓库零写操作**
 （真实仓库侧只跑只读 CLI，并在运行前后比对 `git status --porcelain`）。
 
-覆盖：next_version 进位规则 / 7 处版本落点一致与「制造一处不一致」两种 /
+覆盖：next_version 进位规则 / 全部版本落点一致与「制造一处不一致」两种 /
 建议下一版 / base 侧已抬过的提示 / 改动集分组（新增、删除）/ 三处基线只报告不改 +
 临时仓里投影降级不抛异常 / CHANGELOG 候选与内部分类 + 首条小节判定 /
 待审草稿行号 / --patch-out 可被 `git apply --check`（含「落在仓库内被拒」）/
@@ -124,6 +124,10 @@ LANDING_TEXTS = {
 }
 
 
+for _doc, _key in RP.S.DEVELOPMENT_DOCS.items():
+    LANDING_TEXTS.setdefault(_doc, LANDING_TEXTS[_key])
+
+
 def _write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -137,7 +141,7 @@ def _commit(root: Path, msg: str) -> str:
 
 
 def _fixture(mismatch: bool = False) -> tuple[Path, str]:
-    """最小仓：7 个版本落点 + 几个提交（内部 / 候选 / 删除各一）。
+    """最小仓：全部版本落点 + 几个提交（内部 / 候选 / 删除各一）。
 
     ``mismatch=True`` 时把 ``core/__init__.py`` 写成 1.2.0（制造一处不一致）。
     """
@@ -175,7 +179,7 @@ ver, chg, log, bl, dr = (
 )
 
 check(
-    "夹具：7 处版本落点都读出来且一致",
+    "夹具：全部版本落点都读出来且一致",
     ver["agree"] is True and all(x["version"] for x in ver["landings"]),
     str(ver["landings"]),
 )
@@ -210,8 +214,8 @@ check(
     str(log),
 )
 check(
-    "夹具：草稿 6 处可机械替换（CHANGELOG 只提示）",
-    sum(1 for e in dr["edits"] if not e["manual"]) == 6,
+    "夹具：草稿 9 处可机械替换（CHANGELOG 只提示）",
+    sum(1 for e in dr["edits"] if not e["manual"]) == 9,
     str(dr["edits"]),
 )
 check(
@@ -227,7 +231,7 @@ check(
 )
 check("夹具：三处基线不一致 ⇒ 标需人工审定", bl["stage_consistent"] is False, str(bl))
 check(
-    "夹具：市场件基线（AGENTS.md 不在）不一致 ⇒ 标需人工审定",
+    "夹具：缺少投影与清单时不可放行市场件",
     bl["market_consistent"] is False,
     str(bl["market_baselines"]),
 )
@@ -246,8 +250,8 @@ plan2 = RP.build_plan(_fx2, _base2, "HEAD")
 ver2 = plan2["versions"]
 check("夹具（不一致）：五处落点判定为否", ver2["agree_five"] is False, str(ver2))
 check(
-    "夹具（不一致）：两份门面 README 报不同号",
-    ver2["extras_mismatch"] == ["dist/OPENSOURCE_README.md", "dist/SDJKwfbot_README.md"],
+    "夹具（不一致）：双界面各项说明报不同号",
+    ver2["extras_mismatch"] == list(RP.S.DEVELOPMENT_DOCS),
     str(ver2["extras_mismatch"]),
 )
 check(
@@ -270,7 +274,7 @@ _patch = RP.make_patch(_fx, "HEAD", _edits)
 _pf = _out / "fixture.diff"
 _pf.write_text(_patch, encoding="utf-8")
 check(
-    "patch：含 6 个文件的 hunk", _patch.count("--- a/") == 6 and _patch.count("+++ b/") == 6, _patch
+    "patch：含 9 个文件的 hunk", _patch.count("--- a/") == 9 and _patch.count("+++ b/") == 9, _patch
 )
 _r = _git(_fx, "apply", "--check", str(_pf))
 check("patch：夹具仓 git apply --check 通过", _r.returncode == 0, _r.stderr)
@@ -286,17 +290,30 @@ _counts = [
 ]
 check(
     "patch：每个 hunk 都带上下文（零上下文过不了 git apply）",
-    len(_heads) == 6 and len(_counts) == 6 and all(c >= 2 for c in _counts),
+    len(_heads) == 9 and len(_counts) == 9 and all(c >= 2 for c in _counts),
     str(_heads),
 )
 # ④b 发版提交已就位（head 已抬到 1.2.2、CHANGELOG 首条 v1.2.2）：目标版本即 1.2.2，不再 +1
 #     （2026-10-17 实战发现：抬版后计划器仍拿 1.2.3 对 CHANGELOG，闸门误报）
 _fx3, _base3 = _fixture()
 for _rel, _tpl in LANDING_TEXTS.items():
-    if _rel not in ("CHANGELOG.md", "CHANGELOG.en.md"):
+    if _rel not in RP.CHANGELOGS:
         _write(_fx3, _rel, _tpl.replace("{ver}", "1.2.2"))
 _write(_fx3, "CHANGELOG.md", "# 更新日志\n\n## v1.2.2\n\n- 新\n\n## v1.2.1\n\n- 内容\n")
 _write(_fx3, "CHANGELOG.en.md", "# Changelog\n\n## v1.2.2\n\n- New\n\n## v1.2.1\n\n- Details\n")
+_commit(_fx3, "test: incomplete changelogs")
+_incomplete = RP.build_plan(_fx3, _base3, "HEAD")
+check(
+    "只更新一个界面的日志不会通过预检",
+    not _incomplete["changelog"]["ready"]
+    and _incomplete["changelog"]["pending"] == list(RP.CHANGELOGS[2:])
+    and len(_incomplete["changelog"]["pending"]) == 2
+    and not _incomplete["versions"]["agree"]
+    and not _incomplete["draft"]["edits"],
+    str(_incomplete["changelog"]["pending"]),
+)
+for _rel in RP.CHANGELOGS[2:]:
+    _write(_fx3, _rel, (_fx3 / Path(_rel).name).read_text("utf-8"))
 _commit(_fx3, "release: v1.2.2")
 plan3 = RP.build_plan(_fx3, _base3, "HEAD")
 check(
@@ -355,8 +372,22 @@ check(
     data.get("versions", {}).get("agree") is True,
     str(data.get("versions", {}).get("agree")),
 )
+_files = {"a.py": b"a", "b.py": b"b"}
+check("完整路径清单与投影一致", RP._inventory_matches(["a.py", "b.py"], _files))
+for _invalid in (["a.py", "c.py"], ["a.py", "a.py"], [], None, "a.py"):
+    check("等量替换、重复或缺失路径拒绝通过", not RP._inventory_matches(_invalid, _files))
+
 _proj = data.get("baselines", {}).get("stage_proj")
 check("CLI：真实仓 stage_proj 是正整数", isinstance(_proj, int) and _proj > 0, str(_proj))
+_real = data["baselines"]
+check(
+    "CLI：已提交路径清单、两份脚本基线和实际运行文件均一致",
+    _real["stage_consistent"]
+    and _real["market_consistent"]
+    and _real["stage_baselines"]["paths_agree"]
+    and _real["market_baselines"]["projected"] == market.EXPECTED_MARKET_ENTRIES,
+    str(_real["notes"]),
+)
 check(
     f"CLI：--json 里带 {len(RP.VERSION_LANDINGS)} 处落点",
     len(data.get("versions", {}).get("landings", [])) == len(RP.VERSION_LANDINGS),
@@ -364,12 +395,12 @@ check(
 
 _pp = _out / "real.diff"
 _p = _run("--patch-out", str(_pp))
-# 真实仓库状态随发版周期变：未抬版 ⇒ 6 个 hunk 且能 apply；发版提交已就位（head ≠ base）⇒ 无待改行
+# 真实仓库状态随发版周期变：未抬版 ⇒ 9 个 hunk 且能 apply；发版提交已就位（head ≠ base）⇒ 无待改行
 _bumped = data.get("versions", {}).get("head_bumped") is True
 _nh = _pp.read_text("utf-8").count("--- a/") if _pp.is_file() else -1
 check(
-    f"CLI：--patch-out 退出 0（{'已抬版 ⇒ 0' if _bumped else '未抬版 ⇒ 6'} 个 hunk）",
-    _p.returncode == 0 and _nh == (0 if _bumped else 6),
+    f"CLI：--patch-out 退出 0（{'已抬版 ⇒ 0' if _bumped else '未抬版 ⇒ 9'} 个 hunk）",
+    _p.returncode == 0 and _nh == (0 if _bumped else 9),
     f"hunks={_nh} {_p.stderr[-300:]}",
 )
 if not _bumped:

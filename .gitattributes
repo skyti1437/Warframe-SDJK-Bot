@@ -6,6 +6,7 @@
 
 # 二进制文件不做行尾转换
 *.ttc binary
+*.otf binary
 *.png binary
 *.zip binary
 *.jpg binary

@@ -14,6 +14,7 @@
    商品名**做宽度断言，而不是随便造的短名字。
 """
 
+import edition
 import sys
 from pathlib import Path
 
@@ -182,7 +183,7 @@ rules = {
     "1000现金": None,
 }
 # 从 _draw_tokens 的 rules 表里取真实颜色（反射：重建同样的匹配顺序）
-src = Path(ROOT / "core" / "render.py").read_text(encoding="utf-8")
+src = Path(ROOT / edition.RENDER_PATH).read_text(encoding="utf-8")
 check("render.py 有「N杜」金色规则", 'r"^\\d+杜$"), GOLD_BRIGHT' in src)
 check("render.py 有「N万现金」青色规则", '万?现金$"), CYAN' in src)
 check("「N杜」不会截断「N杜卡德」", tok.search("350 杜卡德").group(0) == "350 杜卡德")

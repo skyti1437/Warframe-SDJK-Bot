@@ -1,0 +1,45 @@
+name: "问题反馈 / Bug report"
+description: "用可公开的示例复现问题。Please use an example that is safe to share."
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **这里的内容会公开。** 请用虚构数据替换真实参数。请勿上传完整日志、配置备份、登录二维码或凭据。
+        **This report is public.** Use sample data. Keep full logs, configuration backups, sign-in QR codes and credentials private.
+  - type: input
+    id: setup
+    attributes:
+      label: "运行环境 / Setup"
+      description: "插件版本、AstrBot 版本、聊天平台和语言。Plugin version, AstrBot version, platform and language."
+      placeholder: "1.6.0 · AstrBot 4.x · QQ · 简体中文"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: "复现步骤 / Steps to reproduce"
+      description: "请列出操作步骤和示例指令。List the steps and a sample command."
+      placeholder: "例如发送「裂隙 -t」，然后切换到文字模式。"
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "预期与实际结果 / Expected and actual results"
+      description: "说明差异和出现频率。Describe what changed and how often it happens."
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "已脱敏的补充信息（选填） / Redacted details (optional)"
+      description: |
+        仅附相关报错片段或裁剪过的截图。检查标题栏、二维码、文件路径和图片中的聊天记录。
+        Share only the relevant error lines or a cropped screenshot. Check window titles, QR codes, file paths and chat history.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: "公开前确认 / Privacy check"
+      options:
+        - label: "我已检查正文和附件，移除了账号、群号、令牌、私人地址和本机路径。I removed personal IDs, chat IDs, tokens, private addresses and local paths from the text and attachments."
+          required: true

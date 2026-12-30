@@ -28,6 +28,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import yaml
+from PIL import Image
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -87,15 +90,17 @@ check(
 )
 check(
     "main.py 的日志同样来自 astrbot.api.logger",
-    "from astrbot.api import AstrBotConfig, logger"
-    in (ROOT / "main.py").read_text(encoding="utf-8"),
+    "from .core.logging_compat import logger" in (ROOT / "main.py").read_text(encoding="utf-8")
+    and "ProfileLogger(logger, PROFILE.log_prefix)" in lc.read_text(encoding="utf-8"),
 )
 
 # ---------------------------------------------------------------------------
 # 2. 数据位置：写盘一律落到运行期目录（data/plugin_data/<插件名>）
 # ---------------------------------------------------------------------------
 main_src = (ROOT / "main.py").read_text(encoding="utf-8")
-api_src = (ROOT / "core" / "api_client.py").read_text(encoding="utf-8")
+# 同时检查统一入口和所有来源，避免拆出实现后守卫失效。
+source_files = [ROOT / "core/api_client.py", *sorted((ROOT / "core/sources").rglob("*.py"))]
+api_src = "\n".join(p.read_text(encoding="utf-8") for p in source_files)
 
 check(
     "main.py 用 AstrBot 官方数据目录 API（StarTools.get_data_dir）",
@@ -106,7 +111,7 @@ check(
     # 版式无关（2026-10-04 ruff format 后改）：构造调用可能被折行，用正则容忍 \s*
     bool(re.search(r'GroupStore\(\s*data_dir / "groups\.json"', main_src))
     and bool(re.search(r'SubscriptionStore\(\s*data_dir / "subscriptions\.json"', main_src))
-    and bool(re.search(r'ImageRenderer\(\s*data_dir / "cards"', main_src)),
+    and bool(re.search(r'BUNDLE\.renderer\(\s*data_dir / "cards"', main_src)),
 )
 check(
     "不再往插件目录 runtime/ 写数据",
@@ -125,9 +130,9 @@ stale = [
     )
     if pat in api_src
 ]
-check("core/api_client.py 的运行期快照不再指向包内 core/data", not stale, "、".join(stale))
+check("所有来源的运行期快照不再指向包内 core/data", not stale, "、".join(stale))
 check(
-    "core/api_client.py 写盘统一经 core.paths.write_path",
+    "所有来源写盘统一经 core.paths.write_path",
     api_src.count("paths.write_path(") >= 4 and "paths.read_path(" in api_src,
 )
 
@@ -272,10 +277,28 @@ for line in meta.splitlines():
     if line.startswith("name:"):
         meta_name = line.split(":", 1)[1].strip()
         break
-m_reg = re.search(r'@register\(\s*"([^"]+)"', main_src)
-reg_name = m_reg.group(1) if m_reg else ""
-m_const = re.search(r'^PLUGIN_NAME = "([^"]+)"', main_src, re.M)
-const_name = m_const.group(1) if m_const else ""
+from core.profile import PROFILE  # noqa: E402
+
+m_reg = re.search(r'@register\(\s*(?:"([^"]+)"|(PLUGIN_NAME))', main_src)
+m_const = re.search(r'^PLUGIN_NAME = (?:"([^"]+)"|(PROFILE\.plugin_id))', main_src, re.M)
+const_name = (m_const[1] or PROFILE.plugin_id) if m_const else ""
+reg_name = (m_reg[1] or const_name) if m_reg else ""
+check("身份配置与目录声明一致", PROFILE.plugin_id == meta_name)
+registration_authors = [
+    node.args[1]
+    for node in ast.walk(ast.parse(main_src))
+    if isinstance(node, ast.Call)
+    and isinstance(node.func, ast.Name)
+    and node.func.id == "register"
+    and len(node.args) >= 2
+]
+check(
+    "清单、安装配置和注册入口使用同一作者",
+    yaml.safe_load(meta)["author"] == PROFILE.author
+    and bool(PROFILE.author.strip())
+    and len(registration_authors) == 1
+    and ast.unparse(registration_authors[0]) in ("PROFILE.author", repr(PROFILE.author)),
+)
 
 check(
     "metadata.yaml 的 name 是合法 Python 标识符",
@@ -291,6 +314,21 @@ check(
     "@register 的插件名 == metadata.yaml.name", reg_name == meta_name, f"{reg_name} vs {meta_name}"
 )
 check("市场展示名放 display_name（不占用 name）", "display_name:" in meta)
+
+with Image.open(ROOT / "logo.png") as logo:
+    check(
+        "市场图标采用 256 × 256 透明 PNG",
+        (logo.format, logo.mode, logo.size) == ("PNG", "RGBA", (256, 256)),
+    )
+    alpha = logo.convert("RGBA").getchannel("A")
+    histogram = alpha.histogram()
+    width, height = logo.size
+    check(
+        "图标四角透明，主体和留白都可见",
+        all(alpha.getpixel((x, y)) == 0 for x in (0, width - 1) for y in (0, height - 1))
+        and histogram[0] > width * height * 0.25
+        and sum(histogram[240:]) > width * height * 0.1,
+    )
 
 from scripts import fetch_font, smoke_all  # noqa: E402
 

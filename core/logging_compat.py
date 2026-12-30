@@ -42,6 +42,49 @@ except ImportError:  # pragma: no cover - 仅在无 astrbot 环境（离线测�
     logger = _SilentLogger()
 
 
+class ProfileLogger:
+    """One prefix, no new handlers. Keep lazy arguments and privacy filters intact."""
+
+    def __init__(self, sink, prefix):
+        self._sink = sink
+        self._prefix = "[" + prefix + "] "
+
+    def __getattr__(self, name):
+        target = getattr(self._sink, name)
+        if name not in {
+            "debug",
+            "info",
+            "warning",
+            "warn",
+            "error",
+            "critical",
+            "exception",
+            "log",
+        }:
+            return target
+
+        if name == "log":
+
+            def write(level, msg, *args, **kwargs):
+                return target(level, self._prefix + str(msg), *args, **kwargs)
+        else:
+
+            def write(msg, *args, **kwargs):
+                return target(self._prefix + str(msg), *args, **kwargs)
+
+        return write
+
+
+if __package__:
+    try:
+        from .profile import PROFILE
+    except (FileNotFoundError, ModuleNotFoundError):
+        # Standalone data maintenance scripts may copy this module without a plugin.
+        pass
+    else:
+        logger = ProfileLogger(logger, PROFILE.log_prefix)
+
+
 def mask_id(s: str) -> str:
     """会话 / 用户标识打码：保留前 2 位与后 2 位（``123456789`` → ``12*****89``）。"""
     s = str(s or "")

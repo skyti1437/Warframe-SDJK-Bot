@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 from asset_pack_cases import DATA, PRODUCTION_PACK_RELEASES, import_pack, offline
+from edition import MODERN, enable_fixture_push
 from test_message_output import Event, Image, Plain, plugin
 
 from core import asset_packs, de_worldstate, i18n, render
@@ -38,7 +39,7 @@ from core.parser import (
 from core.push import PushDaemon
 from core.store import Subscription, SubscriptionStore
 from core.webpanel import WebPanel, _panel_sample, panel_catalog, subscriptions
-from scripts.build_tc_locale import validate_panel
+from scripts.build_tc_locale import validate_panel, visible_panel_rows
 
 ASSETS = os.environ.get("SDJK_AUDIT_PACKS")
 TC_ARCHIVE = PRODUCTION_PACK_RELEASES["locale-tc"][1]
@@ -55,14 +56,21 @@ function segment(start, end) {
   assert.ok(offset >= 0 && stop > offset, start);
   return html.slice(offset, stop);
 }
+const modern = html.includes("const labUI = (() => {");
 const runtime = segment("  const copy = {", "  function localeAttributes(");
 const business = [
+  ...(modern ? [
+    segment("  const T = (cn, en, tc = cn)", "  const norm = value"),
+    "const labUI = {T, language(){}}, opsDesk = {language(){}}, themeMedia = {sync(){},sample(){}}, dashboardPalette = {language(){}};",
+    "const updateThemeContrast = () => {};",
+  ] : []),
   segment("  function localeAttributes(", "  function localize("),
   segment("  const COMM =", "  const COMM_FAILURE"),
-  segment("  const subsOpen =", "  // —— 设置 ——"),
-  segment("  function kvRows(", "  // 复制地址："),
+  segment("  const subsOpen =", html.includes("return { renderPush, armed, subsQuery, renderSubs }") ? "  return { renderPush," : "  // —— 设置 ——"),
+  // Include the real link controls referenced by the packaged About page.
+  segment("  function kvRows(", '  window.addEventListener("hashchange", route);'),
   segment("  async function busy(", '  $("reload").onclick'),
-  segment("  let enginePoll =", '  $("discard").onclick'),
+  segment("  let enginePoll =", html.includes("return { stopEnginePoll,") ? "  return { stopEnginePoll," : '  $("discard").onclick'),
   segment('  const panelLocale = $("panelLocale")', "  async function choosePanelLanguage("),
   segment("  const TH = { meta:", "  function themeColors("),
   segment("  function schedulePreview(", "  function slotRow("),
@@ -138,7 +146,8 @@ vm.runInNewContext(runtime + business + `
   const find = (node, tag) => node?.tag === tag ? node :
     node?.children?.map(child => find(child, tag)).find(Boolean);
   let opCount = 0;
-  const thBody = () => ({}), updateThemeActions = () => {}, memoReset = () => {};
+  if (modern) TH.layout = "void";
+  const thBody = () => modern ? {palettes: {void: {}}} : {}, updateThemeActions = () => {}, memoReset = () => {};
   const labelize = () => {}, paintLanguagePacks = () => {};
   const localize = () => { for (const element of elements.values()) read(element, localeTextNode); };
   const switchTo = lang => { locale = lang; applyLocale(); };
@@ -480,7 +489,7 @@ vm.runInNewContext(runtime + business + `
   };
   matches(copy.words, expected.words);
   matches(copy.formats.map(([id]) => [id, catalog.get(id).zh, catalog.get(id).en]), expected.formats);
-  assert.equal(Object.keys(copy.fields).length, 48);
+  assert.equal(Object.keys(copy.fields).length, modern ? 48 : 49);
   const fields = Object.entries(copy.fields).flatMap(([key, [label, hint]]) => [
     ["field." + key + ".label", label],
     ...(hint ? [["field." + key + ".hint", hint]] : []),
@@ -552,6 +561,16 @@ vm.runInNewContext(runtime + business + `
     renderSubs({total: 1, events: {"裂隙": 1}, event_names_en: {"裂隙": "Void Fissures"},
       sessions: [{key: "fixture", umo: "fixture", push: null, subs: [{event: "裂隙", until: -1}]}]});
     await loadAbout();
+    if (hasProjectLinks) {
+      const collect = n => n?.tag === "input" ? [n] : (n?.children || []).flatMap(collect);
+      const fields = collect($("projectLinks"));
+      assert.ok(fields.every(node => node.attrs.readonly && node.attrs.type === "text"));
+      assert.deepEqual(Array.from(fields, node => node.attrs.value), [
+        "https://github.com/skyti1437/Warframe-SDJK-Assets/releases",
+        "https://github.com/skyti1437/Warframe-SDJK-Bot/tree/bot-data",
+        "https://github.com/skyti1437/warframe-damage-engine",
+      ]);
+    }
     engineTask({backend: "portable", platform: "windows-x86_64", port: 0, download_supported: true});
     assert.equal($("engineInstall").disabled, true);
     assert.equal($("engineCheck").disabled, true);
@@ -573,7 +592,8 @@ vm.runInNewContext(runtime + business + `
     console.log("production renderSubs / loadAbout / engineTask DOM zh-Hant → en → zh-Hant");
   })().catch(error => { console.error(error); fail(); });
   }
-`, {assert, expected, reviewed, document, processVersion: process.version, console, el, $,
+`, {assert, modern, expected, reviewed, document, processVersion: process.version, console, el, $,
+  hasProjectLinks: html.includes('id="projectLinks"'),
   unchanged, displayClock, state, fmtTime, armed, showErr, scenario, fixture, elements, png,
   bridge, read, clearTimeout, curView: scenario === "riven_modes" ? "vision" : "engine", Image: class { async decode() {} },
   FIELDS: {}, fieldRejections: new Map(), SAVEBAR: {}, scopeSaves: new Map(), visionAdv: false,
@@ -709,8 +729,11 @@ class LocaleBranchGuard(unittest.TestCase):
             "core/commands/dun.py": (7, "b0a0809a063189cf"),
             "core/commands/market.py": (10, "f253a0b36ad4fb85"),
             "core/commands/relic.py": (1, "8ab82833e9224687"),
-            "core/commands/riven.py": (22, "47107e5854af3f90"),
-            "core/commands/rotations.py": (5, "a900e14b6f3ee99d"),
+            "core/commands/riven.py": (22, "e61824341c200c7c"),
+            "core/commands/rotations.py": (
+                4,
+                "fa6c8114718ec936",
+            ),  # _nm 并入共用的 rotation_item_name
             "core/commands/scan.py": (3, "b59db7f5913ac0a4"),
             "core/commands/trend.py": (1, "f47a3f59bc2d3b1e"),
             "core/commands/wiki_misc.py": (6, "5f52bb9a228c6489"),
@@ -718,14 +741,19 @@ class LocaleBranchGuard(unittest.TestCase):
             "core/damage_engine.py": (9, "4240891aec5a5a4f"),
             "core/de_worldstate.py": (37, "853614854c872117"),
             "core/drops.py": (2, "0492fa300f4f4486"),
-            "core/formatters.py": (88, "08a204d64c374787"),
+            "core/formatters.py": (89, "37d59184b336dd8e"),  # 查询与推送共用同一个轮换武器名称分支
             "core/loadout_ocr.py": (20, "8e1e3aafa5cf6e30"),
             "core/messaging.py": (1, "0340de75289e5b34"),
             "core/parser.py": (1, "4cd767f9957e65fe"),
             "core/portable_riven.py": (12, "d7902dcff002b2bb"),
             "core/progenitor_replay.py": (1, "707d48504ae0f2d9"),
-            "core/push.py": (18, "36f333c315ec8b82"),
-            "core/render.py": (15, "6cf87691e6777c43"),
+            "core/push.py": (
+                16,
+                "2638811ecbd6417c",
+            ),  # 轮换与双衍切换各自只判断一次繁中分支
+            "core/card_document.py": (3, "6f7341781ab4cbb5"),
+            "core/card_fonts.py": (1, "a764d97904aae064"),
+            "presentation/render.py": (11, "e9d62a0fe7573325"),
             "core/riven_analysis.py": (1, "0775f8dfecc7cbc8"),
             "core/riven_quotes.py": (1, "f7f75c1b15707ca6"),
             "core/riven_rating.py": (4, "b344c6772cf1b5bd"),
@@ -733,15 +761,23 @@ class LocaleBranchGuard(unittest.TestCase):
             "core/search.py": (1, "2419329067823cab"),
             "core/tents.py": (2, "22456b976ef8086e"),
             "core/ui_messages.py": (1, "cb6e9e2025b1cfa3"),
-            "core/webpanel.py": (1, "b9ba0dd407237bf0"),
+            "host/webpanel.py": (1, "b9ba0dd407237bf0"),
             "core/wiki_intro.py": (2, "2defee45f46af54e"),
         }
+        from audit_domains import original_scope, scanned, unit
+
+        if not MODERN:
+            # 经典版另有原生画布，四个语言判断要独立复核。
+            expected["ui_orokin/render.py"] = (4, "3c2229ae16ffc56b")
+        grouped = {}
+        for path in scanned(root):
+            name = path.relative_to(root).as_posix()
+            for scope in direct_tc_calls(path):
+                grouped.setdefault(unit(name), []).append(original_scope(name, scope))
         actual = {}
-        for path in (root / "main.py", *sorted((root / "core").rglob("*.py"))):
-            if scopes := direct_tc_calls(path):
-                name = path.relative_to(root).as_posix()
-                digest = hashlib.sha256("\n".join(scopes).encode()).hexdigest()[:16]
-                actual[name] = (len(scopes), digest)
+        for name, scopes in grouped.items():
+            digest = hashlib.sha256("\n".join(sorted(scopes)).encode()).hexdigest()[:16]
+            actual[name] = (len(scopes), digest)
         self.assertEqual(actual, expected, "新增语言行为请使用消息键、语言目录或格式配置")
 
 
@@ -1193,12 +1229,12 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("baro predict", "\n".join(stock.lines))
                 now = datetime(2026, 11, 28, tzinfo=timezone.utc)
                 activation = (now + timedelta(hours=6)).isoformat()
-                with patch.object(formatters, "_now", return_value=now):
+                with patch.object(formatters.display_time, "utc_now", return_value=now):
                     _, lines = formatters.fmt_timers([("虚空奸商", {"activation": activation})])
                 self.assertIn("· 虛空商人　抵達　6 小時後抵達", lines)
                 self.assertNotIn("0 分鐘", "\n".join(lines))
                 tenet = await host._h_rotation_tenet(parse("教條武器"), event, "pc")
-                self.assertRegex(tenet.lines[0], r"^◆ 元素效價更新：剩餘 .+每 4 天一次）$")
+                self.assertRegex(tenet.lines[0], r"^◆ 元素效價更新：剩餘 [^（]+｜每 4 天一次$")
                 self.assertIn("Ergo Glast", "\n".join(tenet.lines))
                 await host.groups.set_switch(event.unified_msg_origin, "推送", True)
                 for option in ("void storm", "虛空風暴"):
@@ -1217,6 +1253,23 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn("銳捷號", text)
                     await host.subs.remove(lambda sub: sub.sid == subs[0].sid)
 
+    async def test_translation_collapses_identical_rows_only(self):
+        await self.put("locale-tc")
+        registry = await self.locales.request()
+        host = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
+        with i18n.use_registry(registry), i18n.use_lang("tc"):
+            query = parse("翻譯 膛線 -w")
+            result = await host._h_translate(query, None, "pc")
+            self.assertEqual(result.raw_text, "[膛線] => Serration")
+            pairs = [("膛線", "First"), ("膛線", "Second"), ("膛線", "First")]
+            with patch.object(plugin, "locale_name_pairs", return_value=pairs):
+                result = await host._h_translate(query, None, "pc")
+                self.assertEqual(result.raw_text, "[膛線] => First\n[膛線] => Second")
+            reverse = [("甲", "Serration"), ("甲", "Serration"), ("乙", "Serration")]
+            with patch.object(plugin, "locale_name_pairs", return_value=reverse):
+                result = await host._h_translate(parse("翻譯 Serration"), None, "pc")
+                self.assertEqual(result.raw_text, "[Serration] => 甲\n[Serration] => 乙")
+
     async def test_bounty_subscription_filter_across_languages(self):
         from core.push import bounty_rule_hit, decoded_rule
         from core.store import GroupStore
@@ -1225,6 +1278,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         registry = await self.locales.request()
         host = plugin.WarframeSDJK.__new__(plugin.WarframeSDJK)
         host.groups = GroupStore(self.root / "groups.json", default_platform="pc")
+        enable_fixture_push(host)
         host.subs = SubscriptionStore(self.root / "subscriptions.json")
         host.push = None
         event = Event(platform="fixture")
@@ -1304,7 +1358,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         with (
             i18n.use_registry(registry),
             i18n.use_lang("tc"),
-            patch.object(formatters, "_now", return_value=now),
+            patch.object(formatters.display_time, "utc_now", return_value=now),
         ):
             for state, phase, seconds, expected in (
                 ("fass", "Fass（白晝）", 1662, "剩餘 27 分鐘（27m 42s）"),
@@ -1576,7 +1630,10 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
                 "已結束",
             ),
         }
-        with i18n.use_registry(registry), patch.object(fmt, "_now", return_value=now):
+        with (
+            i18n.use_registry(registry),
+            patch.object(fmt.display_time, "utc_now", return_value=now),
+        ):
             for locale, (
                 ducats,
                 full_ducats,
@@ -1994,7 +2051,7 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         with (
             i18n.use_registry(registry),
             patch("core.push.time.time", return_value=start),
-            patch.object(formatters, "_now", return_value=now),
+            patch.object(formatters.display_time, "utc_now", return_value=now),
             patch("core.push.arbi.current", side_effect=arbitration),
             patch("core.push.arbi.fetch_tables", side_effect=ValueError("offline fixture")),
         ):
@@ -2901,14 +2958,16 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
     def test_complete_panel_catalog_and_node_round_trip(self):
         rows = self.panel_dictionary()
         coverage = validate_panel(rows, PAGE)
+        self.assertEqual(rows["field.de_prefer_ipv6.label"], "直連 DE 官方世界狀態時優先使用 IPv6")
+        self.assertIn("改用 IPv4", rows["field.de_prefer_ipv6.hint"])
         self.assertEqual(
             coverage,
             {
                 name: {"reviewed": count, "total": count}
                 for name, count in (
-                    ("words", 1349),
+                    ("words", 1345 if MODERN else 1349),
                     ("formats", 316),
-                    ("fields", 92),
+                    ("fields", 92 if MODERN else 94),
                     ("manual", 746),
                     ("dynamic", 53),
                 )
@@ -2944,7 +3003,13 @@ class TCAssets(unittest.IsolatedAsyncioTestCase):
         attempt = subprocess.run(
             [node, "-e", PANEL_NODE],
             input=json.dumps(
-                [PAGE.read_text(encoding="utf-8"), rows, panel_catalog(PAGE), scenario, fixture]
+                [
+                    PAGE.read_text(encoding="utf-8"),
+                    visible_panel_rows(rows, PAGE),
+                    panel_catalog(PAGE),
+                    scenario,
+                    fixture,
+                ]
             ),
             text=True,
             capture_output=True,

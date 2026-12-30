@@ -39,7 +39,7 @@ from .. import i18n
 from ..game_terms import game_label, tc_query_english, term
 from ..i18n import current_lang, is_en, uses_tc_pack
 from ..logging_compat import logger
-from ..render import CardPage, CardSemantics
+from ..card_document import CardPage, CardSemantics
 from ..request_queue import QueueUnavailable
 from ..ui_messages import ui
 from ..parser import RIVEN_STAT_ZH, tc_filter_tokens
@@ -505,6 +505,950 @@ def _wr_stat_query_word(stat: str, cls: str) -> str:
     return _EN_WR_DISPLAY_TO_ALIAS.get(word, word)
 
 
+@dataclass(frozen=True)
+class _ImageTitle:
+    weapon: str
+    recognized: str
+    raw: str
+    uncertain: bool
+
+
+@dataclass(frozen=True)
+class _ImageEvidence:
+    title: _ImageTitle
+    positive: list
+    negative: list
+    hidden: int
+    semantic_count: int
+    source: str
+    title_note: str
+    matches: list[dict]
+    details: dict
+
+
+async def _image_title(client, weapon_name, data, recognition, for_search, pending_image):
+    """Confirm identity from the supplied title, transcript and exact catalog matches."""
+    from ..riven_ocr_reader import observed_weapon_name, needs_title_confirmation
+
+    unconfirmed_name = False
+    _user_name = weapon_name.strip()
+    observed_name = data.get("weapon")
+    _ai_raw = observed_name.strip() if isinstance(observed_name, str) else ""
+    _ai_name = observed_weapon_name(_ai_raw, matching.riven_tc_ids) or observed_weapon_name(_ai_raw)
+    if canonical_id := data.get("weapon_id"):
+        _ai_name = canonical_id
+    weapon_name = _user_name or _ai_name
+    # 独立窄读常保留了标题。用官方词表的精确/变体等价匹配恢复身份；
+    # 拉丁自命名不能进入宽松子串搜索后误命中另一把武器。
+    if for_search:
+        canonical = observed_weapon_name(_ai_raw, riven_rating.match_weapon)
+        if not canonical and needs_title_confirmation(_ai_raw):
+            return pending_image(ui("riven.analysis.please_provide_the_weapon_name"))
+        literal_names = {
+            name
+            for row in data.get("_line_decode", {}).get("rows", [])
+            if not row.get("structural")
+            and (name := observed_weapon_name(row.get("text", ""), riven_rating.match_weapon))
+        }
+        names = {*literal_names, canonical} - {""}
+        recognized = [riven_rating.match_weapon(name) for name in sorted(names)]
+        families = [
+            {row["engine_id"] for row in riven_rating.related_weapons(matches)}
+            for matches in recognized
+        ]
+        unconfirmed_name = not names and not _user_name
+        if unconfirmed_name and not _ai_name:
+            return pending_image(ui("riven.analysis.please_provide_the_weapon_name"))
+        if families and not set.intersection(*families):
+            return pending_image(ui("riven.analysis.check_the_card_title_both_readers_must"))
+        weapon_name = canonical or next(iter(sorted(literal_names)), _user_name or _ai_name)
+    elif not _user_name:
+        from .. import matching as _identity_matching
+
+        get_catalog = getattr(client, "wm_riven_weapons", None)
+        if callable(get_catalog):
+            catalog = await get_catalog()
+
+            def exact_observed_name(query):
+                if tc_ids := _identity_matching.riven_tc_ids(query):
+                    if len(tc_ids) != 1:
+                        return []
+                    query = tc_ids[0]
+                forms = set(_identity_matching.expand_variants(query))
+                forms.add(_identity_matching.normalize(query))
+
+                def catalog_forms(value):
+                    # 模块部件卡面不印主要/次要后缀，词表可分两个模式；
+                    # 保留模式候选交给后续代码，不替模型补武器后缀。
+                    base = re.sub(
+                        r"[_\s]*[（(](?:主要|次要|primary|secondary)[）)]\s*$",
+                        "",
+                        str(value or ""),
+                        flags=re.I,
+                    )
+                    return {
+                        _identity_matching.normalize(value or ""),
+                        _identity_matching.normalize(base),
+                    }
+
+                return [
+                    w
+                    for w in catalog
+                    if any(forms & catalog_forms(w.get(k)) for k in ("zh", "en", "url_name"))
+                ]
+
+            if not canonical_id:
+                if name := observed_weapon_name(_ai_raw, exact_observed_name):
+                    weapon_name = _ai_name = name
+                elif needs_title_confirmation(_ai_raw):
+                    return pending_image(ui("riven.analysis.please_provide_the_weapon_name"))
+            main_hits = exact_observed_name(_ai_name) if _ai_name else []
+            title_names = []
+            for row in data.get("_line_decode", {}).get("rows", []):
+                title = row.get("text", "")
+                if not row.get("structural") and RA._is_riven_title(title):
+                    name = observed_weapon_name(title, exact_observed_name)
+                    if not name and needs_title_confirmation(title):
+                        # 空格拆开的窄读词缀只能用主读的已确认身份排除歧义。
+                        joined = re.sub(r"\s+(?=[a-z]{3,}$)", "-", title)
+                        candidate = observed_weapon_name(joined, exact_observed_name)
+                        if not any(w in main_hits for w in exact_observed_name(candidate)):
+                            return pending_image(
+                                ui("riven.analysis.please_provide_the_weapon_name")
+                            )
+                    if name and name not in title_names:
+                        title_names.append(name)
+            recognition["weapon_identity"] = {
+                "json_name": _ai_name,
+                "line_titles": title_names,
+                "selected": weapon_name,
+            }
+            if len(title_names) == 1:
+                title_name = title_names[0]
+                title_hits = exact_observed_name(title_name)
+                if main_hits and not any(w in title_hits for w in main_hits):
+                    return pending_image(
+                        ui("riven.analysis.the_two_readers_found_different_official_weapon")
+                    )
+                if not canonical_id or not main_hits:
+                    tc_ids = matching.riven_tc_ids(title_name)
+                    weapon_name = tc_ids[0] if len(tc_ids) == 1 else title_name
+                recognition["weapon_identity"].update(
+                    selected=weapon_name, source="line_title_exact"
+                )
+            elif not main_hits and re.fullmatch(r"[A-Za-z\s-]+", _ai_name):
+                return pending_image(ui("riven.analysis.only_the_latin_suffix_was_read_the"))
+            elif not main_hits:
+                unconfirmed_name = True
+        else:
+            unconfirmed_name = not riven_rating.card_weapon_name(_ai_raw)
+
+    return _ImageTitle(weapon_name, _ai_name, _ai_raw, unconfirmed_name)
+
+
+async def _read_riven_image_evidence(self, typed, data, for_search, pending_image):
+    """Resolve the title once, then reconcile the line reader and semantic reader."""
+    from ..riven_ocr_reader import has_upgrade_preview
+
+    weapon_name, hidden = typed.weapon, typed.hidden
+    nearmiss_note = ""
+    rev = {v: k for k, v in RIVEN_STAT_ZH.items()}
+    if i18n.tc_commands():
+        rev.update(fmt.tc_riven_stat_aliases())
+    if has_upgrade_preview(data):
+        return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
+    if (data.get("_local_ocr") or {}).get("name_normalized"):
+        raw_name = data.get("weapon_raw") or ""
+        canonical_name = data.get("weapon") or ""
+        nearmiss_note = ui(
+            "riven.analysis.locally_recognized_name_calculated_as_the_only",
+            raw_name=raw_name,
+            canonical_name=canonical_name,
+        )
+        logger.info("紫卡原名归一：状态=已采信，类别=唯一数值可行候选")
+    stats_pos, stats_neg = self._normalize_llm_stats(data, rev)
+    # 语义表未识别项不能静默当作不存在。
+    _splice_sem_count = sum(
+        len(self._iter_stat_pairs(data.get(k))) for k in ("positive", "negative")
+    )
+    splice_input_incomplete = (
+        bool(data.get("_numeric_precision_unsafe"))
+        or _splice_sem_count > len(stats_pos) + len(stats_neg)
+        or any(
+            key in data and not isinstance(data[key], (list, tuple, dict))
+            for key in ("positive", "negative")
+        )
+    )
+    recognition = data.get("_recognition") or {}
+    stat_name_matches = [
+        row["name_match"]
+        for row in recognition.get("stat_normalization", [])
+        if row.get("decision") == "accepted" and row.get("name_match")
+    ]
+    recognition["selected_stat_source"] = "semantic_json"
+
+    title = await _image_title(
+        getattr(self, "client", None), weapon_name, data, recognition, for_search, pending_image
+    )
+    if isinstance(title, Reply):
+        return title
+    return _review_riven_lines(
+        self,
+        title,
+        data,
+        rev,
+        recognition,
+        for_search,
+        pending_image,
+        stats_pos,
+        stats_neg,
+        hidden,
+        _splice_sem_count,
+        splice_input_incomplete,
+        stat_name_matches,
+        nearmiss_note,
+    )
+
+
+def _review_riven_lines(
+    self,
+    title,
+    data,
+    rev,
+    recognition,
+    for_search,
+    pending_image,
+    stats_pos,
+    stats_neg,
+    hidden,
+    _splice_sem_count,
+    splice_input_incomplete,
+    stat_name_matches,
+    nearmiss_note,
+):
+    """Conflicting or incomplete observations must be confirmed before pricing."""
+    weapon_name = title.weapon
+    source_note = ui("riven.analysis.image_recognition")
+    # ★ 2026-09-27：优先采信「卡面文字行」，而不是模型给的语义词条表。
+    #   故障实证（服务器日志 01:11:52）：4 行卡面被吐成 7 条 —— 负词条
+    #   那行拆成「触发」「持续」「触发时间」三份 + 凭空一条「滑暴」，
+    #   词条数校验直接报「4 正 2 负」把整张卡挡掉。行由**窄读那一路**
+    #   （`_RIVEN_LINE_PROMPT`）照抄，读全（2~3 正、≤1 负）才采信，
+    #   否则退回语义 JSON 的词条表。
+    _lines = data.get("lines")
+    if isinstance(_lines, str):
+        _lines = _lines.splitlines()
+    if isinstance(_lines, (list, tuple)) and _lines:
+        if for_search:
+            # 仅跳过本地词表精确确认的武器标题，数值行仍交原解析器。
+            _lines = [line for line in _lines if not riven_rating.card_weapon_name(str(line))]
+        line_name_matches = []
+        _lp, _ln, _legal, _notes = self._riven_lines_legal(_lines, normalization=line_name_matches)
+        hidden = RA.hidden_line_count(_lines)
+        # ★ 2026-10-02 两路交叉校验（问题1）：行读**条数少于语义表**时也
+        #   不许覆盖 —— 行读没报错也可能整行没抄（模型直接漏一行，不会产生
+        #   notes）。但语义表自身必须**合法**才让位，否则会把 2026-09-27
+        #   修掉的「语义表拆条/多条」老 bug 放回来（那次语义表 4 正 2 负）。
+        _n_line = len(_lp) + len(_ln)
+        # null 名称或值仍是原卡的一行，完整行读须覆盖原始分母。
+        _n_sem = _splice_sem_count
+        _raw_count_legal = bool(
+            RA.count_candidates(
+                len(self._iter_stat_pairs(data.get("positive"))),
+                len(self._iter_stat_pairs(data.get("negative"))),
+                hidden,
+            )
+        )
+        _normalized_count_legal = bool(RA.count_candidates(len(stats_pos), len(stats_neg), hidden))
+        _sem_legal = _raw_count_legal and _normalized_count_legal and not splice_input_incomplete
+        logger.info(
+            "紫卡行解析：%d 正 %d 负 %d 未揭示（模型语义表 %d 正 %d 负），跳过 %d 条",
+            len(_lp),
+            len(_ln),
+            hidden,
+            len(stats_pos),
+            len(stats_neg),
+            len(_notes),
+        )
+
+        # 对齐两路已有词条，只选某一路完整集合；不把两路拼成新卡。
+        def evidence_rows(pos, neg):
+            return {
+                (sid, bucket, format(Decimal(str(value)).normalize(), "f"))
+                for pairs, bucket in ((pos, "positive"), (neg, "negative"))
+                for sid, value in pairs
+            }
+
+        semantic = evidence_rows(stats_pos, stats_neg)
+        literal = evidence_rows(_lp, _ln)
+        shared_ids = {r[0] for r in semantic} & {r[0] for r in literal}
+        conflicts = sorted(
+            sid
+            for sid in shared_ids
+            if {r[1:] for r in semantic if r[0] == sid} != {r[1:] for r in literal if r[0] == sid}
+        )
+        selection = {
+            "semantic": sorted(semantic),
+            "line": sorted(literal),
+            "conflicts": conflicts,
+            "line_notes": list(_notes),
+            "semantic_raw_count": _n_sem,
+            "line_count": _n_line,
+            "selected": None,
+            "reason": "unresolved_evidence",
+        }
+        recognition["stat_selection"] = selection
+        selection["unknown_semantic_rows_retained"] = [
+            row
+            for row in recognition.get("stat_normalization", [])
+            if row.get("decision") != "accepted"
+        ]
+        unknown_rows = selection["unknown_semantic_rows_retained"]
+        remaining = literal - semantic
+        # null 只能由另一条实际观察唯一补足；未知名称、非法值不得借完整行洗白。
+        reconciled, unknown_unresolved = [], False
+        for row in unknown_rows:
+            matches = []
+            title_attached_value = (
+                row.get("decision") == "unknown_or_ambiguous_name"
+                and row.get("raw_name") == weapon_name
+                and row.get("raw_value") is not None
+            )
+            if row.get("decision") == "unknown_name_or_value" or title_attached_value:
+                for candidate in remaining:
+                    sid, bucket, value = candidate
+                    raw_name, raw_value = row.get("raw_name"), row.get("raw_value")
+                    if (
+                        raw_name is not None
+                        and not title_attached_value
+                        and self._stat_id_from_name(str(raw_name), rev) != sid
+                    ):
+                        continue
+                    if raw_value is None:
+                        if raw_name is None and bucket != row.get("input_bucket"):
+                            continue
+                    else:
+                        probe = {row["input_bucket"]: [[RIVEN_STAT_ZH.get(sid, sid), raw_value]]}
+                        pp, pn = self._normalize_llm_stats(probe, rev)
+                        if candidate not in evidence_rows(pp, pn):
+                            continue
+                    matches.append(candidate)
+            if len(matches) != 1:
+                unknown_unresolved = True
+                break
+            remaining.remove(matches[0])
+            reconciled.append({"observation": row, "line_candidate": matches[0]})
+        selection["null_reconciliation"] = reconciled
+        # 主JSON把标题/尾注错装进词条，或把四行都放到正面桶时，
+        # 已失去合法卡面结构。它不能否决独立、完整且无重复的逐行观察。
+        # 两路各自合法时仍保留数值冲突与短读检查。
+        line_ids = [sid for sid, _value in _lp + _ln]
+        # 未知词条仍保留；只有可证明的包装破损/桶极性非法，才走布局恢复。
+        # null 或陌生名称本身不是丢弃整路证据的理由。
+        malformed_pairs = any(
+            isinstance(row, (list, tuple)) and len(row) != 2
+            for key in ("positive", "negative")
+            for row in (data.get(key) if isinstance(data.get(key), list) else [])
+        )
+        embedded_conflicts = any(
+            isinstance(row.get("raw_value"), dict) and "invalid_observation" in row["raw_value"]
+            for row in unknown_rows
+        )
+        metadata_rows = [
+            row
+            for row in unknown_rows
+            if any(
+                re.fullmatch(
+                    r"(?:段位|精通段位|等级需求|循环次数|内融值)\s*[:：]?\s*\d+",
+                    str(row.get(key) or ""),
+                )
+                for key in ("raw_name", "raw_value")
+            )
+        ]
+        layout_broken = (
+            not _raw_count_legal
+            or (not _normalized_count_legal and not unknown_rows)
+            or malformed_pairs
+            or bool(metadata_rows)
+        )
+        required_count = min(_n_sem - len(metadata_rows), 4)
+        selection.update(
+            conflicting_embedded_values=embedded_conflicts,
+            semantic_count_legal=_normalized_count_legal,
+            semantic_layout_broken=layout_broken,
+            semantic_metadata_rows=metadata_rows,
+            required_line_count=required_count,
+        )
+        if (
+            _legal
+            and not _sem_legal
+            and layout_broken
+            and not data.get("_numeric_precision_unsafe")
+            and len(set(line_ids)) == len(line_ids)
+            and _n_line + hidden >= required_count
+        ):
+            stats_pos, stats_neg = _lp, _ln
+            source_note = ui("riven.analysis.image_recognition_line_by_line")
+            stat_name_matches = line_name_matches
+            recognition["selected_stat_source"] = "line_read"
+            recognition["line_stat_normalization"] = line_name_matches
+            splice_input_incomplete = False
+            selection.update(selected="line_read", reason="recover_invalid_semantic_layout")
+        elif conflicts or data.get("_numeric_precision_unsafe") or unknown_unresolved:
+            splice_input_incomplete = True
+            selection["reason"] = (
+                "numeric_precision_unknown"
+                if data.get("_numeric_precision_unsafe")
+                else "unknown_semantic_unresolved"
+                if unknown_unresolved
+                else "cross_route_conflict"
+            )
+        elif _legal and semantic <= literal and _n_line >= _n_sem:
+            stats_pos, stats_neg = _lp, _ln
+            source_note = ui("riven.analysis.image_recognition_line_by_line")
+            stat_name_matches = line_name_matches
+            recognition["selected_stat_source"] = "line_read"
+            recognition["line_stat_normalization"] = line_name_matches
+            splice_input_incomplete = False
+            selection.update(selected="line_read", reason="complete_existing_superset")
+        elif _legal and not _sem_legal and not splice_input_incomplete:
+            stats_pos, stats_neg = _lp, _ln
+            source_note = ui("riven.analysis.image_recognition_line_by_line")
+            stat_name_matches = line_name_matches
+            recognition["selected_stat_source"] = "line_read"
+            splice_input_incomplete = False
+            selection.update(selected="line_read", reason="recover_invalid_semantic_layout")
+        elif _legal and literal <= semantic and _sem_legal and not splice_input_incomplete:
+            selection.update(selected="semantic_json", reason="complete_existing_superset")
+        else:
+            splice_input_incomplete = True
+        if any(not RA.is_missing_polarity_note(note) for note in _notes):
+            splice_input_incomplete = True
+            selection.update(selected=None, reason="unparsed_suspected_line")
+    if splice_input_incomplete:
+        return pending_image(ui("riven.analysis.some_stat_names_values_or_text_lines"))
+    if not (stats_pos or stats_neg):
+        return pending_image(ui("riven.analysis.no_confirmable_stats_were_read_please_check"))
+    if not weapon_name:
+        # ★ 2026-09-25 ruff F821 修复：原写成未定义的 `abbr`，这条路一走
+        #   就 NameError（用户拿到内部错误而不是下面这条提示）。
+        hint = " ".join(f"{_analysis_stat_hint(sid)}{num:g}" for sid, num in stats_pos)
+        return err_card(
+            ui("riven.analysis.stats_were_read_from_the_image_but"),
+            ui("riven.analysis.resend_in_text_form_rivenanalysis_weapon", hint=hint),
+            title=ui("riven.analysis.riven_analysis"),
+        )
+
+    return _ImageEvidence(
+        title,
+        stats_pos,
+        stats_neg,
+        hidden,
+        _splice_sem_count,
+        source_note,
+        nearmiss_note,
+        stat_name_matches,
+        recognition,
+    )
+
+
+async def _resolve_riven_weapon(
+    client,
+    typed,
+    image_data,
+    weapon_name,
+    _ai_name,
+    _ai_raw,
+    unconfirmed_name,
+    stats_pos,
+    stats_neg,
+    count_cands,
+    pending_image,
+):
+    """Resolve name and weapon class. Only one feasible near match may be selected."""
+    nearmiss_note = ""
+    weapon = None
+    if not unconfirmed_name:
+        try:
+            weapon = await client.resolve_riven_weapon(weapon_name.strip())
+        except Exception as exc:  # noqa: BLE001 - try the family fallback
+            logger.debug("紫卡武器名回退 (%s)", type(exc).__name__)
+            weapon = None
+    if (
+        not weapon
+        and image_data is not None
+        and not typed.weapon
+        and matching.is_riven_title_variant_suffix(weapon_name)
+    ):
+        return pending_image(ui("riven.analysis.please_provide_the_weapon_name"))
+    if not weapon and not unconfirmed_name:
+        # 变体兜底：棱晶·X / Prime X → 母武器（WM 紫卡表只挂母武器，
+        # 变体倾向取母武器值）
+        import re as _re2
+
+        base = _re2.sub(r"^(棱晶|Prime|P)", "", weapon_name.strip())
+        base = _re2.sub(r"\s*Prime\s*$", "", base, flags=_re2.I)
+        if base != weapon_name.strip():
+            weapon = await client.resolve_riven_weapon(base)
+    # ★ 2026-10-07：反向兜底一跳 —— 手输名认不出时，用**卡面 OCR 名**再试一次
+    #   （用户手输写错、卡面反倒读对的情形）。纯图路径下 weapon_name 已等于
+    #   _ai_name，此跳自然不触发（行为与改动前逐字一致）。
+    if (
+        not weapon
+        and _ai_name
+        and _ai_name != weapon_name.strip()
+        and riven_rating.card_weapon_name(_ai_raw)
+    ):
+        weapon = await client.resolve_riven_weapon(_ai_name)
+    # ★ 2026-10-07 近形字兜底（解析链最后一跳）：卡面名被 OCR 读成**近形字**时
+    #   （线上实证：冰凇 → 冰松，10:59/17:11/17:13 三次），2 字名的 difflib
+    #   ratio 恰 0.5 < 模糊档阈值 0.75 ⇒ 正常链路、模糊层、候选提示全都捞不回。
+    #   取「等长 + 仅 1 字不同」的表内名，**用卡面数值可行性当闸门**：
+    #     · 唯一可行 ⇒ 采纳，并在卡面注明「识别名 → 实际按哪个名算」；
+    #     · 多个可行 ⇒ 不猜，把它们列进候选提示；
+    #     · 一个都不行 ⇒ 维持原回落（与改动前一致）。
+    #   闸门保证这不是纯字面替换 —— 数值不吻合的错配会被自己挡掉。
+    _near_names: list[str] = []
+    if not weapon:
+        _feas: list[tuple[dict, float]] = []
+        for _c in await client.nearmiss_riven_weapons(weapon_name.strip(), n=sys.maxsize):
+            if RA.class_estimated(_c.get("riven_type"), _c.get("group")):
+                continue
+            _ccls = RA.weapon_class(_c.get("riven_type", ""), _c.get("group", ""))
+            _ccls = RA.kitgun_mode_class(
+                _c.get("en") or _c.get("zh") or "", _ccls, _c.get("riven_type") or ""
+            )
+            _cd = RA.UNIFIED_DISPOSITION
+            if _cd > 0 and any(
+                RA.observed_stats_fit(
+                    stats_pos,
+                    stats_neg,
+                    _ccls,
+                    _c,
+                    counts=_counts,
+                )
+                for _counts in count_cands
+            ):
+                _feas.append((_c, _cd))
+        if len(_feas) == 1:
+            weapon, _near_disp = _feas[0]
+            # 纪律（2026-09-02 形近容错立的规矩）：**禁静默改判** —— 采纳时
+            # 既写卡面注记，也留状态日志；原始识别名不进入日志。
+            logger.info(
+                "近形字兜底：状态=已采信，类别=唯一数值可行候选，倾向 %g",
+                _near_disp,
+            )
+            nearmiss_note = ui(
+                "riven.analysis.card_name_calculated_as_values_match_disposition",
+                raw_name=weapon_name.strip(),
+                disposition=f"{_near_disp:g}",
+                weapon=_riven_name(weapon),
+            )
+        elif _feas:
+            _near_names = [_riven_name(candidate) or "" for candidate, _ in _feas]
+    if not weapon:
+        tips = await client.suggest_riven_weapons(weapon_name.strip())
+        if not tips and _near_names:
+            tips = _near_names[:3]
+        # ★ 2026-10-07 删除一条旧提示：原文是一条「模块化
+        #   武器请连腔体与模式一起重发」的补发指引（附示例）。删除理由：
+        #   ① 增幅器（Amp）**没有紫卡**（`_VEILED_SLUGS` 八大类无 Amp、紫卡表
+        #      670 条也没有 Amp 条目），列出来就是错的；
+        #   ② 魔典/Zaw 没有主要/次要之分（Zaw=近战、魔典=副手），与该指引的
+        #      「带模式」前提不符；
+        #   ③ 组合枪已能按卡面数值反推主要/次要（家族候选按模式换基值列 +
+        #      最近邻判据），再让人「带模式重发」是过时指引；
+        #   ④ 线上日志实证（2026-10-07 10:59 / 17:11 / 17:13 三次）：卡面
+        #      **有**武器名、只是被 OCR 读成近形字（冰凇→冰松）时它照样弹出来，
+        #      答非所问（群里当场质疑「你不识字啊」）。
+        return err_card(
+            ui("riven.analysis.riven_weapon_not_found", weapon=weapon_name.strip()),
+            (ui("riven.weapon.suggestion_hint") if tips else ui("riven.weapon.official_hint")),
+            (ui("riven.disposition.did_you_mean"), ui("common.list_separator").join(tips))
+            if tips
+            else "",
+            title=ui("riven.analysis.riven_analysis"),
+        )
+    cls = RA.weapon_class(weapon.get("riven_type", ""), weapon.get("group", ""))
+    _kitgun_type = weapon.get("riven_type") or ""
+    # ★ 2026-10-03：WM 拆分行（捕月（主要）等 (Primary)/(Secondary) 行）
+    # riven_type/group 为空 ⇒ weapon_class 回落「rifle」会拿错基值。
+    # 基名行在表里 ⇒ 继承基名行的类别。
+    if not (weapon.get("riven_type") or weapon.get("group")):
+        _mb = re.match(r"^(.+?)\s*\([^)]+\)\s*$", (weapon.get("en") or "").strip())
+        if _mb:
+            _base_w = await client.resolve_riven_weapon(_mb.group(1))
+            if (
+                _base_w
+                and matching.normalize(_base_w.get("en")) == matching.normalize(_mb[1])
+                and (_base_w.get("riven_type") or _base_w.get("group"))
+            ):
+                _kitgun_type = _base_w.get("riven_type") or ""
+                cls = RA.weapon_class(_base_w.get("riven_type", ""), _base_w.get("group", ""))
+    # 组合枪的主要和次要模式共用手枪紫卡基值。
+    cls = RA.kitgun_mode_class(weapon.get("en") or weapon.get("zh") or "", cls, _kitgun_type)
+
+    return weapon, cls, nearmiss_note
+
+
+def _riven_decimal_candidates(
+    stats_pos, stats_neg, count_cands, hidden, cls, disp, stat_multipliers, *, from_image
+):
+    """Retain original image magnitudes. Text-only input supports inferred decimal fixes."""
+    decimal_fix: list[str] = []
+    # 词条数（决定系数）：有「？？？」未揭示词条时按总行数定；3 行无负词条两可
+    # （3+0 / 2+1）⇒ 用卡面数值挑能吻合的那个，都不吻合按先列的（未揭示当正）算
+    counts = count_cands[0]
+    if len(count_cands) > 1:
+        counts = next(
+            (
+                c
+                for c in count_cands
+                if RA.disp_feasible(
+                    stats_pos, stats_neg, cls, disp, counts=c, stat_multipliers=stat_multipliers
+                )
+            ),
+            counts,
+        )
+    # 问号行折行时候选按少算（见 count_candidates）⇒ 未揭示条数以选定的词条数为准
+    if hidden:
+        hidden = max(0, counts[0] + counts[1] - len(stats_pos) - len(stats_neg))
+
+    def _fix_decimal(pairs, negative: bool):
+        out = []
+        for sid, v in pairs:
+            lo, hi = RA.stat_range(
+                sid, cls, disp, *counts, negative=negative, stat_multipliers=stat_multipliers
+            )
+            if not lo or not hi:
+                out.append((sid, v))
+                continue
+            if not (lo * 0.7 <= v <= hi * 1.4):
+                v10 = v / 10.0
+                if lo * 0.85 <= v10 <= hi * 1.15:
+                    if not from_image:
+                        decimal_fix.append(f"{RA.fmt_value(sid, v)} → {RA.fmt_value(sid, v10)}")
+                        v = v10
+                    else:
+                        decimal_fix.append(
+                            ui(
+                                "riven.analysis.original_inferred_candidate",
+                                original=RA.fmt_value(sid, v),
+                                candidate=RA.fmt_value(sid, v10),
+                                stat=fmt._stat_name(sid, cls),
+                            )
+                        )
+            out.append((sid, v))
+        return out
+
+    stats_pos = _fix_decimal(stats_pos, False)
+    stats_neg = _fix_decimal(stats_neg, True)
+
+    return stats_pos, stats_neg, counts, hidden, decimal_fix
+
+
+@dataclass(frozen=True)
+class _DispositionDecision:
+    counts: tuple[int, int]
+    verdict: str
+    note: str
+    legacy: bool
+    missing_negative: str
+    missing_positive: str
+    manual_note: str
+
+
+def _legacy_disposition_interval(pos, neg, cls, counts, multipliers):
+    """Use pre-U45 physical bases only to check a pre-retirement screenshot."""
+    from ..riven_pools import PHYSICAL_STATS
+
+    # Keep an archived base for the screenshot check when current physical values change.
+    # Preserve weapon-specific multipliers (notably Coda Motovore) and the raw values.
+    factors = dict(multipliers)
+    physical = {sid for sid, _ in (*pos, *neg) if sid in PHYSICAL_STATS}
+    old = {"archgun": 90.0, "melee": 119.7}.get(cls, 119.97)
+    for sid in physical:
+        current = RA._base_value(sid, cls)
+        if not current:
+            return None, None
+        factors[sid] = factors.get(sid, 1.0) * (old / current)
+    lo, hi = RA.disposition_interval(pos, neg, cls, counts=counts, stat_multipliers=factors)
+    # A card made at 1.2 between retirement and U45 also uses the previous bases.
+    # Do not attribute such a card to a particular historical variant.
+    if physical and lo is not None and lo <= RA.UNIFIED_DISPOSITION <= hi:
+        return None, None
+    return lo, hi
+
+
+async def _riven_disposition(
+    client,
+    weapon,
+    stats_pos,
+    stats_neg,
+    counts,
+    hidden,
+    cls,
+    disp,
+    disp_override,
+    mother_name,
+    legacy_disp,
+    stat_multipliers,
+):
+    """Old dispositions explain warnings only. They never update the user's input."""
+    hidden_fix_note = ""
+    # 负词条可能被漏识别：卡面负词条常写成「x0.55 对 Corpus 的伤害」这类
+    # 乘数形式，vision 容易整行丢掉 —— 词条数系数会从 (n正,1)=0.9375
+    # 错成 (n正,0)=0.75，区间整体偏小 20%，表现为「卡面数值与倾向都不吻合」。
+    # 判据：0 负解释不了、1 负能解释 → 按 1 负算（区间只依赖正词条系数）。
+    neg_fix_note = ""
+    if (
+        not stats_neg
+        and len(stats_pos) == 3
+        and not hidden
+        and not RA.disp_feasible(stats_pos, [], cls, disp, stat_multipliers=stat_multipliers)
+        and RA.disp_feasible(
+            stats_pos, [], cls, disp, counts=(3, 1), stat_multipliers=stat_multipliers
+        )
+    ):
+        counts = (3, 1)
+        neg_fix_note = ui(
+            "riven.analysis.the_card_may_have_one_more_unread", positive=3, negative=1
+        )
+    # ── 倾向吻合检查 ────────────────────────────────────────────────
+    # ★ 2026-10 DE 取消倾向后，家族变体（棱晶/Prime/赤毒…）与组合枪主/次模式都按同一个
+    #   1.2 算，原先「按数值反推该按谁的倾向算」整段退役。数值对不上只剩三种原因：
+    #   武器认错、词条读错，或是**取消前的旧截图**（数值还没按 1.2 缩放）——
+    #   最后一种用取消前的旧倾向（本地静态表，不再更新）对一下，命中就明说。
+    infer_note = ""
+    verdict = ""  # 卡首「判定」一行（短结论；完整说明仍在下面的提示行里）
+    legacy_verdict = False  # 命中「取消前旧倾向」的旧截图判定
+    if not RA.disp_feasible(
+        stats_pos, stats_neg, cls, disp, counts=counts, stat_multipliers=stat_multipliers
+    ):
+        iv = _legacy_disposition_interval(stats_pos, stats_neg, cls, counts, stat_multipliers)
+        verdict = ui("riven.analysis.card_values_do_not_match_disposition", disp=f"{disp:g}")
+        infer_note = ui(
+            "riven.analysis.card_values_do_not_match_disposition_please", disp=f"{disp:g}"
+        )
+        if iv[0] and not disp_override:
+            _old = [(mother_name, legacy_disp)] if legacy_disp > 0 else []
+            _old += list(await client.riven_family(weapon))
+            _hit = [n for n, v in _old if iv[0] <= float(v) <= iv[1]]
+            if _hit:
+                legacy_verdict = True
+                verdict = ui("riven.analysis.likely_an_old_screenshot_from_before_dispositions")
+                infer_note = ui(
+                    "riven.analysis.card_values_match_the_old_pre_removal",
+                    disp=f"{disp:g}",
+                    old_disposition=ui("common.list_separator").join(_hit[:3]),
+                )
+        # 识别模型可能干脆不念「？？？」那行（2026-10-24）⇒ 条数少一条、区间整体偏移。
+        # 不是旧截图、**多一条正词条**就吻合 ⇒ 按多一条算并明说（同上方负词条兜底的闸门思路）
+        _more = (counts[0] + 1, counts[1])
+        if (
+            not legacy_verdict
+            and not hidden
+            and _more in RA.FACTOR
+            and RA.disp_feasible(
+                stats_pos, stats_neg, cls, disp, counts=_more, stat_multipliers=stat_multipliers
+            )
+        ):
+            counts = _more
+            verdict = infer_note = ""
+            hidden_fix_note = ui(
+                "riven.analysis.the_card_may_have_one_more_unread",
+                positive=counts[0],
+                negative=counts[1],
+            )
+    disp_note = (
+        ui(
+            "riven.analysis.calculated_with_your_manual_disposition_de_has",
+            disp=f"{disp:g}",
+            unified=f"{RA.UNIFIED_DISPOSITION:g}",
+        )
+        if disp_override
+        else ""
+    )
+
+    return _DispositionDecision(
+        counts, verdict, infer_note, legacy_verdict, neg_fix_note, hidden_fix_note, disp_note
+    )
+
+
+def _riven_splice_details(
+    weapon,
+    stats_pos,
+    stats_neg,
+    cls,
+    disp,
+    hidden,
+    class_est_note,
+    decision,
+    splice_unmatched_numeric,
+    splice_input_incomplete,
+    stat_multipliers,
+):
+    """Use only observed traits for fusion and quotes. Unknown inputs block a live quote."""
+    counts, verdict, legacy_verdict = decision.counts, decision.verdict, decision.legacy
+    neg_fix_note, hidden_fix_note = decision.missing_negative, decision.missing_positive
+    splice_stats_pos = list(stats_pos)
+    splice_stats_neg = list(stats_neg)
+    # 融合预测只消费实际读到的最终词条；接口与展示样式独立。
+    from .. import matching as _splice_matching
+    from .. import riven_pools as RP
+
+    _weapon_forms = {
+        _splice_matching.normalize(weapon.get(k) or "") for k in ("zh", "en", "url_name")
+    }
+    if any(_splice_matching.normalize(t) not in _weapon_forms for t in splice_unmatched_numeric):
+        splice_input_incomplete = True
+    _splice_pool = RP.class_pool(cls)
+    _splice_root, _splice_members = RP.family_members(weapon.get("en") or "")
+    _splice_allowed: dict[str, set[str]] = {}
+    for positive, polarity in ((True, "positive"), (False, "negative")):
+        available, _ = RP.available(cls, _splice_root, _splice_members, positive=positive)
+        for sid in available:
+            _splice_allowed.setdefault(sid, set()).add(polarity)
+    # 当前词条池之外也可能有古董卡或例外；不能直接宣称可融合。
+    # 物理占比属于有例外的推导，本功能不把它升级为已有词条的硬闸门。
+    _splice_unverified = bool(_splice_pool) and any(
+        sid not in RP.PHYSICAL_STATS and polarity not in _splice_allowed.get(sid, ())
+        for rows, polarity in ((splice_stats_pos, "positive"), (splice_stats_neg, "negative"))
+        for sid, _ in rows
+    )
+    _splice_block = ""
+    if class_est_note:
+        _splice_block = "unknown_weapon_class"
+    elif _splice_unverified:
+        _splice_block = "unverified_weapon_traits"
+    elif disp != RA.UNIFIED_DISPOSITION:
+        _splice_block = "non_current_disposition"
+    elif verdict:
+        _splice_block = "legacy_values" if legacy_verdict else "unverified_values"
+    splice_preview = RA.splice_preview(
+        splice_stats_pos,
+        splice_stats_neg,
+        cls,
+        disp,
+        counts=counts,
+        hidden=hidden,
+        incomplete=bool(splice_input_incomplete or neg_fix_note or hidden_fix_note),
+        pool=_splice_pool,
+        allowed_missing=_splice_allowed,
+        blocked_reason=_splice_block,
+        stat_multipliers=stat_multipliers,
+    )
+    # 只用实际读到且完整可信的输入，不把条数推断的占位值当作用户词条。
+    _price_complete = (
+        not hidden
+        and not splice_input_incomplete
+        and not (neg_fix_note or hidden_fix_note or _splice_block)
+        and counts == (len(splice_stats_pos), len(splice_stats_neg))
+        and splice_preview.get("status") in {"ready", "already_spliced", "no_match"}
+        and all(math.isfinite(v) and v > 0 for _, v in splice_stats_pos + splice_stats_neg)
+    )
+
+    return splice_preview, _price_complete
+
+
+def _riven_analysis_actions(
+    self,
+    reply,
+    weapon,
+    can_actions,
+    target_args,
+    name,
+    disp,
+    cls,
+    stats_pos,
+    stats_neg,
+    analysis_kw,
+    price_ref,
+    splice_preview,
+    title,
+    lines,
+):
+    """Build pagination and follow-up actions without issuing another request."""
+    from ..command_catalog import _global_disabled_commands
+
+    recommend_enabled = "loadoutrecommend" not in _global_disabled_commands(
+        getattr(self, "cfg", None)
+    )
+    replay_line = ""
+    if recommend_enabled and target_args:
+        query = (
+            _riven_name(weapon)
+            if uses_tc_pack()
+            else (_disp_name(weapon) if is_en() else weapon.get("zh") or _disp_name(weapon))
+        )
+        command = ui("riven.analysis.loadoutrecommend")
+        line = ui("riven.analysis.replay_with_selected_target")
+        replay_line = f"{line}{command} {query} {' '.join(target_args)}"
+        lines.append(replay_line)
+    reply.riven_splice = splice_preview
+    # 融合建议超过首屏条数：图片 / 纯文字出第 2 页「续页」（当前卡的剩余预测）；
+    # QQ Markdown 一条消息列全部（文字可滚动，不必拆页）。区间「~」在 Markdown 里会被当删除线，
+    # Markdown 正文换成全角「～」，图片与纯文字不变。
+    more = fmt.fmt_riven_splice_more(name, cls, splice_preview)
+    if more:
+        reply.pages = [(title, lines), more]
+    try:  # 服务器以包成员加载，相对导入才可靠（同上）
+        from ..card_text import card_markdown
+    except ImportError:  # pragma: no cover - 本地直跑
+        from core.card_text import card_markdown
+    _, full = (
+        fmt.fmt_riven_analysis(name, disp, cls, stats_pos, stats_neg, **analysis_kw)
+        if more
+        else (title, lines)
+    )
+    if (getattr(self, "cfg", None) or {}).get("qq_markdown_cards", True):
+        if more and replay_line:
+            full.append(replay_line)
+        reply.markdown = card_markdown(
+            title, [x.replace("~", "～") for x in full], reply.footer.replace("~", "～")
+        )
+    query_name = (
+        _riven_name(weapon)
+        if uses_tc_pack()
+        else _disp_name(weapon)
+        if is_en()
+        else weapon.get("zh") or weapon.get("en") or weapon.get("url_name")
+    )
+    if can_actions and query_name:
+        reply.actions.extend(
+            [
+                Action(
+                    ui("button.riven_ranges"),
+                    ui("riven.analysis.rivenranges", query_name=query_name),
+                ),
+                Action(
+                    ui("riven.analysis.disposition"),
+                    ui("riven.analysis.dispo", query_name=query_name),
+                ),
+            ]
+        )
+        if recommend_enabled and len(riven_rating.match_weapon(query_name)) == 1:
+            reply.actions.append(
+                Action(
+                    ui("riven.analysis.reference_build"),
+                    ui("riven.analysis.loadoutrecommend_detail", query_name=query_name)
+                    + (" " + " ".join(target_args) if target_args else ""),
+                )
+            )
+        if price_ref is not None:
+            # 与卡上「匹配条件」同一组词条；wr 认短名与「负」前缀
+            words = [_wr_stat_query_word(s, cls) for s in price_ref["pos"]] + [
+                ui("riven.analysis.neg") + _wr_stat_query_word(s, cls) for s in price_ref["neg"]
+            ]
+            reply.actions.append(
+                Action(
+                    riven_quotes.same_stat_listings(),
+                    f"wr {query_name} {' '.join(words)}",
+                )
+            )
+    return reply
+
+
 class RivenCommands:
     """Mixin：紫卡分析 / 倾向 / 玄骸拍卖 handler（挂载于 main.WarframeSDJK）。"""
 
@@ -602,7 +1546,7 @@ class RivenCommands:
             auctions = await self.client.wm_lich_auctions(slug, platform, lich_type=kind)
         except WarframeAPIError as exc:
             # 市场侧失败要说清原因（限速/网络），不能糊成「内部错误」
-            logger.warning("[sdjk] 玄骸拍卖查询失败（%s）：%s", slug, type(exc).__name__)
+            logger.warning("玄骸拍卖查询失败（%s）：%s", slug, type(exc).__name__)
             return err_card(
                 ui("lich.query_failed", error=public_error_text(exc)),
                 ui("lich.query_failed_fix"),
@@ -813,9 +1757,7 @@ class RivenCommands:
                 else "",
                 title=ui("riven.disposition.riven_disposition"),
             )
-        logger.info(
-            "[sdjk] 倾向武器解析：%s → %s（%s）", query, "/".join(matching.zh_names(hits)), stage
-        )
+        logger.info("倾向武器解析完成，匹配 %d 项", len(hits))
         # 只报本体名（无变体意图）→ 列出全部变体家族（本体在前），
         # 对齐 Warframe Rabbit 的家族卡；显式变体查询（绝路p/赤毒沙皇）不展开
         if (
@@ -1612,7 +2554,7 @@ class RivenCommands:
                     except (damage_engine.EngineTimeout, damage_engine.EngineUnreachable):
                         raise
                     except (damage_engine.EngineBuildError, KeyError, TypeError, ValueError) as exc:
-                        logger.debug("[sdjk] 满级紫卡配装改用分析接口：%s", type(exc).__name__)
+                        logger.debug("满级紫卡配装改用分析接口：%s", type(exc).__name__)
             if result is None:
                 result = await portable_riven.analyze(
                     self,
@@ -1944,11 +2886,7 @@ class RivenCommands:
         target_args=(),
     ):
         """校验和正式分析走同一入口。校验到完整性闸门为止，仅最终结果查询行情。"""
-        from ..parser import RIVEN_STAT_ZH
 
-        rev = {v: k for k, v in RIVEN_STAT_ZH.items()}
-        if i18n.tc_commands():
-            rev.update(fmt.tc_riven_stat_aliases())
         weapon_name, disp_override, hidden = typed.weapon, typed.disposition, typed.hidden
         stats_pos, stats_neg = list(typed.positive), list(typed.negative)
         splice_unmatched_numeric = typed.unmatched
@@ -1982,403 +2920,23 @@ class RivenCommands:
             )
             return Reply(raw_text="\n".join(rows))
 
-        # ★ 2026-10-07：图片路径里 OCR 读到的武器名（清洗后）单独留一份 —— 手输名
-        #   认不出时用它兜底（见下面的解析链），纯文字路径保持空串。
-        _ai_name = ""
+        _ai_name = _ai_raw = ""
         unconfirmed_name = False
-        # 近形字兜底的卡面注记（解析链最后一跳命中时填，见下）
         nearmiss_note = ""
         if data is not None:
-            from ..riven_ocr_reader import (
-                has_upgrade_preview,
-                needs_title_confirmation,
-                observed_weapon_name,
+            evidence = await _read_riven_image_evidence(
+                self, typed, data, for_search, pending_image
             )
-
-            if has_upgrade_preview(data):
-                return Reply(raw_text=ui("riven.ocr.upgrade_preview"))
-            if (data.get("_local_ocr") or {}).get("name_normalized"):
-                raw_name = data.get("weapon_raw") or ""
-                canonical_name = data.get("weapon") or ""
-                nearmiss_note = ui(
-                    "riven.analysis.locally_recognized_name_calculated_as_the_only",
-                    raw_name=raw_name,
-                    canonical_name=canonical_name,
-                )
-                logger.info("[sdjk] 紫卡原名归一：状态=已采信，类别=唯一数值可行候选")
-            stats_pos, stats_neg = self._normalize_llm_stats(data, rev)
-            # 语义表未识别项不能静默当作不存在。
-            _splice_sem_count = sum(
-                len(self._iter_stat_pairs(data.get(k))) for k in ("positive", "negative")
-            )
-            splice_input_incomplete = (
-                bool(data.get("_numeric_precision_unsafe"))
-                or _splice_sem_count > len(stats_pos) + len(stats_neg)
-                or any(
-                    key in data and not isinstance(data[key], (list, tuple, dict))
-                    for key in ("positive", "negative")
-                )
-            )
-            recognition = data.get("_recognition") or {}
-            stat_name_matches = [
-                row["name_match"]
-                for row in recognition.get("stat_normalization", [])
-                if row.get("decision") == "accepted" and row.get("name_match")
-            ]
-            recognition["selected_stat_source"] = "semantic_json"
-            # ★ 2026-10-07（玩家报障「紫卡分析 冰凇 + 截图 ⇒ 未找到紫卡武器「冰松」」）：
-            #   旧写法 `weapon_name = data.get("weapon") or weapon_name` = **OCR 名无条件
-            #   覆盖手输名** —— OCR 吐一个近形字（冰凇→冰松）就把用户写对的名字丢掉，
-            #   整卡解析失败。线上日志实证（2026-10-07 10:59 / 17:11 / 17:13 三次）：
-            #   用户输入确是「紫卡分析 冰凇」，卡面读成「冰松 Visi-critapha」⇒ 回未找到。
-            #   改为**手输名优先**，OCR 名只作兜底（解析链见下方 `_ai_name` 那一跳）。
-            _user_name = weapon_name.strip()
-            observed_name = data.get("weapon")
-            _ai_raw = observed_name.strip() if isinstance(observed_name, str) else ""
-            _ai_name = observed_weapon_name(_ai_raw, matching.riven_tc_ids) or observed_weapon_name(
-                _ai_raw
-            )
-            if canonical_id := data.get("weapon_id"):
-                _ai_name = canonical_id
-            weapon_name = _user_name or _ai_name
-            # 独立窄读常保留了标题。用官方词表的精确/变体等价匹配恢复身份；
-            # 拉丁自命名不能进入宽松子串搜索后误命中另一把武器。
-            if for_search:
-                canonical = observed_weapon_name(_ai_raw, riven_rating.match_weapon)
-                if not canonical and needs_title_confirmation(_ai_raw):
-                    return pending_image(ui("riven.analysis.please_provide_the_weapon_name"))
-                literal_names = {
-                    name
-                    for row in data.get("_line_decode", {}).get("rows", [])
-                    if not row.get("structural")
-                    and (
-                        name := observed_weapon_name(row.get("text", ""), riven_rating.match_weapon)
-                    )
-                }
-                names = {*literal_names, canonical} - {""}
-                recognized = [riven_rating.match_weapon(name) for name in sorted(names)]
-                families = [
-                    {row["engine_id"] for row in riven_rating.related_weapons(matches)}
-                    for matches in recognized
-                ]
-                unconfirmed_name = not names and not _user_name
-                if unconfirmed_name and not _ai_name:
-                    return pending_image(ui("riven.analysis.please_provide_the_weapon_name"))
-                if families and not set.intersection(*families):
-                    return pending_image(
-                        ui("riven.analysis.check_the_card_title_both_readers_must")
-                    )
-                weapon_name = canonical or next(iter(sorted(literal_names)), _user_name or _ai_name)
-            elif not _user_name:
-                from .. import matching as _identity_matching
-
-                get_catalog = getattr(self.client, "wm_riven_weapons", None)
-                if callable(get_catalog):
-                    catalog = await get_catalog()
-
-                    def exact_observed_name(query):
-                        if tc_ids := _identity_matching.riven_tc_ids(query):
-                            if len(tc_ids) != 1:
-                                return []
-                            query = tc_ids[0]
-                        forms = set(_identity_matching.expand_variants(query))
-                        forms.add(_identity_matching.normalize(query))
-
-                        def catalog_forms(value):
-                            # 模块部件卡面不印主要/次要后缀，词表可分两个模式；
-                            # 保留模式候选交给后续代码，不替模型补武器后缀。
-                            base = re.sub(
-                                r"[_\s]*[（(](?:主要|次要|primary|secondary)[）)]\s*$",
-                                "",
-                                str(value or ""),
-                                flags=re.I,
-                            )
-                            return {
-                                _identity_matching.normalize(value or ""),
-                                _identity_matching.normalize(base),
-                            }
-
-                        return [
-                            w
-                            for w in catalog
-                            if any(
-                                forms & catalog_forms(w.get(k)) for k in ("zh", "en", "url_name")
-                            )
-                        ]
-
-                    if not canonical_id:
-                        if name := observed_weapon_name(_ai_raw, exact_observed_name):
-                            weapon_name = _ai_name = name
-                        elif needs_title_confirmation(_ai_raw):
-                            return pending_image(
-                                ui("riven.analysis.please_provide_the_weapon_name")
-                            )
-                    main_hits = exact_observed_name(_ai_name) if _ai_name else []
-                    title_names = []
-                    for row in data.get("_line_decode", {}).get("rows", []):
-                        title = row.get("text", "")
-                        if not row.get("structural") and RA._is_riven_title(title):
-                            name = observed_weapon_name(title, exact_observed_name)
-                            if not name and needs_title_confirmation(title):
-                                # 空格拆开的窄读词缀只能用主读的已确认身份排除歧义。
-                                joined = re.sub(r"\s+(?=[a-z]{3,}$)", "-", title)
-                                candidate = observed_weapon_name(joined, exact_observed_name)
-                                if not any(w in main_hits for w in exact_observed_name(candidate)):
-                                    return pending_image(
-                                        ui("riven.analysis.please_provide_the_weapon_name")
-                                    )
-                            if name and name not in title_names:
-                                title_names.append(name)
-                    recognition["weapon_identity"] = {
-                        "json_name": _ai_name,
-                        "line_titles": title_names,
-                        "selected": weapon_name,
-                    }
-                    if len(title_names) == 1:
-                        title_name = title_names[0]
-                        title_hits = exact_observed_name(title_name)
-                        if main_hits and not any(w in title_hits for w in main_hits):
-                            return pending_image(
-                                ui("riven.analysis.the_two_readers_found_different_official_weapon")
-                            )
-                        if not canonical_id or not main_hits:
-                            tc_ids = matching.riven_tc_ids(title_name)
-                            weapon_name = tc_ids[0] if len(tc_ids) == 1 else title_name
-                        recognition["weapon_identity"].update(
-                            selected=weapon_name, source="line_title_exact"
-                        )
-                    elif not main_hits and re.fullmatch(r"[A-Za-z\s-]+", _ai_name):
-                        return pending_image(
-                            ui("riven.analysis.only_the_latin_suffix_was_read_the")
-                        )
-                    elif not main_hits:
-                        unconfirmed_name = True
-                else:
-                    unconfirmed_name = not riven_rating.card_weapon_name(_ai_raw)
-            source_note = ui("riven.analysis.image_recognition")
-            # ★ 2026-09-27：优先采信「卡面文字行」，而不是模型给的语义词条表。
-            #   故障实证（服务器日志 01:11:52）：4 行卡面被吐成 7 条 —— 负词条
-            #   那行拆成「触发」「持续」「触发时间」三份 + 凭空一条「滑暴」，
-            #   词条数校验直接报「4 正 2 负」把整张卡挡掉。行由**窄读那一路**
-            #   （`_RIVEN_LINE_PROMPT`）照抄，读全（2~3 正、≤1 负）才采信，
-            #   否则退回语义 JSON 的词条表。
-            _lines = data.get("lines")
-            if isinstance(_lines, str):
-                _lines = _lines.splitlines()
-            if isinstance(_lines, (list, tuple)) and _lines:
-                if for_search:
-                    # 仅跳过本地词表精确确认的武器标题，数值行仍交原解析器。
-                    _lines = [
-                        line for line in _lines if not riven_rating.card_weapon_name(str(line))
-                    ]
-                line_name_matches = []
-                _lp, _ln, _legal, _notes = self._riven_lines_legal(
-                    _lines, normalization=line_name_matches
-                )
-                hidden = RA.hidden_line_count(_lines)
-                # ★ 2026-10-02 两路交叉校验（问题1）：行读**条数少于语义表**时也
-                #   不许覆盖 —— 行读没报错也可能整行没抄（模型直接漏一行，不会产生
-                #   notes）。但语义表自身必须**合法**才让位，否则会把 2026-09-27
-                #   修掉的「语义表拆条/多条」老 bug 放回来（那次语义表 4 正 2 负）。
-                _n_line = len(_lp) + len(_ln)
-                # null 名称或值仍是原卡的一行，完整行读须覆盖原始分母。
-                _n_sem = _splice_sem_count
-                _raw_count_legal = bool(
-                    RA.count_candidates(
-                        len(self._iter_stat_pairs(data.get("positive"))),
-                        len(self._iter_stat_pairs(data.get("negative"))),
-                        hidden,
-                    )
-                )
-                _normalized_count_legal = bool(
-                    RA.count_candidates(len(stats_pos), len(stats_neg), hidden)
-                )
-                _sem_legal = (
-                    _raw_count_legal and _normalized_count_legal and not splice_input_incomplete
-                )
-                logger.info(
-                    "[sdjk] 紫卡行解析：%d 正 %d 负 %d 未揭示（模型语义表 %d 正 %d 负），跳过 %d 条",
-                    len(_lp),
-                    len(_ln),
-                    hidden,
-                    len(stats_pos),
-                    len(stats_neg),
-                    len(_notes),
-                )
-
-                # 对齐两路已有词条，只选某一路完整集合；不把两路拼成新卡。
-                def evidence_rows(pos, neg):
-                    return {
-                        (sid, bucket, format(Decimal(str(value)).normalize(), "f"))
-                        for pairs, bucket in ((pos, "positive"), (neg, "negative"))
-                        for sid, value in pairs
-                    }
-
-                semantic = evidence_rows(stats_pos, stats_neg)
-                literal = evidence_rows(_lp, _ln)
-                shared_ids = {r[0] for r in semantic} & {r[0] for r in literal}
-                conflicts = sorted(
-                    sid
-                    for sid in shared_ids
-                    if {r[1:] for r in semantic if r[0] == sid}
-                    != {r[1:] for r in literal if r[0] == sid}
-                )
-                selection = {
-                    "semantic": sorted(semantic),
-                    "line": sorted(literal),
-                    "conflicts": conflicts,
-                    "line_notes": list(_notes),
-                    "semantic_raw_count": _n_sem,
-                    "line_count": _n_line,
-                    "selected": None,
-                    "reason": "unresolved_evidence",
-                }
-                recognition["stat_selection"] = selection
-                selection["unknown_semantic_rows_retained"] = [
-                    row
-                    for row in recognition.get("stat_normalization", [])
-                    if row.get("decision") != "accepted"
-                ]
-                unknown_rows = selection["unknown_semantic_rows_retained"]
-                remaining = literal - semantic
-                # null 只能由另一条实际观察唯一补足；未知名称、非法值不得借完整行洗白。
-                reconciled, unknown_unresolved = [], False
-                for row in unknown_rows:
-                    matches = []
-                    title_attached_value = (
-                        row.get("decision") == "unknown_or_ambiguous_name"
-                        and row.get("raw_name") == weapon_name
-                        and row.get("raw_value") is not None
-                    )
-                    if row.get("decision") == "unknown_name_or_value" or title_attached_value:
-                        for candidate in remaining:
-                            sid, bucket, value = candidate
-                            raw_name, raw_value = row.get("raw_name"), row.get("raw_value")
-                            if (
-                                raw_name is not None
-                                and not title_attached_value
-                                and self._stat_id_from_name(str(raw_name), rev) != sid
-                            ):
-                                continue
-                            if raw_value is None:
-                                if raw_name is None and bucket != row.get("input_bucket"):
-                                    continue
-                            else:
-                                probe = {
-                                    row["input_bucket"]: [[RIVEN_STAT_ZH.get(sid, sid), raw_value]]
-                                }
-                                pp, pn = self._normalize_llm_stats(probe, rev)
-                                if candidate not in evidence_rows(pp, pn):
-                                    continue
-                            matches.append(candidate)
-                    if len(matches) != 1:
-                        unknown_unresolved = True
-                        break
-                    remaining.remove(matches[0])
-                    reconciled.append({"observation": row, "line_candidate": matches[0]})
-                selection["null_reconciliation"] = reconciled
-                # 主JSON把标题/尾注错装进词条，或把四行都放到正面桶时，
-                # 已失去合法卡面结构。它不能否决独立、完整且无重复的逐行观察。
-                # 两路各自合法时仍保留数值冲突与短读检查。
-                line_ids = [sid for sid, _value in _lp + _ln]
-                # 未知词条仍保留；只有可证明的包装破损/桶极性非法，才走布局恢复。
-                # null 或陌生名称本身不是丢弃整路证据的理由。
-                malformed_pairs = any(
-                    isinstance(row, (list, tuple)) and len(row) != 2
-                    for key in ("positive", "negative")
-                    for row in (data.get(key) if isinstance(data.get(key), list) else [])
-                )
-                embedded_conflicts = any(
-                    isinstance(row.get("raw_value"), dict)
-                    and "invalid_observation" in row["raw_value"]
-                    for row in unknown_rows
-                )
-                metadata_rows = [
-                    row
-                    for row in unknown_rows
-                    if any(
-                        re.fullmatch(
-                            r"(?:段位|精通段位|等级需求|循环次数|内融值)\s*[:：]?\s*\d+",
-                            str(row.get(key) or ""),
-                        )
-                        for key in ("raw_name", "raw_value")
-                    )
-                ]
-                layout_broken = (
-                    not _raw_count_legal
-                    or (not _normalized_count_legal and not unknown_rows)
-                    or malformed_pairs
-                    or bool(metadata_rows)
-                )
-                required_count = min(_n_sem - len(metadata_rows), 4)
-                selection.update(
-                    conflicting_embedded_values=embedded_conflicts,
-                    semantic_count_legal=_normalized_count_legal,
-                    semantic_layout_broken=layout_broken,
-                    semantic_metadata_rows=metadata_rows,
-                    required_line_count=required_count,
-                )
-                if (
-                    _legal
-                    and not _sem_legal
-                    and layout_broken
-                    and not data.get("_numeric_precision_unsafe")
-                    and len(set(line_ids)) == len(line_ids)
-                    and _n_line + hidden >= required_count
-                ):
-                    stats_pos, stats_neg = _lp, _ln
-                    source_note = ui("riven.analysis.image_recognition_line_by_line")
-                    stat_name_matches = line_name_matches
-                    recognition["selected_stat_source"] = "line_read"
-                    recognition["line_stat_normalization"] = line_name_matches
-                    splice_input_incomplete = False
-                    selection.update(selected="line_read", reason="recover_invalid_semantic_layout")
-                elif conflicts or data.get("_numeric_precision_unsafe") or unknown_unresolved:
-                    splice_input_incomplete = True
-                    selection["reason"] = (
-                        "numeric_precision_unknown"
-                        if data.get("_numeric_precision_unsafe")
-                        else "unknown_semantic_unresolved"
-                        if unknown_unresolved
-                        else "cross_route_conflict"
-                    )
-                elif _legal and semantic <= literal and _n_line >= _n_sem:
-                    stats_pos, stats_neg = _lp, _ln
-                    source_note = ui("riven.analysis.image_recognition_line_by_line")
-                    stat_name_matches = line_name_matches
-                    recognition["selected_stat_source"] = "line_read"
-                    recognition["line_stat_normalization"] = line_name_matches
-                    splice_input_incomplete = False
-                    selection.update(selected="line_read", reason="complete_existing_superset")
-                elif _legal and not _sem_legal and not splice_input_incomplete:
-                    stats_pos, stats_neg = _lp, _ln
-                    source_note = ui("riven.analysis.image_recognition_line_by_line")
-                    stat_name_matches = line_name_matches
-                    recognition["selected_stat_source"] = "line_read"
-                    splice_input_incomplete = False
-                    selection.update(selected="line_read", reason="recover_invalid_semantic_layout")
-                elif _legal and literal <= semantic and _sem_legal and not splice_input_incomplete:
-                    selection.update(selected="semantic_json", reason="complete_existing_superset")
-                else:
-                    splice_input_incomplete = True
-                if any(not RA.is_missing_polarity_note(note) for note in _notes):
-                    splice_input_incomplete = True
-                    selection.update(selected=None, reason="unparsed_suspected_line")
-            if splice_input_incomplete:
-                return pending_image(ui("riven.analysis.some_stat_names_values_or_text_lines"))
-            if not (stats_pos or stats_neg):
-                return pending_image(
-                    ui("riven.analysis.no_confirmable_stats_were_read_please_check")
-                )
-            if not weapon_name:
-                # ★ 2026-09-25 ruff F821 修复：原写成未定义的 `abbr`，这条路一走
-                #   就 NameError（用户拿到内部错误而不是下面这条提示）。
-                hint = " ".join(f"{_analysis_stat_hint(sid)}{num:g}" for sid, num in stats_pos)
-                return err_card(
-                    ui("riven.analysis.stats_were_read_from_the_image_but"),
-                    ui("riven.analysis.resend_in_text_form_rivenanalysis_weapon", hint=hint),
-                    title=ui("riven.analysis.riven_analysis"),
-                )
+            if isinstance(evidence, Reply):
+                return evidence
+            weapon_name = evidence.title.weapon
+            _ai_name, _ai_raw = evidence.title.recognized, evidence.title.raw
+            unconfirmed_name = evidence.title.uncertain
+            stats_pos, stats_neg, hidden = evidence.positive, evidence.negative, evidence.hidden
+            _splice_sem_count = evidence.semantic_count
+            stat_name_matches = evidence.matches
+            source_note, nearmiss_note = evidence.source, evidence.title_note
+            recognition = evidence.details
 
         count_cands = RA.count_candidates(len(stats_pos), len(stats_neg), hidden)
         if not count_cands or not (stats_pos or stats_neg):
@@ -2426,7 +2984,7 @@ class RivenCommands:
 
             return Fields(stats_pos, stats_neg, hidden, weapon_name)
         if _dup_ids:
-            logger.warning("[sdjk] 紫卡识别到重复词条：%s（共 %d 条）", _dup_ids, len(_all_stats))
+            logger.warning("紫卡识别到重复词条：%s（共 %d 条）", _dup_ids, len(_all_stats))
         # ★ 2026-10-02 反转词条注脚（两条路径都要解释）：图片路径由 vision 按
         #   符号自动归负、人工输入由上面的自洽改判处理。行内**保留卡面符号**并
         #   带「卡面+号·负面」标签（见 fmt_riven_analysis），这里再解释机理，
@@ -2471,125 +3029,23 @@ class RivenCommands:
             if image_data is not None:
                 return pending_image(message)
             return err_card(message, ui("riven.weapon.official_hint"))
-        weapon = None
-        if not unconfirmed_name:
-            try:
-                weapon = await self.client.resolve_riven_weapon(weapon_name.strip())
-            except Exception:  # noqa: BLE001 - 解析失败走下面的兜底链
-                weapon = None
-        if (
-            not weapon
-            and image_data is not None
-            and not typed.weapon
-            and matching.is_riven_title_variant_suffix(weapon_name)
-        ):
-            return pending_image(ui("riven.analysis.please_provide_the_weapon_name"))
-        if not weapon and not unconfirmed_name:
-            # 变体兜底：棱晶·X / Prime X → 母武器（WM 紫卡表只挂母武器，
-            # 变体倾向取母武器值）
-            import re as _re2
-
-            base = _re2.sub(r"^(棱晶|Prime|P)", "", weapon_name.strip())
-            base = _re2.sub(r"\s*Prime\s*$", "", base, flags=_re2.I)
-            if base != weapon_name.strip():
-                weapon = await self.client.resolve_riven_weapon(base)
-        # ★ 2026-10-07：反向兜底一跳 —— 手输名认不出时，用**卡面 OCR 名**再试一次
-        #   （用户手输写错、卡面反倒读对的情形）。纯图路径下 weapon_name 已等于
-        #   _ai_name，此跳自然不触发（行为与改动前逐字一致）。
-        if (
-            not weapon
-            and _ai_name
-            and _ai_name != weapon_name.strip()
-            and riven_rating.card_weapon_name(_ai_raw)
-        ):
-            weapon = await self.client.resolve_riven_weapon(_ai_name)
-        # ★ 2026-10-07 近形字兜底（解析链最后一跳）：卡面名被 OCR 读成**近形字**时
-        #   （线上实证：冰凇 → 冰松，10:59/17:11/17:13 三次），2 字名的 difflib
-        #   ratio 恰 0.5 < 模糊档阈值 0.75 ⇒ 正常链路、模糊层、候选提示全都捞不回。
-        #   取「等长 + 仅 1 字不同」的表内名，**用卡面数值可行性当闸门**：
-        #     · 唯一可行 ⇒ 采纳，并在卡面注明「识别名 → 实际按哪个名算」；
-        #     · 多个可行 ⇒ 不猜，把它们列进候选提示；
-        #     · 一个都不行 ⇒ 维持原回落（与改动前一致）。
-        #   闸门保证这不是纯字面替换 —— 数值不吻合的错配会被自己挡掉。
-        _near_names: list[str] = []
-        if not weapon:
-            _feas: list[tuple[dict, float]] = []
-            for _c in await self.client.nearmiss_riven_weapons(weapon_name.strip(), n=sys.maxsize):
-                if RA.class_estimated(_c.get("riven_type"), _c.get("group")):
-                    continue
-                _ccls = RA.weapon_class(_c.get("riven_type", ""), _c.get("group", ""))
-                _ccls = RA.kitgun_mode_class(
-                    _c.get("en") or _c.get("zh") or "", _ccls, _c.get("riven_type") or ""
-                )
-                _cd = RA.UNIFIED_DISPOSITION
-                if _cd > 0 and any(
-                    RA.observed_stats_fit(
-                        stats_pos,
-                        stats_neg,
-                        _ccls,
-                        _c,
-                        counts=_counts,
-                    )
-                    for _counts in count_cands
-                ):
-                    _feas.append((_c, _cd))
-            if len(_feas) == 1:
-                weapon, _near_disp = _feas[0]
-                # 纪律（2026-09-02 形近容错立的规矩）：**禁静默改判** —— 采纳时
-                # 既写卡面注记，也留状态日志；原始识别名不进入日志。
-                logger.info(
-                    "[sdjk] 近形字兜底：状态=已采信，类别=唯一数值可行候选，倾向 %g",
-                    _near_disp,
-                )
-                nearmiss_note = ui(
-                    "riven.analysis.card_name_calculated_as_values_match_disposition",
-                    raw_name=weapon_name.strip(),
-                    disposition=f"{_near_disp:g}",
-                    weapon=_riven_name(weapon),
-                )
-            elif _feas:
-                _near_names = [_riven_name(candidate) or "" for candidate, _ in _feas]
-        if not weapon:
-            tips = await self.client.suggest_riven_weapons(weapon_name.strip())
-            if not tips and _near_names:
-                tips = _near_names[:3]
-            # ★ 2026-10-07 删除一条旧提示：原文是一条「模块化
-            #   武器请连腔体与模式一起重发」的补发指引（附示例）。删除理由：
-            #   ① 增幅器（Amp）**没有紫卡**（`_VEILED_SLUGS` 八大类无 Amp、紫卡表
-            #      670 条也没有 Amp 条目），列出来就是错的；
-            #   ② 魔典/Zaw 没有主要/次要之分（Zaw=近战、魔典=副手），与该指引的
-            #      「带模式」前提不符；
-            #   ③ 组合枪已能按卡面数值反推主要/次要（家族候选按模式换基值列 +
-            #      最近邻判据），再让人「带模式重发」是过时指引；
-            #   ④ 线上日志实证（2026-10-07 10:59 / 17:11 / 17:13 三次）：卡面
-            #      **有**武器名、只是被 OCR 读成近形字（冰凇→冰松）时它照样弹出来，
-            #      答非所问（群里当场质疑「你不识字啊」）。
-            return err_card(
-                ui("riven.analysis.riven_weapon_not_found", weapon=weapon_name.strip()),
-                (ui("riven.weapon.suggestion_hint") if tips else ui("riven.weapon.official_hint")),
-                (ui("riven.disposition.did_you_mean"), ui("common.list_separator").join(tips))
-                if tips
-                else "",
-                title=ui("riven.analysis.riven_analysis"),
-            )
-        cls = RA.weapon_class(weapon.get("riven_type", ""), weapon.get("group", ""))
-        _kitgun_type = weapon.get("riven_type") or ""
-        # ★ 2026-10-03：WM 拆分行（捕月（主要）等 (Primary)/(Secondary) 行）
-        # riven_type/group 为空 ⇒ weapon_class 回落「rifle」会拿错基值。
-        # 基名行在表里 ⇒ 继承基名行的类别。
-        if not (weapon.get("riven_type") or weapon.get("group")):
-            _mb = re.match(r"^(.+?)\s*\([^)]+\)\s*$", (weapon.get("en") or "").strip())
-            if _mb:
-                _base_w = await self.client.resolve_riven_weapon(_mb.group(1))
-                if (
-                    _base_w
-                    and matching.normalize(_base_w.get("en")) == matching.normalize(_mb[1])
-                    and (_base_w.get("riven_type") or _base_w.get("group"))
-                ):
-                    _kitgun_type = _base_w.get("riven_type") or ""
-                    cls = RA.weapon_class(_base_w.get("riven_type", ""), _base_w.get("group", ""))
-        # 组合枪的主要和次要模式共用手枪紫卡基值。
-        cls = RA.kitgun_mode_class(weapon.get("en") or weapon.get("zh") or "", cls, _kitgun_type)
+        resolved = await _resolve_riven_weapon(
+            self.client,
+            typed,
+            image_data,
+            weapon_name,
+            _ai_name,
+            _ai_raw,
+            unconfirmed_name,
+            stats_pos,
+            stats_neg,
+            count_cands,
+            pending_image,
+        )
+        if isinstance(resolved, Reply):
+            return resolved
+        weapon, cls, matched_note = resolved
+        nearmiss_note = matched_note or nearmiss_note
         dup_note = (
             ui(
                 "riven.analysis.duplicate_stats",
@@ -2623,58 +3079,16 @@ class RivenCommands:
         )
         mother_name = name
         stat_multipliers = RA.weapon_stat_multipliers(weapon)
-        # ── 小数点修正（2026-09-24 玩家报障：115.7% 读成 1157%）────────────
-        # 区间仅能给出代码推断候选，不能确认图片中的小数点；图片候选须先交用户核对。
-        # 纯文字输入保留既有修正行为。
-        decimal_fix: list[str] = []
-        # 词条数（决定系数）：有「？？？」未揭示词条时按总行数定；3 行无负词条两可
-        # （3+0 / 2+1）⇒ 用卡面数值挑能吻合的那个，都不吻合按先列的（未揭示当正）算
-        counts = count_cands[0]
-        if len(count_cands) > 1:
-            counts = next(
-                (
-                    c
-                    for c in count_cands
-                    if RA.disp_feasible(
-                        stats_pos, stats_neg, cls, disp, counts=c, stat_multipliers=stat_multipliers
-                    )
-                ),
-                counts,
-            )
-        # 问号行折行时候选按少算（见 count_candidates）⇒ 未揭示条数以选定的词条数为准
-        if hidden:
-            hidden = max(0, counts[0] + counts[1] - len(stats_pos) - len(stats_neg))
-        hidden_fix_note = ""
-
-        def _fix_decimal(pairs, negative: bool):
-            out = []
-            for sid, v in pairs:
-                lo, hi = RA.stat_range(
-                    sid, cls, disp, *counts, negative=negative, stat_multipliers=stat_multipliers
-                )
-                if not lo or not hi:
-                    out.append((sid, v))
-                    continue
-                if not (lo * 0.7 <= v <= hi * 1.4):
-                    v10 = v / 10.0
-                    if lo * 0.85 <= v10 <= hi * 1.15:
-                        if image_data is None:
-                            decimal_fix.append(f"{RA.fmt_value(sid, v)} → {RA.fmt_value(sid, v10)}")
-                            v = v10
-                        else:
-                            decimal_fix.append(
-                                ui(
-                                    "riven.analysis.original_inferred_candidate",
-                                    original=RA.fmt_value(sid, v),
-                                    candidate=RA.fmt_value(sid, v10),
-                                    stat=fmt._stat_name(sid, cls),
-                                )
-                            )
-                out.append((sid, v))
-            return out
-
-        stats_pos = _fix_decimal(stats_pos, False)
-        stats_neg = _fix_decimal(stats_neg, True)
+        stats_pos, stats_neg, counts, hidden, decimal_fix = _riven_decimal_candidates(
+            stats_pos,
+            stats_neg,
+            count_cands,
+            hidden,
+            cls,
+            disp,
+            stat_multipliers,
+            from_image=image_data is not None,
+        )
         if image_data is not None and decimal_fix:
             recognition = image_data.setdefault("_recognition", {})
             if isinstance(recognition, dict):
@@ -2703,86 +3117,25 @@ class RivenCommands:
                 return pending_image(
                     ui("riven.analysis.only_the_semantic_stat_table_exists_without")
                 )
-        splice_stats_pos = list(stats_pos)
-        splice_stats_neg = list(stats_neg)
-        # 负词条可能被漏识别：卡面负词条常写成「x0.55 对 Corpus 的伤害」这类
-        # 乘数形式，vision 容易整行丢掉 —— 词条数系数会从 (n正,1)=0.9375
-        # 错成 (n正,0)=0.75，区间整体偏小 20%，表现为「卡面数值与倾向都不吻合」。
-        # 判据：0 负解释不了、1 负能解释 → 按 1 负算（区间只依赖正词条系数）。
-        neg_fix_note = ""
-        if (
-            not stats_neg
-            and len(stats_pos) == 3
-            and not hidden
-            and not RA.disp_feasible(stats_pos, [], cls, disp, stat_multipliers=stat_multipliers)
-            and RA.disp_feasible(
-                stats_pos, [], cls, disp, counts=(3, 1), stat_multipliers=stat_multipliers
-            )
-        ):
-            counts = (3, 1)
-            neg_fix_note = ui(
-                "riven.analysis.the_card_may_have_one_more_unread", positive=3, negative=1
-            )
         if disp_override:
-            name = weapon_name.strip() or name  # 保留用户输入的名字
-        # ── 倾向吻合检查 ────────────────────────────────────────────────
-        # ★ 2026-10 DE 取消倾向后，家族变体（棱晶/Prime/赤毒…）与组合枪主/次模式都按同一个
-        #   1.2 算，原先「按数值反推该按谁的倾向算」整段退役。数值对不上只剩三种原因：
-        #   武器认错、词条读错，或是**取消前的旧截图**（数值还没按 1.2 缩放）——
-        #   最后一种用取消前的旧倾向（本地静态表，不再更新）对一下，命中就明说。
-        infer_note = ""
-        verdict = ""  # 卡首「判定」一行（短结论；完整说明仍在下面的提示行里）
-        legacy_verdict = False  # 命中「取消前旧倾向」的旧截图判定
-        if not RA.disp_feasible(
-            stats_pos, stats_neg, cls, disp, counts=counts, stat_multipliers=stat_multipliers
-        ):
-            iv = RA.disposition_interval(
-                stats_pos, stats_neg, cls, counts=counts, stat_multipliers=stat_multipliers
-            )
-            verdict = ui("riven.analysis.card_values_do_not_match_disposition", disp=f"{disp:g}")
-            infer_note = ui(
-                "riven.analysis.card_values_do_not_match_disposition_please", disp=f"{disp:g}"
-            )
-            if iv[0] and not disp_override:
-                _old = [(mother_name, legacy_disp)] if legacy_disp > 0 else []
-                _old += list(await self.client.riven_family(weapon))
-                _hit = [n for n, v in _old if iv[0] <= float(v) <= iv[1]]
-                if _hit:
-                    legacy_verdict = True
-                    verdict = ui("riven.analysis.likely_an_old_screenshot_from_before_dispositions")
-                    infer_note = ui(
-                        "riven.analysis.card_values_match_the_old_pre_removal",
-                        disp=f"{disp:g}",
-                        old_disposition=ui("common.list_separator").join(_hit[:3]),
-                    )
-            # 识别模型可能干脆不念「？？？」那行（2026-10-24）⇒ 条数少一条、区间整体偏移。
-            # 不是旧截图、**多一条正词条**就吻合 ⇒ 按多一条算并明说（同上方负词条兜底的闸门思路）
-            _more = (counts[0] + 1, counts[1])
-            if (
-                not legacy_verdict
-                and not hidden
-                and _more in RA.FACTOR
-                and RA.disp_feasible(
-                    stats_pos, stats_neg, cls, disp, counts=_more, stat_multipliers=stat_multipliers
-                )
-            ):
-                counts = _more
-                verdict = infer_note = ""
-                hidden_fix_note = ui(
-                    "riven.analysis.the_card_may_have_one_more_unread",
-                    positive=counts[0],
-                    negative=counts[1],
-                )
-        disp_note = (
-            ui(
-                "riven.analysis.calculated_with_your_manual_disposition_de_has",
-                disp=f"{disp:g}",
-                unified=f"{RA.UNIFIED_DISPOSITION:g}",
-            )
-            if disp_override
-            else ""
+            name = weapon_name.strip() or name
+        decision = await _riven_disposition(
+            self.client,
+            weapon,
+            stats_pos,
+            stats_neg,
+            counts,
+            hidden,
+            cls,
+            disp,
+            disp_override,
+            mother_name,
+            legacy_disp,
+            stat_multipliers,
         )
-
+        counts, verdict, infer_note = decision.counts, decision.verdict, decision.note
+        neg_fix_note, hidden_fix_note = decision.missing_negative, decision.missing_positive
+        disp_note = decision.manual_note
         if image_data is not None and (neg_fix_note or hidden_fix_note):
             recognition["completeness_candidates"] = {
                 "source": "numeric_feasibility_inference",
@@ -2797,52 +3150,18 @@ class RivenCommands:
 
             return Fields(stats_pos, stats_neg, hidden, weapon.get("en", ""))
 
-        # 融合预测只消费实际读到的最终词条；接口与展示样式独立。
-        from .. import matching as _splice_matching
-        from .. import riven_pools as RP
-
-        _weapon_forms = {
-            _splice_matching.normalize(weapon.get(k) or "") for k in ("zh", "en", "url_name")
-        }
-        if any(
-            _splice_matching.normalize(t) not in _weapon_forms for t in splice_unmatched_numeric
-        ):
-            splice_input_incomplete = True
-        _splice_pool = RP.class_pool(cls)
-        _splice_root, _splice_members = RP.family_members(weapon.get("en") or "")
-        _splice_allowed: dict[str, set[str]] = {}
-        for positive, polarity in ((True, "positive"), (False, "negative")):
-            available, _ = RP.available(cls, _splice_root, _splice_members, positive=positive)
-            for sid in available:
-                _splice_allowed.setdefault(sid, set()).add(polarity)
-        # 当前词条池之外也可能有古董卡或例外；不能直接宣称可融合。
-        # 物理占比属于有例外的推导，本功能不把它升级为已有词条的硬闸门。
-        _splice_unverified = bool(_splice_pool) and any(
-            sid not in RP.PHYSICAL_STATS and polarity not in _splice_allowed.get(sid, ())
-            for rows, polarity in ((splice_stats_pos, "positive"), (splice_stats_neg, "negative"))
-            for sid, _ in rows
-        )
-        _splice_block = ""
-        if class_est_note:
-            _splice_block = "unknown_weapon_class"
-        elif _splice_unverified:
-            _splice_block = "unverified_weapon_traits"
-        elif disp != RA.UNIFIED_DISPOSITION:
-            _splice_block = "non_current_disposition"
-        elif verdict:
-            _splice_block = "legacy_values" if legacy_verdict else "unverified_values"
-        splice_preview = RA.splice_preview(
-            splice_stats_pos,
-            splice_stats_neg,
+        splice_preview, price_input_ok = _riven_splice_details(
+            weapon,
+            stats_pos,
+            stats_neg,
             cls,
             disp,
-            counts=counts,
-            hidden=hidden,
-            incomplete=bool(splice_input_incomplete or neg_fix_note or hidden_fix_note),
-            pool=_splice_pool,
-            allowed_missing=_splice_allowed,
-            blocked_reason=_splice_block,
-            stat_multipliers=stat_multipliers,
+            hidden,
+            class_est_note,
+            decision,
+            splice_unmatched_numeric,
+            splice_input_incomplete,
+            stat_multipliers,
         )
 
         # 提示分流（2026-10-11 卡片改版）：需要用户行动的（重发 / 核对）进 ⚠ 警示；
@@ -2893,18 +3212,9 @@ class RivenCommands:
             if t
         ]
         price_ref = None
-        # 只用实际读到且完整可信的输入，不把条数推断的占位值当作用户词条。
-        _price_complete = (
-            not hidden
-            and not splice_input_incomplete
-            and not (neg_fix_note or hidden_fix_note or dup_note or _splice_block)
-            and counts == (len(splice_stats_pos), len(splice_stats_neg))
-            and splice_preview.get("status") in {"ready", "already_spliced", "no_match"}
-            and all(math.isfinite(v) and v > 0 for _, v in splice_stats_pos + splice_stats_neg)
-        )
-        if _price_complete:
+        if price_input_ok and not dup_note:
             price_ref = await self._riven_analysis_price(
-                weapon, splice_stats_pos, splice_stats_neg, platform
+                weapon, list(stats_pos), list(stats_neg), platform
             )
         analysis_kw = dict(
             verdict=verdict,
@@ -2926,7 +3236,7 @@ class RivenCommands:
             **analysis_kw,
         )
         logger.info(
-            "[sdjk] 紫卡分析耗时 %.0f ms（含识别/查询/计算）",
+            "紫卡分析耗时 %.0f ms（含识别/查询/计算）",
             (time.perf_counter() - started) * 1000,
         )
         reply = Reply(
@@ -2941,84 +3251,23 @@ class RivenCommands:
                 ),
             ),
         )
-        from ..webpanel import _global_disabled_commands
-
-        recommend_enabled = "loadoutrecommend" not in _global_disabled_commands(
-            getattr(self, "cfg", None)
+        return _riven_analysis_actions(
+            self,
+            reply,
+            weapon,
+            can_actions,
+            target_args,
+            name,
+            disp,
+            cls,
+            stats_pos,
+            stats_neg,
+            analysis_kw,
+            price_ref,
+            splice_preview,
+            title,
+            lines,
         )
-        replay_line = ""
-        if recommend_enabled and target_args:
-            query = (
-                _riven_name(weapon)
-                if uses_tc_pack()
-                else (_disp_name(weapon) if is_en() else weapon.get("zh") or _disp_name(weapon))
-            )
-            command = ui("riven.analysis.loadoutrecommend")
-            line = ui("riven.analysis.replay_with_selected_target")
-            replay_line = f"{line}{command} {query} {' '.join(target_args)}"
-            lines.append(replay_line)
-        reply.riven_splice = splice_preview
-        # 融合建议超过首屏条数：图片 / 纯文字出第 2 页「续页」（当前卡的剩余预测）；
-        # QQ Markdown 一条消息列全部（文字可滚动，不必拆页）。区间「~」在 Markdown 里会被当删除线，
-        # Markdown 正文换成全角「～」，图片与纯文字不变。
-        more = fmt.fmt_riven_splice_more(name, cls, splice_preview)
-        if more:
-            reply.pages = [(title, lines), more]
-        try:  # 服务器以包成员加载，相对导入才可靠（同上）
-            from ..render import card_markdown
-        except ImportError:  # pragma: no cover - 本地直跑
-            from core.render import card_markdown
-        _, full = (
-            fmt.fmt_riven_analysis(name, disp, cls, stats_pos, stats_neg, **analysis_kw)
-            if more
-            else (title, lines)
-        )
-        if (getattr(self, "cfg", None) or {}).get("qq_markdown_cards", True):
-            if more and replay_line:
-                full.append(replay_line)
-            reply.markdown = card_markdown(
-                title, [x.replace("~", "～") for x in full], reply.footer.replace("~", "～")
-            )
-        query_name = (
-            _riven_name(weapon)
-            if uses_tc_pack()
-            else _disp_name(weapon)
-            if is_en()
-            else weapon.get("zh") or weapon.get("en") or weapon.get("url_name")
-        )
-        if can_actions and query_name:
-            reply.actions.extend(
-                [
-                    Action(
-                        ui("button.riven_ranges"),
-                        ui("riven.analysis.rivenranges", query_name=query_name),
-                    ),
-                    Action(
-                        ui("riven.analysis.disposition"),
-                        ui("riven.analysis.dispo", query_name=query_name),
-                    ),
-                ]
-            )
-            if recommend_enabled and len(riven_rating.match_weapon(query_name)) == 1:
-                reply.actions.append(
-                    Action(
-                        ui("riven.analysis.reference_build"),
-                        ui("riven.analysis.loadoutrecommend_detail", query_name=query_name)
-                        + (" " + " ".join(target_args) if target_args else ""),
-                    )
-                )
-            if price_ref is not None:
-                # 与卡上「匹配条件」同一组词条；wr 认短名与「负」前缀
-                words = [_wr_stat_query_word(s, cls) for s in price_ref["pos"]] + [
-                    ui("riven.analysis.neg") + _wr_stat_query_word(s, cls) for s in price_ref["neg"]
-                ]
-                reply.actions.append(
-                    Action(
-                        riven_quotes.same_stat_listings(),
-                        f"wr {query_name} {' '.join(words)}",
-                    )
-                )
-        return reply
 
     async def _riven_analysis_price(
         self, weapon: dict, stats_pos: list, stats_neg: list, platform: str
@@ -3082,8 +3331,8 @@ class RivenCommands:
         try:
             return await asyncio.wait_for(query(), timeout=RIVEN_ANALYSIS_PRICE_BUDGET_S)
         except (WarframeAPIError, TimeoutError) as exc:
-            logger.warning("[sdjk] 紫卡分析同词条挂单暂不可用：%s", type(exc).__name__)
+            logger.warning("紫卡分析同词条挂单暂不可用：%s", type(exc).__name__)
             return {"error": type(exc).__name__, **match}
         except Exception as exc:  # 附加信息异常不打挂分析；日志只保留错误类别。
-            logger.error("[sdjk] 紫卡分析同词条挂单内部异常：%s", type(exc).__name__)
+            logger.error("紫卡分析同词条挂单内部异常：%s", type(exc).__name__)
             return {"error": type(exc).__name__, **match}

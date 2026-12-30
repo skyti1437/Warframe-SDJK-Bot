@@ -29,9 +29,11 @@ def check(name: str, cond: bool, extra: str = "") -> None:
 
 
 print("=== 一、死链检查（静态）===")
-push_src = (ROOT / "core" / "push.py").read_text(encoding="utf-8")
+push_src = "\n".join(
+    f.read_text(encoding="utf-8")
+    for f in [ROOT / "core/push.py", *(ROOT / "core/notifications").glob("*.py")]
+)
 main_src = (ROOT / "main.py").read_text(encoding="utf-8")
-api_src = (ROOT / "core" / "api_client.py").read_text(encoding="utf-8")
 
 
 def _code_lines(text: str) -> str:
@@ -63,10 +65,29 @@ check(
     and "def _arb_mission(" not in _arb_cmd_src
     and "_arb_mission = _arbi.mission_of" in _arb_cmd_src,
 )
-check(
-    "api_client 仍在（历史事实留痕）：arbitration 恒抛、steelPath 恒抛",
-    'raise WarframeAPIError(_EXTERNAL_ONLY["arbitration"])' in api_src,
-)
+
+
+async def check_original_sources():
+    from unittest.mock import AsyncMock
+    from core.api_client import WarframeAPIError, WarframeClient, _EXTERNAL_ONLY
+
+    client = WarframeClient.__new__(WarframeClient)
+    client.worldsource = "de"
+    client._resilient_de_bundle = AsyncMock(return_value={})
+    for endpoint, query in (("arbitration", client.arbitration), ("steelPath", client.steel_path)):
+        try:
+            await query("pc")
+        except WarframeAPIError as exc:
+            check(f"{endpoint} 无实时数据时给出旧版替代指令", str(exc) == _EXTERNAL_ONLY[endpoint])
+        else:
+            check(f"{endpoint} 缺失时应明确提示", False)
+    client._resilient_de_bundle.return_value = {"steelPath": {"rotation": ["reward"]}}
+    check("已有钢铁轮换时原样返回", await client.steel_path("pc") == {"rotation": ["reward"]})
+
+
+import asyncio as _run_loop  # noqa: E402
+
+_run_loop.run(check_original_sources())
 
 print()
 print("=== 二、PUSH_EVENTS 可订阅性 ===")

@@ -31,6 +31,7 @@ import base64
 import hashlib
 import io
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -394,6 +395,16 @@ with tempfile.TemporaryDirectory() as tmp:
         S, "_resolve_msg", return_value="更新资料\n\n" + "Reviewed-by: " + "Co" + "dex"
     ):
         check("提交尾注命中清理门禁时没有写请求", _run_main(fake, d) != 0 and not fake.writes)
+    with patch.object(
+        S,
+        "_resolve_msg",
+        return_value="更新说明\n\n目录 " + "/".join(("", "Users", "sample", "src")),
+    ):
+        fake = _FakeAPI()
+        check("提交正文的本机路径在首次写入前拦截", _run_main(fake, d) != 0 and not fake.writes)
+    with patch("scripts.check_public_material.scan_attachments", side_effect=OSError):
+        fake = _FakeAPI()
+        check("提交说明扫描不可用时拒绝写入", _run_main(fake, d) != 0 and not fake.writes)
 
 # 6d. 同样的更新，但**不带 --yes**（默认 dry-run）→ 0 写请求
 with tempfile.TemporaryDirectory() as tmp:
@@ -602,10 +613,14 @@ if PKG.is_file() and (ROOT / ".git").exists():
         "_conf_schema.json": b"{}",
         "dist/OPENSOURCE_README.md": b"README\n",
         "core/__init__.py": b'__version__ = "1.2.3"\n',
-        "core/parser.py": b"COMMAND_ALIASES: dict = {}\n",
+        "core/parser.py": b"COMMAND_ALIASES: dict = {'help': ['wfhelp']}\n",
         "core/table.md": b"one\r\ntwo\r\n",
+        "profile.json": (ROOT / "profile.json").read_bytes(),
         "logo.png": b"x\x00\r\ny",
     }
+    records.update({path: (ROOT / path).read_bytes() for path in P.SKIN_TEMPLATE})
+    for path in ("views/00-sdjk/index.html", "pages/sdjk/index.html"):
+        records[path] = (ROOT / path).read_bytes()
     tree = {name: S.blob_sha(data) for name, data in records.items()}
     with (
         patch.object(S, "head_tree", return_value=tree),
@@ -614,6 +629,10 @@ if PKG.is_file() and (ROOT / ".git").exists():
         ),
     ):
         projected = S.expected_stage(ROOT, "candidate")
+        check(
+            "投影从候选解析器中读取主指令数量，不借用工作树的数量",
+            "**1 个主指令**" in projected["metadata.yaml"].decode("utf-8"),
+        )
         check(
             "候选投影和打包共享换行规则并保留二进制",
             projected["core/table.md"] == b"one\ntwo\n"
@@ -772,9 +791,34 @@ if MK.is_file():
             and len(market) == M.EXPECTED_MARKET_ENTRIES,
             f"stage {len(projection)} / 市场 {len(market)}",
         )
+        expected_pages = {key: (ROOT / key).read_bytes() for key in view_entries}
+        for key in ("pages/sdjk/index.html", "views/00-sdjk/index.html"):
+            expected_pages[key] = P.include_skin_center(
+                expected_pages[key].decode(), lambda p: (ROOT / p).read_text(encoding="utf-8")
+            ).encode()
+        controls = {"views/fissure-watch/index.html", "views/loadout-compare/index.html"}
+        for key in controls:
+            expected_pages[key] = P.include_interface_view(
+                key, expected_pages[key].decode(), lambda p: (ROOT / p).read_text(encoding="utf-8")
+            ).encode()
         check(
-            "四个页面入口随公开投影逐字节保留且没有重复入口",
-            all(projection[name] == (ROOT / name).read_bytes() for name in view_entries)
+            "交互页只装配一次受控布局，去除装配内容后与原页面逐字节相同",
+            controls == set(P.INTERACTIVE_VIEWS)
+            and all(
+                projection[name].count(b"globalThis.sdjkInterface=(()") == 1
+                and projection[name]
+                .replace(b"\n" + (ROOT / "dist/interface_view.js").read_bytes() + b"\n", b"")
+                .replace((ROOT / "dist/interface_view.css").read_bytes() + b"\n", b"")
+                == (ROOT / name).read_bytes()
+                for name in controls
+            ),
+        )
+        check(
+            "四个页面与装配结果逐字节一致，运维入口各装配一次皮肤管理和界面工坊",
+            all(projection[name] == expected_pages[name] for name in view_entries)
+            and projection["pages/sdjk/index.html"].count(b'id="skinCenter"') == 1
+            and projection["pages/sdjk/index.html"].count(b'id="interfaceHub"') == 1
+            and projection["pages/sdjk/index.html"].count(b"const interfaceDashboard =") == 1
             and "views/sdjk/index.html" not in projection
             and projection["pages/sdjk/index.html"] == projection["views/00-sdjk/index.html"],
         )
@@ -901,6 +945,20 @@ if MK.is_file():
             "  GitHub 归档字节不随输入顺序和输出目录变化",
             archive_path.read_bytes() == another_zip.read_bytes(),
         )
+
+        # Git 将提交时刻转成系统本地的 ZIP 成员时间。两个相反时区应得到同一文件。
+        for tz in ("UTC-8", "UTC+8"):
+            with patch.dict(os.environ, {"TZ": tz}):
+                target = another_dir / f"{tz}.zip"
+                M.make_github_archive(archive_input, target, top=1)
+                with ZipFile(target) as built:
+                    dates = {entry.date_time for entry in built.infolist()}
+                check(
+                    f"  Git 归档不受主机时区 {tz} 影响，进程环境保持原样",
+                    dates == {(2026, 1, 1, 0, 0, 0)}
+                    and target.read_bytes() == archive_path.read_bytes()
+                    and os.environ["TZ"] == tz,
+                )
 
         attrs = P.OSS_GITATTRIBUTES.splitlines(keepends=True)
         without_test_rule = "".join(
@@ -1730,10 +1788,10 @@ def _app_auth_checks():
         error_output.write_text("")
         exit_code.write_text("0")
         helper = base / "fixture-helper"
-        helper.write_text(
-            "#!"
-            + sys.executable
-            + "\nimport sys,json\nfrom pathlib import Path\n"
+        # 保留虚拟环境解释器的完整路径，包含空格时也要运行同一份离线桩。
+        helper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -B "$0.py" "$@"\n')
+        helper.with_suffix(".py").write_text(
+            "import sys,json\nfrom pathlib import Path\n"
             + "context=sys.stdin.read(20000)\n"
             + "with Path("
             + repr(str(log))

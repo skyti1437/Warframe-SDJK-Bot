@@ -1,5 +1,6 @@
 """启动、首次检索与长期使用中的缓存边界。"""
 
+import edition
 import asyncio
 import gzip
 import json
@@ -21,6 +22,7 @@ from test_message_output import plugin
 from core import api_client, damage_calc, matching, paths, render, search
 from core.commands.wiki_misc import WikiMiscCommands
 from core.parser import parse
+from core.sources import market
 
 
 class SearchIndexTests(unittest.TestCase):
@@ -280,8 +282,14 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
         search._index.cache_clear()
         self.addCleanup(search._index.cache_clear)
         host = object.__new__(plugin.WarframeSDJK)
+        if edition.MODERN:
+            host.cfg = {}
+            host.client = SimpleNamespace()
+            host.lab_background = True
+            host.lab_push_enabled = False
         host.push = SimpleNamespace(start=lambda: None, task=None)
         host.renderer = SimpleNamespace(available=True)
+        host._card_renderer = plugin.BUNDLE.image_port(host.renderer)
         host.render_mode, host._routes = "text", {}
         for name in (
             "_rank_autoloop",
@@ -294,7 +302,10 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
         gate = WorkerGate()
         with patch.object(damage_calc, "warmup", side_effect=gate.wait):
             heartbeat = asyncio.create_task(gate.heartbeat())
-            await host.initialize()
+            port = host._card_renderer
+            with patch.object(port, "probe", wraps=port.probe) as probe:
+                await host.initialize()
+                probe.assert_called_once_with()
             await asyncio.gather(host._warm_task, heartbeat)
         self.assertEqual(search._index.cache_info().currsize, 0)
         status = host._background_status["warmup"]
@@ -349,17 +360,18 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
                 self.addAsyncCleanup(client.close)
                 raw = [{"id": "test", "slug": "fixture", "i18n": {"en": {"name": "Fixture"}}}]
                 client._wm_v2 = AsyncMock(return_value=raw)
-                constructor = getattr(api_client, builder)
+                constructor = getattr(market, builder)
 
                 def close_during_build(*args):
                     client.begin_close()
                     return constructor(*args)
 
                 with (
-                    patch.object(api_client, builder, side_effect=close_during_build),
+                    patch.object(market, builder, side_effect=close_during_build) as build,
                     self.assertRaises(api_client.WarframeAPIError),
                 ):
                     await getattr(client, method)()
+                build.assert_called_once()
                 self.assertFalse(getattr(client, table_attr))
 
     async def test_market_language_tables_evict_least_recent(self):

@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import asyncio
-import random
 import re
 import shutil
 import sys
@@ -30,12 +29,17 @@ from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from astrbot.api import AstrBotConfig, logger
+from astrbot.api import AstrBotConfig
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Context, Star, register
 
 try:  # 允许脱离 AstrBot 直接跑单元测试
+    from .host.views import select
+    from .host.tasks import SourceTasks
+    from .host.contracts import RenderRequest
+    from .core.profile import PROFILE
+    from .core.logging_compat import logger
     from .core import __brand__ as BRAND
     from .core import api_client, cache as plugin_cache, damage_calc as dc, display_time
     from .core.api_client import (
@@ -50,7 +54,6 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core import i18n
     from .core import parser as wf_parser
     from .core.parser import (
-        BEIJING_TZ,
         MENU_COMMANDS,
         Parsed,
         normalize_platform,
@@ -58,16 +61,10 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
         PLATFORM_DISPLAY,
     )
     from .core.push import PushDaemon, at_targets
-    from .core.render import (
-        CardPage,
-        CardSemantics,
-        ImageRenderer,
-        WATERMARK_VERSION,
-        display_footer,
-        migrate_legacy_user_fonts,
-        text_card,
-        card_markdown,
-    )
+    from .core import __version__ as WATERMARK_VERSION
+    from .core.card_document import CardPage, CardSemantics, DisplayRows
+    from .core.card_fonts import migrate_legacy_user_fonts
+    from .core.card_text import card_markdown, display_footer, text_card
     from .core.commands import DailyCommands, Reply
     from .core.commands import ProgressCommands
     from .core.commands import ArbitrationCommands
@@ -81,7 +78,7 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core.commands import PlayerCommands
     from .core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from .core.commands.base import Action, _num
-    from .core import fissure_view, loadout_compare
+    from .host import fissure_view, loadout_compare  # noqa: F401
     from .core.commands.market import PriceCardReply
     from .core.messaging import MessagingBridge, PriceCardDelivery, literal_progress
     from .core.qq_price_card import price_card_url
@@ -93,9 +90,9 @@ try:  # 允许脱离 AstrBot 直接跑单元测试
     from .core.riven_sale import RivenSaleSource
     from .core.asset_packs import AssetPackManager
     from .core.game_terms import locale_name_pairs
-    from .core.ui_messages import localized_help_topics
-    from .core.render import font_notice
-    from .core.webpanel import (
+    from .core.ui_messages import localized_help_topics, push_notice
+    from .core.card_fonts import font_notice
+    from .host.webpanel import (  # noqa: F401
         COMMAND_DESCRIPTIONS,
         WebPanel,
         _global_disabled_commands,
@@ -109,6 +106,11 @@ except ImportError as _imp_err:  # pragma: no cover
     #   报错就这样被伪装成"模块结构坏了"，面板与日志第一眼全被误导。
     if __package__:
         raise
+    from host.views import select
+    from host.tasks import SourceTasks
+    from host.contracts import RenderRequest
+    from core.profile import PROFILE
+    from core.logging_compat import logger
     from core import __brand__ as BRAND
 
     from core import api_client, cache as plugin_cache, damage_calc as dc, display_time
@@ -124,7 +126,6 @@ except ImportError as _imp_err:  # pragma: no cover
     from core import i18n
     from core import parser as wf_parser
     from core.parser import (
-        BEIJING_TZ,
         MENU_COMMANDS,
         Parsed,
         normalize_platform,
@@ -132,16 +133,10 @@ except ImportError as _imp_err:  # pragma: no cover
         PLATFORM_DISPLAY,
     )
     from core.push import PushDaemon, at_targets
-    from core.render import (
-        CardPage,
-        CardSemantics,
-        ImageRenderer,
-        WATERMARK_VERSION,
-        display_footer,
-        migrate_legacy_user_fonts,
-        text_card,
-        card_markdown,
-    )
+    from core import __version__ as WATERMARK_VERSION
+    from core.card_document import CardPage, CardSemantics, DisplayRows
+    from core.card_fonts import migrate_legacy_user_fonts
+    from core.card_text import card_markdown, display_footer, text_card
     from core.commands import DailyCommands, Reply
     from core.commands import ProgressCommands
     from core.commands import ArbitrationCommands
@@ -155,7 +150,7 @@ except ImportError as _imp_err:  # pragma: no cover
     from core.commands import PlayerCommands
     from core.commands.dun import _ev_name, _rule_en, subscription_rule_display
     from core.commands.base import Action, _num
-    from core import fissure_view, loadout_compare
+    from host import fissure_view, loadout_compare  # noqa: F401
     from core.commands.market import PriceCardReply
     from core.messaging import MessagingBridge, PriceCardDelivery, literal_progress
     from core.qq_price_card import price_card_url
@@ -167,9 +162,9 @@ except ImportError as _imp_err:  # pragma: no cover
     from core.riven_sale import RivenSaleSource
     from core.asset_packs import AssetPackManager
     from core.game_terms import locale_name_pairs
-    from core.ui_messages import localized_help_topics
-    from core.render import font_notice
-    from core.webpanel import (
+    from core.ui_messages import localized_help_topics, push_notice
+    from core.card_fonts import font_notice
+    from host.webpanel import (  # noqa: F401
         COMMAND_DESCRIPTIONS,
         WebPanel,
         _global_disabled_commands,
@@ -236,7 +231,7 @@ def _occupied_command_words() -> frozenset:
 
         for handler in handlers:
             module_path = getattr(handler, "handler_module_path", "") or ""
-            if "astrbot_plugin_warframe_sdjkbot" in module_path:
+            if PROFILE.plugin_id in module_path.split("."):
                 continue  # 跳过自己，只收集「别人的」
             for flt in getattr(handler, "event_filters", None) or []:
                 if not isinstance(flt, CommandFilter):
@@ -275,7 +270,7 @@ def _register_menu_shells() -> list[str]:
         try:
             command(entry.en, desc=_shell.__doc__)(_shell)
         except Exception as exc:  # noqa: BLE001 - 菜单注册失败不能拖垮插件加载
-            logger.warning("[sdjk] 平台菜单指令「%s」注册失败：%s", entry.en, type(exc).__name__)
+            logger.warning("平台菜单指令「%s」注册失败：%s", entry.en, type(exc).__name__)
             continue
         names.append(entry.en)
     return names
@@ -343,8 +338,10 @@ _GROUP_PROTECTED_COMMANDS = {"help", "status"}
 _GROUP_ADMIN_COMMANDS = {"disablecmd", "enablecmd", "disabled", "alias", "digest"}
 
 
+BUNDLE = select()
+ImageRenderer = BUNDLE.renderer  # 兼容宿主扩展使用的导入名称
 PLUGIN_DIR = Path(__file__).resolve().parent
-PLUGIN_NAME = "astrbot_plugin_warframe_sdjkbot"  # 插件身份（须与 metadata.yaml.name 一致）
+PLUGIN_NAME = PROFILE.plugin_id  # 插件身份（须与 metadata.yaml.name 一致）
 # ★ 2026-09-28 裁定：原先这里有个指向 `core/data/rotations.json` 的**包内路径常量**，
 #   两个读点（时效汇总 / 轮换卡）都直接读它 ⇒ **运行期自动刷新的回写到不了卡面**。
 #   现已统一改走 `core_paths.read_path("rotations.json")`（运行期副本优先、内置包内种子回退），
@@ -675,12 +672,13 @@ HELP_NOTES_EN: dict[str, list[str]] = {
 
 
 @register(
-    "astrbot_plugin_warframe_sdjkbot",
+    PLUGIN_NAME,
     "skyti1437",
-    f"{BRAND}：世界状态 / 市场查价 / 蹲点推送",
+    f"{BRAND} · 世界状态、市场行情、遗物规划与配装工具",
     "1.5.0",
 )
 class WarframeSDJK(
+    SourceTasks,
     DailyCommands,
     ProgressCommands,
     ArbitrationCommands,
@@ -702,7 +700,7 @@ class WarframeSDJK(
         super().__init__(context)
         self._generation = plugin_cache.register_instance(self)
         self._active_requests = set()
-        self.cfg: dict = dict(config) if config else {}
+        self.cfg: dict = PROFILE.normalize(config)
         self.cfg["text_chunk_limit"] = _num(self.cfg, "text_chunk_limit", 0, cast=int)
         self._config = config  # 运维面板「设置」页写回用（save_config）；cfg 是快照
         # 运行期数据目录：data/plugin_data/<插件名>（规范要求），不再写插件包目录。
@@ -726,11 +724,6 @@ class WarframeSDJK(
         self.local_ocr_installer = LocalOCRInstaller(data_dir, Path(__file__).resolve().parent)
         self.damage_engine = EngineService(data_dir)
         self.riven_sale = RivenSaleSource()
-        self._fissure_watch = (
-            fissure_view.FissureWatch(self)
-            if callable(getattr(filter, "ui_action", None))
-            else None
-        )
         self._messaging = MessagingBridge(
             context, media_cache_dir=data_dir / "qq_media", settings=lambda: self.cfg
         )
@@ -742,6 +735,7 @@ class WarframeSDJK(
         self.client = WarframeClient(
             worldsource=self.cfg.get("worldsource", "de"),
             de_worldstate_url=(self.cfg.get("de_worldstate_url") or DEFAULT_DE_WORLDSTATE),
+            de_prefer_ipv6=self.cfg.get("de_prefer_ipv6") is True,
             worldstate_base=self.cfg.get("worldstate_base", "https://api.warframestat.us"),
             timeout=_num(self.cfg, "http_timeout", 15.0),
             proxy=(self.cfg.get("proxy") or None),
@@ -763,13 +757,15 @@ class WarframeSDJK(
             _moved_fonts = migrate_legacy_user_fonts(data_dir / "fonts")
             if _moved_fonts:
                 logger.info(
-                    "[sdjk] 已把插件目录里的 %d 个用户字体搬到 %s（插件更新/重装不再丢）",
+                    "已把插件目录里的 %d 个用户字体搬到 %s（插件更新/重装不再丢）",
                     len(_moved_fonts),
                     data_dir / "fonts",
                 )
         except Exception:  # noqa: BLE001 - 迁移失败不阻断启动
-            logger.warning("[sdjk] 用户字体迁移失败（不影响启动）", exc_info=True)
-        self.renderer = ImageRenderer(data_dir / "cards", asset_packs=self.asset_packs)
+            logger.warning("用户字体迁移失败（不影响启动）", exc_info=True)
+        self.renderer = BUNDLE.renderer(data_dir / "cards", asset_packs=self.asset_packs)
+        self._views = BUNDLE
+        self._views.attach(self, callable(getattr(filter, "ui_action", None)))
         self._last_scan: dict[tuple[str, str], tuple[float, dict, dict]] = {}  # (会话, 发送者)
         self._scan_records: dict[str, tuple] = {}  # 短标识→有界、按会话/发送者隔离的配卡快照
         # 识卡限流状态：**实例级**（类级默认值是兜底，实例级才隔离）。
@@ -787,6 +783,7 @@ class WarframeSDJK(
             interval=int(_num(self.cfg, "push_interval", 45)),
             groups=self.groups,  # 派发前查群推送开关（.关闭 推送 = 订阅暂停）
             tick_hook=self._maintenance_tick,
+            can_push=lambda origin: BUNDLE.allow_push(self, origin),
             locales=self.locales,
             state_path=data_dir / "push_baseline.json",  # 基线落盘：30 分钟内重启补推
             display_timezone=self.cfg.get("display_timezone", display_time.DEFAULT),
@@ -794,8 +791,8 @@ class WarframeSDJK(
         self._routes = self._build_routes()
         self.command_stats = CommandStats(data_dir / "command_stats.json", self._routes)
         # 插件页面「运维面板」（pages/sdjk/）的接口；AstrBot 不支持时只记日志
-        self._panel = WebPanel(self, PLUGIN_NAME)
-        self._panel.register(context)
+        self._panel = BUNDLE.panel(self, PLUGIN_NAME)
+        self._panel.register(context, routes=self._views.web_routes(self))
 
     async def _h_translate(self, parsed, event, platform):
         if not (view := i18n.locale_view()) or not view.term_values:
@@ -812,7 +809,8 @@ class WarframeSDJK(
             else f"[{en}] => {target}"
             for target, en in pairs
         ]
-        return Reply(raw_text="\n".join(text))
+        # 不同资源键可能对应同一对译名。只合并相同显示行，保留原顺序与不同释义。
+        return Reply(raw_text="\n".join(dict.fromkeys(text)))
 
     def _build_routes(self) -> dict:
         """指令名 -> handler 映射（独立成方法便于离线自检）。"""
@@ -915,63 +913,25 @@ class WarframeSDJK(
                 return
             exc = task.exception()
             if exc is not None:
-                logger.warning("[sdjk] 后台任务 %s 异常退出：%s", name, type(exc).__name__)
+                logger.warning("后台任务 %s 异常退出：%s", name, type(exc).__name__)
 
         return _cb
 
-    def _note_background(self, name: str, state: str, detail: str = "", delay=None):
-        """本进程任务状态；正常检查不等同于采用新数据，时间只在实际执行时推进。"""
-        if not hasattr(self, "_background_status"):
-            self._background_status = {}
-        now = time.time()
-        row = dict(self._background_status.get(name) or {})
-        row["state"] = state
-        if state == "running":
-            row.update(last_attempt=now, next_run=None)
-        elif state in ("ok", "degraded", "error", "skipped"):
-            row.update(result=state, last_finished=now, detail=detail[:180], next_run=None)
-            row["state"] = "completed"
-            if state == "ok":
-                row["last_success"] = now
-            elif state in ("degraded", "error"):
-                row.update(last_error=detail[:180], last_error_at=now)
-        if delay is not None:
-            row["next_run"] = now + max(0, delay)
-        self._background_status[name] = row
-
-    async def _background_sleep(self, name: str, seconds: float):
-        self._note_background(name, "waiting", delay=seconds)
-        await asyncio.sleep(seconds)
-
-    @staticmethod
-    def _refresh_outcome(result) -> tuple[str, str]:
-        """汇总实际刷新返回值，不把吞掉错误后正常返回当作数据更新成功。"""
-        if not isinstance(result, dict):
-            return "ok", "检查流程结束"
-        if not result:
-            return "skipped", "本次没有刷新结果"
-
-        def good(v):
-            return str(v) == "fresh" or str(v).startswith("refreshed")
-
-        failed = [str(k) for k, v in result.items() if not good(v)]
-        if failed:
-            return "degraded", "未更新或不可用：" + "、".join(failed)
-        return "ok", "已采用新数据" if any(
-            str(v).startswith("refreshed") for v in result.values()
-        ) else "本地数据仍有效"
-
     async def initialize(self):
         self._background_status = {}
+        background = await BUNDLE.start(self)
+        if background.push:
+            self.push.start()
+            # 守护协程意外退出必须留痕（stop/重载的主动取消不报）
+            if self.push.task is not None:
+                self.push.task.add_done_callback(self._log_task_death("push_daemon"))
+        if not background.data:
+            return
         if getattr(self, "asset_packs", None) is not None:
             self._asset_boot_task = asyncio.create_task(self._prepare_optional_assets())
             self._asset_boot_task.add_done_callback(
                 self._log_task_death("_prepare_optional_assets")
             )
-        self.push.start()
-        # 守护协程意外退出必须留痕（stop/重载的主动取消不报）
-        if self.push.task is not None:
-            self.push.task.add_done_callback(self._log_task_death("push_daemon"))
         self._auto_task = asyncio.create_task(self._rank_autoloop())
         self._auto_task.add_done_callback(self._log_task_death("_rank_autoloop"))
         # 紫卡 WM 现价快照不再自动抓（2026-10-25 维护者定：只由管理员「紫卡排行 刷新」/ 面板按钮手动拉）
@@ -990,17 +950,18 @@ class WarframeSDJK(
         # 挂回调以记录异常。卸载时等待本地读取实际结束。
         self._warm_task = asyncio.create_task(asyncio.to_thread(self._warmup))
         self._warm_task.add_done_callback(self._log_task_death("_warmup"))
+        renderer_ready = self._card_renderer.probe()
         logger.info(
-            "[sdjk] 插件已加载，共注册 %d 个主指令（输出模式 %s，渲染器%s）",
+            "插件已加载，共注册 %d 个主指令（输出模式 %s，渲染器%s）",
             len(self._routes),
             self.render_mode,
-            "可用" if self.renderer.available else "不可用·降级文字",
+            "可用" if renderer_ready else "不可用·降级文字",
         )
-        if not self.renderer.available:
+        if not renderer_ready:
             # ★ 别只说「降级文字」（2026-09-25 立）：市场/开源包不带字体，
             #   给用户能直接照做的排查指引。
             logger.warning(
-                "[sdjk] 未找到可用中文字体，图片卡片已降级为纯文本。排查："
+                "未找到可用中文字体，图片卡片已降级为纯文本。排查："
                 "① Linux/Docker 装系统字体 `apt-get install -y fonts-noto-cjk`"
                 "（或 fonts-wqy-microhei）；"
                 "② 或下载字体 `python scripts/fetch_font.py`；"
@@ -1016,7 +977,7 @@ class WarframeSDJK(
             view = await asyncio.to_thread(wiki_intro.load_view, manager)
             if view is None:
                 state = manager.snapshot_state(wiki_intro.PACK_ID)
-                logger.info("[sdjk] 完整 Wiki 资料包 %s，使用简卡", state)
+                logger.info("完整 Wiki 资料包 %s，使用简卡", state)
                 manager.schedule_auto_downloads((wiki_intro.PACK_ID,))
 
     def _warmup(self) -> None:
@@ -1045,7 +1006,7 @@ class WarframeSDJK(
             except Exception as exc:  # noqa: BLE001 - 一项失败不影响其它预热
                 outcome = type(exc).__name__
                 bad.append(name)
-                logger.warning("[sdjk] 预热 %s 失败（不影响功能）：%s", name, type(exc).__name__)
+                logger.warning("预热 %s 失败（不影响功能）：%s", name, type(exc).__name__)
             record = {
                 "name": name,
                 "wall_ms": round((time.perf_counter() - wall) * 1000, 1),
@@ -1054,7 +1015,7 @@ class WarframeSDJK(
             }
             segments.append(record)
             logger.info(
-                "[sdjk] 预热分段 %s：墙钟 %.1f ms / 线程CPU %.1f ms / %s",
+                "预热分段 %s：墙钟 %.1f ms / 线程CPU %.1f ms / %s",
                 name,
                 record["wall_ms"],
                 record["cpu_ms"],
@@ -1070,452 +1031,6 @@ class WarframeSDJK(
             "segments": segments,
         }
 
-    # 价格榜单全量抓取只在**闲时**跑。2026-09-14 玩家反馈「bot 回话间隔很久」：
-    # 全量抓取实测远超 18 分钟（约 3200 项、实测 1 项/4 秒，跑好几个小时），
-    # 期间持续占用 WM 全局限速器，用户的 wm/wr 查询得排在爬虫后面等。
-    RANK_CRAWL_IDLE_HOURS = (2, 3, 4, 5, 6)
-    # 每晚最多抓多少项（约 4 秒/项 → 900 项 ≈ 1 小时，凌晨窗口内可完成）
-    RANK_CRAWL_MAX_PER_RUN = 900
-    RANK_TTL_HOURS = 44  # 名义「约两天一刷」，见 _rank_autoloop 里的到期点说明
-
-    async def _rank_autoloop(self):
-        """插件内置定时：价格榜单每 48 小时自动重建（且只在凌晨闲时）。
-
-        每 30 分钟检查一次落盘时间戳；超 48h **且**当前处于闲时（02:00-06:59）
-        才开爬，否则继续等下一个检查点。抓取本身每 50 项落一次盘，中断可续。
-        失败退避 10 分钟后重试，不阻断插件其他功能。
-        """
-        # ★ 2026-10-03 修复（价格排行自动刷新失效事故）：原写
-        #   `api_client.RANKS_FILE` —— 该常量不存在（api_client 只有 RANKS_NAME），
-        #   且本行在 try 之外 ⇒ AttributeError 冒泡出协程、零日志静默死亡
-        #   （榜单陈旧 8 天，48h 内「价格榜单」日志 0 条）。
-        #   两处一并修：① 经 core_paths.read_path() 解析为**绝对路径**（裸字符串
-        #   "wm_ranks.json" 会被当相对路径、随 CWD 读不到 ⇒ ts="" ⇒ 永远判过期）；
-        #   ② 挪进 try —— 后续任何异常都能落到下面的 warning，不再静默。
-        while True:
-            try:
-                self._note_background("rank", "running")
-                RANKS_FILE = core_paths.read_path(api_client.RANKS_NAME)
-                data = self.client._load_json_file(RANKS_FILE) or {}
-                ts = data.get("ts") or ""
-                import time as _t
-                from datetime import datetime
-
-                try:
-                    age = _t.time() - datetime.fromisoformat(ts).timestamp()
-                except ValueError:
-                    age = float("inf")
-                # 44 小时通常在下一个凌晨窗口前到期，48 小时可能错过该窗口。
-                if age > self.RANK_TTL_HOURS * 3600:
-                    # 以北京时间判断闲时，避免 UTC 宿主在玩家白天爬取。
-                    bj_hour = datetime.now(BEIJING_TZ).hour
-                    if bj_hour not in self.RANK_CRAWL_IDLE_HOURS:
-                        logger.info(
-                            "[sdjk] 价格榜单已过期，但非闲时（北京时间 %02d 点），凌晨 %d-%d 点再爬",
-                            bj_hour,
-                            self.RANK_CRAWL_IDLE_HOURS[0],
-                            self.RANK_CRAWL_IDLE_HOURS[-1],
-                        )
-                        self._note_background("rank", "skipped", "等待北京时间凌晨闲时")
-                        await self._background_sleep("rank", 1800)
-                        continue
-                    logger.info(
-                        "[sdjk] 价格榜单缺失或超 %d 小时，开始自动重建", self.RANK_TTL_HOURS
-                    )
-                    n = await self.client.crawl_wm_ranks(limit=self.RANK_CRAWL_MAX_PER_RUN)
-                    logger.info("[sdjk] 价格榜单本轮抓取结束（累计 %d 项）", n)
-                    snap = (
-                        self.client._load_json_file(core_paths.read_path(api_client.RANKS_NAME))
-                        or {}
-                    )
-                    write_failed = getattr(self.client, "_rank_save_failed", False)
-                    source_empty = getattr(self.client, "_rank_source_empty", False)
-                    pending = bool(
-                        snap.get("retry")
-                        or snap.get("round_failed")
-                        or write_failed
-                        or source_empty
-                    )
-                    self._note_background(
-                        "rank",
-                        "degraded" if pending else "ok",
-                        "OSError（排行落盘失败）"
-                        if write_failed
-                        else "WM 物品表为空，本轮未抓取"
-                        if source_empty
-                        else ("仍有待补抓条目" if pending else "本轮抓取结束，整榜时效见数据页"),
-                    )
-                else:
-                    self._note_background("rank", "ok", "本地榜单仍有效")
-                await self._background_sleep("rank", 1800)
-            except asyncio.CancelledError:
-                self._note_background("rank", "cancelled")
-                raise
-            except Exception as e:  # noqa: BLE001
-                logger.warning("[sdjk] 价格榜单自动刷新失败，10 分钟后重试：%s", type(e).__name__)
-                self._note_background("rank", "error", type(e).__name__)
-                await self._background_sleep("rank", 600)
-
-    async def _flare_phase(self) -> str:
-        """wiki 类刷新的前置判定：``off`` / ``absent`` / ``ready``。
-
-        ★ 这是「告警分级」的唯一入口（v1.0.8，issue #1 实测）：三态分别对应
-        「不尝试也不告警 / 降频提示一次 / 正常刷新（失败即真故障，照旧 WARN）」。
-        探测本身异常按 ``absent`` 处理（保守：宁可少打扰，也不误报故障）。
-        """
-        if not self.client.flare_enabled:
-            return "off"
-        try:
-            if await self.client.flare_reachable():
-                return "ready"
-        except Exception:  # noqa: BLE001 - 探测异常按不可达处理
-            return "absent"
-        return "absent"
-
-    def _warn_flare_absent_once(self) -> None:
-        """「没部署 FlareSolverr」的**降频**提示（24h 一次；v1.0.8，issue #1 实测）。
-
-        与真故障分开：FS **可达但求解失败**仍每轮 WARN（不把真问题静默）；
-        FS **压根不可达**（没部署/地址不对）只提示一次并给出两条处置路径，
-        不再每小时打扰不用这个可选组件的用户。
-        """
-        now = time.time()
-        if now - getattr(self, "_flare_absent_warned_at", 0.0) < 24 * 3600:
-            return
-        self._flare_absent_warned_at = now
-        logger.warning(
-            "[sdjk] 未检测到可用的 FlareSolverr（可选组件）：wiki 类快照"
-            "（信条/终幕元素加成、言录使货单）将使用**社区快照或已有运行缓存**，缺值时等待后台获取"
-            "（社区快照来自公开仓 bot-data 分支，免盾，有就自动用）；仍会尝试普通 HTTP 获取 wiki。"
-            "· 不需要该功能：在配置面板关闭「启用 CF 绕过代理（FlareSolverr）」，本提示随之消失；"
-            "· 需要：部署 FlareSolverr 并把可达地址填进「FlareSolverr 地址」"
-            "（容器内 127.0.0.1 到不了宿主机，常用 http://172.17.0.1:8191）。"
-        )
-
-    _BOOT_CHECK_COMMUNITY = "社区快照（元素加成 / 言录使）"
-    _BOOT_CHECK_STATIC = "社区静态快照（仲裁评级 / 奸商）"
-    _BOOT_CHECK_WM_ITEMS = "WM 物品表"
-    _BOOT_CHECK_WM_RIVEN = "WM 紫卡武器表"
-
-    def _reconcile_boot_recovery(self, *tags: str, now: float | None = None) -> bool:
-        """后续定时或手动刷新把启动降级项补齐后，自动收敛 boot 行的降级标记。"""
-        if not tags:
-            return False
-        records = getattr(self, "_background_status", None)
-        if not isinstance(records, dict):
-            return False
-        boot = records.get("boot")
-        if not isinstance(boot, dict) or boot.get("result") != "degraded":
-            return False
-        checks = boot.get("checks")
-        if not isinstance(checks, dict) or not checks:
-            return False
-        updated = False
-        new_checks = {k: (dict(v) if isinstance(v, dict) else v) for k, v in checks.items()}
-        for tag in tags:
-            item = new_checks.get(tag)
-            if isinstance(item, dict) and item.get("result") != "ok":
-                item["result"] = "ok"
-                item["detail"] = "后续已恢复"
-                updated = True
-        if not updated:
-            return False
-        total = len(new_checks)
-        ok = sum(
-            1
-            for item in new_checks.values()
-            if isinstance(item, dict) and item.get("result") == "ok"
-        )
-        row = dict(boot)
-        row["checks"] = new_checks
-        if ok == total:
-            ts = time.time() if now is None else now
-            row["result"] = "ok"
-            row["state"] = "completed"
-            row["detail"] = f"{ok}/{total} 项检查正常；启动降级项后续已恢复"
-            row["last_success"] = ts
-            row.pop("last_error", None)
-            row.pop("last_error_at", None)
-        else:
-            row["detail"] = f"{ok}/{total} 项检查正常；实际采用情况见数据页"
-        records["boot"] = row
-        return True
-
-    async def _boot_warm(self) -> None:
-        """后台预热社区快照、WM 物品与紫卡武器表。
-
-        数据未过期时跳过相应请求。预热可避免首次查询下载数据或访问冷缓存。
-        各项单独限时，失败时记录异常类型。
-        """
-        # 隔离各项异常和超时，保证前一项失败时后续项目仍有机会预热。
-        WarframeSDJK._note_background(self, "boot", "running")
-        ok, wm_ok, checks = 0, 0, {}
-        for tag, make, limit in (
-            (WarframeSDJK._BOOT_CHECK_COMMUNITY, self._refresh_from_community, 90),
-            (WarframeSDJK._BOOT_CHECK_STATIC, self._refresh_static_community, 90),
-            (WarframeSDJK._BOOT_CHECK_WM_ITEMS, self.client.wm_items, 120),
-            (WarframeSDJK._BOOT_CHECK_WM_RIVEN, self.client.wm_riven_weapons, 120),
-        ):
-            started = time.perf_counter()
-            try:
-                result = await asyncio.wait_for(make(), timeout=limit)
-                outcome, detail = WarframeSDJK._refresh_outcome(result)
-                if tag.startswith("WM") and not result:
-                    outcome, detail = "degraded", "物品表为空"
-                if outcome == "ok":
-                    ok += 1
-                    wm_ok += tag.startswith("WM")
-            except asyncio.CancelledError:
-                WarframeSDJK._note_background(self, "boot", "cancelled")
-                raise
-            except Exception as exc:  # noqa: BLE001 - 单项失败不连累其它预热
-                outcome, detail = "error", type(exc).__name__
-                logger.warning("[sdjk] 首启预热「%s」跳过/失败：%s", tag, type(exc).__name__)
-            checks[tag] = {
-                "result": outcome,
-                "detail": detail,
-                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
-            }
-        if wm_ok == 2:
-            logger.info("[sdjk] 首启预热：WM 物品/紫卡武器表已就绪")
-        logger.info("[sdjk] 首启预热完成 %d/4 项", ok)
-        WarframeSDJK._note_background(
-            self,
-            "boot",
-            "ok" if ok == 4 else "degraded",
-            f"{ok}/4 项检查正常；实际采用情况见数据页",
-        )
-        self._background_status["boot"] = {**self._background_status["boot"], "checks": checks}
-
-    async def _refresh_static_community(self) -> dict:
-        """静态快照（仲裁评级 / 奸商到访历史）从 bot-data 拉新；与有没有 FS 无关。"""
-        try:
-            res = await self.client.refresh_community_static()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("[sdjk] 社区静态快照不可用：%s", type(exc).__name__)
-            return {"社区静态": "failed"}
-        for name, st in res.items():
-            if st.startswith("refreshed"):
-                logger.info("[sdjk] %s 已从社区快照更新：%s", name, st)
-            elif st.startswith("invalid"):
-                logger.warning("[sdjk] 社区快照 %s 校验不过，未采用：%s", name, st)
-        return res
-
-    async def _refresh_from_community(self) -> dict:
-        """无 FS 时的社区快照刷新（元素加成 + 言录使货单）。
-
-        与 `_valence_autoloop` 的 ready 分支相比，这里**只读公开仓的社区快照**
-        （普通 GET、免盾），完全不碰 FlareSolverr；也刻意保持安静 —— 成功记一条
-        INFO，取不到 / 校验不过一律不吭声（没开该组件的用户不该被这类提示打扰）。
-        """
-        results = {}
-        tasks = [
-            ("元素加成", lambda: self.client.refresh_valence(community_only=True)),
-            ("言录使货单", lambda: self.client.refresh_acrichis_week(community_only=True)),
-        ]
-        nata_fn = getattr(self.client, "refresh_natahgasa_week", None)
-        if callable(nata_fn):
-            tasks.append(("娜塔喀萨货单", lambda: nata_fn(community_only=True)))
-        for tag, make in tasks:
-            try:
-                st = await make()
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("[sdjk] 社区快照（%s）不可用：%s", tag, type(exc).__name__)
-                results[tag] = "failed"
-                continue
-            results[tag] = st
-            if isinstance(st, str) and st.startswith("refreshed"):
-                logger.info("[sdjk] %s已从社区快照刷新：%s", tag, st)
-        return results
-
-    @staticmethod
-    def _secs_to_aligned_tick(step_hours: int = 6, minute: int = 5, jitter_min: int = 15) -> float:
-        """距下一个「整 step 小时 + minute 分」UTC 边界的秒数（含随机抖动）。
-
-        ★ 2026-09-25：旧写法是 ``sleep(6*3600)``，检查点跟着**开机时刻**漂；
-        而换轮全在 **00:00 UTC**（效价每 4 天、言录使每周）—— 最坏要等 6h 才
-        发现新轮次，社区快照（给没装 FS 的用户）也就跟着晚。对齐到 ``XX:05``
-        后在对应检查点刷新；抖动 0–15 分钟避免所有实例在同一分钟扎堆打 wiki。
-        """
-        from datetime import datetime, timedelta, timezone
-
-        now = datetime.now(timezone.utc)
-        nxt = now.replace(minute=0, second=0, microsecond=0)
-        nxt -= timedelta(hours=nxt.hour % step_hours)
-        nxt += timedelta(minutes=minute)
-        if nxt <= now:
-            nxt += timedelta(hours=step_hours)
-        nxt += timedelta(minutes=random.randint(0, jitter_min))
-        return max(60.0, (nxt - now).total_seconds())
-
-    async def _community_autoloop(self):
-        """每 30 分钟检查社区快照，本地仍新鲜时由业务入口直接短路。
-
-        与源页检查独立：HTTP/浏览器不可用时也能更新；FS 开关不控制该任务。
-        """
-        n = 0
-        while True:
-            try:
-                await self._background_sleep("community", 30 * 60)
-                self._note_background("community", "running")
-                n += 1
-                results = {}
-                recovered = []
-                if n % 6 == 0:
-                    static_res = await self._refresh_static_community()
-                    results.update(static_res)
-                    if self._refresh_outcome(static_res)[0] == "ok":
-                        recovered.append("社区静态快照（仲裁评级 / 奸商）")
-                comm_res = await self._refresh_from_community()
-                results.update(comm_res)
-                if self._refresh_outcome(comm_res)[0] == "ok":
-                    recovered.append("社区快照（元素加成 / 言录使）")
-                state, detail = self._refresh_outcome(results)
-                self._note_background("community", state, detail)
-                reconcile = getattr(self, "_reconcile_boot_recovery", None)
-                if recovered and callable(reconcile):
-                    reconcile(*recovered)
-            except asyncio.CancelledError:
-                self._note_background("community", "cancelled")
-                raise
-            except Exception as exc:  # noqa: BLE001 - 轻轮询失败只记状态，不打扰群聊
-                self._note_background("community", "error", type(exc).__name__)
-                await self._background_sleep("community", 60)
-
-    async def _revision_autoloop(self):
-        """轮询文档修订，取固定正文比较业务内容；原六小时刷新仍独立兜底。"""
-        delay = random.uniform(60, 120)
-        failures = 0
-        labels = {"tenet": "信条", "coda": "终幕", "acrithis": "言录使"}
-        while True:
-            try:
-                # 首轮稍后执行，避免与启动预热同时争用源页；重载后仍会恢复观测。
-                await self._background_sleep("revision", delay)
-                if getattr(self.client, "_closing", False):
-                    raise asyncio.CancelledError
-                self._note_background("revision", "running")
-                result = await asyncio.wait_for(self.client.check_rotation_revisions(), timeout=300)
-                allowed = {"fresh", "unchanged", "refreshed", "not-updated", "failed"}
-                if (
-                    not isinstance(result, dict)
-                    or set(result) != set(labels)
-                    or any(value not in allowed for value in result.values())
-                ):
-                    raise ValueError("文档修订检查返回了不完整的结果")
-                failed = [labels[key] for key, value in result.items() if value == "failed"]
-                pending = [labels[key] for key, value in result.items() if value == "not-updated"]
-                changed = [labels[key] for key, value in result.items() if value == "refreshed"]
-                if failed:
-                    failures += 1
-                    state, detail = "degraded", "修订检查失败：" + "、".join(failed)
-                elif pending:
-                    failures = 0
-                    state, detail = "degraded", "尚无可采用的本轮内容：" + "、".join(pending)
-                else:
-                    failures = 0
-                    state = "ok"
-                    detail = "文档修订已检查" if changed else "文档修订已检查，未发现内容变化"
-                if changed:
-                    detail += "；已更新：" + "、".join(changed)
-                    logger.info("[sdjk] 文档修订驱动已更新：%s", "、".join(changed))
-                self._note_background("revision", state, detail)
-                reconcile = getattr(self, "_reconcile_boot_recovery", None)
-                if state == "ok" and callable(reconcile):
-                    reconcile("社区快照（元素加成 / 言录使）")
-            except asyncio.CancelledError:
-                self._note_background("revision", "cancelled")
-                raise
-            except Exception as exc:  # noqa: BLE001 - 新检查失败不影响原定时兜底
-                failures += 1
-                self._note_background("revision", "error", type(exc).__name__)
-                logger.warning("[sdjk] 文档修订检查失败，将退避重试：%s", type(exc).__name__)
-            delay = (min(3600, 15 * 60 * 2 ** min(failures, 2))) + random.uniform(0, 120)
-
-    async def _valence_autoloop(self):
-        """插件内置定时：每 6 小时检查一轮 wiki 类快照。
-
-        信条/终幕元素加成与言录使货单先尝试普通 HTTP；遇到拦截后，
-        按配置使用 FlareSolverr，再由业务入口回退社区快照。
-        关闭浏览器代理不关闭源页刷新；失败仍按一小时退避，成功按六小时对齐。
-        """
-        while True:
-            try:
-                self._note_background("valence", "running")
-                # 内存自报（2026-09-25 立）：宿主 1.7G RAM 而 astrbot 有 2.25G 压在
-                # swap，卡顿疑似由此而来。每轮记一次 RSS/VmSwap，用于判断是
-                # 「随 uptime 线性涨」还是「渲染后台阶式涨」，为降占用/升配定方向。
-                try:
-                    _st = {}
-                    with open("/proc/self/status", "r", encoding="utf-8") as _fh:
-                        for _ln in _fh:
-                            if _ln.startswith(("VmRSS:", "VmSwap:")):
-                                _k, _v = _ln.split(":", 1)
-                                _st[_k] = _v.strip()
-                    if _st:
-                        logger.info(
-                            "[sdjk] 进程内存自报：%s", " ".join(f"{k}={v}" for k, v in _st.items())
-                        )
-                except Exception:  # noqa: BLE001 - 非 Linux（本地调试）跳过
-                    pass
-
-                # 传输入口先直连，再按配置决定是否启用浏览器；不以前置探活挡住直连。
-                status = await self.client.refresh_valence()
-                if status != "fresh":
-                    logger.info("[sdjk] 元素加成快照已刷新：%s", status)
-                # 言录使（Acrithis）本周货单：DE 不下发。过期后自动抓 wiki
-                # 《Acrithis/Current Offerings》子页（社区人工维护的当期 5 件，
-                # 2026-09-21 起；原先只告警等人工，实际永远没人更）。
-                acr_status = "failed"
-                try:
-                    acr_status = await self.client.refresh_acrichis_week()
-                    if acr_status == "refreshed":
-                        logger.info("[sdjk] 言录使本周货单已自动刷新")
-                    elif acr_status == "not-updated":
-                        logger.warning(
-                            "[sdjk] 言录使货单待获取或更新，wiki 当期上报尚未更新；保留已有缓存，卡面暂以候选池展示"
-                        )
-                    elif acr_status == "failed":
-                        logger.warning(
-                            "[sdjk] 言录使本周货单自动抓取失败："
-                            "保留已有运行缓存，后台下轮自动重试；缺值卡面展示待获取与候选池"
-                        )
-                except Exception as exc:  # noqa: BLE001 - 自检失败不阻断
-                    logger.warning("[sdjk] 言录使本周货单自动刷新异常：%s", type(exc).__name__)
-                outcome_map = {"效价": status, "言录使": acr_status}
-                nata_fn = getattr(self.client, "refresh_natahgasa_week", None)
-                if callable(nata_fn):
-                    nata_status = "failed"
-                    try:
-                        nata_status = await nata_fn()
-                        if nata_status == "refreshed":
-                            logger.info("[sdjk] 娜塔喀萨本周货单已自动刷新")
-                        elif nata_status == "not-updated":
-                            logger.warning(
-                                "[sdjk] 娜塔喀萨货单待更新，本周尚未获取到新货单；保留已有缓存并标明上期"
-                            )
-                        elif nata_status == "failed":
-                            logger.warning(
-                                "[sdjk] 娜塔喀萨本周货单自动刷新失败：保留已有运行缓存，下轮自动重试"
-                            )
-                    except Exception as exc:  # noqa: BLE001 - 自检失败不阻断
-                        logger.warning(
-                            "[sdjk] 娜塔喀萨本周货单自动刷新异常：%s", type(exc).__name__
-                        )
-                    outcome_map["娜塔喀萨"] = nata_status
-                state, detail = self._refresh_outcome(outcome_map)
-                self._note_background("valence", state, detail)
-                reconcile = getattr(self, "_reconcile_boot_recovery", None)
-                if state == "ok" and callable(reconcile):
-                    reconcile("社区快照（元素加成 / 言录使）")
-                await self._background_sleep("valence", self._secs_to_aligned_tick())
-            except asyncio.CancelledError:
-                self._note_background("valence", "cancelled")
-                raise
-            except Exception as e:  # noqa: BLE001
-                logger.warning("[sdjk] 元素加成快照刷新失败（1 小时后重试）：%s", type(e).__name__)
-                self._note_background("valence", "error", type(e).__name__)
-                await self._background_sleep("valence", 3600)
-
     async def terminate(self):
         """合并卸载请求；隔离调用方取消，超时的资源释放在后台继续。"""
 
@@ -1523,7 +1038,7 @@ class WarframeSDJK(
             try:
                 return close()
             except (Exception, asyncio.CancelledError) as exc:
-                logger.warning("[sdjk] %s异常：%s", label, type(exc).__name__)
+                logger.warning("%s异常：%s", label, type(exc).__name__)
                 return None
 
         async def finish():
@@ -1542,17 +1057,17 @@ class WarframeSDJK(
                     try:
                         done.result()
                     except (Exception, asyncio.CancelledError) as exc:
-                        logger.warning("[sdjk] %s收尾异常：%s", label, type(exc).__name__)
+                        logger.warning("%s收尾异常：%s", label, type(exc).__name__)
 
                 task.add_done_callback(consume)
                 done, _ = await asyncio.wait({task}, timeout=5)
                 if not done:
-                    logger.warning("[sdjk] %s超过 5 秒，后台继续收尾", label)
+                    logger.warning("%s超过 5 秒，后台继续收尾", label)
                     return False
                 return not task.cancelled() and task.exception() is None
 
-            if watch is not None:
-                await bounded(loadout_compare.close_compare, "配卡工作台关闭", host=self)
+            if getattr(self, "_views", None) is not None:
+                await bounded(self._views.close, "交互视图关闭", host=self)
             if asset_packs is not None:
                 await bounded(asset_packs.close, "资产包任务关闭")
             bridge = getattr(self, "_messaging", None)
@@ -1601,9 +1116,9 @@ class WarframeSDJK(
                 # 等它们真正退出再关 client（只 cancel 不等，在飞的请求会撞上已关闭的连接）；最多等 5 秒，不卡卸载
                 _, unfinished = await asyncio.wait(pending, timeout=5)
                 if font_task is not None and not font_task.done():
-                    logger.warning("[sdjk] 字体下载清理超过 5 秒，后台继续收尾")
+                    logger.warning("字体下载清理超过 5 秒，后台继续收尾")
             if await bounded(self.push.stop, "推送守护停止"):
-                logger.info("[sdjk] 推送守护已确认停止（注销登记后活跃数应为 0）")
+                logger.info("推送守护已确认停止（注销登记后活跃数应为 0）")
             stats = getattr(self, "command_stats", None)
             if stats is not None:
                 await bounded(stats.flush, "指令统计落盘", force=True)
@@ -1624,11 +1139,14 @@ class WarframeSDJK(
                     renders = tuple(getattr(self, "_card_render_tasks", ()))
                     if renders:
                         await asyncio.gather(*renders, return_exceptions=True)
+                    port = getattr(self, "_card_renderer", None)
+                    if port is not None:
+                        close_gate(port.close, "卡片渲染器释放")
                     for component in (
                         self.client,
                         asset_packs,
                         getattr(self, "locales", None),
-                        getattr(self, "renderer", None),
+                        getattr(self, "renderer", None) if port is None else None,
                     ):
                         clear = getattr(component, "release_cached_data", None)
                         if clear:
@@ -1645,9 +1163,9 @@ class WarframeSDJK(
             if getattr(self, "_terminate_pending", None) or any(
                 not task.done() for task in unfinished
             ):
-                logger.warning("[sdjk] 插件卸载已返回，资源仍在后台收尾")
+                logger.warning("插件卸载已返回，资源仍在后台收尾")
             else:
-                logger.info("[sdjk] 插件已卸载")
+                logger.info("插件已卸载")
 
         asset_packs = getattr(self, "asset_packs", None)
         task = getattr(self, "_terminate_task", None)
@@ -1692,7 +1210,7 @@ class WarframeSDJK(
                 try:
                     task.result()
                 except Exception as exc:  # noqa: BLE001 - 保留调用方取消，同时消费收尾异常
-                    logger.warning("[sdjk] 已取消卸载请求的收尾异常：%s", type(exc).__name__)
+                    logger.warning("已取消卸载请求的收尾异常：%s", type(exc).__name__)
             raise asyncio.CancelledError
         task.result()
 
@@ -1712,10 +1230,14 @@ class WarframeSDJK(
             done = asyncio.get_running_loop().create_future()
             active.add(done)
             try:
-                if action.action_id in fissure_view.VIEW_SPEC["actions"]:
-                    yield await self._fissure_watch.handle(event)
-                elif action.action_id in loadout_compare.VIEW_SPEC["actions"]:
-                    yield await loadout_compare.handle_compare_action(self, event)
+                result = await BUNDLE.dispatch(self, event, action)
+                if result is not None:
+                    interfaces = getattr(getattr(self, "skin_library", None), "interfaces", None)
+                    if interfaces:
+                        interfaces.decorate(
+                            result, getattr(getattr(action, "view", None), "name", None)
+                        )
+                    yield result
             finally:
                 active.discard(done)
                 done.set_result(None)
@@ -1746,8 +1268,8 @@ class WarframeSDJK(
 
         if getattr(self, "_terminating", False):
             return
-        message = getattr(event, "message_str", "") or ""
-        if len(message) > wf_parser.MAX_COMMAND_CHARS:
+        message = BUNDLE.message(self, event, getattr(event, "message_str", "") or "")
+        if not isinstance(message, str) or len(message) > wf_parser.MAX_COMMAND_CHARS:
             return
         text = message.strip()
         if not text or text.startswith("/"):
@@ -1763,11 +1285,11 @@ class WarframeSDJK(
         #   对它们一并让路会改变「私聊发新闻由本插件回答」的既有行为。
         head = text.split(maxsplit=1)[0].lower()
         if head in _BUILTIN_COMMANDS and getattr(event, "is_at_or_wake_command", False) is True:
-            logger.info("[sdjk] 「%s」是 AstrBot 内置指令（已唤醒），本次让路", head)
+            logger.info("「%s」是 AstrBot 内置指令（已唤醒），本次让路", head)
             return
         if _wake_prefix_stripped(event):
             if head in _occupied_command_words():
-                logger.info("[sdjk] 「/%s」已由内置指令或其他插件占用，本次让路", head)
+                logger.info("「/%s」已由内置指令或其他插件占用，本次让路", head)
                 return
 
         # 管理指令命名空间：“.”
@@ -1911,7 +1433,7 @@ class WarframeSDJK(
         try:
             await asyncio.wait_for(deliver(), timeout=5)
         except Exception as exc:  # noqa: BLE001 - 进度消息失败时仍继续查询
-            logger.warning("[sdjk] 计算进度提示发送失败（%s）", type(exc).__name__)
+            logger.warning("计算进度提示发送失败（%s）", type(exc).__name__)
 
     async def _dispatch(self, handler, parsed: Parsed, event: AstrMessageEvent, platform: str):
         started = time.perf_counter()
@@ -1926,7 +1448,7 @@ class WarframeSDJK(
         except WarframeAPIError as exc:
             outcome = "api_error"
             # 日志仅记异常类别，避免上游异常中的凭据或签名地址泄漏。
-            logger.warning("[sdjk] 指令 %s 接口错误：%s", parsed.command, type(exc).__name__)
+            logger.warning("指令 %s 接口错误：%s", parsed.command, type(exc).__name__)
             reply = Reply(raw_text=f"⚠️ {api_client.public_error_text(exc)}")
         except Exception as exc:  # noqa: BLE001
             outcome = "error"
@@ -1935,7 +1457,7 @@ class WarframeSDJK(
                 for frame in traceback.extract_tb(exc.__traceback__)
             )
             logger.error(
-                "[sdjk] 指令 %s 处理异常：%s（位置 %s）",
+                "指令 %s 处理异常：%s（位置 %s）",
                 parsed.command,
                 type(exc).__name__,
                 frames,
@@ -2143,6 +1665,12 @@ class WarframeSDJK(
                 or (render_mode != "text" and len(reply.lines) > 14 and self.renderer.available)
             )
         )
+        if (
+            getattr(parsed, "command", None) == "wfplan"
+            and not (parsed.force_text or parsed.force_image)
+            and getattr(self, "cfg", {}).get("prefer_cards") is False
+        ):
+            use_image = False
         pack_id = i18n.required_font_pack()
         if not use_image or not pack_id:
             return use_image, None, None
@@ -2165,13 +1693,16 @@ class WarframeSDJK(
         bridge = getattr(self, "_messaging", None)
         if bridge is not None:
             bridge.prepare_event(event)
-        watch = getattr(self, "_fissure_watch", None)
-        if watch is not None and not (parsed.force_text or parsed.force_image):
-            view = watch.open(event, reply)
-            if view is None:
-                view = loadout_compare.compare_view_result(event, reply)
-            if view is not None:
+        if not (parsed.force_text or parsed.force_image):
+            opened = await BUNDLE.open(self, event, reply, parsed)
+            if opened is not None:
+                view, include_links = opened
+                interfaces = getattr(getattr(self, "skin_library", None), "interfaces", None)
+                if interfaces:
+                    interfaces.decorate(view)
                 yield view
+                if include_links and reply.extra_text:
+                    yield self._literal_result(event.plain_result(reply.extra_text))
                 return
         if bridge is not None and isinstance(reply, PriceCardReply):
             slug = reply.price_card.slug
@@ -2231,7 +1762,11 @@ class WarframeSDJK(
             and self.cfg.get("qq_merge_image_actions", True)
             and bridge.can_send_image_cards(event)
         )
-        expected = max(1, len(reply.pages)) if image_mode else 1
+        bindings = ()
+        interfaces = getattr(getattr(self, "skin_library", None), "interfaces", None)
+        if image_mode and interfaces:
+            body, bindings = interfaces.plan(body, parsed)
+        expected = max(1, len(body.pages)) if image_mode else 1
         if merge_images and (body.whisper or body.extra_text):
             expected += 1
         if markdown_body and (body.whisper or body.extra_text):
@@ -2273,6 +1808,7 @@ class WarframeSDJK(
             parsed,
             image_options=image_options,
             image_paths=image_paths,
+            bindings=bindings,
         ):
             result = self._literal_result(result)
             chain = getattr(result, "chain", None)
@@ -2334,6 +1870,7 @@ class WarframeSDJK(
         *,
         image_options=None,
         image_paths=None,
+        bindings=(),
     ):
         """输出构建（异步生成器）。
 
@@ -2386,7 +1923,12 @@ class WarframeSDJK(
                     # 会互相拖慢（实测叠加时单张 0.7s → 39s）
                     page_options = semantic_options(i)
                     path = await self._render_card(
-                        ptitle, plines, reply.footer, **page_options, **font_options
+                        ptitle,
+                        plines,
+                        reply.footer,
+                        **page_options,
+                        **font_options,
+                        **({"interface": bindings[i]} if bindings else {}),
                     )
                     if path:
                         pending_paths.append(path)
@@ -2407,7 +1949,7 @@ class WarframeSDJK(
                                 )
                             )
                         )
-                        logger.warning("[sdjk] 多页卡片单页渲染为空，已降级文字：%s", ptitle)
+                        logger.warning("多页卡片第 %d 页渲染为空，已降级文字", i + 1)
                 if has_image:
                     if tail_txt:
                         comps.append(Plain(tail_txt))
@@ -2424,16 +1966,18 @@ class WarframeSDJK(
                 # 循环中取消/异常时，已经生成却没有交付的前页也要清理。
                 for path in pending_paths:
                     self._schedule_card_cleanup(path, delay=0)
-            logger.warning(
-                "[sdjk] 多页卡片渲染为空，已降级文字输出：%s",
-                reply.pages[0][0] if reply.pages else "?",
-            )
+            logger.warning("多页卡片未生成完整图片，已降级文字输出，共 %d 页", len(reply.pages))
             # 全部失败直接走完整文字降级，避免再渲染一个空的单页封面。
             use_image = False
 
         if use_image:
             path = await self._render_card(
-                reply.title, reply.lines, reply.footer, **semantic_options(), **font_options
+                reply.title,
+                reply.lines,
+                reply.footer,
+                **semantic_options(),
+                **font_options,
+                **({"interface": bindings[0]} if bindings else {}),
             )
             if path:
                 components = [Image.fromFileSystem(path)]
@@ -2446,7 +1990,7 @@ class WarframeSDJK(
                 yield result
                 return
             # 字体缺失等渲染失败 → 降级文字（失败原因见 render.py 的异常日志）
-            logger.warning("[sdjk] 图片渲染为空，已降级文字输出：%s", reply.title)
+            logger.warning("单页卡片渲染为空，已降级文字输出")
 
         if image_mode and fonts is not None:
             tail_txt = "\n\n" + font_notice("coverage") + tail_txt
@@ -2467,7 +2011,14 @@ class WarframeSDJK(
         yield event.plain_result(card + tail_txt)
 
     async def _render_card(
-        self, title: str, lines: list[str], footer: str, *, semantic=None, fonts=None
+        self,
+        title: str,
+        lines: list[str],
+        footer: str,
+        *,
+        semantic=None,
+        fonts=None,
+        interface=None,
     ) -> Optional[str]:
         """排队时可取消；线程启动后持锁到结束，并清理取消回复的临时图。"""
         if getattr(self, "_terminating", False):
@@ -2490,22 +2041,17 @@ class WarframeSDJK(
             lock.release()
             return None
 
-        kwargs = {"semantic": semantic} if semantic else {}
+        request = RenderRequest(title, tuple(lines), footer, semantic, fonts, interface)
 
         async def run():
             try:
-                if fonts is not None or manager is None:
-                    if fonts is not None:
-                        kwargs["fonts"] = fonts
-                    return await asyncio.to_thread(
-                        self.renderer.render, title, lines, footer, **kwargs
-                    )
-                path, needs_fonts = await asyncio.to_thread(
-                    self.renderer.render_with_asset_fonts, title, lines, footer, **kwargs
-                )
-                if needs_fonts:
+                port = getattr(self, "_card_renderer", None)
+                if port is None:
+                    port = BUNDLE.image_port(self.renderer)
+                result = await asyncio.to_thread(port.render, request)
+                if result.needs_fonts and manager is not None:
                     manager.schedule_auto_downloads((ImageRenderer.asset_font_pack(),))
-                return path
+                return result.path
             finally:
                 lock.release()
 
@@ -2525,7 +2071,7 @@ class WarframeSDJK(
                 try:
                     path = finished.result()
                 except Exception as exc:  # noqa: BLE001 - 取消后的线程异常也要取回并留痕
-                    logger.warning("[sdjk] 已取消回复的渲染任务失败：%s", type(exc).__name__)
+                    logger.warning("已取消回复的渲染任务失败：%s", type(exc).__name__)
                 else:
                     if path:
                         self._schedule_card_cleanup(path, delay=0)
@@ -2574,7 +2120,7 @@ class WarframeSDJK(
             )
             # 只记角色与匹配结果，不记录群号、OpenID 或消息正文。
             logger.info(
-                f"[warframe] QQ 官方群角色检查: member_role={valid_role or 'missing_or_invalid'}, "
+                f"QQ 官方群角色检查: member_role={valid_role or 'missing_or_invalid'}, "
                 f"role_present={'member_role' in author}, "
                 f"group_matches={group_matches}, sender_matches={sender_matches}"
             )
@@ -2658,6 +2204,9 @@ class WarframeSDJK(
                 command = reviewed[0]
         return command if command in self._routes else None
 
+    def _push_restriction(self, target: str) -> str | None:
+        return BUNDLE.push_restriction(self, target)
+
     async def _digest_command(self, umo: str, args: list[str], *, origin: str = "") -> Reply:
         state = self.groups.get(umo)
         if not args:
@@ -2667,7 +2216,9 @@ class WarframeSDJK(
                 return Reply(raw_text=i18n.format_ui("digest.off"))
             zone = self._digest_zone().key
             text = i18n.format_ui("digest.schedule", clock=clock, zone=zone)
-            if not state.get("push"):
+            if reason := self._push_restriction(digest.get("origin") or umo):
+                text += "\n" + push_notice(reason)
+            elif not state.get("push"):
                 text += i18n.format_ui("digest.push_paused")
             return Reply(raw_text=text)
         op = args[0].casefold()
@@ -2677,12 +2228,23 @@ class WarframeSDJK(
             clock = args[1] if len(args) == 2 else "08:00"
             if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
                 return Reply(raw_text=i18n.format_ui("digest.bad_time"))
+            if reason := self._push_restriction(origin or umo):
+                return Reply(raw_text=push_notice(reason))
             if not state.get("push"):
                 return Reply(raw_text=i18n.format_ui("digest.enable_push_first"))
         else:
             return Reply(raw_text=i18n.format_ui("digest.usage"))
 
+        blocked = None
+
         def schedule(old):
+            nonlocal blocked
+            if clock:
+                blocked = self._push_restriction(origin or umo)
+                if not blocked and not self.groups.get(umo).get("push"):
+                    blocked = "digest.enable_push_first"
+                if blocked:
+                    return old
             result = {**(old if isinstance(old, dict) else {}), "time": clock}
             if clock and origin and origin != umo:
                 result["origin"] = origin
@@ -2691,6 +2253,10 @@ class WarframeSDJK(
             return result
 
         await self.groups.edit_option(umo, "digest", schedule)
+        if blocked:
+            return Reply(raw_text=push_notice(blocked))
+        if clock and (reason := self._push_restriction(origin or umo)):
+            return Reply(raw_text=push_notice(reason))
         return Reply(
             raw_text=(
                 i18n.format_ui("digest.enabled", clock=clock, zone=self._digest_zone().key)
@@ -2917,6 +2483,9 @@ class WarframeSDJK(
             if len(args) != 1 or args[0] not in ("推送", "聊天"):
                 return Reply(raw_text=i18n.format_ui("admin.switch_usage"))
             value = cmd == "enable"
+            if args[0] == "推送" and value:
+                if reason := self._push_restriction(event.unified_msg_origin):
+                    return Reply(raw_text=push_notice(reason))
             await self.groups.set_switch(umo, args[0], value)
             tail = ""
             if args[0] == "推送":
@@ -2956,7 +2525,12 @@ class WarframeSDJK(
                 i18n.format_ui("status.language", language=_ll)
                 + ("" if own_lang else i18n.format_ui("status.global"))
             )
-            lines.append(i18n.format_ui("status.push.on" if g["push"] else "status.push.off"))
+            reason = self._push_restriction(event.unified_msg_origin)
+            lines.append(
+                push_notice(reason)
+                if reason
+                else i18n.format_ui("status.push.on" if g["push"] else "status.push.off")
+            )
             lines.append(i18n.format_ui("status.subscriptions", count=len(subs)))
             if subs:
                 zone = display_time.current_zone_label()
@@ -3013,7 +2587,7 @@ class WarframeSDJK(
                 )
             )
             return Reply(
-                f"{BRAND} {WATERMARK_VERSION}",
+                f"{PROFILE.display_brand(i18n.current_lang())} {WATERMARK_VERSION}",
                 lines,
                 footer=fmt.fmt_platform_footer(self.groups.platform(umo)),
             )
@@ -3062,6 +2636,7 @@ class WarframeSDJK(
         else:
             topics, notes = (HELP_TOPIC_EN, HELP_NOTES_EN) if english else (HELP_TOPIC, HELP_NOTES)
         page = CardPage("help", "help", "COMMAND CODEX")
+        display = DisplayRows("help")
         lines = [f"※ {n}" for n in notes.get("", [])]
         for t, items in topics.items():
             rows = []
@@ -3088,10 +2663,16 @@ class WarframeSDJK(
             page.section(lines, t)
             for label, description in rows:
                 page.help_row(lines, label.split(" / "), description)
+                display.items.append(
+                    dict(key=label, section=t, command=label, description=description)
+                )
             lines += [f"※ {n}" for n in notes.get(t, [])]
         footer = fmt.fmt_platform_footer(platform)
-        title = i18n.format_ui("help.title", brand=BRAND)
-        return Reply(title, lines, footer=footer, semantic=CardSemantics((page,)))
+        title = i18n.format_ui("help.title", brand=PROFILE.display_brand(i18n.current_lang()))
+        display.notes.extend(line for line in lines if line.startswith("※"))
+        return Reply(
+            title, lines, footer=footer, semantic=CardSemantics((page,)), display_rows=display
+        )
 
     # ------------------------------------------------------------------
     # 蹲（后台推送订阅）
@@ -3136,11 +2717,15 @@ class WarframeSDJK(
                 scheduled = local.replace(hour=hours, minute=minutes, second=0, microsecond=0)
                 if not 0 <= now - scheduled.timestamp() < 7200:
                     continue
+                # 群策略键可能与适配器实际投递地址不同。禁止主动发送时不取数、不占用当日名额。
+                target = digest.get("origin") or umo
+                if not BUNDLE.allow_push(self, target):
+                    continue
                 platform = self.groups.platform(umo)
                 lang = self._resolve_lang(parse(""), umo)
                 render_mode = (
                     "text"
-                    if self._platform_name_of(umo) in self.TEXT_DEFAULT_PLATFORMS
+                    if self._platform_name_of(target) in self.TEXT_DEFAULT_PLATFORMS
                     else self.render_mode
                 )
                 key = (platform, lang, render_mode)
@@ -3152,58 +2737,76 @@ class WarframeSDJK(
                 card = cards[key]
                 if card is None:
                     continue
-                claimed = False
-                previous_day = None
-
-                def claim(old):
-                    nonlocal claimed, previous_day
-                    current = self.groups.get(umo)
-                    if (
-                        isinstance(old, dict)
-                        and old.get("time") == clock
-                        and old.get("origin") == digest.get("origin")
-                        and old.get("last") != day
-                        and current.get("push")
-                        and not current.get("push_pause")
-                    ):
-                        claimed = True
-                        previous_day = old.get("last")
-                        return {**old, "last": day}
-                    return old
-
-                # 发送前持久化当日标记，避免重启或不确定的网络回执导致重复发送。
-                await self.groups.edit_option(umo, "digest", claim)
-                if not claimed:
-                    continue
-                path, text = card
-                chain = MessageChain()
-                if path:
-                    chain.chain.append(Image.fromFileSystem(path))
-                else:
-                    chain.message(text)
-                    markdown = getattr(chain, "use_markdown", None)
-                    if callable(markdown):
-                        markdown(False)
-                try:
-                    sent = await asyncio.wait_for(
-                        self.context.send_message(digest.get("origin") or umo, chain), timeout=12
-                    )
-                except Exception as exc:  # noqa: BLE001 - 回执不确定时不重发
-                    logger.warning("[sdjk] 早报发送结果未确认：%s", type(exc).__name__)
-                    continue
-                if sent is False:
-                    await self.groups.edit_option(
-                        umo,
-                        "digest",
-                        lambda old: (
-                            {**old, "last": previous_day}
-                            if isinstance(old, dict) and old.get("last") == day
-                            else old
-                        ),
-                    )
+                await self._send_daily_digest(umo, target, digest, day, card)
         finally:
             for path in images:
                 self._schedule_card_cleanup(path)
+
+    async def _send_daily_digest(self, umo, target, digest, day, card):
+        """只有投递计划及权限仍有效时才认领。已发出但回执不明时不自动重发。"""
+        path, text = card
+        chain = MessageChain()
+        if path:
+            chain.chain.append(Image.fromFileSystem(path))
+        else:
+            chain.message(text)
+            markdown = getattr(chain, "use_markdown", None)
+            if callable(markdown):
+                markdown(False)
+
+        def eligible(current):
+            plan = current.get("digest")
+            return (
+                current.get("push")
+                and not current.get("push_pause")
+                and isinstance(plan, dict)
+                and plan.get("time") == digest["time"]
+                and plan.get("origin") == digest.get("origin")
+                and BUNDLE.allow_push(self, target)
+            )
+
+        previous = None
+        started = False
+        sent = None
+
+        def claim(old):
+            nonlocal previous
+            if isinstance(old, dict) and old.get("last") != day and eligible(self.groups.get(umo)):
+                previous = old
+                return {**old, "last": day}
+            return old
+
+        def release(old):
+            if not isinstance(old, dict) or old.get("last") != day:
+                return old
+            # 仅还原本次认领的日期，保留并发修改的其他群设置。
+            restored = dict(old)
+            if "last" in previous:
+                restored["last"] = previous["last"]
+            else:
+                restored.pop("last", None)
+            return restored
+
+        async def send_if_current():
+            nonlocal started
+            current = self.groups.get(umo)
+            if not eligible(current) or current["digest"].get("last") != day:
+                return False
+            started = True
+            return await self.context.send_message(target, chain)
+
+        try:
+            await self.groups.edit_option(umo, "digest", claim)
+            if previous is None:
+                return
+            try:
+                sent = await asyncio.wait_for(send_if_current(), timeout=12)
+            except Exception as exc:  # noqa: BLE001 - 回执不确定时保留当日标记
+                logger.warning("早报发送结果未确认：%s", type(exc).__name__)
+        finally:
+            # 关停可能恰好取消正在落盘的任务。未交给适配器的早报不能标成已发送。
+            if previous is not None and (not started or sent is False):
+                await self.groups.edit_option(umo, "digest", release)
 
     async def _build_digest_card(self, platform: str, day: str, now: float, render_mode: str):
         keys = ("sortie", "archon", "nightwave", "trader", "deals", "events")
@@ -3236,6 +2839,8 @@ class WarframeSDJK(
         其余平台/解析不到一律回落纯文本（不得因 @ 不支持而丢推送）；
         不做 @全体（at_targets 已剔除 `all`）。
         """
+        if not BUNDLE.allow_push(self, umo):
+            return False
         bridge = getattr(self, "_messaging", None)
         if bridge is not None and await bridge.send_proactive(umo, text):
             return

@@ -1,4 +1,4 @@
-"""60 个真实指令的离线三语巡检，使用 AstrBot 输出入口和已验证字体。"""
+"""66 个真实指令的离线三语巡检，使用 AstrBot 输出入口和已验证字体。"""
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ from asset_pack_cases import (
     json_out,
     offline,
 )
+from edition import MODERN, PROFILE, detailed_renderer, enable_fixture_push
 from test_message_output import Event, Image, Plain, new_plugin, plugin
 from test_riven_rating import _build_reply, _live_catalog_weapon, _matrix_reply
 
@@ -244,7 +245,7 @@ PHASE_1B_1 = tuple(route for route in CASES if route not in PHASE_1B_2)
 BASELINE_EXPECTATIONS = {
     "help": ("image", "时效 / 周报", "timers"),
     "status": ("image", "· 蹲订阅　1 条", "· Subscriptions　1"),
-    "cetus": ("image", "白天　剩余 27分钟", "Day　27m left"),
+    "cetus": ("image", "白天　剩余 27分42秒", "Day　27m left"),
     "timers": (
         "image",
         "夜灵平野　白天　剩余 27分钟",
@@ -272,7 +273,7 @@ BASELINE_EXPECTATIONS = {
         "www.warframe.com/news/devstream-197-overview",
         "www.warframe.com/news/devstream-197-overview",
     ),
-    "synthtargets": ("image", "Ancient Disruptor", "Ancient Disruptor"),
+    "synthtargets": ("image", "远古干扰者", "Ancient Disruptor"),
     "construction": ("image", "Grineer　90%", "Grineer　90%"),
     "voidstorms": (
         "image",
@@ -288,7 +289,7 @@ BASELINE_EXPECTATIONS = {
         "Initiate III Console Pack　长期在售",
         "Initiate III Console Pack　Long-running",
     ),
-    "incarnon": ("image", "野猪（Boar / Prime）", "Boar (Boar / Prime)"),
+    "incarnon": ("image", "野猪　含 Prime", "Boar (Boar / Prime)"),
     "tenet": ("image", "31.5%", "31.5%"),
     "coda": ("image", "38.5%", "38.5%"),
     "acrichis": ("image", "Arcane Reaper　20 苦栓", "Arcane Reaper　20 Pathos Clamps"),
@@ -629,6 +630,7 @@ class AuditHost(plugin.WarframeSDJK):
             "damage_engine_url": AUDIT_ENGINE_URL,
             "disabled_commands": [],
         }
+        enable_fixture_push(self)
         self.damage_engine = damage_engine.EngineService(root)
         self.data_dir = root
         self.page_size = 15
@@ -806,7 +808,7 @@ class AuditHost(plugin.WarframeSDJK):
         )
 
 
-class AuditRenderer(render.ImageRenderer):
+class AuditRenderer(detailed_renderer(render.ImageRenderer)):
     def __init__(self, directory: Path, required: bool):
         super().__init__(directory)
         if required:
@@ -932,6 +934,12 @@ class AuditRenderer(render.ImageRenderer):
                     "y": y / render.SS,
                     "x": x / render.SS,
                     "columns": row["table_columns"],
+                    "numeric_widths": [
+                        render._inline_width(draw, font, lines[0]) / render.SS
+                        if i in row.get("right_align", ()) and lines
+                        else None
+                        for i, lines in enumerate(row["table_lines"])
+                    ],
                     "lines": row["table_lines"],
                     "drawn": trace["texts"][start:],
                     "band": row.get("table_band"),
@@ -983,12 +991,18 @@ class AuditRenderer(render.ImageRenderer):
             "fissure_grid": self._fissure_grid_mode,
         }
         # 眉标按单字绘制和加字距，单独验证开头同一基线上的绘制调用。
-        calls = trace["texts"][: len(kicker)]
+        visible = kicker
+        if MODERN:
+            from presentation.card_render.labels import category
+
+            visible = category(kicker)
+        calls = trace["texts"][: len(visible)]
         if (
-            "".join(call["value"] for call in calls) == kicker
+            "".join(call["value"] for call in calls) == visible
             and len({call["xy"][1] for call in calls}) == 1
             and all(call["color"] == accent for call in calls)
         ):
+            trace["visible_kicker"] = visible
             trace["kicker"] = kicker
         with render.Image.open(path) as image:
             trace["size"] = width, height = image.size
@@ -1046,7 +1060,13 @@ def validate_page(trace, lang, route):
             right = left + span
             starts = [call for call in row["drawn"] if left - 1 <= call["xy"][0] < right]
             if starts:
-                assert abs(starts[0]["xy"][0] - left) <= 1 or columns[i][2] == "chip", starts[0]
+                advance = row["numeric_widths"][i]
+                if advance is not None:
+                    assert columns[i][2] in ("value", "ducats"), columns[i]
+                    expected = max(left, right - 2 - advance)
+                    assert abs(starts[0]["xy"][0] - expected) <= 1, (starts[0], expected)
+                else:
+                    assert abs(starts[0]["xy"][0] - left) <= 1 or columns[i][2] == "chip", starts[0]
             for call in starts:
                 assert call["bbox"][2] <= right + 1, (row["cells"], call, right)
             for part in row["lines"][i]:
@@ -1389,7 +1409,10 @@ BASELINE_FIELDS = {
         r"(-w) plain text \| (-t) force image \| (-1) first page \| (-r) whisper text",
     ),
     "status": (r"蹲订阅 (\d+) 条", r"Subscriptions (\d+)"),
-    "cetus": (r"夜灵平野 白天 剩余 (\d+)分钟", r"Plains of Eidolon Day (\d+)m left"),
+    "cetus": (
+        r"夜灵平野 白天 剩余 (\d+)分(\d+)秒",
+        r"Plains of Eidolon Day (\d+)m left \(\1m (\d+)s\)",
+    ),
     "timers": (
         r"夜灵平野 (?:白天|夜晚) 剩余 (\d+)分钟",
         r"Plains of Eidolon (?:Day|Night) (\d+)m left",
@@ -1516,6 +1539,10 @@ def verify_rendered_baseline(row, fact=None):
         fact = i18n.L("适用 步枪", "Applies to Rifle")
     elif route == "dun":
         fact = i18n.L("[钢铁] 生存", "[Steel Path] + Survival")
+        if MODERN:
+            # 虚空用切角框取代方括号。文字和实际边框都必须存在。
+            fact = fact.replace("[", "").replace("]", "")
+            assert any(item["outline"] == render.RED for item in row["pages"][0]["chips"])
     assert_rendered_fact(row, fact, page=0)
     if route == "scan":
         assert_rendered_fact(row, "84.0", page=1)
@@ -1786,7 +1813,11 @@ def fissure_business(row):
         if route in ("fissures", "openrelic"):
             assert faction == formatters._fissure_faction(f), data
         expiry = f["expiry"]
-        assert data["timer"] == formatters._left(formatters.countdown(expiry)), data
+        duration = formatters.countdown(expiry)
+        expected_time = (
+            duration if route in ("fissures", "openrelic") else formatters._left(duration)
+        )
+        assert data["timer"] == expected_time, data
         marks = []
         for key, zh, en in (
             ("steel", "钢铁", "Steel Path"),
@@ -3236,7 +3267,7 @@ def tc_field_findings(row, frozen_terms, shared_terms, *, reviewed=None):
         (f"draw[{p}][{i}]", call["value"])
         for p, page in enumerate(row["pages"])
         for i, call in enumerate(page["texts"])
-        if i >= len(page.get("kicker", ""))
+        if i >= len(page.get("visible_kicker", ""))
     ]
     for i, line in enumerate(row["lines"]):
         if line.startswith("§RANGES"):
@@ -3253,6 +3284,19 @@ def tc_field_findings(row, frozen_terms, shared_terms, *, reviewed=None):
         if value.startswith(("§CHART", "§RANGES", "⟦tents⟧")):
             continue  # 绘制和纯文字字段单独检查展开的内容。
         excluded = [(m.start(), m.end()) for m in _TC_LITERAL_IDENTIFIERS.finditer(value)]
+        # 只认可安装清单中的完整水印与标题前缀。正文中的英文仍须逐字检查。
+        if field.startswith("draw[") and value == f"{render.CARD_BRAND} {render.WATERMARK_VERSION}":
+            excluded.append((0, len(render.CARD_BRAND)))
+        if row["route"] in {"help", "status"}:
+            brand = PROFILE.get("display_names", {}).get("tc", PROFILE["brand"])
+            if (
+                value == row["title"]
+                and value.startswith(brand + " ")
+                and (field == "title" or field.startswith("draw["))
+            ):
+                excluded.append((0, len(brand)))
+            if field.startswith("plain[") and value.startswith(f"【{brand} "):
+                excluded.append((1, len(brand) + 1))
         # 仅豁免精确匹配的时区后缀，正文和其余英文仍按原规则检查。
         if (
             zone_footer
@@ -3604,7 +3648,8 @@ def verify_player_tc(row, *, absent):
             for call in page["texts"]
         }
         for word, color in colors.get(route, {}).items():
-            assert (word, color) in painted, (route, "TC semantic color", word, color)
+            label = word[1:-1] if MODERN and word.startswith("[") and word.endswith("]") else word
+            assert (label, color) in painted, (route, "TC semantic color", label, color)
     if route == "cetus":
         for fact in ("27 分鐘（27m 42s）", "不到 1 分鐘（58s）", "Fass（白晝）"):
             assert fact in joined, (route, fact, joined)
@@ -3770,6 +3815,12 @@ async def audit_player_matrix(args, root, *, forced=False):
         output = output / "tc-for-all"
     if output:
         output.mkdir(parents=True, exist_ok=True)
+    rows = await collect_player_cases(args, root, routes, output, forced=forced)
+    return check_player_matrix(args, routes, output, *rows, forced=forced)
+
+
+async def collect_player_cases(args, root, routes, output, *, forced=False):
+    """按原始入口收集用例。独立语言进程生成的数据仍要汇总后做跨语言对拍。"""
     report, failures, examples = [], [], []
     frozen_terms = None
     reviewed = None
@@ -3955,6 +4006,10 @@ async def audit_player_matrix(args, root, *, forced=False):
                 await host.asset_packs.close()
                 await host.client._http.aclose()
             await manager.close()
+    return report, failures, examples
+
+
+def check_player_matrix(args, routes, output, report, failures, examples, *, forced=False):
     main_rows = [row for row in report if row["case"] == "main"]
     numeric_parity = verify_shared_route_numbers(main_rows, routes, failures)
     if {"zh", "tc"} <= set(args.locales.split(",")) and args.tc_font_mode == "verified":
@@ -4775,6 +4830,11 @@ async def probe_timezone_labels():
             if "/" in zone:
                 body = check({**row, "lines": [zone]})
                 assert any(x["kind"] == "english_ui" for x in body), body
+    watermark = f"{render.CARD_BRAND} {render.WATERMARK_VERSION}"
+    invalid = check({**row, "lines": [watermark + " leaked"]})
+    assert any(item["kind"] == "english_ui" for item in invalid), invalid
+    extra = check({**row, "pages": [{"texts": [{"value": watermark + " leaked"}]}]})
+    assert any(item["kind"] == "english_ui" for item in extra), extra
     return "wrong timezone, unrelated English and misplaced zone rejected"
 
 
@@ -5025,6 +5085,8 @@ def inventory_callsites(path, *, scope=None):
     from collections import defaultdict, deque
     import subprocess
 
+    from audit_domains import RENDER_DOMAINS, scanned, unit
+
     phase2_routes = set(CASES) - set(PHASE_1B_1)
     phase2_modules = {
         "damage_calc",
@@ -5040,6 +5102,11 @@ def inventory_callsites(path, *, scope=None):
         "vision",
     }
     file_groups = {
+        "natahgasa": ("natahgasa",),
+        "plan_cards": ("today",),
+        "plan_sources": ("today",),
+        "rotation_snapshots": ("tenet", "coda", "acrichis", "natahgasa"),
+        "weekly_shops": ("acrichis", "natahgasa"),
         "daily": (
             "cetus",
             "timers",
@@ -5118,6 +5185,12 @@ def inventory_callsites(path, *, scope=None):
         "wiki_intro": ("wiki",),
     }
     public_modules = {
+        "card_document",
+        "card_fonts",
+        "card_text",
+        "fissure_snapshot",
+        "loadout_session",
+        "studio_compare",
         "engine_scope",
         "push",
         "messaging",
@@ -5132,6 +5205,7 @@ def inventory_callsites(path, *, scope=None):
         "studio_research",
         "studio_rivens",
         "tau_terms",
+        "panel_status",
         "webpanel",
         "display_time",
         "ui_messages",
@@ -5174,6 +5248,8 @@ def inventory_callsites(path, *, scope=None):
         "base": "Reply / err_card：查询处理器和 on_message",
         "calculators": "_h_valence 和轮换卡片",
         "data_registry": "数据面板和 scripts/run_checks.py health",
+        "diagnostics": "远征运维摘要",
+        "feeds": "远征按需市场行情及裂隙查询",
         "de_worldstate": "WarframeClient.worldstate、各路由格式器和 PushDaemon",
         "display_time": "查询卡片和 PushDaemon 的时区格式选项",
         "formatters": "core.commands 下的查询处理器和 PushDaemon",
@@ -5190,6 +5266,7 @@ def inventory_callsites(path, *, scope=None):
         "riven": "RivenCommands 的市场和深度计算路由",
         "store": "GroupStore、SubscriptionStore、管理指令和 PushDaemon",
         "ui_messages": "ui、format_ui 和语言资产构建器",
+        "panel_status": "本地面板的数据来源、有效期和只读健康检查",
         "webpanel": "本地面板和页面预览入口",
         "wiki_misc": "WikiMiscCommands 的资料、融合和伤害查询",
     }
@@ -5203,8 +5280,8 @@ def inventory_callsites(path, *, scope=None):
             "vision_compare",
         }
     )
-    files = sorted([ROOT / "main.py", *(ROOT / "core").rglob("*.py")])
-    modules = {str(path.relative_to(ROOT)): ast.parse(path.read_bytes()) for path in files}
+    files = scanned(ROOT)
+    modules = {path.relative_to(ROOT).as_posix(): ast.parse(path.read_bytes()) for path in files}
     definitions = {}
     by_name = defaultdict(set)
     for file, tree in modules.items():
@@ -5251,13 +5328,66 @@ def inventory_callsites(path, *, scope=None):
 
     # 逐表达式绑定调用方，函数内新增的文案仍会进入待复核清单。
     reviewed_consumers = {
+        ("plan_cards", "reply", "literal_fstring"): (
+            "限时计划标题、分钟合计和复制步骤，均按简英繁三项完整传给 localized",
+            {
+                "f'{n} 分钟作战计划'": 1,
+                "f'{n}-minute mission plan'": 1,
+                "f'{n} 分鐘作戰計畫'": 1,
+                "f'预计 {used} 分钟 · 余 {left} 分钟'": 1,
+                "f'Est. {used} min · {left} min free'": 1,
+                "f'預計 {used} 分鐘 · 餘 {left} 分鐘'": 1,
+                "f'第 {i} 步'": 2,
+                "f'Step {i}'": 1,
+            },
+        ),
+        ("plan_sources", "_linked", "literal_fstring"): (
+            "该行的遗物与节点先按玩家语言取名，后按三语模板排列",
+            {
+                "f'若有{name}，可在 {node} 开启'": 1,
+                "f'Open {name} at {node} if owned'": 1,
+                "f'若有{name}，可於 {node} 開啟'": 1,
+            },
+        ),
+        ("plan_sources", "_targets", "literal_fstring"): (
+            "缺件计数附到三语计划说明，缺件大于零时才显示",
+            {
+                "f'你关注的目标还缺 {missing} 件，先查遗物来源'": 1,
+                "f'{missing} missing on your watchlist. Check relic sources first'": 1,
+                "f'關注目標還缺 {missing} 件，先查遺物來源'": 1,
+            },
+        ),
+        ("api_client", "_community_cache_key", "literal_fstring"): (
+            "社区 HTTP 缓存内部键，包含可选的来源代次和文件名，不进入消息",
+            {"f'community:{generation}:{name}'": 1, "f'community:{name}'": 1},
+        ),
         ("api_client", "_match_wm_display_name", "literal_fstring"): (
             "将 DE 英文名称映射到 WM 套装精确查找键",
             {"f'{english} Set'": 1},
         ),
-        ("fissure_view", "handle", "language_comparison"): (
+        ("natahgasa", "parse_natahgasa_wares", "literal_fstring"): (
+            "英文货单的第二种及后续材料模板参数名，仅用于解析",
+            {"f'currency{idx}'": 1, "f'cost{idx}'": 1},
+        ),
+        ("natahgasa", "correction_conflict.groups", "upstream_name_fallback"): (
+            "按上游名比较已知商品的价格列数，不进入卡片",
+            {"row.get('en') or row['name']": 1},
+        ),
+        ("weekly_shops", "natahgasa_document", "upstream_name_fallback"): (
+            "快照中保存商品与材料的英文查表键，展示时由 fmt_natahgasa_week 选择语言",
+            {"it.get('en') or ''": 1, "c.get('en') or ''": 1},
+        ),
+        ("natahgasa", "wares_values.name", "upstream_name_fallback"): (
+            "内部比较同一期货单，按上游名排序，不用于显示",
+            {"row.get('en') or row['name']": 1},
+        ),
+        ("host/fissure_view", "handle", "language_comparison"): (
             "历史卡动作绑定快照语言，原语言不可用时拒绝操作",
             {"locales.normalize(data['lang']) != data['lang']": 1},
+        ),
+        ("asset_packs", "_pack_status", "literal_fstring"): (
+            "面板按清单匹配的 ZIP 文件名，固定格式供离线导入校验前选择资源",
+            {"f'{desc.pack_id}-{desc.version}.zip'": 1},
         ),
         ("asset_packs", "_locale_display", "language_comparison"): (
             "面板语言元数据的资产清单字段校验",
@@ -5293,20 +5423,24 @@ def inventory_callsites(path, *, scope=None):
                 "f'无法识别元素：{a_elem}/{b_elem}（支持 {known}）'": 1,
             },
         ),
-        ("commands/riven", "_finish_riven_analysis", "literal_fstring"): (
-            "kitgun_mode_class、family_members 使用库内身份；wr 拼接只作为按钮回放指令",
-            {
-                "f\"wr {query_name} {' '.join(words)}\"": 1,
-                "f'g'": 1,
-            },
+        ("commands/riven", "_review_riven_lines", "literal_fstring"): (
+            "提示中的数值格式符",
+            {"f'g'": 1},
         ),
-        ("commands/riven", "_finish_riven_analysis", "upstream_name_fallback"): (
-            "kitgun_mode_class、family_members 使用库内身份；wr 拼接只作为按钮回放指令",
+        ("commands/riven", "_riven_analysis_actions", "literal_fstring"): (
+            "wr 按钮回放指令",
+            {"f\"wr {query_name} {' '.join(words)}\"": 1},
+        ),
+        ("commands/riven", "_resolve_riven_weapon", "upstream_name_fallback"): (
+            "kitgun_mode_class 的本地身份，与显示文案分离",
             {
                 "_c.get('en') or _c.get('zh') or ''": 1,
-                "weapon.get('en') or ''": 1,
                 "weapon.get('en') or weapon.get('zh') or ''": 1,
             },
+        ),
+        ("commands/riven", "_riven_splice_details", "upstream_name_fallback"): (
+            "family_members 按库内英文身份查找",
+            {"weapon.get('en') or ''": 1},
         ),
         ("commands/riven", "_h_disposition._row", "literal_fstring"): (
             "倾向家族表的已本地化武器名与数值列",
@@ -5921,7 +6055,7 @@ def inventory_callsites(path, *, scope=None):
         ("main", "", "literal_fstring"): (
             "AstrBot @register 的插件宿主描述字段",
             {
-                "f'{BRAND}：世界状态 / 市场查价 / 蹲点推送'": 1,
+                "f'{BRAND} · 世界状态、市场行情、遗物规划与配装工具'": 1,
             },
         ),
         ("main", "_run_admin_command", "literal_fstring"): (
@@ -6151,6 +6285,7 @@ def inventory_callsites(path, *, scope=None):
     class Visitor(ast.NodeVisitor):
         def __init__(self, file, tree=None):
             self.file = file
+            self.unit = unit(file)
             self.stack = []
             self.parents = []
             self.rows = []
@@ -6401,7 +6536,7 @@ def inventory_callsites(path, *, scope=None):
                 }:
                     return caller + " 国际化键、官方资源键或模板参数"
             review_key = (
-                self.file.removeprefix("core/").removesuffix(".py"),
+                self.unit.removeprefix("core/").removesuffix(".py"),
                 ".".join(self.stack),
                 kind,
             )
@@ -6412,19 +6547,26 @@ def inventory_callsites(path, *, scope=None):
                     self.reviewed_uses[usage] += 1
                     if self.reviewed_uses[usage] <= limit:
                         return reason
-            if self.file == "core/engine_scope.py" and kind == "locale_subscript":
+            if (
+                self.unit == "core/studio_compare.py"
+                and kind == "literal_fstring"
+                and ".".join(self.stack) in {"compare.describe", "compare.describe_bonus"}
+            ):
+                return "配卡对比只拼接已翻译的目录名、百分数及层数；见 test_loadout_studio"
+            if self.unit == "core/engine_scope.py" and kind == "locale_subscript":
                 return "engine_scope.cast_notice 三语能力提示映射"
             if phase != "1b-1":
                 return None
             func = self.stack[0] if self.stack else ""
             if kind in {"language_comparison", "locale_subscript", "is_en"}:
-                if self.file in {
+                if self.unit in {
                     "core/i18n.py",
                     "core/game_terms.py",
                     "core/ui_messages.py",
-                    "core/webpanel.py",
+                    "host/webpanel.py",
                     "core/wiki_intro.py",
-                    "core/render.py",
+                    *RENDER_DOMAINS,
+                    "core/card_document.py",
                     "core/parser.py",
                     "core/drops.py",
                     "core/search.py",
@@ -6454,6 +6596,7 @@ def inventory_callsites(path, *, scope=None):
                     "core/riven_modes.py",
                     "core/studio_arcanes.py",
                     "core/studio_builds.py",
+                    "core/studio_compare.py",
                     "core/studio_catalog.py",
                     "core/studio_entries.py",
                     "core/studio_formation.py",
@@ -6463,49 +6606,57 @@ def inventory_callsites(path, *, scope=None):
                     "core/tents.py",
                     "core/today.py",
                 }:
-                    return f"{self.file} 基础设施或非 TC 路径语言控制表达式"
-                if self.file == "core/api_client.py":
+                    return f"{self.unit} 基础设施或非 TC 路径语言控制表达式"
+                if self.unit == "core/api_client.py":
                     return "WarframeClient 语言选择或非 TC 错误/上游分派（TC 已由 uses_tc_pack 先行分支）"
-                if self.file in {
+                if self.unit in {
                     "core/de_worldstate.py",
                     "core/formatters.py",
                     "core/push.py",
                     "main.py",
-                } or self.file.startswith("core/commands/"):
-                    return f"{self.file}:{func} 1B-1 已审语言分派控制（TC 走 uses_tc_pack/ui 分支）"
+                } or self.unit.startswith("core/commands/"):
+                    return f"{self.unit}:{func} 1B-1 已审语言分派控制（TC 走 uses_tc_pack/ui 分支）"
                 return None
             if kind == "upstream_name_fallback":
-                if self.file == "core/api_client.py":
+                if self.unit == "core/api_client.py":
                     return "WarframeClient 上游表构建、模糊匹配索引与内部名称规范化"
-                if self.file == "core/commands/market.py":
+                if self.unit == "core/commands/market.py":
                     return "市场查表键、英文私聊指令或已由 tc_wm_display 覆盖的回落名"
-                if self.file == "core/commands/riven.py" and func == "_h_xh":
+                if self.unit == "core/commands/riven.py" and func == "_h_xh":
                     return "玄骸挂单密语英文武器名回退"
-                if self.file == "core/commands/rotations.py":
+                if self.unit == "core/commands/rotations.py":
                     return "轮换条目键提取，最终展示经 official_item_display 走官方多语"
-                if self.file == "core/commands/wiki_misc.py":
+                if self.unit == "core/commands/wiki_misc.py":
                     return "Wiki 查表与链接构造键，展示标题经 _wiki_localize 处理"
-                if self.file == "core/formatters.py" and func in {
+                if self.unit == "core/formatters.py" and func in {
                     "_item_name",
+                    "rotation_item_name",
                     "fmt_acrichis",
                     "fmt_natahgasa_week",
                 }:
                     return (
                         "物品官方键查找，展示经 language_term 或 official_item_display 走官方多语"
                     )
-                if self.file == "core/search.py":
+                if self.unit == "core/search.py":
                     return "灰机 Wiki 页面标题查表键"
-                if self.file == "core/wiki_intro.py":
+                if self.unit == "core/wiki_intro.py":
                     return "wiki_intro 仅限 zh/en 路径（TC 由 card_for 与 wiki_misc 守卫隔离）"
                 return None
             if kind == "literal_fstring":
                 if self._is_non_prose_fstring(node):
                     return "纯数值、单位、标点或富文本标记拼接，无自然语言文案"
-                if self._is_protocol_or_key_fstring(node, self.file):
+                if self._is_protocol_or_key_fstring(node, self.unit):
                     return "URL、资源键、缓存键、事件去重键或协议标识"
-                if self.file == "core/webpanel.py":
+                if self.unit == "core/expedition/feeds.py" and func == "read":
+                    return "远征只读市场 API 路径，不出现在卡片中"
+                if self.unit == "core/expedition/diagnostics.py" and func in {
+                    "host_checks",
+                    "report",
+                }:
+                    return "远征控制台健康摘要，只含版本与统计量，不用于聊天卡片"
+                if self.unit in {"host/webpanel.py", "host/panel_status.py"}:
                     return "本地管理面板后端路由与管理状态描述，面板 UI 多语另由 panel.json 与 Chrome 验收"
-                if self.file in {
+                if self.unit in {
                     "core/data_registry.py",
                     "core/market_contacts.py",
                     "core/riven_listings.py",
@@ -6528,6 +6679,7 @@ def inventory_callsites(path, *, scope=None):
                     "core/progenitor_replay.py",
                     "core/studio_arcanes.py",
                     "core/studio_builds.py",
+                    "core/studio_compare.py",
                     "core/studio_catalog.py",
                     "core/studio_entries.py",
                     "core/studio_formation.py",
@@ -6537,12 +6689,19 @@ def inventory_callsites(path, *, scope=None):
                     "core/expedition/chat.py",
                     "core/expedition/language.py",
                 }:
-                    return f"{self.file} 命令行诊断、网络代理、多语玩家工具/挂单/走势文案或双语术语映射表"
-                if self.file == "core/wiki_intro.py":
+                    return f"{self.unit} 命令行诊断、网络代理、多语玩家工具/挂单/走势文案或双语术语映射表"
+                if self.unit == "core/wiki_intro.py":
                     return "wiki_intro 仅限 zh/en 内部辅助（TC 入口已由 uses_tc_pack 守卫隔离）"
-                if self.file == "core/render.py" and func in {"", "_card_slug"}:
+                if self.unit in RENDER_DOMAINS and func in {"", "_card_slug"}:
                     return "ImageRenderer 品牌水印常量"
-                if self.file == "core/api_client.py" and func in {
+                if self.unit == "core/rotation_snapshots.py" and func in {
+                    "_weekly_window_ok",
+                    "community_acrithis_ok",
+                    "community_natahgasa_ok",
+                    "natahgasa_items_ok",
+                }:
+                    return "轮换输入校验诊断，不作为玩家可见字段"
+                if self.unit == "core/api_client.py" and func in {
                     "_public_error_text_en",
                     "_weekly_window_ok",
                     "community_static_ok",
@@ -6561,7 +6720,7 @@ def inventory_callsites(path, *, scope=None):
                     "_refresh_valence_locked",
                 }:
                     return f"core/api_client.py:{func} 上游探测/英文专用错误或内部校验文本"
-                if self.file == "core/formatters.py" and func in {
+                if self.unit == "core/formatters.py" and func in {
                     "",
                     "_dur_en",
                     "_listing_summary",
@@ -6575,20 +6734,20 @@ def inventory_callsites(path, *, scope=None):
                     "relic_en_key",
                 }:
                     return f"core/formatters.py:{func} 非 TC 英文辅助、三语分支、遗留常量或已封装计时参数"
-                if self.file == "core/drops.py" and func in {"place_en", "relic_reward_lookup"}:
+                if self.unit == "core/drops.py" and func in {"place_en", "relic_reward_lookup"}:
                     return "drops 英文查询别名构造"
-                if self.file == "core/parser.py" and func in {"parse_wm", "describe"}:
+                if self.unit == "core/parser.py" and func in {"parse_wm", "describe"}:
                     return "parser 内部指令词形或 TimeWindow 非 TC 时段格式"
-                if self.file == "core/de_worldstate.py" and func in {"", "_solaris_supplement_job"}:
+                if self.unit == "core/de_worldstate.py" and func in {"", "_solaris_supplement_job"}:
                     return "de_worldstate 英文专用补档或内部映射常量"
-                if self.file == "core/commands/market.py" and func in {
+                if self.unit == "core/commands/market.py" and func in {
                     "_h_wm",
                     "_h_wr",
                     "_h_rm",
                     "_wr_veiled",
                 }:
                     return "市场游戏内 /w 私聊英文模板"
-                if self.file == "core/commands/wiki_misc.py" and func in {
+                if self.unit == "core/commands/wiki_misc.py" and func in {
                     "_wiki_reply",
                     "_wiki_local_reply",
                     "_en_wiki_url",
@@ -6597,28 +6756,28 @@ def inventory_callsites(path, *, scope=None):
                     return (
                         "Wiki 链接构造、内部词条键或仅 zh/en 回复模板（TC 走 _wiki_official_reply）"
                     )
-                if self.file == "core/commands/arbitration.py" and func in {
+                if self.unit == "core/commands/arbitration.py" and func in {
                     "_arb_en_node",
                     "_arb_clock",
                 }:
                     return "仲裁时间与节点格式拼接"
-                if self.file == "core/commands/dun.py" and func in {"_h_dun"}:
+                if self.unit == "core/commands/dun.py" and func in {"_h_dun"}:
                     return "订阅非 TC 兼容文案"
-                if self.file == "core/commands/relic.py" and func in {
+                if self.unit == "core/commands/relic.py" and func in {
                     "_h_relic",
                     "_h_parts",
                     "_norm_relic",
                     "_farm_plan",
                 }:
                     return "遗物查询内部标识拼接"
-                if self.file == "core/commands/riven.py" and func in {
+                if self.unit == "core/commands/riven.py" and func in {
                     "_lich_slug_by_riven",
                     "_h_xh",
                 }:
                     return "玄骸武器内部 slug 构造与三语挂单标题"
-                if self.file == "core/commands/rotations.py" and func in {"_rotation_lines"}:
+                if self.unit == "core/commands/rotations.py" and func in {"_rotation_lines"}:
                     return "轮换变体英文实体名组装（再交由 official_item_display 查官方繁中）"
-                if self.file == "main.py" and func in {
+                if self.unit == "main.py" and func in {
                     "_boot_warm",
                     "_reconcile_boot_recovery",
                     "_dispatch",
@@ -6686,7 +6845,7 @@ def inventory_callsites(path, *, scope=None):
         def add(self, node, kind, reference=None):
             name = ".".join(self.stack)
             function = self.stack[0] if self.stack else ""
-            stem = Path(self.file).stem
+            stem = Path(self.unit).stem
             route = registered.get(function)
             routes = [route] if route else sorted(origins[self.file, function])
             if not routes:
@@ -6725,7 +6884,7 @@ def inventory_callsites(path, *, scope=None):
                 )
             ):
                 phase, reason = "1b-1", "公共消息、管理、推送或早报出口"
-            if not phase and self.file == "main.py":
+            if not phase and self.unit == "main.py":
                 phase, reason = "1b-1", "插件注册、会话管理、消息发送与运行期维护"
             if not phase and (stem, function) == ("vision_prompt_presets", "preset_prompt"):
                 phase, reason = "1b-2", "preset_detail 的面板方案与任务标识校验"
@@ -6802,7 +6961,7 @@ def inventory_callsites(path, *, scope=None):
                     else None
                 )
                 self.add(node, kind, reference)
-            if kind in {"text", "textbbox"} and self.file == "core/render.py":
+            if kind in {"text", "textbbox"} and self.unit in RENDER_DOMAINS:
                 self.add(node, "render_text")
             self.generic_visit(node)
 
@@ -6846,7 +7005,7 @@ def inventory_callsites(path, *, scope=None):
     unmatched_baseline = []
     baseline = "050a312fd0e62ac83b87407883c7da169e147f02"
     for source in files:
-        file = str(source.relative_to(ROOT))
+        file = source.relative_to(ROOT).as_posix()
         visitor = Visitor(file, modules[file])
         visitor.visit(modules[file])
         before = subprocess.run(
@@ -6990,13 +7149,14 @@ def main():
         with (
             offline(),
             patch.object(damage_engine, "portable_response", audit_engine_response),
-            deterministic_ids(),
+            deterministic_ids() as fixture_rng,
             patch.object(render._Fonts, "SYSTEM", []),
             patch.object(paths, "_RUN", root),
             patch.object(clock, "datetime", FrozenDateTime),
-            patch.object(formatters, "datetime", FrozenDateTime),
+            patch.object(formatters.display_time, "utc_now", return_value=NOW),
             patch.object(time, "time", return_value=STAMP),
         ):
+            args.fixture_rng = fixture_rng
             if args.baseline_probes:
                 runner = audit_baseline_probes
             elif args.negative_probes:

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """玩家工具与遗物远征规划指令域（掉落/MOD检索、远征、清单、今日、缺件、精通）。
 
-全部复用主插件奥罗金原版卡片渲染器（core/render.py），不引入任何额外视觉皮肤。
+以文字、卡片语义和后续动作描述结果，由宿主选择显示方式。
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from ..expedition.chat import parse_chat, percent
 from ..expedition.language import Language, english_part
 from ..expedition.planner import plan as exp_plan
 from ..player_tools import PlayerTools
-from ..render import CardPage, CardSemantics
+from ..card_document import CardPage, CardSemantics
 from . import directory
 from .base import Reply, err_card
 
@@ -37,7 +37,7 @@ def _expedition_catalog() -> Catalog:
 def _expedition_reply(
     catalog: Catalog, opts, result: dict, extra: dict, lang: Language, platform: str
 ) -> Reply:
-    """把远征规划结果渲染为标准奥罗金卡片（◆ 标题 + 全角表格 + ※ 注脚）。"""
+    """按查询结果组织远征摘要、表格与注脚。"""
     it = catalog.items[opts.target]
     target_title = lang.target(it)
     if lang.code == "tc":
@@ -211,7 +211,19 @@ class PlayerCommands:
         client = getattr(self, "client", None)
         if client is None:
             return extra
-        blocked = directory.disabled_for(self, event) if event is not None else set()
+        blocked = set(directory.disabled_for(self, event)) if event is not None else set()
+        config = getattr(self, "cfg", {})
+        if config.get("enable_fissures", True) is not True:
+            blocked.add("fissures")
+            if "裂隙" in flags:
+                extra["world"] = lang(
+                    "按需查裂隙未开启", "Fissure lookup is disabled", "未啟用裂縫查詢"
+                )
+        if config.get("enable_prices", True) is not True:
+            blocked.add("wm")
+            if "查价" in flags:
+                extra["market"] = lang("按需查价未开启", "Price lookup is disabled", "未啟用查價")
+
         it = catalog.items[opts.target]
         if "裂隙" in flags and "fissures" not in blocked:
             tier_zh = step["relic"][:2]

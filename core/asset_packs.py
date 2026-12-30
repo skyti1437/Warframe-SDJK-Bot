@@ -56,7 +56,12 @@ URL_SEGMENT = re.compile(r"[A-Za-z0-9_~-][A-Za-z0-9._~-]*")
 HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 FONT_MAGIC = {".otf": {b"OTTO"}, ".ttf": {b"\0\1\0\0", b"true"}, ".ttc": {b"ttcf"}}
 TEXT = {".txt", ".md"}
-SUFFIXES = {"font": FONT_MAGIC.keys() | TEXT, "wiki": {".json"} | TEXT, "locale": {".json"} | TEXT}
+SUFFIXES = {
+    "skin": {".png", ".json", ".md"},
+    "font": FONT_MAGIC.keys() | TEXT,
+    "wiki": {".json"} | TEXT,
+    "locale": {".json"} | TEXT,
+}
 REDIRECTS = {301, 302, 303, 307, 308}
 _DIR_FD_WRITES = (
     os.name == "posix"
@@ -287,12 +292,21 @@ def _descriptor(row: dict) -> Descriptor:
     _version(row["version"])
     _version(row["min_plugin_version"])
     base = row["base_fingerprints"]
-    if not isinstance(base, dict) or (kind != "font" and not base) or base.keys() - BASE_TABLES:
+    if (
+        not isinstance(base, dict)
+        or (kind not in ("font", "skin") and not base)
+        or base.keys() - BASE_TABLES
+    ):
         raise AssetPackError("invalid_manifest")
     urls = row["download_urls"]
     if not isinstance(urls, list) or not urls or not isinstance(urls[0], str):
         raise AssetPackError("invalid_manifest")
-    lead = OFFICIAL_BASE + "/"
+    if kind == "skin":
+        if not pack_id.startswith("skin-") or base:
+            raise AssetPackError("invalid_manifest")
+        lead = "https://github.com/skyti1437/Warframe-SDJK-Skins/releases/download/"
+    else:
+        lead = OFFICIAL_BASE + "/"
     frozen = urls[0].removeprefix(lead).split("/")
     if not urls[0].startswith(lead) or len(frozen) != 2 or not frozen[1].endswith(".zip"):
         raise AssetPackError("invalid_manifest")
@@ -1487,7 +1501,7 @@ class AssetPackManager:
         except Exception as exc:  # noqa: BLE001 - 后台任务使用脱敏错误，避免泄露签名 URL
             code = exc.code if isinstance(exc, AssetPackError) else "install_failed"
             if code == "install_failed":
-                logger.warning("[sdjk] 资产包安装异常：%s", type(exc).__name__)
+                logger.warning("资产包安装异常：%s", type(exc).__name__)
             attempts = self._failures.get(desc.target, (0, 0, ""))[0] + 1
             self._failures[desc.target] = (
                 attempts,
@@ -1789,6 +1803,10 @@ class AssetPackManager:
             "pack_id": desc.pack_id,
             "kind": desc.kind,
             "target_version": desc.version,
+            "target_filename": f"{desc.pack_id}-{desc.version}.zip",
+            "target_sha256": desc.archive_sha256,
+            "target_max_bytes": desc.archive_max_bytes,
+            "release_tag": desc.download_urls[0].split("/")[-2],
             "active_version": None,
             "installed_versions": [],
             "previous_version": None,

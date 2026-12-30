@@ -339,7 +339,8 @@ class RivenListings:
         }
 
     async def _fetch(self, code, weapon):
-        from .api_client import WarframeAPIError, read_limited_body, wm_retry_after_seconds
+        from .sources.errors import WarframeAPIError
+        from .sources.http import read_limited_body, wm_retry_after_seconds
 
         if self._lock.locked() or time.monotonic() < self._until:
             return Listings(state="cooldown")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import edition
 import json
 import os
 import sys
@@ -192,6 +193,51 @@ def body_parts(results):
     ]
 
 
+class PrivateReplies(unittest.IsolatedAsyncioTestCase):
+    async def test_render_fallback_keeps_user_reply_and_omits_titles_in_logs(self):
+        marker = "sample-private-title"
+        for outcome in ([None], [None, None], [None, "image"]):
+            obj, event = new_plugin(), Event()
+            obj._render_card = AsyncMock(side_effect=outcome)
+            reply = Reply(marker, ["body"])
+            if len(outcome) == 2:
+                reply = Reply(pages=[(marker, ["body"]), ("second", ["more"])])
+            with self.subTest(outcome=outcome), patch.object(plugin, "logger") as log:
+                results = [r async for r in obj._build_results(event, reply, parse("query -t"))]
+                self.assertEqual(obj._render_card.await_count, len(outcome))
+                self.assertIn(marker, " ".join(body_parts(results)))
+                self.assertTrue(log.warning.called)
+                self.assertNotIn(marker, repr(log.mock_calls))
+
+    async def test_wiki_and_disposition_keep_queries_out_of_logs(self):
+        from core.commands import riven, wiki_misc
+
+        marker = "sample-private-query"
+        with (
+            patch.object(wiki_misc, "logger") as log,
+            patch.object(wiki_misc, "_en_wiki_title", return_value=""),
+        ):
+            page, _ = wiki_misc._wiki_localize(marker, "", marker)
+            self.assertEqual(page, marker)
+            self.assertTrue(log.info.called)
+            self.assertNotIn(marker, repr(log.mock_calls))
+
+        weapon = {"zh": "模拟武器", "en": "Sample", "url_name": "sample", "disposition": 1}
+        client = types.SimpleNamespace(wm_riven_weapons=AsyncMock(return_value=[weapon]))
+        handler = types.SimpleNamespace(client=client)
+        with (
+            patch.object(riven, "logger") as log,
+            patch.object(riven.matching, "resolve_weapon_name", return_value=([weapon], "variant")),
+        ):
+            reply = await riven.RivenCommands._h_disposition(
+                handler, types.SimpleNamespace(content_str=marker), Event(), "pc"
+            )
+            self.assertIn(marker, reply.title)
+            self.assertTrue(log.info.called)
+            self.assertNotIn(marker, repr(log.mock_calls))
+            self.assertNotIn(weapon["zh"], repr(log.mock_calls))
+
+
 class NumericConfigTests(unittest.TestCase):
     def initialize(self, config, data_dir):
         """调用真实插件构造入口，仅替换宿主和有外部副作用的依赖。"""
@@ -329,6 +375,15 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                         )
                     ) as compare,
                 ):
+                    for version, name in [(999, "fissure-watch"), (1, "loadout-compare")]:
+                        event.action = types.SimpleNamespace(
+                            action_id=module.fissure_view.FILTER,
+                            source="view",
+                            view=types.SimpleNamespace(name=name, version=version),
+                        )
+                        with self.assertRaises(ValueError):
+                            [item async for item in obj.on_view_action(event)]
+                        fissure.assert_not_awaited()
                     for action_id in [
                         *module.fissure_view.VIEW_SPEC["actions"],
                         *module.loadout_compare.VIEW_SPEC["actions"],
@@ -336,7 +391,16 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                     ]:
                         fissure.reset_mock()
                         compare.reset_mock()
-                        event.action = types.SimpleNamespace(action_id=action_id)
+                        spec = (
+                            module.fissure_view.VIEW_SPEC
+                            if action_id in module.fissure_view.VIEW_SPEC["actions"]
+                            else module.loadout_compare.VIEW_SPEC
+                        )
+                        event.action = types.SimpleNamespace(
+                            action_id=action_id,
+                            source="view",
+                            view=types.SimpleNamespace(name=spec["name"], version=spec["version"]),
+                        )
                         results = [value async for value in obj.on_view_action(event)]
                         if action_id in module.fissure_view.VIEW_SPEC["actions"]:
                             self.assertEqual(results, [fissure.return_value])
@@ -615,7 +679,7 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_proactive_native_success_or_error_never_resends(self):
         for error in (None, TimeoutError("unknown delivery")):
-            obj = new_plugin()
+            obj = edition.enable_fixture_push(new_plugin())
             obj.context.send_message = AsyncMock(return_value=True)
             native = AsyncMock(return_value=True, side_effect=error)
             obj._messaging.send_proactive = native
@@ -630,7 +694,7 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
     async def test_push_subscribers_reach_host_with_platform_specific_markdown(self):
         for platform in ("qq_official", "aiocqhttp"):
             with self.subTest(platform=platform):
-                obj = new_plugin()
+                obj = edition.enable_fixture_push(new_plugin())
                 adapter = types.SimpleNamespace(meta=lambda: types.SimpleNamespace(name=platform))
                 obj.context.get_platform_inst = lambda instance: (
                     adapter if instance == "support" else None
@@ -639,6 +703,14 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
                 obj._messaging.send_proactive = AsyncMock(return_value=False)
                 owners = ["A" * 32, "B" * 32]
                 body = "订阅提醒：Player_Name *Prime* [奖励]，第1次。&<>"
+                if edition.MODERN and platform == "qq_official":
+                    self.assertIs(
+                        await obj._push_send("support:GroupMessage:group-fixture", body, at=owners),
+                        False,
+                    )
+                    obj._messaging.send_proactive.assert_not_awaited()
+                    obj.context.send_message.assert_not_awaited()
+                    continue
                 await obj._push_send(
                     "support:GroupMessage:group-fixture",
                     body,
@@ -655,8 +727,8 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(chain.markdown, platform == "qq_official")
 
     async def test_push_without_mention_or_with_missing_component_stays_plain(self):
-        obj = new_plugin()
-        adapter = types.SimpleNamespace(meta=lambda: types.SimpleNamespace(name="qq_official"))
+        obj = edition.enable_fixture_push(new_plugin())
+        adapter = edition.adapter("aiocqhttp" if edition.MODERN else "qq_official")
         obj.context.get_platform_inst = lambda _: adapter
         obj._messaging.send_proactive = AsyncMock(return_value=False)
         for targets in ([], ["all", "ALL", ""]):
@@ -901,7 +973,7 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
 
         event = Event("aiocqhttp", "subscribe fissures fri 22-8 forever -en -w")
         umo = event.unified_msg_origin
-        obj = new_plugin()
+        obj = edition.enable_fixture_push(new_plugin())
         obj._routes = obj._build_routes()
         obj._is_admin = lambda _event: True
         obj.cfg["display_timezone"] = "UTC+08:00"
@@ -1215,6 +1287,12 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
                             self.assertNotIn(value, text, (source, command))
                 finally:
                     await client.close()
+            # 上一段日历的两份客户端均已退出；用独立实例验证轮换的离线文字回退。
+            obj.client = WarframeClient(flare_enabled=False)
+            self.addAsyncCleanup(obj.client.close)
+            obj.client.wfhelper_valence = False
+            obj.client._fetch_json = AsyncMock(side_effect=OSError("offline"))
+            obj.client.fetch_wiki_source = AsyncMock(side_effect=AssertionError("no direct wiki"))
             for command, wanted, currency in (
                 ("信条 -cn -w", "不消耗声望", "40 个堕落全息密钥"),
                 (
@@ -1229,6 +1307,7 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(currency, text)
                 if "-en" in command:
                     self.assertNotIn("不消耗声望", text)
+            obj.client.fetch_wiki_source.assert_not_awaited()
 
     async def test_arbitration_uses_display_zone_for_table_and_today_filter(self):
         from core.i18n import use_lang
@@ -1549,7 +1628,7 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("发送「仲裁」", "".join(body_parts(results)))
 
     async def test_push_false_is_failure_and_none_is_legacy_success(self):
-        obj = new_plugin()
+        obj = edition.enable_fixture_push(new_plugin())
         obj.context.send_message = AsyncMock(return_value=False)
         with self.assertRaises(RuntimeError):
             await obj._push_send("fixture:GroupMessage:group", "literal_a*b")

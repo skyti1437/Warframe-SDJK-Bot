@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core import de_worldstate as dw  # noqa: E402
+from core.worldstate import nodes, vendors  # noqa: E402
 
 
 def _region_names():
@@ -118,7 +119,7 @@ def test_cetus_millisecond_boundaries():
 test_cetus_millisecond_boundaries()
 
 # 节点反查保留同名首条及星球精确命中，源表换新后不沿用旧索引。
-with patch.object(dw, "_load") as _nodes_load:
+with patch.object(nodes, "_load") as _nodes_load:
     _nodes_load.return_value = {
         "first": {"value": "Shared Node (Earth)"},
         "second": {"value": "Shared Node (Mars)"},
@@ -2625,7 +2626,9 @@ def _rotation_boundaries():
         r["id"] for r in world["syndicateMissions"] if r["syndicateKey"] == "CetusSyndicate"
     ] == ["live"]
     with patch.object(
-        fmt, "_now", return_value=dw.datetime.fromtimestamp(now / 1000, dw.timezone.utc)
+        fmt.display_time,
+        "utc_now",
+        return_value=dw.datetime.fromtimestamp(now / 1000, dw.timezone.utc),
     ):
         assert (
             len(world["fissures"]) == 6
@@ -2668,7 +2671,7 @@ def _rotation_boundaries():
             {"Expiry": now + 180_000, "FeaturedItem": ""},
         ],
     }
-    with patch.object(dw, "item_name_opt", side_effect=lambda path: path):
+    with patch.object(vendors, "item_name_opt", side_effect=lambda path: path):
         upcoming = dw._parse_prime_vault({"PrimeVaultTraders": [vault]}, now)
     assert upcoming["next_unannounced"] and not upcoming["next"]
     item = {"ItemType": "/Lotus/Types/Items/MiscItems/OrokinCatalyst", "RegularPrice": 1}

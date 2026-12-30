@@ -15,6 +15,8 @@ FAMILY_FINGERPRINT = "5d6c85f0ac71dd53"
 CONTACT_FINGERPRINT = "763bc0bde52bafdd"
 MIXED_FINGERPRINT = "dc7424b8c9bf816b"
 POOL_FINGERPRINT = "59553b57407a81e6"
+ORDERED_POOL_FINGERPRINT = "548b1b96dbc9c358"
+FORTIFIER_POOL_FINGERPRINT = "1fb28d11911c867c"
 UNIFIED_FINGERPRINT = "6969933e93c7bcb5"
 REPLAY_FINGERPRINT = "3235b88c0e316bb0"
 CHARGE_AIM_FINGERPRINT = "98fe429d8f82ba27"
@@ -86,6 +88,9 @@ _LOANER = "/Lotus/Weapons/Tenno/Pistol/CoHLoanerPistol"
 def verified_model(engine):
     if engine and engine.get("buildLabel") == "45.0.2":
         fingerprint = engine.get("engineFingerprint")
+        # These builds have identical catalog capabilities. Never alias receipt or cache identities.
+        if fingerprint in (ORDERED_POOL_FINGERPRINT, FORTIFIER_POOL_FINGERPRINT):
+            return POOL_FINGERPRINT
         if fingerprint in (
             RELEASE_FINGERPRINT,
             BASE_CAST_FINGERPRINT,

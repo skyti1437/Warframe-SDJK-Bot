@@ -16,12 +16,12 @@ SYNTHETIC_DNS = "域名解析到了基准测试网段，可能正在使用 Fake-
 
 
 def _bundled_snapshot_targets() -> frozenset[tuple[str | None, str]]:
-    from .api_client import (
+    from .sources.endpoints import (
         COMMUNITY_ACRITHIS_URLS,
         COMMUNITY_FILES,
         COMMUNITY_NATAHGASA_URLS,
         COMMUNITY_VALENCE_URLS,
-        _REPO_SLUG,
+        community_static_urls,
     )
 
     urls: list[str] = [
@@ -30,13 +30,7 @@ def _bundled_snapshot_targets() -> frozenset[tuple[str | None, str]]:
         *COMMUNITY_NATAHGASA_URLS,
     ]
     for name, _label in COMMUNITY_FILES:
-        urls.extend(
-            (
-                f"https://raw.githubusercontent.com/{_REPO_SLUG}/bot-data/{name}",
-                f"https://cdn.jsdelivr.net/gh/{_REPO_SLUG}@bot-data/{name}",
-                f"https://gcore.jsdelivr.net/gh/{_REPO_SLUG}@bot-data/{name}",
-            )
-        )
+        urls.extend(community_static_urls(name))
     return frozenset((urlsplit(url).hostname, urlsplit(url).path) for url in urls)
 
 

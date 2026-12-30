@@ -107,7 +107,7 @@ def deterministic_ids():
             messaging, "secrets", SimpleNamespace(token_hex=lambda n: rng.randbytes(n).hex())
         ),
     ):
-        yield
+        yield rng
 
 
 async def import_pack(manager, directory, pack_id):

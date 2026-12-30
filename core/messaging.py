@@ -23,6 +23,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from . import i18n
+from .card_text import display_width
 from .logging_compat import logger
 from .qq_price_card import PRIVATE_HINT, build_price_card
 from .ui_messages import ui
@@ -688,7 +689,7 @@ class MessagingBridge:
                     if ticket.batch == batch:
                         self._tickets.pop(token, None)
             logger.warning(
-                "[warframe] %s 按钮发送%s（%s）",
+                "%s 按钮发送%s（%s）",
                 cap.platform,
                 "被明确拒绝，降级文字" if known else "结果不确定，不自动重发",
                 type(exc).__name__,
@@ -756,11 +757,9 @@ class MessagingBridge:
                 try:
                     await self._qq_media.invalidate(account, lease.ref)
                 except Exception as invalidation_error:
-                    logger.warning(
-                        "[warframe] QQ 素材撤销失败（%s）", type(invalidation_error).__name__
-                    )
+                    logger.warning("QQ 素材撤销失败（%s）", type(invalidation_error).__name__)
             logger.warning(
-                "[warframe] QQ 图片合并%s（%s）",
+                "QQ 图片合并%s（%s）",
                 "结果不确定，不重发" if uncertain else "未发送或明确拒绝，使用原图片路径",
                 type(exc).__name__,
             )
@@ -773,9 +772,7 @@ class MessagingBridge:
                 try:
                     await lease.release(confirmed=confirmed)
                 except Exception as release_error:
-                    logger.warning(
-                        "[warframe] QQ 素材租约释放失败（%s）", type(release_error).__name__
-                    )
+                    logger.warning("QQ 素材租约释放失败（%s）", type(release_error).__name__)
 
     async def send_markdown(self, event, content, *, remaining_messages=None):
         """仅 QQ 原生正文；尚未发送或已被明确拒绝时，可安全回退原文字链。"""
@@ -793,7 +790,7 @@ class MessagingBridge:
         except Exception as exc:
             uncertain = self._attempted.get() and not self._known_rejection(exc)
             logger.warning(
-                "[warframe] QQ Markdown 正文%s（%s）",
+                "QQ Markdown 正文%s（%s）",
                 "送达不确定，不自动重发" if uncertain else "未发送，降级文字",
                 type(exc).__name__,
             )
@@ -927,7 +924,7 @@ class MessagingBridge:
                 return PriceCardDelivery.TEXT_SENT
             return result
         except Exception as exc:
-            logger.warning("[warframe] QQ 私览未取得送达凭据（%s）", type(exc).__name__)
+            logger.warning("QQ 私览未取得送达凭据（%s）", type(exc).__name__)
             return PriceCardDelivery.UNKNOWN
 
     async def _post_qq(self, event, payload, *, msg_type=2):
@@ -1001,7 +998,22 @@ class MessagingBridge:
                 },
             }
             rows.setdefault(action.row, []).append(button)
-        return {"content": {"rows": [{"buttons": rows[row]} for row in sorted(rows)]}}
+
+        # QQ 窄窗口会截短四列中的长标签。有空行才拆分，保留原分组、顺序和点击行为。
+        spare = Capabilities.max_rows - len(rows)
+        layout = []
+        for _, buttons in sorted(rows.items()):
+            if (
+                spare > 0
+                and len(buttons) >= 4
+                and any(display_width(b["render_data"]["label"]) > 6 for b in buttons)
+            ):
+                middle = (len(buttons) + 1) // 2
+                layout.append({"buttons": buttons[:middle]})
+                buttons = buttons[middle:]
+                spare -= 1
+            layout.append({"buttons": buttons})
+        return {"content": {"rows": layout}}
 
     async def _send_qq_official(self, event, actions):
         await self._post_qq(
@@ -1117,7 +1129,7 @@ class MessagingBridge:
         except Exception as exc:  # noqa: BLE001
             if not self._discord_already_acked(dc, exc):
                 raise
-            logger.debug("[warframe] Discord 按钮已被宿主先行应答，继续分发")
+            logger.debug("Discord 按钮已被宿主先行应答，继续分发")
 
     async def _discord_notice(self, dc, interaction, text: str) -> None:
         if not self._discord_is_done(interaction):
@@ -1306,7 +1318,7 @@ class MessagingBridge:
                     from astrbot.api.message_components import Plain
 
                     if len(self._history_tasks) >= self.MAX_HISTORY_WRITES:
-                        logger.warning("[warframe] 主动消息已送出，历史记录队列已满")
+                        logger.warning("主动消息已送出，历史记录队列已满")
                         return delivered
 
                     progress = literal_progress.get()
@@ -1332,7 +1344,7 @@ class MessagingBridge:
                             )
                         except Exception as exc:
                             logger.warning(
-                                "[warframe] 主动消息已送出，但历史记录失败（%s）",
+                                "主动消息已送出，但历史记录失败（%s）",
                                 type(exc).__name__,
                             )
 
@@ -1341,9 +1353,7 @@ class MessagingBridge:
                     self._history_tasks.add(task)
                     task.add_done_callback(self._history_tasks.discard)
             except Exception as exc:
-                logger.warning(
-                    "[warframe] 主动消息已送出，但历史记录失败（%s）", type(exc).__name__
-                )
+                logger.warning("主动消息已送出，但历史记录失败（%s）", type(exc).__name__)
         return delivered
 
     async def send_literal(self, event, text, *, qq_passive=False):
@@ -1367,7 +1377,7 @@ class MessagingBridge:
             except Exception as exc:
                 if self._attempted.get() and not self._known_rejection(exc):
                     raise  # 送达不确定时避免重发进度并消耗被动回复额度。
-                logger.warning("[warframe] QQ 被动纯文字发送失败（%s）", type(exc).__name__)
+                logger.warning("QQ 被动纯文字发送失败（%s）", type(exc).__name__)
                 return False
             finally:
                 self._attempted.reset(attempted)
@@ -1459,7 +1469,7 @@ class MessagingBridge:
             try:
                 await self._qq_media.close()
             except Exception as exc:
-                logger.warning("[warframe] QQ 素材管理关闭失败（%s）", type(exc).__name__)
+                logger.warning("QQ 素材管理关闭失败（%s）", type(exc).__name__)
         self._tickets.clear()
         self._seen.clear()
         self._qq_seq.clear()
@@ -1472,11 +1482,11 @@ class MessagingBridge:
                 elif platform == "slack" and hook[0].event_handler is hook[2]:
                     hook[0].event_handler = hook[1]
             except Exception as exc:
-                logger.warning("[warframe] %s 按钮回调清理失败（%s）", platform, type(exc).__name__)
+                logger.warning("%s 按钮回调清理失败（%s）", platform, type(exc).__name__)
         self._hooks.clear()
         for view, _expires in self._views:
             try:
                 view.stop()
             except Exception as exc:
-                logger.warning("[warframe] Discord 按钮视图清理失败（%s）", type(exc).__name__)
+                logger.warning("Discord 按钮视图清理失败（%s）", type(exc).__name__)
         self._views.clear()

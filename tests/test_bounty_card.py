@@ -23,7 +23,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core import de_worldstate as dw  # noqa: E402
 from core import formatters as fmt  # noqa: E402
+from core.formatting import bounty_pool  # noqa: E402
+import edition  # noqa: E402
 from core import render as R  # noqa: E402
+
+DetailedRenderer = edition.detailed_renderer(R.ImageRenderer)
 
 FAILED: list[str] = []
 
@@ -40,15 +44,15 @@ raw = json.loads((ROOT / "tests" / "fixtures" / "de_worldstate.json").read_text(
 bundle = dw.parse_worldstate(raw, now_ms=1788964350000)
 
 # ---------------------------------------------------------------------------
-# 1) 周期卡：每行的倒计时都要「中文（紧凑）」成对出现
+# 1) 周期卡：简中每行只显示一次倒计时，保留秒数和必要状态
 # ---------------------------------------------------------------------------
 # 跟 parse_worldstate 的 now_ms=1788964350000 (= 2026-09-09 14:32:30Z) 对齐，
 # 这样 fixture 里 cetus/vallis/earth 的 expiry 仍落在未来若干分钟，倒计时
 # 才不会是「已结束」。mock 时间要接近 parser 给的 now，但不能晚于任何 expiry，
 # 否则测试只能验证错误分支。
 _fixed = datetime(2026, 9, 9, 14, 32, tzinfo=timezone.utc)
-_orig_now = fmt._now
-fmt._now = lambda: _fixed
+_orig_now = fmt.display_time.utc_now
+fmt.display_time.utc_now = lambda: _fixed
 
 
 def _named(key: str) -> dict:
@@ -63,27 +67,36 @@ title, cyc_lines = fmt.fmt_cetus(
 check("周期卡标题", title == "平原时间", title)
 # 周期名开头的行 = 6（夜灵/奥布/魔胎/地球/双衍/扎里曼），「当前材料」之类不数
 # ★ 2026-10-11 第二步改版：周期行改为「· 名称　状态　剩余 …」列表项（卡首另有「◆ 最先换轮」答案行，
-#   它不是周期行，不数、也不要求「中文（紧凑）」成对）。
+#   仅统计六个数据行）。
 _cycle_starts = ("· 夜灵平野", "· 奥布山谷", "· 魔胎之境", "· 地球　", "· 双衍王境", "· 扎里曼号")
 check(
     "六个周期各一行",
     sum(any(ln.startswith(s) for s in _cycle_starts) for ln in cyc_lines) == 6,
     str(cyc_lines),
 )
-for _ln in cyc_lines:
-    if "剩余" not in _ln or not _ln.startswith("· "):
-        continue
-    check(f"倒计时成对：{_ln[:14]}…", "（" in _ln and "）" in _ln and "剩余" in _ln, _ln)
-# 双衍王境曾经只写中文秒级、缺「（Xh Ym）」，与其它行格式不一致
-_duv = [ln for ln in cyc_lines if ln.startswith("· 双衍王境")][0]
-check("双衍王境有紧凑倒计时括号", "（" in _duv and "m" in _duv and "）" in _duv, _duv)
+_durations = [ln.rsplit("　", 1)[-1] for ln in cyc_lines if ln.startswith(_cycle_starts)]
+for _key, _value in zip(
+    ("cetus", "vallis", "cambion", "earth", "duviri", "zariman"), _durations, strict=True
+):
+    _secs = int((fmt.parse_iso(_named(_key)["expiry"]) - _fixed).total_seconds())
+    _mm, _ss = divmod(_secs, 60)
+    _expected = (
+        f"{_mm // 60}小时{_mm % 60}分"
+        if _mm >= 60
+        else (f"{_mm}分" if _mm else "") + f"{_ss}秒"
+        if _ss
+        else f"{_mm}分钟"
+    )
+    check(f"简中 {_key} 只显示一次准确倒计时", _value == f"剩余 {_expected}", _value)
+_duv = next(ln for ln in cyc_lines if ln.startswith("· 双衍王境"))
+check("双衍状态与时长各显示一次", _duv == "· 双衍王境　喜悦　剩余 1小时28分", _duv)
 
 # 中文与紧凑两份必须同源同刻（旧实现一份来自 countdown()、一份抄数据的 timeLeft，
 # 相差几十秒就会拼出「剩余 16分钟（17m 26s）」这种自相矛盾的行）
 _pairs = fmt._left_pair("2030-01-01T00:00:00+00:00")
 check("_left_pair 坏值返回占位", fmt._left_pair("") == ("?", ""))
 check("_left_pair 已过期", fmt._left_pair("2000-01-01T00:00:00+00:00")[0] == "已结束")
-fmt._now = _orig_now
+fmt.display_time.utc_now = _orig_now
 
 # ---------------------------------------------------------------------------
 # 2) 赏金卡：高价值奖励过滤
@@ -733,10 +746,9 @@ def _sep_lines(title: str, lines: list):
     # 只数**赏金档位框**：卡上还有别的 rounded_rectangle（卡框/徽章），
     # 用描边色签名精确区分（外援版设计：TIER_FRAME_LINE = 主面板内框线色）。
     # 每个框画两次调用（底色 fill + 描边 outline），只数 outline 那次。
-    _sig = R.TIER_FRAME_LINE
 
     def spy_rr(self, xy, *a, **k):
-        if k.get("outline") == _sig:
+        if k.get("outline") == R.TIER_FRAME_LINE:
             nbox.append(1)
         return orig_rr(self, xy, *a, **k)
 
@@ -749,7 +761,7 @@ def _sep_lines(title: str, lines: list):
 
     ImageDraw.ImageDraw.line = spy
     try:
-        r = R.ImageRenderer(_CARD_DIR)
+        r = DetailedRenderer(_CARD_DIR)
         if not r.available:
             return None, None, None
         png = r.render(title, lines, "国际服")
@@ -898,7 +910,7 @@ if _sep3[0] is not None:
 
         _ID.ImageDraw.text = _spy_text
         try:
-            R.ImageRenderer(_CARD_DIR).render(title, lines, "国际服")
+            DetailedRenderer(_CARD_DIR).render(title, lines, "国际服")
         finally:
             _ID.ImageDraw.text = _orig_text
         return got
@@ -909,14 +921,14 @@ if _sep3[0] is not None:
         len(_fac) == 0,
         str(_fac),
     )
-    _fac_ctl = _fac_draws("每日突击", ["· Grineer 据点　Corpus 前哨"])
+    _fac_ctl = _fac_draws("入侵" if edition.MODERN else "每日突击", ["· Grineer 据点　Corpus 前哨"])
     check(
         "★ 派系染色对照组：非赏金卡的 Grineer/Corpus 仍以派系色绘制",
         len(_fac_ctl) >= 1,
         str(_fac_ctl),
     )
     _t99, _l99 = fmt.fmt_bounties(bundle["syndicateMissions"], "1999", cycle=ORACLE)
-    _r99 = R.ImageRenderer(_CARD_DIR)
+    _r99 = DetailedRenderer(_CARD_DIR)
     _png99 = _r99.render(_t99, _l99, "国际服") if _r99.available else None
     if _png99:
         _im99 = Image.open(_png99).convert("RGB")
@@ -1126,7 +1138,7 @@ async def cold_english_bounties():
     )
     loop = asyncio.get_running_loop()
     entered, release = asyncio.Event(), threading.Event()
-    build = fmt._build_pool_en_rev
+    build = bounty_pool._build_pool_en_rev
     reread = []
     read_text = Path.read_text
 
@@ -1142,8 +1154,8 @@ async def cold_english_bounties():
 
     with (
         _i18n.use_lang("en"),
-        patch.object(fmt, "_POOL_EN_REV", None),
-        patch.object(fmt, "_build_pool_en_rev", side_effect=build_once) as builds,
+        patch.object(bounty_pool, "_POOL_EN_REV", None),
+        patch.object(bounty_pool, "_build_pool_en_rev", side_effect=build_once) as builds,
         patch.object(Path, "read_text", read),
     ):
 
@@ -1174,7 +1186,7 @@ async def cold_english_bounties():
     tables["languages_en.json"] = {"c": "Other", "d": "First"}
     with (
         patch.object(dw, "_load_file", side_effect=tables.__getitem__),
-        patch.object(fmt, "_POOL_EN_REV", None),
+        patch.object(bounty_pool, "_POOL_EN_REV", None),
     ):
         check(
             "跨表一名多译不猜，后续同名不能消除歧义",

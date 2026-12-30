@@ -107,6 +107,22 @@ check(
 )
 
 
+from core import display_values, parser  # noqa: E402
+from core.worldstate import tiers as era  # noqa: E402
+
+check(
+    "先锋保留遗物名和排序，既不占用 T7 也不扩入九重天",
+    _F._TIER_ORDER is era.ERA_ORDER
+    and parser.TIER_CN is display_values.TIER_CN
+    and parser.TIER_CN.get("Vanguard") == "先锋"
+    and parser.TIER_CN.get("先锋") == "Vanguard"
+    and de_worldstate.fissure_tier("VoidT7") == ("VoidT7", 0)
+    and "t7" not in parser.TIER_T_ALIAS
+    and list(era.STORM_TIERS) == ["T1", "T2", "T3", "T4"]
+    and list(era.VOIDSTORM_TIER_CN.values()) == list(era.STORM_TIERS),
+)
+
+
 # 端到端冒烟：真实构造一条裂隙行，确认 fmt_fissures 能跑完（不只是导入不报错）
 def _one_row() -> dict:
     return {

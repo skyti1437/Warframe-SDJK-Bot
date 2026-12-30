@@ -22,6 +22,8 @@ from collections import defaultdict
 from pathlib import Path
 
 import _lua_table
+import _mod_sync_4502 as update
+from build_mod_levels import build_base
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "core/data/mods_wfsim_extra.json"
@@ -1002,7 +1004,7 @@ def parse_scanned_conditionals(entry, source):
     return output, audit
 
 
-def generate(official, pep, wiki_dir):
+def generate(official, pep, wiki_dir, legacy_file=None):
     official_file = official if official.is_file() else official / "ExportUpgrades_en.json"
     official_dir = official_file.parent
     wiki = load_wiki(wiki_dir)
@@ -1056,8 +1058,11 @@ def generate(official, pep, wiki_dir):
         rule["conditionals"] = parse_conditionals(entry, source)
         rule["src"]["conditionals"] = source
     # 只从计算卡表取扫描范围；条件数值直接读DE，不读旧extra产物。
-    scope_file = ROOT / "core/data/mods_stats.json"
-    scan_scope = sorted(read_json(scope_file)["mods"])
+    scope_file = legacy_file or ROOT / "core/data/mods_stats.json"
+    snapshot = update.inputs()
+    base = build_base(official, pep, wiki_dir, update.prepare(read_json(scope_file), snapshot))
+    scan_scope = sorted(base["mods"])
+    scope_digest = update.legacy_digest(base)
     legacy = set(BASELINE["conditionals"] + ["fortifying fire"])
     audit = []
     for name in scan_scope:
@@ -1096,6 +1101,9 @@ def generate(official, pep, wiki_dir):
             + " × ExportWeapons.json[*].compatibilityTags，uniqueName精确匹配DE ExportWeapons_en.json[*].name"
         )
         rule["excluded_weapon_evidence"] = blocked
+    # 旧条件扫描的摘要与跳过记录属于原 439 张，后来加入的 23 张只计入总范围。
+    result = dict(sorted(result.items()))
+    pairs += update.add_pairs(result, snapshot)
     meta = {
         "source": "DE Public Export + PEP 513105d + 英文wiki固定修订",
         "wiki_snapshot": str(read_json(wiki_dir / "Module_Mods_data.meta.json")["oldid"]),
@@ -1110,22 +1118,23 @@ def generate(official, pep, wiki_dir):
             "wiki Module:Mods/data": digest(wiki_dir / "Module_Mods_data.wiki"),
         },
         "family_direct_pairs": pairs,
-        "conditional_scan_cards": len(scan_scope),
-        "conditional_scan_scope_sha256": digest(scope_file),
+        "conditional_scan_cards": len(scan_scope) + len(snapshot["weapons"]),
+        "conditional_scan_scope_sha256": scope_digest,
         "conditional_scan_audit": audit,
         "scope_note": "直接互斥和排除保持原范围；条件扫描mods_stats全部计算卡，既有条件保留，仅新增DE明确数值且grants_map可映射的完整效果句。未支持语句见conditional_scan_audit；mappable仅指数值字段映射，触发及附加条件见condition_text。",
     }
-    return {"_meta": meta, **{name: result[name] for name in sorted(result)}}
+    return {"_meta": meta, **result}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--legacy", type=Path, help="439 张兼容表或已升级的 462 张表")
     parser.add_argument("--official", type=Path, required=True)
     parser.add_argument("--pep", type=Path, required=True)
     parser.add_argument("--wiki", type=Path, required=True)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    result = generate(args.official, args.pep, args.wiki)
+    result = generate(args.official, args.pep, args.wiki, args.legacy)
     content = (json.dumps(result, ensure_ascii=False, indent=1) + "\n").encode()
     if args.check:
         same = OUT.exists() and OUT.read_bytes() == content

@@ -9,7 +9,7 @@ from itertools import groupby
 from . import checklist, display_time
 from .commands import directory
 from .commands.base import Reply
-from .render import CardPage, CardSemantics
+from .card_document import CardPage, CardSemantics
 
 PAGE_SIZE = 10
 

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import edition
 import asyncio
 import sys
 import tempfile
@@ -135,7 +136,7 @@ def _make_plugin(tmp: Path) -> "plugin.WarframeSDJK":
     obj.subs = SubscriptionStore(tmp / "subs.json")
     obj.groups = GroupStore(tmp / "groups.json", default_platform="pc")
     obj.push = None
-    return obj
+    return edition.enable_fixture_push(obj)
 
 
 async def _run_one(obj, text: str, umo: str = "group://test", role: str = "admin"):
@@ -702,6 +703,59 @@ async def chat_quota_and_identity():
         print("[PASS] 跨语言别名与 OR 重排复用 SID，AND、其他窗口和平台各自独立")
 
 
+async def push_policy_races():
+    """等锁时撤销应拒绝登记，写入已经发生则保留记录并明确暂停。"""
+    with tempfile.TemporaryDirectory() as folder:
+        bot = _make_plugin(Path(folder))
+        origin = "group://test"
+        await bot.groups.set_switch(origin, "push", True)
+        policy = {"block": None}
+        bot._push_restriction = lambda _target: policy["block"]
+        first_check = asyncio.Event()
+        normal_upsert = bot.subs.upsert_chat
+
+        async def observe(sub, **kwargs):
+            first_check.set()
+            return await normal_upsert(sub, **kwargs)
+
+        bot.subs.upsert_chat = observe
+        command = "蹲 裂隙 生存 1小时"
+        for updating in (False, True):
+            policy["block"] = None
+            if updating:
+                await _run_one(bot, command)
+            before = [s.to_dict() for s in bot.subs.all()]
+            first_check.clear()
+            async with bot.subs._lock:
+                job = asyncio.create_task(_run_one(bot, "蹲 裂隙 生存 2小时"))
+                await asyncio.wait_for(first_check.wait(), timeout=3)
+                policy["block"] = "push.disabled"
+            response = await job
+            check(
+                f"等锁时关闭推送不写入订阅，续订={updating}",
+                "插件推送已关闭" in _txt(response)
+                and before == [s.to_dict() for s in bot.subs.all()],
+            )
+
+        policy["block"] = None
+
+        async def revoke_after_save(sub, **kwargs):
+            result = await normal_upsert(sub, **kwargs)
+            policy["block"] = "push.disabled"
+            return result
+
+        bot.subs.upsert_chat = revoke_after_save
+        response = await _run_one(bot, "蹲 新闻 1小时")
+        check(
+            "落盘后停用推送明确提示记录暂停",
+            "已保存，当前暂停推送" in _txt(response)
+            and "订阅成功" not in _txt(response)
+            and len(bot.subs.all()) == 2,
+        )
+        await _run_one(bot, "蹲 取消")
+        check("停用推送仍可撤销订阅", not bot.subs.all())
+
+
 async def chat_upsert_and_consumption():
     from dataclasses import replace
     from unittest.mock import patch
@@ -988,6 +1042,7 @@ if __name__ == "__main__":
     asyncio.run(cancel_ambiguous_event_and_bounty_filter())
     asyncio.run(subscription_limit_and_cancel_candidate())
     asyncio.run(chat_quota_and_identity())
+    asyncio.run(push_policy_races())
     asyncio.run(chat_upsert_and_consumption())
     asyncio.run(zero_duration_rejected())
     asyncio.run(cancel_by_receipt_id_checks())

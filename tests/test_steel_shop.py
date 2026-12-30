@@ -30,7 +30,7 @@ def check(name: str, cond: bool, detail: str = ""):
 def _at(iso: str):
     """把 formatters 的「现在」固定到指定时刻，便于断言轮换。"""
     dt = datetime.fromisoformat(iso)
-    F._now = lambda: dt  # type: ignore[assignment]
+    F.display_time.utc_now = lambda: dt  # type: ignore[assignment]
 
 
 def cur_week_name(iso: str) -> str:
@@ -113,12 +113,28 @@ check("正文含本周/下周轮换", "本周轮换" in text and "下周轮换" 
 check("正文含轮换倒计时", "距轮换" in text)
 # ★ 改版：分组标题由「【分组】」改为「◆ 分组」分区标题（分区后各自一块面板）
 check("正文含分组标题", all(f"◆ {g}" in text for g in {i["group"] for i in ever}))
-check("正文列出全部常驻商品", all(i["name"] in text for i in ever))
+_zh_aliases = {
+    "比沙莫护肩套装（Bishamo Pauldrons）": "比沙莫护肩套装",
+    "比沙莫胸甲套装（Bishamo Cuirass）": "比沙莫胸甲套装",
+    "比沙莫头盔套装（Bishamo Helmet）": "比沙莫头盔套装",
+    "比沙莫护胫套装（Bishamo Greaves）": "比沙莫护胫套装",
+    "颅骨幻纹（Crania Ephemera）": "颅骨幻纹",
+}
+check(
+    "正文列出全部常驻商品并保留价格和限购",
+    [ln for ln in body if ln.startswith("· ")]
+    == [f"· {_zh_aliases.get(i['name'], i['name'])}　{i['cost']} 精华" for i in ever],
+    text,
+)
 
 from core import i18n as _i18n  # noqa: E402
 
 with _i18n.use_lang("en"):
     _, _en_shop = F.fmt_steel_essence_shop()
+    check(
+        "英文商店保留原有商品名",
+        all(old.split("（")[1][:-1] in "\n".join(_en_shop) for old in _zh_aliases),
+    )
     check("钢精商店曲目使用官方英文原名", "· The Teacher　25 Essence" in _en_shop)
 
 # ---------------------------------------------------------------------------

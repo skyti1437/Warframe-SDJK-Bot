@@ -691,7 +691,7 @@ def _write_live_result(path, result):
         with _LIVE_CACHE_WRITE_LOCK:
             atomic_write_text(path, payload)
     except (OSError, ValueError):
-        logger.warning("[sdjk] 无法保存独立引擎推荐缓存")
+        logger.warning("无法保存独立引擎推荐缓存")
 
 
 def _reference_analysis_request(mode, catalog_weapon, options, roll):

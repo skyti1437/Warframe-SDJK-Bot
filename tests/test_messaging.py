@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import edition
 import asyncio
 import json
 import sys
@@ -495,6 +496,37 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(result, ImageDelivery)
         self.assertTrue(result.uncertain)
         self.assertEqual(result.action_fallback, [missing])
+
+    async def test_qq_reflows_long_labels_without_changing_order_or_permissions(self):
+        commands = ["突击", "执刑官", "电波", "奸商", "裂隙", "仲裁", "时效", "舰队进度"]
+        actions = [
+            Action(name, name, row=i // 4, owner_only=i == 7) for i, name in enumerate(commands)
+        ]
+        for group in (True, False):
+            event = self.qq(group)
+            result = await self.bridge.send_actions(event, actions, remaining_messages=1)
+            self.assertTrue(result.sent)
+            api = event.bot.api
+            sent = api.post_group_message if group else api.post_c2c_message
+            sent.assert_awaited_once()
+            rows = sent.call_args.kwargs["keyboard"]["content"]["rows"]
+            self.assertEqual([len(row["buttons"]) for row in rows], [4, 2, 2])
+            buttons = [button for row in rows for button in row["buttons"]]
+            self.assertEqual([b["action"]["data"] for b in buttons], commands)
+            self.assertEqual([b["render_data"]["label"] for b in buttons], commands)
+            self.assertTrue(all(b["action"]["enter"] == (not group) for b in buttons))
+            self.assertEqual(buttons[-1]["action"]["permission"]["specify_user_ids"], ["owner"])
+            self.assertEqual([a.row for a in actions], [0] * 4 + [1] * 4)
+
+    def test_qq_reflow_respects_five_rows_and_keeps_shortcuts_separate(self):
+        for count, layout in ((3, [3, 2, 3, 2, 5]), (4, [3, 2, 5, 5, 5]), (5, [5] * 5)):
+            actions = [Action("Construction", str(i), row=i // 5) for i in range(5 * count)]
+            rows = self.bridge._qq_keyboard(self.qq(), actions)["content"]["rows"]
+            self.assertEqual([len(r["buttons"]) for r in rows], layout)
+            self.assertEqual(
+                [b["action"]["data"] for row in rows for b in row["buttons"]],
+                [a.send for a in actions],
+            )
 
     async def test_qq_semantics_permission_sequence_and_budget(self):
         event = self.qq()
@@ -1178,7 +1210,8 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
         from core.store import Subscription, SubscriptionStore
 
         obj = new_plugin()
-        self.adapter.meta = lambda: NS(name="qq_official")
+        edition.enable_fixture_push(obj)
+        self.adapter.meta = lambda: NS(name="aiocqhttp" if edition.MODERN else "qq_official")
         obj._messaging = self.bridge
         obj.context.get_platform_inst = self.adapters.get
         started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()

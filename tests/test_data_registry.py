@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """``core/data_registry.py``（随包数据登记表与统一健康判据）回归测试，**不联网**。
 
-覆盖：登记覆盖度（工作树中 Git 跟踪的 JSON 都在册）/ 字段与枚举 /
+覆盖：登记覆盖度（Git 跟踪或独立源码包中的 JSON 都在册）/ 字段与枚举 /
 生产器路径真实存在 / 三组（damage·drops_relics·names_zh）来源与生产器非空 /
 点路径能取到值 / max_age 有天数与内容时间、rotating 有 check /
 ``evaluate`` 的 unregistered·missing·unknown·坏 JSON·过期判定（固定 now）/
@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 
 from core import asset_packs as AP  # noqa: E402
 from core import data_registry as DR  # noqa: E402
+from scripts.make_market_zip import _git_environment  # noqa: E402
 
 DATA = ROOT / "core" / "data"
 DETAIL_GROUPS = ("damage", "drops_relics", "names_zh")
@@ -86,18 +87,11 @@ def _tree_md5(root: Path) -> dict:
 
 
 # ------------------------------------------------------------------ ① 覆盖度
-tracked = subprocess.run(
-    ["git", "ls-files", "core/data"], cwd=ROOT, capture_output=True, text=True
-).stdout.split()
-json_files = sorted(
-    p[len("core/data/") :]
-    for p in tracked
-    if p.startswith("core/data/") and p.endswith(".json") and (ROOT / p).is_file()
-)
+json_files = sorted(p for p in DR._iter_candidates(DATA, None) if p.endswith(".json"))
 missing_reg = [f for f in json_files if f not in DR.REGISTRY]
 check(
-    f"工作树中的 {len(json_files)} 个 Git 跟踪 JSON 全部已登记",
-    not missing_reg,
+    f"实际核对 {len(json_files)} 个数据 JSON，包含别名表且全部已登记",
+    "aliases.json" in json_files and not missing_reg,
     str(missing_reg),
 )
 check("登记表键数 ≥ 60 JSON + 资产 + 运行期缓存", len(DR.REGISTRY) >= 64, str(len(DR.REGISTRY)))
@@ -400,6 +394,30 @@ check(
 )
 check("_cache/ 目录被排除", not any("_cache" in r["file"] for r in rows))
 
+# 源码 ZIP 可能解压到另一个项目的忽略目录，Git 查询成功也可能得到空清单。
+with (
+    _patch.dict(os.environ, _git_environment(), clear=True),
+    tempfile.TemporaryDirectory() as sandbox,
+):
+    outer = Path(sandbox)
+    subprocess.run(["git", "init", "-q"], cwd=outer, check=True)
+    (outer / ".gitignore").write_text("build/\n", encoding="utf-8")
+    subprocess.run(["git", "add", ".gitignore"], cwd=outer, check=True)
+    nested = outer / "build" / "plugin" / "core" / "data"
+    for name in ("sub/new.json", "_cache/local.json", "wm_ranks.json"):
+        _write(nested, name, {})
+    check(
+        "源码解压在外层仓库的忽略目录，仍能发现未登记文件并排除运行缓存",
+        DR._iter_candidates(nested, None) == ["sub/new.json"],
+    )
+    _write(outer, "src/aliases.json", {})
+    _write(outer, "src/untracked.json", {})
+    subprocess.run(["git", "add", "src/aliases.json"], cwd=outer, check=True)
+    check(
+        "子目录有 Git 跟踪数据时仍以跟踪文件为准",
+        DR._iter_candidates(outer / "src", None) == ["aliases.json"],
+    )
+
 # —— max_age：过期 / 未过期 / 无内容时间 / 坏 JSON ——
 d3 = _tmpdir()
 _tmp.append(d3)
@@ -441,7 +459,14 @@ _write(
     {"expiry": "2026-03-01T00:00:00+00:00", "items": [{"name": "商品", "price": 10}]},
 )
 r = _row(DR.evaluate(d3, NOW, tracked_files=["de/acrichis_week.json"]), "de/acrichis_week.json")
-check("rotating expiry 未到 ⇒ ok", r is not None and r["status"] == "ok", str(r))
+check("周常货单错误延长一个月 ⇒ stale", r is not None and r["status"] == "stale", str(r))
+_write(
+    d3,
+    "de/acrichis_week.json",
+    {"expiry": "2026-02-02T00:00:00+00:00", "items": [{"name": "商品", "price": 10}]},
+)
+r = _row(DR.evaluate(d3, NOW, tracked_files=["de/acrichis_week.json"]), "de/acrichis_week.json")
+check("rotating 本周 expiry 未到 ⇒ ok", r is not None and r["status"] == "ok", str(r))
 
 _rot = {
     "tenet": {
@@ -677,6 +702,54 @@ with tempfile.TemporaryDirectory() as _dir:
                         else:
                             check(f"打包通过 {name} {label}", good)
         (data_dir / name).unlink()
+
+# 低精度文件系统中原位改写可得到完全相同的文件戳。两种方向都要判断当前内容。
+with tempfile.TemporaryDirectory() as _root:
+    _file = Path(_root) / "damage_faction.json"
+    _meta = DR.REGISTRY[_file.name]
+    _empty = '{"table":{}, "mods":{}, "names":{}}'
+    _valid = '{"table": {"Slash": {"Orokin": 1}}}'
+    assert len(_empty) == len(_valid)
+    for _padding in (0, 16384):
+        _file.write_text(_empty + " " * _padding)
+        _fixed = _file.stat()
+        with (
+            _patch.object(Path, "stat", return_value=_fixed),
+            _patch.object(
+                DR, "time_ns", return_value=_fixed.st_ctime_ns + (0 if _padding else 2_000_000_000)
+            ),
+        ):
+            for _idx, (_text, _good) in enumerate(
+                ((_empty, False), (_valid, True), (_empty, False))
+            ):
+                _file.write_text(_text + " " * _padding)
+                _fields = DR._fields(_file, _meta)
+                check(
+                    f"字段缓存同戳同长度覆盖 {_fixed.st_size} 字节第 {_idx + 1} 次",
+                    ("error" not in _fields) == _good,
+                )
+            for _idx, _good in enumerate((True, False, True)):
+                _file.write_text((_valid if _good else "!" * len(_valid)) + " " * _padding)
+                _side = DR._run_side(_file, _meta, _file.name, "dict")
+                check(
+                    f"运行账本同戳覆盖 {_fixed.st_size} 字节第 {_idx + 1} 次",
+                    _side["valid"] is _good,
+                )
+
+    # 未变更的大表仍应命中字段和账本缓存，不能为修复覆盖问题而每次全量解析。
+    _file.write_text(_valid + " " * 16384)
+    with _patch.object(DR, "time_ns", return_value=_file.stat().st_ctime_ns + 2_000_000_000):
+        _cached = DR._fields(_file, _meta)
+        _side = DR._run_side(_file, _meta, _file.name, "dict")
+        with _patch.object(Path, "read_text", side_effect=AssertionError("稳定大表重复解析")):
+            check(
+                "稳定大表复用校验字段",
+                DR._fields(_file, _meta) == _cached and "error" not in _cached,
+            )
+            check(
+                "稳定大表复用运行账本",
+                DR._run_side(_file, _meta, _file.name, "dict") == _side and _side["valid"],
+            )
 
 # 字段缓存：内容变了（size/mtime 变）必须重新取值；P4-AB 改以 wiki_snapshot 记录来源修订
 _write(d4, "mods_stats.json", {"_meta": {"wiki_snapshot": "oldid 1"}})

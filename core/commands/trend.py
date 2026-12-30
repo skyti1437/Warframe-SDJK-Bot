@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from .. import i18n
 from ..formatters import fmt_trend, market_int, normalize_trend_stats
-from ..render import parse_chart
+from ..card_text import parse_chart
 from .base import Reply
 
 # 仅识别显式等级后缀，避免误伤「Lith R1」等遗物名。
