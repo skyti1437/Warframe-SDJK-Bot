@@ -203,6 +203,8 @@ Group admin commands start with a dot. Use `.platform`, `.enable push` / `.disab
 
 ## Subscriptions
 
+For official QQ bots, including webhooks, the group owner must allow the bot to initiate messages. If the panel is waiting for a group after AstrBot restarts, mention the bot and send `wfhelp` there. Saved alerts and briefings wait for the group to be recognized. Delivery also depends on platform permissions and available quota.
+
 `subscribe <event> [filters] [duration]` (Chinese: `蹲`). A group admin must first run `.enable push` in that group.
 
 ```text

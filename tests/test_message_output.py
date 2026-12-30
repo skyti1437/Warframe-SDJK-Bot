@@ -692,7 +692,7 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
             obj.context.send_message.assert_not_awaited()
 
     async def test_push_subscribers_reach_host_with_platform_specific_markdown(self):
-        for platform in ("qq_official", "aiocqhttp"):
+        for platform in ("qq_official", "qq_official_webhook", "aiocqhttp"):
             with self.subTest(platform=platform):
                 obj = edition.enable_fixture_push(new_plugin())
                 adapter = types.SimpleNamespace(meta=lambda: types.SimpleNamespace(name=platform))
@@ -703,14 +703,17 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
                 obj._messaging.send_proactive = AsyncMock(return_value=False)
                 owners = ["A" * 32, "B" * 32]
                 body = "订阅提醒：Player_Name *Prime* [奖励]，第1次。&<>"
-                if edition.MODERN and platform == "qq_official":
-                    self.assertIs(
-                        await obj._push_send("support:GroupMessage:group-fixture", body, at=owners),
-                        False,
-                    )
-                    obj._messaging.send_proactive.assert_not_awaited()
-                    obj.context.send_message.assert_not_awaited()
-                    continue
+                allowed_meta = adapter.meta
+                adapter.meta = lambda: types.SimpleNamespace(
+                    name=platform, support_proactive_message=False
+                )
+                self.assertIs(
+                    await obj._push_send("support:GroupMessage:group-fixture", body, at=owners),
+                    False,
+                )
+                obj._messaging.send_proactive.assert_not_awaited()
+                obj.context.send_message.assert_not_awaited()
+                adapter.meta = allowed_meta
                 await obj._push_send(
                     "support:GroupMessage:group-fixture",
                     body,
@@ -722,13 +725,13 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([c.qq for c in chain.chain if isinstance(c, At)], owners)
                 expected = "\n订阅提醒：Player&#95;Name &#42;Prime&#42; &#91;奖励&#93;，第1次。&#38;&#60;&#62;"
                 self.assertEqual(
-                    chain.chain[-1].text, expected if platform == "qq_official" else body
+                    chain.chain[-1].text, expected if platform.startswith("qq_official") else body
                 )
-                self.assertEqual(chain.markdown, platform == "qq_official")
+                self.assertEqual(chain.markdown, platform.startswith("qq_official"))
 
     async def test_push_without_mention_or_with_missing_component_stays_plain(self):
         obj = edition.enable_fixture_push(new_plugin())
-        adapter = edition.adapter("aiocqhttp" if edition.MODERN else "qq_official")
+        adapter = edition.adapter("qq_official")
         obj.context.get_platform_inst = lambda _: adapter
         obj._messaging.send_proactive = AsyncMock(return_value=False)
         for targets in ([], ["all", "ALL", ""]):

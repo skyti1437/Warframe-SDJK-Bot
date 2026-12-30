@@ -848,6 +848,7 @@ check(
     )
     == ["member_openid_A", "member_openid_B"]
     and at_targets("QQ_OFFICIAL", ["member_openid_A"]) == ["member_openid_A"]
+    and at_targets("qq_official_webhook", ["A", "all", "A", "B", "ALL"]) == ["A", "B"]
     and at_targets("qq_official", []) == [],
 )
 check(

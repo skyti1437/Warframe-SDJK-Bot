@@ -35,7 +35,7 @@ from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Context, Star, register
 
 try:  # 允许脱离 AstrBot 直接跑单元测试
-    from .host.views import select
+    from .host.views import platform_meta, select
     from .host.tasks import SourceTasks
     from .host.contracts import RenderRequest
     from .core.profile import PROFILE
@@ -106,7 +106,7 @@ except ImportError as _imp_err:  # pragma: no cover
     #   报错就这样被伪装成"模块结构坏了"，面板与日志第一眼全被误导。
     if __package__:
         raise
-    from host.views import select
+    from host.views import platform_meta, select
     from host.tasks import SourceTasks
     from host.contracts import RenderRequest
     from core.profile import PROFILE
@@ -2835,7 +2835,7 @@ class WarframeSDJK(
     async def _push_send(self, umo: str, text: str, at=None):
         """推送发送回调。`at` = 本批命中订阅的发起人 id（A1 特例，可空）。
 
-        ★ A1（2026-10-03 用户批准）：aiocqhttp / qq_official 平台拼 At 组件；
+        QQ 官机、Webhook 和 aiocqhttp 支持 At 组件。
         其余平台/解析不到一律回落纯文本（不得因 @ 不支持而丢推送）；
         不做 @全体（at_targets 已剔除 `all`）。
         """
@@ -2854,12 +2854,12 @@ class WarframeSDJK(
 
                 chain = MessageChain()
                 for i, q in enumerate(ids):
-                    if i and platform == "qq_official":
+                    if i and platform in {"qq_official", "qq_official_webhook"}:
                         chain.message(" ")
                     chain.chain.append(At(qq=q))
                 # QQ 官方纯文本不解析提及；反斜线方括号在客户端会被错误排版。
                 # 用已在首尔手机验证的实体保留正文符号，并将名单与正文分行。
-                qq_mentions = platform == "qq_official"
+                qq_mentions = platform in {"qq_official", "qq_official_webhook"}
                 body = (
                     re.sub(r"([\\`*_{}\[\]()#+.!|><~&-])", lambda m: f"&#{ord(m.group(1))};", text)
                     if qq_mentions
@@ -2881,9 +2881,4 @@ class WarframeSDJK(
     def _platform_name_of(self, umo: str) -> str:
         """umo 首段 = 平台实例 id（如「客服小祥」）⇒ 经 Context 解析适配器
         名（如 aiocqhttp）。解析不到返回空串（@ 回落纯文本）。"""
-        try:
-            pid = (umo or "").split(":", 1)[0]
-            inst = self.context.get_platform_inst(pid) if pid else None
-            return (inst.meta().name or "") if inst else ""
-        except Exception:  # noqa: BLE001
-            return ""
+        return getattr(platform_meta(self, umo), "name", "") or ""

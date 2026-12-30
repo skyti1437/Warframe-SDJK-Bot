@@ -534,24 +534,13 @@ async def qq_official_group_admin_checks() -> None:
             edition.enable_fixture_push(obj, "qq_official")
             obj.subs = types.SimpleNamespace(for_umo=lambda _u: [])
             await obj.groups.set_switch(event.unified_msg_origin, "推送", False)
-            if edition.MODERN:
-                await obj.groups.set_switch(event.unified_msg_origin, "聊天", False)
             before_bytes = (case_dir / "groups.json").read_bytes()
             before_raw = copy.deepcopy(event.message_obj.raw_message.raw_data)
             before_role = event.role
             reply = await obj._handle_admin(event, ".开启 推送")
             switch = "推送"
-            if edition.MODERN:
-                check(
-                    f"QQ 官方权限：{label} 仍不能开启主动发送",
-                    reply is not None
-                    and ("仅支持被动回复" in (reply.raw_text or "")) == allowed
-                    and (case_dir / "groups.json").read_bytes() == before_bytes,
-                )
-                switch = "聊天"
-                reply = await obj._handle_admin(event, ".开启 聊天")
             opened = reply is not None and f"{switch}功能已开启" in (reply.raw_text or "")
-            push = obj.groups.get(event.unified_msg_origin)["quiet" if edition.MODERN else "push"]
+            push = obj.groups.get(event.unified_msg_origin)["push"]
             unchanged = (case_dir / "groups.json").read_bytes() == before_bytes
             check(
                 f"QQ 官方权限：{label}",
@@ -630,14 +619,13 @@ async def qq_official_group_admin_checks() -> None:
         obj = await run_case("撤权前 admin 可操作", event, True)
         event = _QQOfficialGroupEvent()
         event.message_obj.raw_message.raw_data["author"]["member_role"] = "member"
-        switch = "聊天" if edition.MODERN else "推送"
+        switch = "推送"
         reply = await obj._handle_admin(event, f".关闭 {switch}")
         check(
             "QQ 官方权限：角色撤销后的下一条管理指令立即拒绝，不缓存旧权限",
             reply is not None
             and f"{switch}功能已关闭" not in (reply.raw_text or "")
-            and obj.groups.get(event.unified_msg_origin)["quiet" if edition.MODERN else "push"]
-            is True
+            and obj.groups.get(event.unified_msg_origin)["push"] is True
             and event.role == "member",
             repr(reply),
         )

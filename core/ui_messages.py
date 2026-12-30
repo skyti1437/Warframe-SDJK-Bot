@@ -23,6 +23,11 @@ _BUILTIN_MESSAGES = {
         "Subscription #{sid} was saved. Notifications are paused. {reason}",
         "訂閱 #{sid} 已儲存，目前暫停推播。{reason}",
     ),
+    "push.qq_waiting": (
+        "请先在目标 QQ 群 @机器人 发一次「帮助」，让机器人识别群聊后恢复推送。",
+        "Mention the bot and send wfhelp in the target QQ group so it can identify the group and resume notifications.",
+        "請先在目標 QQ 群組 @機器人 傳送一次「幫助」，讓機器人辨識群組後恢復推播。",
+    ),
     "push.replies_only": (
         "当前通道仅支持被动回复，不能主动发送订阅通知或早报。",
         "This channel supports replies only. It cannot send subscription alerts or daily briefings.",
@@ -696,6 +701,8 @@ def ui(message_id: str, locale=None, **args) -> str:
 
 def push_notice(reason: str) -> str:
     """只允许投递策略返回的原因键，发布时逐项核对三语文案。"""
+    if reason == "push.qq_waiting":
+        return ui("push.qq_waiting")
     if reason == "push.replies_only":
         return ui("push.replies_only")
     if reason == "push.disabled":

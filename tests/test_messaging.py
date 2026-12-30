@@ -1211,7 +1211,7 @@ class MessagingTests(unittest.IsolatedAsyncioTestCase):
 
         obj = new_plugin()
         edition.enable_fixture_push(obj)
-        self.adapter.meta = lambda: NS(name="aiocqhttp" if edition.MODERN else "qq_official")
+        self.adapter.meta = lambda: NS(name="qq_official")
         obj._messaging = self.bridge
         obj.context.get_platform_inst = self.adapters.get
         started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()

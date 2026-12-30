@@ -139,11 +139,15 @@ def _delivery_failure_reason(err: BaseException) -> str:
 def at_targets(platform_name: Optional[str], ids) -> list[str]:
     """推送 @ 目标过滤（A1，2026-10-03 用户批准的特例）。
 
-    **aiocqhttp / qq_official（QQ）** 支持 At；其余平台/解析不到平台名返回空表
+    **aiocqhttp / qq_official / qq_official_webhook（QQ）** 支持 At；其余平台/解析不到平台名返回空表
     ⇒ 调用方回落纯文本（不得因 @ 不支持而丢推送）。**绝不含 @全体**
     （`all` 一律剔除）；去重保序。
     """
-    if not ids or (platform_name or "").lower() not in {"aiocqhttp", "qq_official"}:
+    if not ids or (platform_name or "").lower() not in {
+        "aiocqhttp",
+        "qq_official",
+        "qq_official_webhook",
+    }:
         return []
     return list(dict.fromkeys(s for s in (str(x).strip() for x in ids) if s and s.lower() != "all"))
 

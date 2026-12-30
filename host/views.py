@@ -14,6 +14,64 @@ from .contracts import BackgroundPolicy
 from .skins import SkinLibrary, SkinPort
 
 
+# Only declared delivery channels are eligible. A live adapter can veto delivery.
+_PUSH_CHANNELS = frozenset(
+    {
+        "aiocqhttp",
+        "discord",
+        "kook",
+        "qq_official",
+        "qq_official_webhook",
+        "slack",
+        "telegram",
+        "webchat",
+    }
+)
+
+
+def _destination(host, origin: str):
+    """Resolve the saved instance ID through AstrBot, never a display name."""
+    try:
+        pid = (origin or "").partition(":")[0]
+        instance = host.context.get_platform_inst(pid) if pid else None
+        if instance is not None:
+            return instance, instance.meta()
+    except Exception:
+        pass
+    return None, None
+
+
+def platform_meta(host, origin: str):
+    return _destination(host, origin)[1]
+
+
+def _channel_restriction(host, origin: str) -> str | None:
+    adapter, meta = _destination(host, origin)
+    name = getattr(meta, "name", None)
+    support = getattr(meta, "support_proactive_message", None)
+    if support is not None and support is not True:
+        return "push.replies_only"
+    if not isinstance(name, str) or name not in _PUSH_CHANNELS:
+        return "push.replies_only"
+    if name not in {"qq_official", "qq_official_webhook"}:
+        return None
+    # AstrBot 4.30.4 can return success without sending after a cold restart.
+    # Mirror its group lookup read-only. Never fabricate a scene or a reply token.
+    _, _, address = origin.partition(":")
+    kind, _, session = address.partition(":")
+    if kind == "GroupMessage":
+        if getattr(adapter, "_allow_group_proactive_send", True) is not True:
+            return "push.replies_only"
+        scenes = getattr(adapter, "_session_scene", None)
+        if isinstance(scenes, dict):
+            scene = scenes.get(session.rsplit("_", 1)[-1])
+            if not scene:
+                return "push.qq_waiting"
+            if scene != "group":
+                return "push.replies_only"
+    return None
+
+
 class BaseViews:
     manifest = PROFILE.views
     image_port = SkinPort
@@ -106,7 +164,14 @@ class BaseViews:
             await loadout_compare.close_compare(host)
 
     def push_restriction(self, host, umo: str) -> str | None:
-        """返回当前投递地址被拦截的文案键。经典版沿用群级策略。"""
+        """Check the live adapter on every operation, including dispatch of saved notifications."""
+        reason = _channel_restriction(host, umo)
+        if reason == "push.replies_only":
+            return reason
+        return self.notification_pause(host) or reason
+
+    def notification_pause(self, host) -> str | None:
+        """Installations with a separate operator switch may pause, never bypass the channel gate."""
         return None
 
     def allow_push(self, host, umo):

@@ -4044,6 +4044,12 @@
     ["engine.state.set_port", "本机引擎未安装。保存本机端口后可下载并部署。", "The local engine is not installed. Save a local port to download and deploy it.", "本機引擎尚未安裝。儲存本機連接埠後即可下載並部署。"],
     ["engine.state.remote_configured", "已配置远程引擎地址", "Remote engine address configured", "已設定遠端引擎位址"],
   ]) catalog.set(id, { zh, en, tc });
+  catalog.set("push.qq_waiting", {
+    zh: "在 QQ 群 @机器人 发帮助", en: "Mention the bot with wfhelp in the QQ group", tc: "在 QQ 群組 @機器人 傳送幫助"
+  });
+  catalog.set("push.replies_only", {
+    zh: "仅被动回复", en: "Replies only", tc: "僅被動回覆"
+  });
   const textSource = new WeakMap(), attributeSource = new WeakMap(), bilingual = new WeakMap();
   const localeAttrs = ["title", "placeholder", "aria-label", "alt"];
   const rawSelector = "pre, textarea, [data-raw]";
@@ -5834,13 +5840,15 @@
       if (!shown.length) { $("subs").replaceChildren(el("div", { class: "hint" }, "没有匹配的订阅，换个词或清空筛选")); return; }
     }
     $("subs").replaceChildren(...shown.map((g) => {
-      const tog = g.push === null ? null : el("button", { class: "sm" + (g.push ? "" : " primary") }, g.push ? "关闭本群推送" : "开启本群推送");
+      const blocked = g.can_push === false;
+      const reason = g.push_block === "push.qq_waiting" ? "push.qq_waiting" : "push.replies_only";
+      const tog = g.push === null || (!g.push && blocked) ? null : el("button", { class: "sm" + (g.push ? "" : " primary") }, g.push ? "关闭本群推送" : "开启本群推送");
       if (tog) tog.onclick = () => busy(tog, async () => {
         const reply = await bridge.apiPost("group_push", { key: g.key, push: !g.push });
         if (reply?.status === "error") throw panelError(reply);
         await load();
       });
-      const res = g.paused ? el("button", { class: "sm primary", title: "解除连续发送失败导致的暂停" }, "恢复推送") : null;
+      const res = g.paused && !blocked ? el("button", { class: "sm primary", title: "解除连续发送失败导致的暂停" }, "恢复推送") : null;
       if (res) res.onclick = () => busy(res, async () => {
         const reply = await bridge.apiPost("push_resume", { key: g.key });
         if (reply?.status === "error") throw panelError(reply);
@@ -5850,6 +5858,7 @@
       const open = toks.length ? true : subsOpen.has(g.key) ? true : subsClosed.has(g.key) ? false : s.sessions.length <= 3;
       const box = el("details", { class: "session", open },
         el("summary", {}, el("b", {}, g.umo), el("span", { class: "hint" }, `${g.subs.length} 条`),
+          blocked ? el("span", { class: "tag s-warn" }, templateText(reason, {})) :
           g.push === null ? null : el("span", { class: "tag " + (g.push ? "s-ok" : "s-warn") }, g.push ? "推送开启" : "推送已关闭（订阅暂停）"),
           g.paused ? el("span", { class: "tag s-warn" }, templateText("subscriptions.paused", {
             since: fmtTime(g.paused.since), next_try: fmtTime(g.paused.next_try),

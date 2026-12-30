@@ -229,17 +229,27 @@ async def verify_push_policy(bundle):
         await plugin.groups.set_switch(origin, "push", True)
         restricted = PROFILE.shell == "ui_modern"
         cases = (
-            ("qq_official", True, "push.replies_only"),
-            ("qq_official_webhook", True, "push.replies_only"),
+            ("qq_official", False, "push.disabled"),
+            ("qq_official_webhook", False, "push.disabled"),
+            ("qq_official", True, None),
+            ("qq_official_webhook", True, None),
+            ("unrecognized", True, "push.replies_only"),
             ("", True, "push.replies_only"),
             ("webchat", False, "push.disabled"),
             ("webchat", True, None),
             ("aiocqhttp", True, None),
         )
         for platform, enabled, restriction in cases:
-            plugin._platform_name_of = lambda _origin, name=platform: name
+            meta = SimpleNamespace(name=platform)
+            plugin.context = SimpleNamespace(
+                get_platform_inst=lambda pid, m=meta: (
+                    SimpleNamespace(meta=lambda: m) if pid == "fixture" else None
+                )
+            )
             plugin.lab_push_enabled = enabled
-            allowed = not restricted or restriction is None
+            if not restricted and restriction == "push.disabled":
+                restriction = None
+            allowed = restriction is None
             assert bundle.allow_push(plugin, origin) is allowed
             assert bundle.push_restriction(plugin, origin) == (None if allowed else restriction)
             before = [s.to_dict() for s in plugin.subs.all()]
@@ -248,6 +258,39 @@ async def verify_push_policy(bundle):
                 assert outcome.receipt.sid and len(plugin.subs.all()) == 1
             else:
                 assert outcome.raw_text and before == [s.to_dict() for s in plugin.subs.all()]
+        for name in ("qq_official", "qq_official_webhook"):
+            meta.name = name
+            plugin.lab_push_enabled = True
+            meta.support_proactive_message = True
+            assert bundle.allow_push(plugin, origin)
+            assert not bundle.allow_push(plugin, "missing:GroupMessage:sample")
+            for reported in (False, "true", 1):
+                meta.support_proactive_message = reported
+                assert bundle.push_restriction(plugin, origin) == "push.replies_only"
+                before = [s.to_dict() for s in plugin.subs.all()]
+                outcome = await upsert_chat_subscription(
+                    plugin, event, "pc", "裂隙", ["生存", "1小时"]
+                )
+                assert outcome.raw_text and before == [s.to_dict() for s in plugin.subs.all()]
+            meta.support_proactive_message = True
+            adapter = SimpleNamespace(
+                meta=lambda: meta, _session_scene={}, _allow_group_proactive_send=True
+            )
+            plugin.context.get_platform_inst = lambda pid, obj=adapter: (
+                obj if pid == "fixture" else None
+            )
+            saved = [s.to_dict() for s in plugin.subs.all()]
+            assert bundle.push_restriction(plugin, origin) == "push.qq_waiting"
+            assert bundle.push_restriction(plugin, "fixture:FriendMessage:sample") is None
+            assert [s.to_dict() for s in plugin.subs.all()] == saved
+            adapter._session_scene["sample"] = "channel"
+            assert bundle.push_restriction(plugin, origin) == "push.replies_only"
+            adapter._session_scene["sample"] = "group"
+            assert bundle.allow_push(plugin, origin)
+            assert bundle.allow_push(plugin, "fixture:GroupMessage:user_sample")
+            adapter._allow_group_proactive_send = False
+            assert not bundle.allow_push(plugin, origin)
+            adapter._allow_group_proactive_send = True
         plugin.lab_push_enabled = False
         plugin.cfg["lab_push_enabled"] = True
         block = "push.reload" if restricted else None
