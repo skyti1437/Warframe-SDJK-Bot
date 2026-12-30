@@ -327,12 +327,23 @@ PLUGIN_RUNTIME_EXACT = (
 )
 # 门面文档随 rsync 进入容器供面板读取，文档变更无需重载。
 PLUGIN_DOCS_EXACT = (
-    "README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md",
-    "logo.png", "LICENSE", "THIRD_PARTY_NOTICES.md",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "CHANGELOG.en.md",
+    "logo.png",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
 )
 PLUGIN_RUNTIME_PREFIX = (
-    "core/", "host/", "presentation/", "ui_orokin/", "ui_modern/",
-    "pages/", "views/", ".astrbot-plugin/",
+    "core/",
+    "host/",
+    "presentation/",
+    "ui_orokin/",
+    "ui_modern/",
+    "pages/",
+    "views/",
+    ".astrbot-plugin/",
 )
 PLUGIN_TOOLS_PREFIX = ("scripts/",)
 # deploy.sh 在服务器树运行，rsync 不传入容器。脚本变动按工具文件处理，无需重载。
@@ -565,7 +576,8 @@ def build_plan(profile: str, local_root: Path, server_arg: str, container_arg: s
     local_profile = {
         rel: _hash_file(local_root / rel)
         for rel in sorted(local_names)
-        if selected(rel) and _match_face(profile, rel)
+        if selected(rel)
+        and _match_face(profile, rel)
         and (not deployment or _deployment_path(rel))
         and ((local_root / rel).is_file() or (local_root / rel).is_symlink())
     }

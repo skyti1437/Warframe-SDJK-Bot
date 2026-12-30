@@ -61,10 +61,17 @@ check(
 )
 check(
     "卡片短品牌与当前版本的水印约定一致",
-    (BRAND_CARD == "SDJK VOID" and BRAND == "SDJK · 虚空")
+    (BRAND_CARD == "SDJK VOID" and BRAND == "Warframe SDJKBOT · 虚空")
     if edition.MODERN
     else BRAND_CARD in BRAND.replace(" ", ""),
     f"{BRAND} / {BRAND_CARD}",
+)
+check(
+    "各语言的插件展示名保留游戏名，卡片仍使用短水印",
+    all(
+        name.startswith("Warframe ")
+        for name in [BRAND, *edition.PROFILE.get("display_names", {}).values()]
+    ),
 )
 check(
     "展示名与短品牌都是非空字符串",

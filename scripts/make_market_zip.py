@@ -523,7 +523,10 @@ def make_github_archive(files: dict[str, bytes], out: Path, **options) -> None:
         }
         if staged != original:
             raise ValueError("临时 Git 提交与开源投影字节不一致（检查换行或过滤器）")
-        git("commit", "--quiet", "-m", "归档预检")
+        # 临时仓只创建一条提交。避免后台维护在退出清理时又写入 .git/info。
+        git(
+            "-c", "maintenance.auto=false", "-c", "gc.auto=0", "commit", "--quiet", "-m", "归档预检"
+        )
         commit = git("rev-parse", "HEAD").decode().strip()
         _publish_github(repo, commit, files, out, **options)
 

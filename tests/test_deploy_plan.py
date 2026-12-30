@@ -182,8 +182,12 @@ for _shell in ("ui_orokin", "ui_modern"):
         _rc, _p, _err = _plan_json("plugin", _project, _target)
         check(
             f"安装清单识别 {_shell}，列出共享层并排除无关界面和图片",
-            _rc == 0 and {x["path"] for x in (_p or {}).get("transfer", [])} == {
-                "profile.json", "host/views.py", "presentation/renderer_base.py",
+            _rc == 0
+            and {x["path"] for x in (_p or {}).get("transfer", [])}
+            == {
+                "profile.json",
+                "host/views.py",
+                "presentation/renderer_base.py",
                 f"{_shell}/render.py",
             },
             _err,
