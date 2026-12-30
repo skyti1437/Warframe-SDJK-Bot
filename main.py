@@ -207,43 +207,93 @@ _OCCUPIED_FALLBACK = _BUILTIN_COMMANDS | frozenset(
     }
 )
 _OCCUPIED_CACHE: Optional[frozenset] = None
-_OCCUPIED_HANDLERS: tuple = ()
+_OCCUPIED_SIGNATURE: tuple = ()
 
 
-def _occupied_command_words() -> frozenset:
-    """「已被内置指令 / 其他插件占用」的指令首词集合。
+def _message_handlers(plugins_name):
+    """沿用宿主的消息分发范围，排除停用插件留下的菜单和其它配置的指令。"""
+    from astrbot.core.star.star_handler import star_handlers_registry
 
-    注册项与上次一致时复用结果。插件重载可能替换等量注册项，也要更新占用词。
-    """
-    global _OCCUPIED_CACHE, _OCCUPIED_HANDLERS
     try:
-        from astrbot.core.star.star_handler import star_handlers_registry
+        from astrbot.core.star.star_handler import EventType
 
-        handlers = tuple(star_handlers_registry)
-    except Exception:  # noqa: BLE001
-        handlers = ()
-    if _OCCUPIED_CACHE is not None and handlers == _OCCUPIED_HANDLERS:
-        return _OCCUPIED_CACHE
-
-    words: set[str] = set(_OCCUPIED_FALLBACK)
-    try:
-        from astrbot.core.star.filter.command import CommandFilter
-
-        for handler in handlers:
-            module_path = getattr(handler, "handler_module_path", "") or ""
-            if PROFILE.plugin_id in module_path.split("."):
-                continue  # 跳过自己，只收集「别人的」
-            for flt in getattr(handler, "event_filters", None) or []:
-                if not isinstance(flt, CommandFilter):
+        return tuple(
+            star_handlers_registry.get_handlers_by_event_type(
+                EventType.AdapterMessageEvent, plugins_name=plugins_name
+            )
+        )
+    except (ImportError, AttributeError, TypeError):
+        # 旧宿主的查询接口可能不接受 plugins_name。已知停用的指令仍要排除。
+        try:
+            from astrbot.core.star.star import star_map
+        except ImportError:
+            star_map = {}
+        result = []
+        for handler in star_handlers_registry:
+            if not getattr(handler, "enabled", True):
+                continue
+            owner = star_map.get(getattr(handler, "handler_module_path", ""))
+            if owner is not None:
+                if not getattr(owner, "activated", True):
                     continue
-                for name in (flt.command_name, *(flt.alias or ())):
-                    if name and (parts := str(name).split(maxsplit=1)):
-                        # 指令组是「父 子」两级，用户实际敲的是首词
-                        words.add(parts[0].lower())
-    except Exception:  # noqa: BLE001
+                if (
+                    plugins_name is not None
+                    and plugins_name != ["*"]
+                    and not getattr(owner, "reserved", False)
+                    and getattr(owner, "name", None) not in plugins_name
+                ):
+                    continue
+            result.append(handler)
+        return tuple(result)
+
+
+def _visible_command_names(plugins_name):
+    from astrbot.core.star.filter.command import CommandFilter
+
+    types = (CommandFilter,)
+    try:
+        from astrbot.core.star.filter.command_group import CommandGroupFilter
+    except ImportError:
         pass
-    _OCCUPIED_CACHE = frozenset(words)
-    _OCCUPIED_HANDLERS = handlers
+    else:
+        types += (CommandGroupFilter,)
+
+    for handler in _message_handlers(plugins_name):
+        module_path = getattr(handler, "handler_module_path", "") or ""
+        if PROFILE.plugin_id in module_path.split("."):
+            continue
+        for flt in getattr(handler, "event_filters", ()) or ():
+            if not isinstance(flt, types):
+                continue
+            complete = getattr(flt, "get_complete_command_names", None)
+            if callable(complete):
+                # 子指令和别名都带上父级，避免把「工具 帮助」当成独立的「帮助」。
+                yield from complete()
+                continue
+            name = getattr(flt, "command_name", None) or getattr(flt, "group_name", "")
+            for parent in getattr(flt, "parent_command_names", None) or ("",):
+                if parent:
+                    yield parent
+                else:
+                    yield name
+                    yield from getattr(flt, "alias", ()) or ()
+
+
+def _occupied_command_words(plugins_name=None) -> frozenset:
+    """按可见的完整指令缓存首词，启停、切换配置和原地改名都能更新。"""
+    global _OCCUPIED_CACHE, _OCCUPIED_SIGNATURE
+    try:
+        names = tuple(_visible_command_names(plugins_name))
+    except Exception:  # 旧宿主取不到注册表时仍保护内置命令。
+        names = ()
+    if _OCCUPIED_CACHE is not None and names == _OCCUPIED_SIGNATURE:
+        return _OCCUPIED_CACHE
+    _OCCUPIED_SIGNATURE = names
+    _OCCUPIED_CACHE = _OCCUPIED_FALLBACK.union(
+        parts[0].lower()
+        for name in names
+        if isinstance(name, str) and (parts := name.split(maxsplit=1))
+    )
     return _OCCUPIED_CACHE
 
 
@@ -733,6 +783,7 @@ class WarframeSDJK(
         #   地址按逗号或换行分隔；填了非法值就回退内置默认，不静默猜。
         _flare_urls = parse_url_list(str(self.cfg.get("flaresolverr_urls") or ""))
         self.client = WarframeClient(
+            reference_dir=data_dir,
             worldsource=self.cfg.get("worldsource", "de"),
             de_worldstate_url=(self.cfg.get("de_worldstate_url") or DEFAULT_DE_WORLDSTATE),
             de_prefer_ipv6=self.cfg.get("de_prefer_ipv6") is True,
@@ -925,6 +976,14 @@ class WarframeSDJK(
             # 守护协程意外退出必须留痕（stop/重载的主动取消不报）
             if self.push.task is not None:
                 self.push.task.add_done_callback(self._log_task_death("push_daemon"))
+        # 预热不授予榜单抓取、资产下载或主动推送权限。卸载时等待本地线程退出。
+        if background.data or background.warmup:
+            self._boot_task = asyncio.create_task(
+                self._boot_warm(include_community=background.data)
+            )
+            self._boot_task.add_done_callback(self._log_task_death("_boot_warm"))
+            self._warm_task = asyncio.create_task(asyncio.to_thread(self._warmup))
+            self._warm_task.add_done_callback(self._log_task_death("_warmup"))
         if not background.data:
             return
         if getattr(self, "asset_packs", None) is not None:
@@ -942,14 +1001,6 @@ class WarframeSDJK(
         # 社区快照独立轻轮询，业务入口按数据新鲜度短路（见 _community_autoloop）
         self._community_task = asyncio.create_task(self._community_autoloop())
         self._community_task.add_done_callback(self._log_task_death("_community_autoloop"))
-        # 后台预拉社区快照、WM 物品与紫卡武器表，避免首条指令等待下载。
-        # 保留任务引用，卸载时可取消，避免旧任务继续请求已关闭的客户端。
-        self._boot_task = asyncio.create_task(self._boot_warm())
-        self._boot_task.add_done_callback(self._log_task_death("_boot_warm"))
-        # 后台预热伤害计算数据，避免首次查询集中读入多份 JSON。
-        # 挂回调以记录异常。卸载时等待本地读取实际结束。
-        self._warm_task = asyncio.create_task(asyncio.to_thread(self._warmup))
-        self._warm_task.add_done_callback(self._log_task_death("_warmup"))
         renderer_ready = self._card_renderer.probe()
         logger.info(
             "插件已加载，共注册 %d 个主指令（输出模式 %s，渲染器%s）",
@@ -1288,7 +1339,7 @@ class WarframeSDJK(
             logger.info("「%s」是 AstrBot 内置指令（已唤醒），本次让路", head)
             return
         if _wake_prefix_stripped(event):
-            if head in _occupied_command_words():
+            if head in _occupied_command_words(getattr(event, "plugins_name", None)):
                 logger.info("「/%s」已由内置指令或其他插件占用，本次让路", head)
                 return
 
@@ -2842,8 +2893,11 @@ class WarframeSDJK(
         if not BUNDLE.allow_push(self, umo):
             return False
         bridge = getattr(self, "_messaging", None)
-        if bridge is not None and await bridge.send_proactive(umo, text):
-            return
+        if bridge is not None:
+            if await bridge.send_proactive(umo, text):
+                return
+            if not BUNDLE.allow_push(self, umo):
+                return False
         chain = MessageChain().message(text)
         platform = self._platform_name_of(umo)
         ids = at_targets(platform, at)

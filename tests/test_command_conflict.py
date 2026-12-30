@@ -329,7 +329,7 @@ async def _check_conflicts(tmp: Path) -> None:
     # 占用集合显式给定：模拟「内置 help + dailyhub 新闻」已被别人注册
     obj = _make_plugin(tmp, occupied=frozenset({"help", "新闻", "news", "reset"}))
     real_occupied = plugin._occupied_command_words
-    plugin._occupied_command_words = lambda: obj._test_occupied
+    plugin._occupied_command_words = lambda plugins_name=None: obj._test_occupied
 
     try:
         # ---------- 1) 带前缀且被别人占用 → 让路 ----------
@@ -547,7 +547,7 @@ async def _check_conflicts(tmp: Path) -> None:
 
         # 让路链路：新装插件的指令带前缀时也确实被让掉
         obj2 = _make_plugin(tmp, occupied=after)
-        plugin._occupied_command_words = lambda: obj2._test_occupied
+        plugin._occupied_command_words = lambda plugins_name=None: obj2._test_occupied
         ev = _Ev("新指令", raw="/新指令")
         out = await _drive(obj2, ev)
         check(
@@ -566,7 +566,7 @@ async def _check_conflicts(tmp: Path) -> None:
         restore()
         plugin._occupied_command_words = real_occupied
         plugin._OCCUPIED_CACHE = None
-        plugin._OCCUPIED_HANDLERS = ()
+        plugin._OCCUPIED_SIGNATURE = ()
 
     await _menu_checks()
 
@@ -682,6 +682,109 @@ class CommandConflictTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await _drive(self.bot, event), [("plain", "OK")])
                 handler.assert_awaited_once()
                 self.assertTrue(event.stopped)
+
+    async def test_menu_conflicts_follow_dispatch_scope(self):
+        """A disabled or out-of-profile command must not suppress a live reply."""
+        event_type = object()
+        other = _FakeHandler("other.main", [_FakeFilter("wfhelp", {"仲裁"})])
+        own = _FakeHandler(f"data.plugins.{edition.PLUGIN_ID}.main", [_FakeFilter("wfhelp")])
+
+        class Registry(list):
+            active = False
+
+            def get_handlers_by_event_type(self, kind, only_activated=True, plugins_name=None):
+                if kind is not event_type or not only_activated:
+                    raise AssertionError("must use enabled message handlers")
+                allowed = plugins_name is None or "other" in plugins_name
+                return [own, other] if self.active and allowed else [own]
+
+        registry = Registry([own, other])
+        self.addCleanup(_install_fake_registry(registry))
+        source = sys.modules["astrbot.core.star.star_handler"]
+        source.EventType = types.SimpleNamespace(AdapterMessageEvent=event_type)
+        self.addCleanup(setattr, plugin, "_OCCUPIED_CACHE", None)
+        self.addCleanup(setattr, plugin, "_OCCUPIED_SIGNATURE", ())
+        for active, names, answer in (
+            (False, None, True),
+            (True, None, False),
+            (True, [edition.PLUGIN_ID], True),
+            (True, [edition.PLUGIN_ID, "other"], False),
+            (False, [edition.PLUGIN_ID, "other"], True),
+        ):
+            registry.active = active
+            for word, command in (("wfhelp", "help"), ("仲裁", "arbitration")):
+                with self.subTest(active=active, names=names, word=word):
+                    event = _Ev(word, raw="/" + word)
+                    event.plugins_name = names
+                    self.bot.called.clear()
+                    replies = await _drive(self.bot, event)
+                    self.assertEqual(replies, [("plain", "OK:" + command)] if answer else [])
+                    self.assertEqual(self.bot.called, [command] if answer else [])
+                    self.assertEqual(event.stopped, answer)
+
+    async def test_inactive_legacy_handler_is_not_a_conflict(self):
+        handler = _FakeHandler("other.main", [_FakeFilter("wfhelp")])
+        handler.enabled = False
+        self.addCleanup(_install_fake_registry([handler]))
+        self.addCleanup(setattr, plugin, "_OCCUPIED_CACHE", None)
+        self.addCleanup(setattr, plugin, "_OCCUPIED_SIGNATURE", ())
+        self.assertEqual(
+            await _drive(self.bot, _Ev("wfhelp", raw="/wfhelp")), [("plain", "OK:help")]
+        )
+        handler.enabled = True
+        await self.assert_passes_through(_Ev("wfhelp", raw="/wfhelp"))
+
+    async def test_legacy_registry_respects_owners_and_reserved_commands(self):
+        handler = _FakeHandler("other.main", [_FakeFilter("wfhelp")])
+        owner = types.SimpleNamespace(name="other", activated=False, reserved=False)
+        self.addCleanup(_install_fake_registry([handler]))
+        self.addCleanup(setattr, plugin, "_OCCUPIED_CACHE", None)
+        self.addCleanup(setattr, plugin, "_OCCUPIED_SIGNATURE", ())
+        module = types.ModuleType("astrbot.core.star.star")
+        module.star_map = {"other.main": owner}
+        with patch.dict(sys.modules, {module.__name__: module}):
+            words = plugin._occupied_command_words
+            self.assertNotIn("wfhelp", words(["*"]))
+            owner.activated = True
+            self.assertIn("wfhelp", words(["*"]))
+            self.assertNotIn("wfhelp", words([edition.PLUGIN_ID]))
+            owner.reserved = True
+            self.assertIn("wfhelp", words([edition.PLUGIN_ID]))
+            handler.enabled = False
+            self.assertNotIn("wfhelp", words([edition.PLUGIN_ID]))
+
+    async def test_subcommands_and_alias_renames_follow_the_complete_command(self):
+        child = _FakeFilter("帮助", {"wfhelp"})
+        child.get_complete_command_names = lambda: ["工具 帮助", "toolbox wfhelp"]
+        menu = _FakeHandler("other.main", [child])
+        self.addCleanup(_install_fake_registry([menu]))
+        self.addCleanup(setattr, plugin, "_OCCUPIED_CACHE", None)
+        first = plugin._occupied_command_words()
+        self.assertTrue({"工具", "toolbox"} <= first)
+        self.assertTrue(first.isdisjoint({"帮助", "wfhelp"}))
+        for word in ("帮助", "wfhelp"):
+            self.assertEqual(
+                await _drive(self.bot, _Ev(word, raw="/" + word)), [("plain", "OK:help")]
+            )
+        # An active top-level command still wins. The SDK can rename it in place.
+        child.get_complete_command_names = lambda: ["帮助", "wfhelp"]
+        await self.assert_passes_through(_Ev("帮助", raw="/帮助"))
+        await self.assert_passes_through(_Ev("wfhelp", raw="/wfhelp"))
+        child.get_complete_command_names = lambda: ["工具 帮助"]
+        self.assertTrue(await _drive(self.bot, _Ev("帮助", raw="/帮助")))
+        self.assertTrue(await _drive(self.bot, _Ev("wfhelp", raw="/wfhelp")))
+        self.assertIn("help", plugin._occupied_command_words())
+
+    async def test_legacy_nested_menu_is_not_a_top_level_alias(self):
+        child = _FakeFilter("帮助", {"wfhelp"})
+        child.parent_command_names = ["工具", "tools"]
+        item = _FakeHandler("other.main", [child])
+        self.addCleanup(_install_fake_registry([item]))
+        self.addCleanup(setattr, plugin, "_OCCUPIED_CACHE", None)
+        self.assertEqual(await _drive(self.bot, _Ev("帮助", raw="/帮助")), [("plain", "OK:help")])
+        self.assertIn("工具", plugin._occupied_command_words())
+        child.parent_command_names = [""]
+        await self.assert_passes_through(_Ev("wfhelp", raw="/wfhelp"))
 
     async def test_existing_conflict_cases(self):
         FAILED.clear()

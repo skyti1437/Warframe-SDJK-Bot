@@ -99,7 +99,7 @@ class DailyCommands:
             ("执刑官猎杀", self.client.archon_hunt(platform)),
             ("钢铁侵蚀", self.client.steel_path_incursions(platform)),
             ("午夜电波", self.client.nightwave(platform)),
-            ("1999日历", self.client.calendar(platform)),
+            ("1999日历", self.client.calendar(platform, resolve_rewards=False)),
             ("深层科研", self.client.deep_archimedea(platform)),
             ("时光科研", self.client.temporal_archimedea(platform)),
             ("沉沦之地", self.client.descendia(platform)),

@@ -50,6 +50,21 @@ def pause_info(groups, umo: str) -> Optional[dict]:
     }
 
 
+def _delivery_blocks(plugin, scope, subscriptions):
+    """不同成员可共用一个群开关，但其实际投递会话可能绑定了不同的配置。"""
+    if block := push_restriction(plugin, scope):
+        return block, {}
+    targets = dict.fromkeys(sub.umo for sub in subscriptions)
+    blocked = {
+        target: reason
+        for target in targets
+        if target != scope and (reason := push_restriction(plugin, target))
+    }
+    if blocked and len(blocked) == len(targets):
+        return next(iter(blocked.values())), {}
+    return None, blocked
+
+
 def subscriptions(
     store, groups=None, reveal: bool = False, now: Optional[float] = None, *, plugin=None
 ) -> dict:
@@ -83,6 +98,8 @@ def subscriptions(
     events: dict[str, int] = {}
     for umo, lst in sorted(by.items()):
         g = _group(umo)
+        # 在脱敏前按实际地址判断。客户端仅收到原因键。
+        block, blocked_targets = _delivery_blocks(plugin, umo, lst)
         items = []
         for s in sorted(lst, key=lambda x: x.created_at):
             events[s.event] = events.get(s.event, 0) + 1
@@ -108,8 +125,8 @@ def subscriptions(
                     "expired": bool(s.expired(now)),
                 }
             )
-        # 权限在脱敏前按实际会话解析。前端只需要结果和提示键。
-        block = push_restriction(plugin, umo)
+            if s.umo in blocked_targets:
+                items[-1]["push_block"] = blocked_targets[s.umo]
         sessions.append(
             {
                 "umo": hide(umo),
@@ -210,6 +227,10 @@ class SubscriptionRoutes:
             return _panel_error("subscriptions.not_found", "没找到这条订阅（可能已过期被清理）")
         return {"removed": n}
 
+    def _scope_block(self, umo):
+        items = (s for s in self.p.subs.all() if s.scope == umo)
+        return _delivery_blocks(self.p, umo, items)[0]
+
     async def group_push(self):
         if (g := self._gone()) is not None:
             return g
@@ -223,7 +244,7 @@ class SubscriptionRoutes:
         groups = getattr(self.p, "groups", None)
         if groups is None:
             return _panel_error("subscriptions.groups_unavailable", "群设置不可用")
-        if on and (block := push_restriction(self.p, umo)):
+        if on and (block := self._scope_block(umo)):
             return _panel_error(block, push_notice(block), message_key=block)
         await groups.set_switch(umo, "push", on)
         logger.info("面板%s群推送：%s", "开启" if on else "关闭", mask_umo(umo))
@@ -242,7 +263,7 @@ class SubscriptionRoutes:
         groups = getattr(self.p, "groups", None)
         if groups is None:
             return _panel_error("subscriptions.groups_unavailable", "群设置不可用")
-        if block := push_restriction(self.p, umo):
+        if block := self._scope_block(umo):
             return _panel_error(block, push_notice(block), message_key=block)
         await groups.set_pause(umo, None)
         push = getattr(self.p, "push", None)

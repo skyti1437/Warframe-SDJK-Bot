@@ -35,6 +35,7 @@ class BackgroundPolicy:
 
     data: bool
     push: bool
+    warmup: bool = False
 
 
 class ViewBundle(Protocol):

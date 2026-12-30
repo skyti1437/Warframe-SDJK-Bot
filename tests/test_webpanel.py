@@ -5635,7 +5635,8 @@ async def _panel_late_request_checks():
                 conf = Config()
                 conf.saved = False
                 client = SimpleNamespace(start_rank_crawl=Mock(return_value=(True, 0, 0)))
-                subs = SimpleNamespace(remove=AsyncMock(return_value=1))
+                target = SimpleNamespace(scope="probe-session", umo="probe-session")
+                subs = SimpleNamespace(all=lambda: [target], remove=AsyncMock(return_value=1))
                 groups = SimpleNamespace(set_switch=AsyncMock(), set_pause=AsyncMock())
 
                 class Host:

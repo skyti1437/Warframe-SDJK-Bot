@@ -64,18 +64,9 @@ class MissionSource:
                 reward["item_names"] = names
                 reward["item"] = names[0] if names else None
             return data
-        by_ref: dict[str, str] = {}
-        try:
-            items = await self.wm_items()
-        except WarframeAPIError:
-            items = []
+        # 本地已能显示的奖励不需要下载整份可交易物品目录。
+        by_ref = None
         locale = i18n.current_lang()
-        for it in items:
-            ref = it.get("game_ref") or ""
-            name = it.get(locale)
-            if ref and name:
-                by_ref.setdefault(ref, name)
-
         for a in data or []:
             rw = (a.get("mission") or {}).get("reward") or {}
             names, unknown = [], []
@@ -102,6 +93,8 @@ class MissionSource:
                 if not nm:
                     nm = de_worldstate._credits_asset(p, alert=True)
                 if not nm:
+                    if by_ref is None:
+                        by_ref = await self._reward_names(locale)
                     nm = next(
                         (by_ref[k] for k in store_items_path_variants(p) if by_ref.get(k)), ""
                     )
@@ -165,22 +158,42 @@ class MissionSource:
 
     async def _fetch_incursions(self, day: int) -> dict:
         url = "https://browse.wf/sp-incursions.txt"
+
+        async def download():
+            text = await self._source_text(url, timeout=15.0)
+            rows = {}
+            for line in text.splitlines():
+                key, sep, values = line.partition(";")
+                key = key.strip()
+                if sep and key.isdecimal():
+                    nodes = [n.strip() for n in values.split(",") if n.strip()]
+                    if nodes:
+                        rows.setdefault(key, nodes)
+            return rows
+
+        def validate(rows):
+            if not isinstance(rows, dict) or not all(
+                isinstance(parts, list) and all(isinstance(node, str) and node for node in parts)
+                for parts in rows.values()
+            ):
+                raise ValueError("钢铁侵袭排期格式错误")
+
         try:
-            txt = await self._source_text(url, timeout=15.0)
-        except Exception:  # noqa: BLE001 - 取不到就降级为空
+            cache = getattr(self, "reference_tables", None)
+            rows = (
+                await cache.get(
+                    "incursions",
+                    86400,
+                    download,
+                    validate,
+                    usable=lambda data, now: bool(data.get(str(int(now // 86400) * 86400))),
+                )
+                if cache
+                else await download()
+            )
+            nodes = rows.get(str(day))
+        except Exception:  # 取不到当日排期就降级为空
             return {}
-        nodes: list[str] = []
-        for line in txt.strip().split("\n"):
-            if ";" not in line:
-                continue
-            head, rest = line.split(";", 1)
-            try:
-                if int(head.strip()) != day:
-                    continue
-            except ValueError:
-                continue
-            nodes = [n.strip() for n in rest.split(",") if n.strip()]
-            break
         if not nodes:
             return {}
         expiry = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(day + 86400))
@@ -332,31 +345,40 @@ class MissionSource:
                 raise
             return None
 
-    async def calendar(self, platform: str, *, raise_on_error: bool = False) -> Optional[dict]:
+    async def calendar(
+        self, platform: str, *, raise_on_error: bool = False, resolve_rewards: bool = True
+    ) -> Optional[dict]:
         try:
             data = await self.worldstate(platform, "calendar", ttl=600)
         except WarframeAPIError:
             if raise_on_error:
                 raise
             return None
-        if isinstance(data, dict):
+        if resolve_rewards and isinstance(data, dict):
             data = await self._resolve_calendar_rewards(data)
         return data
 
-    async def _resolve_calendar_rewards(self, data: dict) -> dict:
-        """用 WM v2 物品的 gameRef 索引把日历奖励路径解析成中文名（尽力而为）。"""
+    async def _reward_names(self, locale: str) -> dict[str, str]:
         try:
             items = await self.wm_items()
         except WarframeAPIError:
-            return data
-        by_ref: dict[str, str] = {}
-        for it in items:
-            ref = it.get("game_ref") or ""
-            if ref and it.get("zh"):
-                by_ref.setdefault(ref, it["zh"])
-        for day in data.get("days") or []:
-            for ev in day.get("events") or []:
-                ref = ev.get("ref") or ""
-                if ref and not ev.get("name"):
-                    ev["name"] = by_ref.get(ref) or ev.get("name")
+            return {}
+        by_ref = {}
+        for item in items:
+            if (ref := item.get("game_ref")) and (name := item.get(locale)):
+                by_ref.setdefault(ref, name)
+        return by_ref
+
+    async def _resolve_calendar_rewards(self, data: dict) -> dict:
+        missing = [
+            ev
+            for day in data.get("days") or []
+            for ev in day.get("events") or []
+            if ev.get("ref") and not ev.get("name")
+        ]
+        if missing:
+            by_ref = await self._reward_names("zh")
+            for ev in missing:
+                if name := by_ref.get(ev["ref"]):
+                    ev["name"] = name
         return data

@@ -184,7 +184,7 @@ from .sources.rankings import (
 )
 from .sources.revisions import RotationSources
 from .sources.riven_reports import RivenReports, parse_de_riven_weekly as parse_de_riven_weekly
-from .sources.snapshots import SnapshotStore, _SNAPSHOT_REPLACE_LOCK
+from .sources.snapshots import ReferenceTables, SnapshotStore, _SNAPSHOT_REPLACE_LOCK
 from .sources.warframestat import WorldstateRows as WorldstateRows
 from .sources.wiki import WikiSource
 from .sources.worldstate import WorldstateSource
@@ -208,6 +208,7 @@ class WarframeClient(
     """统一持有网络会话、并发限制和缓存，按上游分配取数职责。"""
 
     _community_generation = 0
+    reference_tables: ReferenceTables | None = None
 
     def __init__(
         self,
@@ -228,6 +229,7 @@ class WarframeClient(
         allow_private_urls: bool = False,
         builtin_proxy_dns: bool = False,
         wfhelper_valence: bool = False,
+        reference_dir=None,
     ):
         if httpx is None:
             raise WarframeAPIError(
@@ -256,6 +258,9 @@ class WarframeClient(
         # 社区快照采用记录（2026-10-17 批次 B「全链路健康记录」插件侧）：文件名 → 最近一次检查的结论、
         #   走的通道、数据自身时间、原因。运维面板「数据」页展示；只在内存里，重启清空（这是「本进程看到了什么」）。
         self.community_log: dict[str, dict] = {}
+        self.reference_tables = (
+            ReferenceTables(reference_dir, self) if reference_dir is not None else None
+        )
         self._owns_cache = cache is None
         self.cache = cache or TTLCache(maxsize=1024)
         self._price_view_instance = next(_PRICE_VIEW_INSTANCES)
@@ -307,6 +312,15 @@ class WarframeClient(
         self._ws_last_good: dict[str, dict] = {}
         self._world_receipt = None
 
+    async def warm_reference_tables(self, *, market: bool):
+        """复用已有轮询检查有效期。首启时两份 WM 表由预热任务负责。"""
+        from . import arbi
+
+        requests = [arbi.fetch_tables(self), self.steel_path_incursions("pc")]
+        if market:
+            requests.extend((self.wm_items(), self.wm_riven_weapons()))
+        await asyncio.gather(*requests, return_exceptions=True)
+
     def _lang_code(self) -> str:
         """上游请求用的语言码：英文模式发 en，否则沿用构造时的语言（默认 zh-hans）。"""
         return i18n.upstream_lang("wm", builtin_default=self.language)
@@ -332,6 +346,8 @@ class WarframeClient(
             table.clear()
         self._ws_parse_registry = None
         self._world_receipt = None
+        if self.reference_tables is not None:
+            self.reference_tables.entries.clear()
         if self._owns_cache:
             self.cache.drop_prefix("")
 
@@ -345,6 +361,8 @@ class WarframeClient(
         ]
         crawls.extend(self._weekly_tasks.values())
         crawls.extend(self.rotation_refresh.jobs.values())
+        if self.reference_tables is not None:
+            crawls.extend(self.reference_tables.jobs.values())
         for task in crawls:
             task.cancel()
         try:

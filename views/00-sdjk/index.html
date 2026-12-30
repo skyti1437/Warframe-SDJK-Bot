@@ -4044,6 +4044,9 @@
     ["engine.state.set_port", "本机引擎未安装。保存本机端口后可下载并部署。", "The local engine is not installed. Save a local port to download and deploy it.", "本機引擎尚未安裝。儲存本機連接埠後即可下載並部署。"],
     ["engine.state.remote_configured", "已配置远程引擎地址", "Remote engine address configured", "已設定遠端引擎位址"],
   ]) catalog.set(id, { zh, en, tc });
+  catalog.set("push.profile_unavailable", {
+    zh: "请检查会话配置", en: "Check the chat profile", tc: "請檢查對話設定"
+  });
   catalog.set("push.qq_waiting", {
     zh: "在 QQ 群 @机器人 发帮助", en: "Mention the bot with wfhelp in the QQ group", tc: "在 QQ 群組 @機器人 傳送幫助"
   });
@@ -5839,9 +5842,10 @@
       }));
       if (!shown.length) { $("subs").replaceChildren(el("div", { class: "hint" }, "没有匹配的订阅，换个词或清空筛选")); return; }
     }
+    const reasonKey = code => ["push.qq_waiting","push.profile_unavailable"].includes(code) ? code : "push.replies_only";
     $("subs").replaceChildren(...shown.map((g) => {
       const blocked = g.can_push === false;
-      const reason = g.push_block === "push.qq_waiting" ? "push.qq_waiting" : "push.replies_only";
+      const reason = reasonKey(g.push_block);
       const tog = g.push === null || (!g.push && blocked) ? null : el("button", { class: "sm" + (g.push ? "" : " primary") }, g.push ? "关闭本群推送" : "开启本群推送");
       if (tog) tog.onclick = () => busy(tog, async () => {
         const reply = await bridge.apiPost("group_push", { key: g.key, push: !g.push });
@@ -5868,7 +5872,8 @@
           el("thead", {}, el("tr", {}, ...["事件", "条件", `时间窗（${zone}）`, "次数", "到期", "订阅人", "创建", ""].map((h) => el("th", {}, h)))),
           el("tbody", {}, ...g.subs.map((x) => el("tr", { class: x.expired ? "expired" : "" },
             el("td", { class: "nw" }, localText(x.event, eventNames[x.event] || x.event, "subscriptions.event." + x.event)),
-            el("td", { class: "cond", "data-raw": !!x.rule }, x.rule || "（全部）"),
+            el("td", { class: "cond" }, x.rule ? rawText(x.rule) : "（全部）",
+              x.push_block ? el("span", { class: "tag s-warn" }, templateText(reasonKey(x.push_block), {})) : null),
             el("td", { class: "nw dim" }, subscriptionWindowText(x.window, x.window_spec)),
             el("td", { class: "nw dim" }, x.once ? "一次性" : (x.hits_left > 0 ? `剩 ${x.hits_left} 次` : "不限")),
             el("td", { class: "nw dim" }, x.until < 0 ? "永久" : fmtTime(x.until) + (x.expired ? "（已过期）" : "")),

@@ -211,6 +211,102 @@ def verify_historical_traits():
     print("[PASS] historical screenshot warning and weapon-specific multipliers")
 
 
+def verify_group_delivery_scope(bundle):
+    from core.push import PushDaemon
+    from core.store import Subscription
+    from host.panel.subscriptions import subscriptions
+
+    shared = "fixture:GroupMessage:sample"
+    member = "fixture:GroupMessage:member_sample"
+    enabled = {shared}
+    context = SimpleNamespace(
+        get_platform_inst=lambda pid: SimpleNamespace(meta=lambda: SimpleNamespace(name="webchat")),
+        get_config=lambda *, umo: {"plugin_set": [PROFILE.plugin_id] if umo in enabled else []},
+    )
+    plugin = SimpleNamespace(context=context, cfg={}, lab_push_enabled=True)
+    plugin._push_restriction = lambda address: bundle.push_restriction(plugin, address)
+    items = [Subscription(member, "pc", "裂隙", group_key=shared)]
+    subs = SimpleNamespace(all=lambda: items)
+
+    def summary():
+        (row,) = subscriptions(subs, plugin=plugin)["sessions"]
+        assert member not in str(row)
+        return row
+
+    blocked = "push.profile_unavailable"
+    assert summary()["push_block"] == blocked
+    items.append(Subscription(shared, "pc", "突击"))
+    row = summary()
+    assert row["can_push"] and row["subs"][0]["push_block"] == blocked
+    assert not row["subs"][1].get("push_block")
+    enabled.add(member)
+    assert all(not s.get("push_block") for s in summary()["subs"])
+    enabled.clear()
+    assert not summary()["can_push"]
+
+    def unavailable(_address):
+        raise OSError("read failed")
+
+    daemon = PushDaemon.__new__(PushDaemon)
+    daemon.can_push = None
+    daemon.groups = SimpleNamespace(get=unavailable)
+    assert daemon._group_on(shared) is False
+    print("[PASS] separate member routes and unreadable group switches")
+
+
+def verify_destination_policy(bundle):
+    """重启、切换路由和覆盖目标会话时都要重新核对启用范围。"""
+    from core.ui_messages import push_notice
+
+    active = PROFILE.plugin_id
+    origin = "fixture:GroupMessage:member_sample"
+    adapter = SimpleNamespace(
+        meta=lambda: SimpleNamespace(name="qq_official", support_proactive_message=True),
+        _session_scene={"sample": "group"},
+        _allow_group_proactive_send=True,
+    )
+    dest = SimpleNamespace(get_platform_inst=lambda pid: adapter if pid == "fixture" else None)
+    plugin = SimpleNamespace(context=dest, lab_push_enabled=True, cfg={})
+    settings = {}
+
+    def live(*, umo):
+        assert umo == origin
+        return settings
+
+    dest.get_config = live
+    for config, allow in (
+        ({}, True),
+        ({"plugin_set": [active]}, True),
+        ({"plugin_set": []}, False),
+        ({"plugin_set": ["other"]}, False),
+        ({"plugin_set": ["*"], "disabled_plugins": [active]}, False),
+        ({"plugin_set": [active], "disabled_plugins": [active]}, False),
+        ({"plugin_set": [active], "disabled_plugins": ["other"]}, True),
+        ({"plugin_set": active}, False),
+        ({"plugin_set": None}, False),
+        ({"plugin_set": ["*"], "disabled_plugins": "bad"}, False),
+        ({"plugin_set": ["*"]}, True),
+    ):
+        settings.clear()
+        settings.update(config)
+        assert bundle.allow_push(plugin, origin) is allow, config
+        blocked = bundle.push_restriction(plugin, origin)
+        assert blocked == (None if allow else "push.profile_unavailable")
+        if blocked:
+            assert "配置" in push_notice(blocked)
+
+    def unavailable(*, umo):
+        raise RuntimeError("unavailable")
+
+    dest.get_config = unavailable
+    assert not bundle.allow_push(plugin, origin)
+    dest.get_config = lambda **kwargs: None
+    assert not bundle.allow_push(plugin, origin)
+    dest.get_config = live
+    assert bundle.allow_push(plugin, origin)
+    print("[PASS] destination profile, allowlist, overrides, errors and recovery")
+
+
 async def verify_push_policy(bundle):
     """两种独立安装包的真实投递判断与聊天写入。"""
     from core.commands.dun import upsert_chat_subscription
@@ -338,6 +434,8 @@ if __name__ == "__main__":
     verify_historical_traits()
     verify_clock_data()
     assembly = verify_identity()
+    verify_group_delivery_scope(assembly)
+    verify_destination_policy(assembly)
     asyncio.run(verify_push_policy(assembly))
     asyncio.run(verify_cards(assembly))
     if "--projected" in sys.argv:

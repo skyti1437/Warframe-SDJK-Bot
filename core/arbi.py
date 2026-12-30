@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -34,6 +35,7 @@ from .display_time import format_time
 from .ui_messages import ui
 
 BASE = "https://arbi.wf.wiki/data/"
+TABLE_TTL = 7 * 86400
 MEASURED_FILE = "arb_ratings.json"  # core/data 下的实测种子（构建期生成，不联网）
 
 # 评级别名 -> arbi 的 tier 取值（与仲裁查询指令同一套口径）
@@ -332,16 +334,49 @@ async def fetch_tables(client) -> tuple[dict, dict, dict]:
     ★ ``tier_of`` 已做**三级回落**（arbi tierlist → 本地社区实测档 → 未评级）：
     查询卡、排期卡与「蹲 仲裁」筛选共用这一份，避免各算各的。
     """
-    sched = await client._fetch_json(
-        BASE + "arbys.schedule.v2.json", ttl=3600, validator=_validate_schedule
+    cache = getattr(client, "reference_tables", None)
+
+    async def read(key, file, validate, **policy):
+        async def fetch():
+            return await client._fetch_json(
+                BASE + file, ttl=0 if cache else TABLE_TTL, validator=validate
+            )
+
+        if cache is None:
+            return await fetch()
+        return await cache.get(key, TABLE_TTL, fetch, validate, **policy)
+
+    def covers(row, now):
+        return row["startTs"] <= now < schedule_end(row)
+
+    def validate_nodes(row):
+        _validate_nodes(row)
+        if not row.get("nodes") or not all(isinstance(v, dict) for v in row["nodes"].values()):
+            raise WarframeAPIError(ui("arbi.invalid_data", field="nodes"))
+
+    def validate_tier(row):
+        if not isinstance(row, dict) or not isinstance(row.get("tierBuckets"), dict):
+            raise WarframeAPIError(ui("arbi.invalid_data", field="tierBuckets"))
+
+    async def ratings():
+        try:
+            return await read("arb-ratings", "tierlist.default.json", validate_tier)
+        except Exception:  # 评级来源暂不可用时沿用本地实测档。
+            return {}
+
+    # 三张表没有先后依赖。有效排期到期后先返回旧表并复核，越过最后一场则禁止使用。
+    sched, node_table, tier = await asyncio.gather(
+        read(
+            "arb-schedule",
+            "arbys.schedule.v2.json",
+            _validate_schedule,
+            usable=covers,
+            max_age=float("inf"),
+        ),
+        read("arb-nodes", "arbys.nodes.zh.json", validate_nodes),
+        ratings(),
     )
-    nodes = (
-        await client._fetch_json(BASE + "arbys.nodes.zh.json", ttl=86400, validator=_validate_nodes)
-    ).get("nodes") or {}
-    try:
-        tier = await client._fetch_json(BASE + "tierlist.default.json", ttl=86400)
-    except Exception:  # noqa: BLE001 - 评级表缺了不影响排期
-        tier = {}
+    nodes = node_table.get("nodes") or {}
     buckets = tier.get("tierBuckets") if isinstance(tier, dict) else None
     tier_of = {
         node: grade

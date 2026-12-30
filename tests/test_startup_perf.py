@@ -221,6 +221,251 @@ class WorkerGate:
             self.release.set()
 
 
+class TableTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def client(self, **kw):
+        c = api_client.WarframeClient(reference_dir=self.root, **kw)
+        self.addAsyncCleanup(c.close)
+        return c
+
+    async def test_dictionary_persist_scope_and_force(self):
+        calls = []
+
+        async def get(url, **kw):
+            calls.append((url, kw["headers"]["language"]))
+            return {"data": [{"slug": "sample", "id": str(len(calls))}]}
+
+        first = self.client()
+        first._fetch_json = get
+        items = await asyncio.gather(*(first.wm_items() for _ in range(8)))
+        self.assertTrue(all(x is items[0] for x in items))
+        self.assertEqual(len(calls), 1)
+        await first.close()
+        c = self.client()
+        c._fetch_json = get
+        self.assertEqual((await c.wm_items())[0]["id"], "1")
+        self.assertEqual(len(calls), 1)
+        with api_client.i18n.use_lang("en"):
+            self.assertEqual((await c.wm_items())[0]["id"], "2")
+        other = self.client(wm_v2_base="https://example.org/v2")
+        other._fetch_json = get
+        self.assertEqual((await other.wm_items())[0]["id"], "3")
+        self.assertEqual((await c.wm_items(refresh=True))[0]["id"], "4")
+        self.assertEqual(len(calls), 4)
+        for file in (self.root / "reference_cache").glob("items*.json"):
+            file.write_bytes(b"{")
+        c = self.client()
+        c._fetch_json = get
+        self.assertEqual((await c.wm_items())[0]["id"], "5")
+        self.assertEqual(len(calls), 5)
+        c._fetch_json = AsyncMock(return_value={"data": []})
+        with self.assertRaises(api_client.WarframeAPIError):
+            await c.wm_items(refresh=True)
+        self.assertEqual((await self.client().wm_items())[0]["id"], "5")
+
+    async def test_first_forced_lookup_after_restart_bypasses_disk(self):
+        old = self.client()
+        old._fetch_json = AsyncMock(return_value={"data": [{"id": "old", "slug": "first"}]})
+        await old.wm_items()
+        await old.close()
+        fresh = self.client()
+        fresh._fetch_json = AsyncMock(return_value={"data": [{"id": "new", "slug": "second"}]})
+        rows = await asyncio.gather(*(fresh.wm_items(refresh=True) for _ in range(6)))
+        fresh._fetch_json.assert_awaited_once()
+        self.assertTrue(all(x[0]["id"] == "new" for x in rows))
+        final = self.client()
+        final._fetch_json = AsyncMock(side_effect=AssertionError("unexpected fetch"))
+        self.assertEqual((await final.wm_items())[0]["id"], "new")
+
+    async def test_bad_first_schedule_does_not_block_recovery(self):
+        from core import arbi
+
+        c = self.client()
+        series = [
+            {"startTs": time.time() - 10, "nodes": ["A"], "seq": indexes}
+            for indexes in ([], [0, 0])
+        ]
+
+        async def get(url, **kwargs):
+            if url.endswith("schedule.v2.json"):
+                return series.pop(0)
+            if url.endswith("nodes.zh.json"):
+                return {"nodes": {"A": {"nameZh": "甲"}}}
+            return {"tierBuckets": {"S": ["A"]}}
+
+        c._fetch_json = get
+        with self.assertRaises(api_client.WarframeAPIError):
+            await arbi.fetch_tables(c)
+        self.assertFalse((self.root / "reference_cache/arb-schedule.json").exists())
+        schedule, nodes, _ = await arbi.fetch_tables(c)
+        self.assertEqual(nodes[arbi.key_at(schedule)[0]]["nameZh"], "甲")
+        self.assertEqual(series, [])
+
+    async def test_no_orders_or_custom_headers_saved(self):
+        c = self.client()
+        c._fetch_json = AsyncMock(return_value={"data": []})
+        await c._wm_v2("/orders/item/sample", ttl=90)
+        c._fetch_json.return_value = {"data": [{"id": "i", "slug": "s"}]}
+        await c._wm_v2("/items", ttl=86400, headers={"x-variant": "demo"})
+        self.assertFalse((self.root / "reference_cache").exists())
+
+    async def test_arbitration_week_and_expiry(self):
+        from core import arbi
+
+        week = 7 * 86400
+        self.assertEqual(arbi.TABLE_TTL, week)
+        now = int(time.time())
+        day = 86400
+        sched = {"startTs": now - 10, "stepSec": 3600, "seq": [0] * 24 * 10, "nodes": ["A"]}
+        tables = {
+            "arbys.schedule.v2.json": sched,
+            "arbys.nodes.zh.json": {"nodes": {"A": {"nameZh": "甲"}}},
+            "tierlist.default.json": {"tierBuckets": {"S": ["A"]}},
+        }
+        calls = []
+
+        async def fetch(url, **kw):
+            calls.append(url)
+            return tables[url.rsplit("/", 1)[1]]
+
+        with patch("time.time", return_value=now) as wall:
+            c = self.client()
+            c._fetch_json = fetch
+            await asyncio.gather(*(arbi.fetch_tables(c) for _ in range(6)))
+            self.assertEqual(len(calls), 3)
+            await c.close()
+            c = self.client()
+            c._fetch_json = fetch
+            wall.return_value = now + week - 1
+            self.assertEqual((await arbi.fetch_tables(c))[0], sched)
+            self.assertEqual(len(calls), 3)
+            wall.return_value += 1
+            await arbi.fetch_tables(c)
+            await asyncio.gather(*c.reference_tables.jobs.values())
+            self.assertEqual(len(calls), 6)
+            wall.return_value = now + 10 * day
+            with self.assertRaises(api_client.WarframeAPIError):
+                await arbi.fetch_tables(c)
+
+    async def test_stale_read_does_not_wait_or_replace_on_failure(self):
+        wall = int(time.time())
+        c = self.client()
+        cache = c.reference_tables
+
+        async def broken():
+            await wait.wait()
+            raise OSError("offline")
+
+        wait = asyncio.Event()
+        with patch("time.time", return_value=wall) as clock:
+            good = AsyncMock(return_value={"value": "old"})
+
+            def check(value):
+                self.assertIsInstance(value, dict)
+
+            await cache.get("probe", 60, good, check)
+            path = self.root / "reference_cache/probe.json"
+            before = path.read_bytes()
+            clock.return_value += 61
+            for _ in range(3):
+                row = await asyncio.wait_for(cache.get("probe", 60, broken, check), 2)
+                self.assertEqual(row, {"value": "old"})
+            self.assertEqual(len(cache.jobs), 1)
+            wait.set()
+            await asyncio.gather(*cache.jobs.values(), return_exceptions=True)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(await cache.get("probe", 60, good, check), row)
+            good.assert_awaited_once()
+
+    async def test_no_result_after_close_or_write_on_symlink(self):
+        client = self.client()
+        gate = asyncio.Event()
+
+        async def delayed():
+            gate.set()
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(client.reference_tables.get("test", 30, delayed, lambda d: None))
+        await gate.wait()
+        await client.close()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse((self.root / "reference_cache").exists())
+        target = self.root / "other"
+        target.mkdir()
+        (self.root / "reference_cache").symlink_to(target, target_is_directory=True)
+        val = await self.client().reference_tables.get(
+            "test", 30, AsyncMock(return_value=[1]), lambda d: None
+        )
+        self.assertEqual(val, [1])
+        self.assertFalse(list(target.iterdir()))
+
+    async def test_incursions_reuse_across_restart(self):
+        day = int(time.time() // 86400) * 86400
+        c = self.client()
+        c._source_text = AsyncMock(return_value=f"{day};One,Two")
+        self.assertEqual((await c.steel_path_incursions("pc"))["nodes"], ["One", "Two"])
+        await c.close()
+        other = self.client()
+        other._source_text = AsyncMock(return_value=f"{day + 86400};Three")
+        self.assertEqual((await other.steel_path_incursions("pc"))["nodes"], ["One", "Two"])
+        other._source_text.assert_not_awaited()
+        with patch("time.time", return_value=day + 86401):
+            self.assertEqual((await other.steel_path_incursions("pc"))["nodes"], ["Three"])
+        other._source_text.assert_awaited_once()
+
+    async def test_queries_that_do_not_need_the_market(self):
+        from core.commands.market import MarketCommands
+
+        c = self.client()
+        c.wm_items = AsyncMock(return_value=[{"zh": "补充译名", "game_ref": "/missing"}])
+        c.worldstate = AsyncMock(
+            return_value={"days": [{"events": [{"ref": "/missing", "name": "已译"}]}]}
+        )
+        await c.calendar("pc")
+        await c.calendar("pc", resolve_rewards=False)
+        c.wm_items.assert_not_awaited()
+        with patch("core.sources.missions.store_item_zh", return_value="现有名"):
+            alerts = [{"mission": {"reward": {"items": ["/known"]}}}]
+            await c._resolve_alert_items(alerts)
+            self.assertEqual(alerts[0]["mission"]["reward"]["item"], "现有名")
+        await c._fill_variant_zh([{"en": "Probe", "url_name": "probe", "zh": ""}])
+        c.wm_items.assert_not_awaited()
+        c.worldstate.return_value = {"days": [{"events": [{"ref": "/missing"}]}]}
+        await c.calendar("pc", resolve_rewards=False)
+        c.wm_items.assert_not_awaited()
+        self.assertEqual((await c.calendar("pc"))["days"][0]["events"][0]["name"], "补充译名")
+        c.wm_items.assert_awaited_once()
+        bot = MarketCommands()
+        bot.page_size = 10
+        bot.client = SimpleNamespace(
+            wm_veiled_stats=AsyncMock(
+                return_value={"Rifle": {"median": 5, "min": 2, "max": 6, "vol": 9}}
+            )
+        )
+        result = await bot._h_riven_rank(parse("紫卡排行 未开"), None, "pc")
+        self.assertIn("warframe.market", result.footer)
+
+    async def test_warmup_without_rankings(self):
+        host = object.__new__(plugin.WarframeSDJK)
+        host._background_status = {}
+        host._refresh_from_community = AsyncMock()
+        host._refresh_static_community = AsyncMock()
+        host.client = SimpleNamespace(
+            wm_items=AsyncMock(return_value=[1]), wm_riven_weapons=AsyncMock(return_value=[1])
+        )
+        await host._boot_warm(include_community=False)
+        host.client.wm_items.assert_awaited_once()
+        host.client.wm_riven_weapons.assert_awaited_once()
+        host._refresh_from_community.assert_not_awaited()
+        host._refresh_static_community.assert_not_awaited()
+        self.assertEqual(host._background_status["boot"]["result"], "ok")
+
+
 class StartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_cpu_bound_cold_index_allows_heartbeats(self):
         search._index.cache_clear()
@@ -310,6 +555,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
                 policy = await plugin.BUNDLE.start(host)
                 self.assertIs(policy.push, push)
                 self.assertIs(policy.data, enabled and extended)
+                self.assertIs(policy.warmup, enabled)
                 task = getattr(host, "_community_task", None)
                 if enabled and not extended:
                     await plugin.BUNDLE.start(host)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib import import_module
 
 if "." in __package__:
@@ -43,6 +44,29 @@ def _destination(host, origin: str):
 
 def platform_meta(host, origin: str):
     return _destination(host, origin)[1]
+
+
+def _profile_allows_push(host, origin: str) -> bool:
+    """后台推送不经过消息唤醒管道，每次按实际投递地址核对当前会话配置。"""
+    context = getattr(host, "context", None)
+    get_config = getattr(context, "get_config", None)
+    if not callable(get_config):
+        # 无会话配置接口的旧宿主沿用通道和群开关。
+        return not hasattr(context, "astrbot_config_mgr")
+    try:
+        config = get_config(umo=origin)
+        if not isinstance(config, Mapping):
+            return False
+        enabled = config.get("plugin_set", ["*"])
+        disabled = config.get("disabled_plugins", [])
+        if not isinstance(enabled, list) or not isinstance(disabled, list):
+            return False
+        return PROFILE.plugin_id not in disabled and (
+            enabled == ["*"] or PROFILE.plugin_id in enabled
+        )
+    except Exception:
+        # 无法确认目标配置时不回退到默认配置，下一轮重新核对。
+        return False
 
 
 def _channel_restriction(host, origin: str) -> str | None:
@@ -165,6 +189,8 @@ class BaseViews:
 
     def push_restriction(self, host, umo: str) -> str | None:
         """Check the live adapter on every operation, including dispatch of saved notifications."""
+        if not _profile_allows_push(host, umo):
+            return "push.profile_unavailable"
         reason = _channel_restriction(host, umo)
         if reason == "push.replies_only":
             return reason

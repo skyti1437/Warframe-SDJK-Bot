@@ -292,8 +292,9 @@ async def timer_source_alignment():
     handler._gather = lambda calls: asyncio.gather(*calls, return_exceptions=True)
     handler._worldstate_source = lambda row: ""
 
-    async def request(key, platform="pc"):
+    async def request(key, platform="pc", **options):
         assert platform == "pc"
+        assert options == ({"resolve_rewards": False} if key == "calendar" else {})
         if key == dropped:
             if failed:
                 raise TimeoutError(key)

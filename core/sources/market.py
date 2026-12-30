@@ -155,6 +155,7 @@ class MarketSource(MarketSearch, MarketAuctions, MarketRankings):
         params: Optional[dict] = None,
         platform: Optional[str] = None,
         stale_data: list | None = None,
+        force_refresh: bool = False,
     ) -> Any:
         hdr = {"language": self._lang_code(), "crossplay": "true"}
         if platform:
@@ -167,25 +168,48 @@ class MarketSource(MarketSearch, MarketAuctions, MarketRankings):
             {"url": url, "params": query, "headers": hdr}, sort_keys=True
         ).encode()
         # 自定义请求头可能含凭据，只保存摘要，不把原值写进缓存键或日志。
-        key = f"wmv2:{path}|{hashlib.sha256(identity).hexdigest()}"
-        if stale_data is not None:
+        fingerprint = hashlib.sha256(identity).hexdigest()
+        key = f"wmv2:{path}|{fingerprint}"
+        if force_refresh or stale_data is not None:
             cached = await self.cache.get(key)
-            if isinstance(cached, dict) and cached.get("data") is stale_data:
+            if isinstance(cached, dict) and (force_refresh or cached.get("data") is stale_data):
                 # 只失效本语言的旧表；并发刷新继续加入同一次回源。
                 await self.cache.set(key, None, ttl=0)
 
         def validate(data):
             self._validate_wm_v2(data, path)
 
-        data = await self._fetch_json(
-            url,
-            ttl=ttl,
-            headers=hdr,
-            params=query or None,
-            cache_key=key,
-            wm_rate_limit=True,
-            validator=validate,
-        )
+        async def fetch(lifetime=ttl):
+            return await self._fetch_json(
+                url,
+                ttl=lifetime,
+                headers=hdr,
+                params=query or None,
+                cache_key=key,
+                wm_rate_limit=True,
+                validator=validate,
+            )
+
+        # 仅保存未加筛选条件的公开词典。缓存身份包含来源、语言和跨平台标记。
+        if (
+            self.reference_tables is not None
+            and path in ("/items", "/riven/weapons")
+            and not headers
+            and not query
+            and not platform
+            and ttl == TTL_WM_ITEMS
+        ):
+            prefix = "items" if path == "/items" else "weapons"
+            name = prefix + "-" + fingerprint
+            data = await self.reference_tables.get(
+                name,
+                ttl,
+                lambda: fetch(0),
+                validate,
+                force=force_refresh or stale_data is not None,
+            )
+            return data["data"]
+        data = await fetch()
         # 保留调用边界校验，兼容替换 _fetch_json 的离线适配器。
         validate(data)
         return data.get("data") if isinstance(data, dict) else data
@@ -266,7 +290,10 @@ class MarketSource(MarketSearch, MarketAuctions, MarketRankings):
         """全量物品（含 zh-hans 名称、杜卡德与**满级**），归一化字段。"""
         lang = self._lang_code()
         cache = self._wm_item_tables
-        stale = {"stale_data": cache[lang][0]} if refresh and lang in cache else {}
+        stale = {}
+        if refresh:
+            # 重载后的第一次强刷还没有内存索引，仍需跳过磁盘中未过期的副本。
+            stale = {"stale_data": cache[lang][0]} if lang in cache else {"force_refresh": True}
         raw = await self._wm_v2("/items", ttl=TTL_WM_ITEMS, **stale)
         self._ensure_open()
         if lang in cache and cache[lang][0] is raw:
@@ -645,11 +672,11 @@ class MarketSource(MarketSearch, MarketAuctions, MarketRankings):
         miss = [e for e in entries if not (e.get("zh") or "").strip()]
         if not miss:
             return
-        try:
-            items = await self.wm_items()
-        except Exception:  # noqa: BLE001 - WM 不可用时仍可用本地译名
-            items = []
-        await asyncio.to_thread(self._fill_variant_names, entries, miss, items)
+        # 只借用已建好的同语言索引。查紫卡不应为了少数变体再下载整张物品表。
+        cached = self._wm_item_tables.get(self._lang_code())
+        await asyncio.to_thread(
+            self._fill_variant_names, entries, miss, cached[1] if cached else []
+        )
 
     def _fill_variant_names(self, entries, miss, items):
         # 译名候选表：表内已带中文的条目（母武器）+ DE 官方简中表

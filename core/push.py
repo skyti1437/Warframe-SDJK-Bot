@@ -951,8 +951,8 @@ class PushDaemon:
             return True
         try:
             return bool(self.groups.get(umo).get("push"))
-        except Exception:  # noqa: BLE001 - 查不到开关就按开处理（宁可多推，不丢推送）
-            return True
+        except Exception:  # 无法读取群开关时不推送，下一轮重新核对。
+            return False
 
     # ---- 连续失败「暂停推送」（2026-10-17）--------------------------------
     def _pause_of(self, umo: str) -> Optional[dict]:

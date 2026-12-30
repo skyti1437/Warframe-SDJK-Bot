@@ -147,7 +147,7 @@ class SnapshotTasks(TaskState):
         records["boot"] = row
         return True
 
-    async def _boot_warm(self) -> None:
+    async def _boot_warm(self, *, include_community: bool = True) -> None:
         """后台预热社区快照、WM 物品与紫卡武器表。
 
         数据未过期时跳过相应请求。预热可避免首次查询下载数据或访问冷缓存。
@@ -156,12 +156,16 @@ class SnapshotTasks(TaskState):
         # 隔离各项异常和超时，保证前一项失败时后续项目仍有机会预热。
         SnapshotTasks._note_background(self, "boot", "running")
         ok, wm_ok, checks = 0, 0, {}
-        for tag, make, limit in (
+        jobs = (
             (SnapshotTasks._BOOT_CHECK_COMMUNITY, self._refresh_from_community, 90),
             (SnapshotTasks._BOOT_CHECK_STATIC, self._refresh_static_community, 90),
             (SnapshotTasks._BOOT_CHECK_WM_ITEMS, self.client.wm_items, 120),
             (SnapshotTasks._BOOT_CHECK_WM_RIVEN, self.client.wm_riven_weapons, 120),
-        ):
+        )
+        # 轻量模式由界面自己的同步任务负责社区快照，避免同一批数据重复取数。
+        if not include_community:
+            jobs = jobs[2:]
+        for tag, make, limit in jobs:
             started = time.perf_counter()
             try:
                 result = await asyncio.wait_for(make(), timeout=limit)
@@ -184,12 +188,12 @@ class SnapshotTasks(TaskState):
             }
         if wm_ok == 2:
             logger.info("首启预热：WM 物品/紫卡武器表已就绪")
-        logger.info("首启预热完成 %d/4 项", ok)
+        logger.info("首启预热完成 %d/%d 项", ok, len(jobs))
         SnapshotTasks._note_background(
             self,
             "boot",
-            "ok" if ok == 4 else "degraded",
-            f"{ok}/4 项检查正常；实际采用情况见数据页",
+            "ok" if ok == len(jobs) else "degraded",
+            f"{ok}/{len(jobs)} 项检查正常；实际采用情况见数据页",
         )
         self._background_status["boot"] = {**self._background_status["boot"], "checks": checks}
 
@@ -257,6 +261,9 @@ class SnapshotTasks(TaskState):
         n = 0
         while True:
             try:
+                client = getattr(self, "client", None)
+                if getattr(client, "reference_tables", None) is not None:
+                    await client.warm_reference_tables(market=n > 0)
                 await self._background_sleep("community", 30 * 60)
                 self._note_background("community", "running")
                 n += 1

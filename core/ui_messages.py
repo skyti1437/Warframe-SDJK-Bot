@@ -23,6 +23,11 @@ _BUILTIN_MESSAGES = {
         "Subscription #{sid} was saved. Notifications are paused. {reason}",
         "訂閱 #{sid} 已儲存，目前暫停推播。{reason}",
     ),
+    "push.profile_unavailable": (
+        "无法确认当前会话有权使用插件，已暂停推送。请检查 AstrBot 的会话配置。",
+        "Notifications are paused. Check that the plugin is enabled in this chat’s AstrBot profile.",
+        "無法確認目前對話有權使用外掛，已暫停推播。請檢查 AstrBot 的對話設定。",
+    ),
     "push.qq_waiting": (
         "请先在目标 QQ 群 @机器人 发一次「帮助」，让机器人识别群聊后恢复推送。",
         "Mention the bot and send wfhelp in the target QQ group so it can identify the group and resume notifications.",
@@ -701,6 +706,8 @@ def ui(message_id: str, locale=None, **args) -> str:
 
 def push_notice(reason: str) -> str:
     """只允许投递策略返回的原因键，发布时逐项核对三语文案。"""
+    if reason == "push.profile_unavailable":
+        return ui("push.profile_unavailable")
     if reason == "push.qq_waiting":
         return ui("push.qq_waiting")
     if reason == "push.replies_only":

@@ -1446,6 +1446,38 @@ class MarketCommands:
             return Reply(
                 ui("rank.riven_refresh_title"), [ui("admin.permission_required")], text_only=True
             )
+        category_id = next(
+            (
+                code
+                for token in parsed.content or ()
+                if (code := _RIVEN_INPUT.get(token.replace("排行", "").strip().casefold()))
+            ),
+            None,
+        )
+        requested_platform = api_client._de_riven_platform(platform)
+        if not refresh and category_id == "veiled":
+            # 有未开成交数据就能完整生成卡片；没有时才回落到对应平台的周报。
+            veiled = await self.client.wm_veiled_stats(platform)
+            if veiled:
+                semantic = CardPage("rank", "rank", "RIVEN TRENDS")
+                title, lines = fmt.fmt_riven_type(
+                    _RIVEN_LEGACY[category_id],
+                    {},
+                    {},
+                    page=parsed.page,
+                    page_size=self.page_size,
+                    veiled_wm=veiled,
+                    semantic=semantic,
+                )
+                return Reply(
+                    title,
+                    lines,
+                    footer=fmt.fmt_platform_footer(
+                        platform, ui("rank.riven_wm_trades_source", platform=requested_platform)
+                    ),
+                    semantic=CardSemantics((semantic,)),
+                    page_position=semantic.page_position,
+                )
         try:
             snap = await self.client.de_weekly_rivens(platform, force=refresh)
         except Exception as e:  # noqa: BLE001
@@ -1455,7 +1487,6 @@ class MarketCommands:
                 ui("rank.riven_retry_fix"),
                 title=ui("rank.riven_title"),
             )
-        requested_platform = api_client._de_riven_platform(platform)
         actual_platform = api_client._de_riven_platform(snap.get("platform") or platform)
         source = ui("rank.de_weekly_source")
         if requested_platform != "PC" or actual_platform != "PC":
@@ -1508,19 +1539,16 @@ class MarketCommands:
                 ],
                 footer=fmt.fmt_platform_footer(platform, ui("rank.riven_wm_auctions_source")),
             )
-        weapons = await self.client.wm_riven_weapons()
+        # 未开分类的周报条目按类别展示，无需武器名或单武器现价。
+        weapons = [] if category_id == "veiled" else await self.client.wm_riven_weapons()
         zhm = {w.get("en", "").lower(): (w.get("zh") or "") for w in weapons}
-        category_id = next(
-            (
-                code
-                for token in parsed.content or ()
-                if (code := _RIVEN_INPUT.get(token.replace("排行", "").strip().casefold()))
-            ),
-            None,
-        )
         cat = _RIVEN_LEGACY.get(category_id, "")
         # 现价抓取只维护PC；主机官方周报不能拼进PC挂单价计算涨跌。
-        rt = self.client.riven_realtime_rows() if actual_platform == "PC" else {}
+        rt = (
+            self.client.riven_realtime_rows()
+            if actual_platform == "PC" and category_id != "veiled"
+            else {}
+        )
         now = _riven_now_by_name(rt, weapons)
         now_ts = rt.get("ts") or ""
         if not cat:
@@ -1528,7 +1556,6 @@ class MarketCommands:
             return weekly_reply(
                 Reply(title, lines, footer=fmt.fmt_platform_footer(platform, source))
             )
-        veiled = await self.client.wm_veiled_stats(platform) if category_id == "veiled" else None
         semantic = CardPage("rank", "rank", "RIVEN TRENDS")
         title, lines = fmt.fmt_riven_type(
             cat,
@@ -1536,22 +1563,10 @@ class MarketCommands:
             zhm,
             page=parsed.page,
             page_size=self.page_size,
-            veiled_wm=veiled,
             now=now,
             now_ts=now_ts,
             semantic=semantic,
         )
-        if category_id == "veiled" and veiled:
-            return Reply(
-                title,
-                lines,
-                footer=fmt.fmt_platform_footer(
-                    platform,
-                    ui("rank.riven_wm_trades_source", platform=requested_platform),
-                ),
-                semantic=CardSemantics((semantic,)),
-                page_position=semantic.page_position,
-            )
         return weekly_reply(
             Reply(
                 title,
