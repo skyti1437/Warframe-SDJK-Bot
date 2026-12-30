@@ -1,6 +1,4 @@
-# Warframe SDJKBOT · Orokin v1.5.0
-
-> Preview of the 1.6.0 features. The existing 1.5.0 marketplace package retains its previous features.
+# Warframe SDJKBOT · Orokin v1.6.0
 
 [简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.md) · **English** · [Changelog](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.en.md) · [Report an issue](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) · [Repositories](#editions-and-related-projects) · [Install](#install-or-upgrade)
 

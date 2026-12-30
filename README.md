@@ -1,6 +1,4 @@
-# Warframe SDJKBOT · 奥罗金 v1.5.0
-
-> 1.6.0 功能预览。市场当前的 1.5.0 版仍使用原有功能。
+# Warframe SDJKBOT · 奥罗金 v1.6.0
 
 **简体中文** · [English](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.en.md) · [更新日志](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.md) · [反馈问题](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) · [项目仓库](#版本选择与项目仓库) · [安装](#安装与升级)
 

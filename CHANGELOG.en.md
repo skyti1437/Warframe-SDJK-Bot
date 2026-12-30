@@ -1,10 +1,22 @@
-# Changelog
+# Warframe SDJKBOT changelog
 
-[简体中文](CHANGELOG.md) | **English**
+[简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.md) · **English**
 
-This file records major version updates for the AstrBot plugin **Warframe SDJKBOT**, newest version first.
+## v1.6.0
 
-> Note: The AstrBot dashboard and plugin marketplace read `CHANGELOG.md` (Simplified Chinese) by default. Both changelogs are kept in sync for every release.
+**Orokin remains the default. You can now switch card layouts without changing plugins.**
+
+- Use **Appearance → Interface workshop v2** to create, preview and share layouts for cards, existing views and the dashboard. Apply them individually and undo the last change. Atlas, Void, Prism and shared styles keep their original import path.
+- Cancelling a background task during a retry clears its next run time and keeps the last failure for diagnosis.
+- Search across collections and customize dedicated fields for 51 commands. Add or remove cards without losing your draft’s theme. Long headings now adapt to the available width.
+- Import Atlas, Void or Prism in Appearance → Card skins. Preview a long fissure list and the timers card before applying. The dashboard, commands and subscriptions stay in place. Shared styles exclude uploaded images and omit the signature by default.
+- Plan a session with `today 40m`. Group plans use public information by default. Adding `mine` shares the selected personal goals in that conversation.
+- Queries for Natahgasa, Acrithis, Tenet and Coda now fetch missing or expired data on demand. Natahgasa shows quantities per offer and can pick up price corrections within the week. Unverified updates keep the previous timestamp. A weekly reset marks old data as stale.
+- Fixed missed Tenet or Coda alerts after a malformed rotation recovered. One unavailable source no longer stops other shop checks. Timers keep their place when data is missing.
+- Chinese help buttons now wrap across rows on QQ. In QQ groups, confirm the filled command to send it. Loadout comparisons stay visible when an explanation times out or is cancelled.
+- Shops, weapon rotations and expiring events in the digest now show a single countdown. Snapshot dates and rotation intervals remain visible.
+- Simplified Chinese results now show translated names once. English replies and explicit translations retain English names. Short open-world timers retain seconds. Traditional Chinese lookups show identical translations once while retaining distinct meanings.
+- Under Maintenance, install Traditional Chinese, fonts and Wiki descriptions online or import the exact release ZIP. Check the active and target versions after import.
 
 ## v1.5.0
 

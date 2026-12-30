@@ -7,7 +7,7 @@ desc: >-
   共 **66 个主指令**。发送「帮助」或 wfhelp，试试「裂隙 钢铁」「遗物 前纪 A1」「wm 膛线」。
   
   伤害计算和配卡推荐需另接兼容引擎，识卡需配置视觉模型。本插件使用 DE 和社区数据，由玩家制作，与 Digital Extremes 无隶属关系。
-version: v1.5.0
+version: v1.6.0
 author: skyti1437
 repo: https://github.com/skyti1437/Warframe-SDJK-Bot
 astrbot_version: ">=4.0.0"
