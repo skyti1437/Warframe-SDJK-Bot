@@ -1,4 +1,4 @@
-# Warframe SDJKBOT · Orokin v1.6.1
+# Warframe SDJKBOT · Orokin v1.6.2
 
 [简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.md) · **English** · [Changelog](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.en.md) · [Report an issue](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) · [Repositories](#editions-and-related-projects) · [Install](#install-or-upgrade)
 
@@ -98,7 +98,7 @@ Open a fissure result to filter missions and review subscription conditions befo
 
 ## Install or upgrade
 
-Use Python 3.10+ and AstrBot 4.x. The dashboard requires 4.24.1 or later. The 4.30 series is recommended for chat views. Search for **Warframe SDJKBOT** in the marketplace and check the listed version. This guide describes 1.6.1.
+Use Python 3.10+ and AstrBot 4.x. The dashboard requires 4.24.1 or later. The 4.30 series is recommended for chat views. Search for **Warframe SDJKBOT** in the marketplace and check the listed version. This guide describes 1.6.2.
 
 1. Keep a copy of the working plugin, its settings and `data/plugin_data/astrbot_plugin_warframe_sdjkbot/`. Enable one plugin for this command set at a time. Keep separate data directories when changing editions.
 2. Install the **plugin ZIP** through AstrBot. For manual installation, put `metadata.yaml` directly inside `data/plugins/astrbot_plugin_warframe_sdjkbot/` and run `python -m pip install -r requirements.txt` in the host's Python environment from that directory.

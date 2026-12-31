@@ -1,4 +1,4 @@
-# Warframe SDJKBOT · 奥罗金 v1.6.1
+# Warframe SDJKBOT · 奥罗金 v1.6.2
 
 **简体中文** · [English](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/README.en.md) · [更新日志](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.md) · [反馈问题](https://github.com/skyti1437/Warframe-SDJK-Bot/issues) · [项目仓库](#版本选择与项目仓库) · [安装](#安装与升级)
 
@@ -98,7 +98,7 @@
 
 ## 安装与升级
 
-插件代码支持 Python 3.10+。使用 AstrBot 4.x，运维面板需 4.24.1 或更新版本，聊天交互推荐 4.30 系列。可在插件市场查找 **Warframe SDJKBOT**，安装前请核对市场显示的版号。下面的操作适用于 1.6.1。
+插件代码支持 Python 3.10+。使用 AstrBot 4.x，运维面板需 4.24.1 或更新版本，聊天交互推荐 4.30 系列。可在插件市场查找 **Warframe SDJKBOT**，安装前请核对市场显示的版号。下面的操作适用于 1.6.2。
 
 1. 已有实例先备份插件配置、`data/plugin_data/astrbot_plugin_warframe_sdjkbot/` 和正在用的插件版本。相同指令的插件只启用一款。切换插件时请分开保留各自的数据目录。
 2. 在 AstrBot 里安装对应版本的**插件 ZIP**。手动安装时，确认 `metadata.yaml` 位于 `data/plugins/astrbot_plugin_warframe_sdjkbot/` 第一层，在宿主的 Python 环境里执行 `python -m pip install -r requirements.txt`。

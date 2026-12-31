@@ -2,6 +2,13 @@
 
 [简体中文](https://github.com/skyti1437/Warframe-SDJK-Bot/blob/main/CHANGELOG.md) · **English**
 
+## v1.6.2
+
+- Arbitration schedules are saved locally and refreshed weekly. Queries use the saved schedule while it still covers the current time. If the first download fails, the next query can retry immediately.
+- The plugin preloads the item and Riven weapon catalogs at startup and reuses them after a reload. A forced refresh fetches fresh data. Timers, alerts and calendar queries only load the item catalog when they need a missing name.
+- Fixed missed replies to `/帮助` and `/wfhelp` when a submenu used the same command. AstrBot still handles `/help`.
+- Alerts and daily briefings now check the profile assigned to the destination chat. Disabling the plugin in that profile pauses delivery and keeps existing subscriptions.
+
 ## v1.6.1
 
 - Fixed a daily briefing that could appear sent before AstrBot recognized the QQ group after a restart. Subscriptions are retained. If prompted in the dashboard, mention the bot and send `wfhelp` in that group.

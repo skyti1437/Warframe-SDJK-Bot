@@ -725,7 +725,7 @@ HELP_NOTES_EN: dict[str, list[str]] = {
     PLUGIN_NAME,
     "skyti1437",
     f"{BRAND} · 世界状态、市场行情、遗物规划与配装工具",
-    "1.6.1",
+    "1.6.2",
 )
 class WarframeSDJK(
     SourceTasks,
